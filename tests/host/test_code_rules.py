@@ -706,7 +706,7 @@ def doc_sections():
 
 def test_every_rule_heading_names_its_test_or_leaves_it_to_review():
     sections = {head: body for head, body in doc_sections().items() if re.match(r"C\d ", head)}
-    assert sorted(head.split()[0] for head in sections) == [f"C{n}" for n in range(1, 8)]
+    assert sorted(head.split()[0] for head in sections) == [f"C{n}" for n in range(1, 9)]
     for head, body in sections.items():
         assert re.search(r"test_\w+\.py", body) or "stays with review" in body or "stay with review" in body, \
             f"{head}: name the checking test file or say what stays with review"
