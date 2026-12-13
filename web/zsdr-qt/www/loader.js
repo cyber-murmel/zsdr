@@ -30,6 +30,7 @@ const hook = { ready: false, stats: null, info: null, bins: 0, batches: 0, rows:
   stall_worker_ms: (stall_ms) => dsp_worker.postMessage({ cmd: "stall", stall_ms }),
   // The Qt page has no DOM controls to click: these hooks do what the controls do. Until the Qt module is up they
   // are queued like the worker messages.
+  qt_layout: () => JSON.parse(call_qt("zsdr_layout") || "[]"),
   set_freq_mhz: (mhz) => void call_qt("zsdr_set_freq_mhz", mhz),
   set_view: (start, end) => void call_qt("zsdr_set_view", start, end),
   set_db: (low, high) => void call_qt("zsdr_set_db", low, high),

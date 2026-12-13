@@ -9,7 +9,10 @@
 #include "hash_state.h"
 #include "status_fields.h"
 
+#include <QJsonArray>
 #include <QJsonDocument>
+#include <QJsonObject>
+#include <QQuickItem>
 #include <QQuickWindow>
 #include <QTimer>
 
@@ -502,11 +505,33 @@ void Bridge::syncBands()
     m_bands.setEnabled("zigbee", m_controls.bandZigbee());
 }
 
+// The items of the scene by their visual parent: QObject children do not follow it in QML.
+static void collectNamedItems(const QQuickItem *parent, QJsonArray &items)
+{
+    for (const QQuickItem *item : parent->childItems()) {
+        if (!item->objectName().isEmpty() && item->isVisible()) {
+            const QRectF box = item->mapRectToScene(QRectF(0, 0, item->width(), item->height()));
+            items.append(QJsonObject{{"name", item->objectName()}, {"x", box.x()}, {"y", box.y()},
+                                     {"width", box.width()}, {"height", box.height()}});
+        }
+        collectNamedItems(item, items);
+    }
+}
+
+QString Bridge::layoutJson() const
+{
+    QJsonArray items;
+    if (m_window)
+        collectNamedItems(m_window->contentItem(), items);
+    return QString::fromUtf8(QJsonDocument(items).toJson(QJsonDocument::Compact));
+}
+
 void Bridge::attachWindow(QObject *window)
 {
     QQuickWindow *quick_window = qobject_cast<QQuickWindow *>(window);
     if (!quick_window)
         return;
+    m_window = quick_window;
     connect(quick_window, &QQuickWindow::beforeSynchronizing, this,
             [this] { m_draw_started_ms = m_load.nowMs(); }, Qt::DirectConnection);
     connect(quick_window, &QQuickWindow::afterRendering, this,
@@ -677,6 +702,7 @@ void zsdr_on_closed(bool replaced)
     Bridge::instance()->onClosed(replaced);
 }
 
+std::string zsdr_layout() { return Bridge::instance()->layoutJson().toStdString(); }
 void zsdr_on_visibility(bool hidden) { Bridge::instance()->onVisibility(hidden); }
 void zsdr_on_display_hz(double hertz) { Bridge::instance()->onDisplayHz(hertz); }
 void zsdr_on_error(const std::string &text) { Bridge::instance()->onError(QString::fromStdString(text)); }
@@ -736,4 +762,5 @@ EMSCRIPTEN_BINDINGS(zsdr_bridge)
     emscripten::function("zsdr_set_paused", &zsdr_set_paused);
     emscripten::function("zsdr_set_colormap", &zsdr_set_colormap);
     emscripten::function("zsdr_auto_db", &zsdr_auto_db);
+    emscripten::function("zsdr_layout", &zsdr_layout);
 }

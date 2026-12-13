@@ -94,6 +94,10 @@ public:
     // What the user does. The board hears about it unless the control already shows the value.
     Q_INVOKABLE void tuneTo(double mhz);
     Q_INVOKABLE void stepTune(int direction);
+    // The number boxes: the value one ArrowUp or wheel step (direction > 0 up) from what the box shows, within the
+    // range of the board (the dB boxes have no limit).
+    Q_INVOKABLE double steppedFreqMhz(double shown_mhz, int direction) const;
+    Q_INVOKABLE double steppedDb(double shown_db, int direction) const;
     Q_INVOKABLE void tunePreset(int index);
     Q_INVOKABLE void selectRate(int sps);
     Q_INVOKABLE void selectGain(const QString &gain_db);

@@ -29,6 +29,7 @@ Column {
             // No validator: tuneTo() clamps an out of range value, as controls.js does.
             // parseFloat reads "." as the decimal point in every locale.
             text: root.model.freqMhz.toFixed(3)
+            onStepped: (direction) => root.model.tuneTo(root.model.steppedFreqMhz(parseFloat(text), direction))
             onEditingFinished: {
                 root.model.tuneTo(parseFloat(text));
                 text = root.model.freqMhz.toFixed(3);   // text that is no number goes back to the frequency
@@ -125,10 +126,20 @@ Column {
 
     // Material pads a TextField by 16 px on both sides: too wide for a 104 px field of a frequency or a 74 px
     // field of a dB limit, so 8 px.
+    // A number box as the type=number input of the JS page: ArrowUp, ArrowDown and the wheel over the focused box
+    // step it (the C++ side knows the step and the limits).
     component RowField: TextField {
+        signal stepped(int direction)   // positive: up
         leftPadding: 8
         rightPadding: 8
         height: root.rowHeight
+        Keys.onUpPressed: stepped(1)
+        Keys.onDownPressed: stepped(-1)
+        WheelHandler {
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+            enabled: parent.activeFocus
+            onWheel: (event) => parent.stepped(event.angleDelta.y > 0 ? 1 : -1)
+        }
     }
 
     component Caption: Label {
@@ -229,6 +240,8 @@ Column {
                     objectName: "dbMin"
                     width: 74
                     text: String(root.model.dbMin)
+                    onStepped: (direction) =>
+                        root.model.setDbRange(root.model.steppedDb(parseFloat(text), direction), root.model.dbMax)
                     onEditingFinished: root.model.setDbRange(parseFloat(text), root.model.dbMax)
                 }
                 Caption { text: "to" }
@@ -237,6 +250,8 @@ Column {
                     objectName: "dbMax"
                     width: 74
                     text: String(root.model.dbMax)
+                    onStepped: (direction) =>
+                        root.model.setDbRange(root.model.dbMin, root.model.steppedDb(parseFloat(text), direction))
                     onEditingFinished: root.model.setDbRange(root.model.dbMin, parseFloat(text))
                 }
                 RowButton {

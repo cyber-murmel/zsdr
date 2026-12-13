@@ -291,6 +291,36 @@ def test_the_max_hold_is_cleared_by_a_retune_and_by_a_rate_change(mock_url, open
         page.wait_for_function(f"window.zsdr.qt_hold_resets > {resets}", timeout=10000)
 
 
+def click_control(page, name):
+    """Click the middle of the control the layout hook names; returns its box."""
+    item = next(item for item in page.evaluate("window.zsdr.qt_layout()") if item["name"] == name)
+    canvas = page.locator("canvas").first.bounding_box()
+    page.mouse.click(canvas["x"] + item["x"] + item["width"] / 2, canvas["y"] + item["y"] + item["height"] / 2)
+    return item
+
+
+def test_arrow_keys_and_the_wheel_step_the_number_boxes(mock_url, open_page):
+    page, errors = open_page(mock_url)
+    wait_for_stream(page)
+    page.wait_for_function("window.zsdr.qt_layout().some((item) => item.name === 'freq')", timeout=LOAD_TIMEOUT_MS)
+    freq = page.evaluate("window.zsdr.qt_freq_mhz")
+    click_control(page, "freq")
+    page.keyboard.press("ArrowUp")
+    page.wait_for_function(f"Math.abs(window.zsdr.qt_freq_mhz - {freq + 0.001}) < 1e-9", timeout=10000)
+    page.keyboard.press("ArrowDown")
+    page.keyboard.press("ArrowDown")
+    page.wait_for_function(f"Math.abs(window.zsdr.qt_freq_mhz - {freq - 0.001}) < 1e-9", timeout=10000)
+    low = page.evaluate("window.zsdr.qt_db_min")
+    click_control(page, "dbMin")
+    page.keyboard.press("ArrowUp")
+    page.wait_for_function(f"window.zsdr.qt_db_min === {low + 5}", timeout=5000)
+    item = click_control(page, "dbMax")
+    high = page.evaluate("window.zsdr.qt_db_max")
+    page.mouse.wheel(0, -100)   # the wheel up steps up, over the focused box
+    page.wait_for_function(f"window.zsdr.qt_db_max === {high + 5}", timeout=5000)
+    assert errors == [], item
+
+
 def test_stop_and_start_reach_the_board(mock_url, open_page):
     page, _ = open_page(mock_url)
     wait_for_stream(page)

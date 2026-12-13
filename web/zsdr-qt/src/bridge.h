@@ -15,6 +15,8 @@
 
 #include <QJsonObject>
 #include <QObject>
+#include <QPointer>
+#include <QQuickWindow>
 #include <QQmlEngine>
 #include <QList>
 #include <QString>
@@ -75,6 +77,9 @@ public:
     void setBandTip(const QString &text);
     // Measures frame interval and draw time of the window (QQuickWindow) from now on.
     Q_INVOKABLE void attachWindow(QObject *window);
+    // The named, visible items of the window as a JSON array of {name, x, y, width, height} in window pixels (the
+    // test hook window.zsdr.qt_layout()).
+    QString layoutJson() const;
     // The readouts under the cursor; fraction is from the left of the plot, vertical from its top.
     // Tune to the frequency under a fraction of the plot (rounded to Hz as the double click of axis.js does).
     Q_INVOKABLE void tuneAtFraction(double fraction);
@@ -198,4 +203,5 @@ private:
     QString m_readout;
     QString m_band_tip;
     qint64 m_last_epoch = -1;
+    QPointer<QQuickWindow> m_window;
 };

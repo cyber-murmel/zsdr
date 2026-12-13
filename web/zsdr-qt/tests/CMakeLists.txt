@@ -14,11 +14,11 @@ enable_testing()
 
 set(SRC ${CMAKE_CURRENT_SOURCE_DIR}/../src)
 foreach(name board_control controls_model hash_state frequency_axis view_span band_overlay load_meter
-        status_fields perf_warning display_rate probe_gate trace_columns)
+        status_fields perf_warning display_rate probe_gate trace_columns number_step)
     add_executable(tst_${name} tst_${name}.cpp ${SRC}/board_control.cpp ${SRC}/controls_model.cpp
         ${SRC}/hash_state.cpp ${SRC}/colormaps.cpp ${SRC}/frequency_axis.cpp ${SRC}/view_span.cpp
         ${SRC}/band_overlay.cpp ${SRC}/load_meter.cpp ${SRC}/status_fields.cpp ${SRC}/perf_warning.cpp
-        ${SRC}/trace_columns.cpp)
+        ${SRC}/trace_columns.cpp ${SRC}/number_step.cpp)
     target_include_directories(tst_${name} PRIVATE ${SRC})
     target_link_libraries(tst_${name} PRIVATE Qt6::Core Qt6::Qml Qt6::Test)
     add_test(NAME ${name} COMMAND tst_${name})

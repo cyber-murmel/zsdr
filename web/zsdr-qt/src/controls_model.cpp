@@ -2,6 +2,7 @@
 #include "controls_model.h"
 
 #include "board_control.h"
+#include "number_step.h"
 
 #include <algorithm>
 #include <cmath>
@@ -12,6 +13,8 @@ namespace {
 constexpr double DEFAULT_FREQ_MHZ = 2437;   // Wi-Fi channel 6
 constexpr int DEFAULT_RATE_SPS = 1250000;
 constexpr double HZ_PER_MHZ = 1e6;
+// The dB boxes have no limit on the JS page; the clamp only keeps a step from an absurd typed value finite.
+constexpr double DB_LIMIT_DB = 1e6;
 constexpr double AUTO_DB_HEADROOM_DB = 5;
 constexpr double AUTO_DB_FLOOR_MARGIN_DB = 10;
 constexpr double AUTO_DB_MIN_SPAN_DB = 30;
@@ -338,6 +341,16 @@ void ControlsModel::tuneTo(double mhz)
     m_freq_mhz = clampedMhz(mhz);
     emit freqChanged();
     m_board.tune(hzOf(m_freq_mhz));
+}
+
+double ControlsModel::steppedFreqMhz(double shown_mhz, int direction) const
+{
+    return NumberStep::stepped(shown_mhz, direction, NumberStep::FREQ_STEP_MHZ, m_freq_min_mhz, m_freq_max_mhz);
+}
+
+double ControlsModel::steppedDb(double shown_db, int direction) const
+{
+    return NumberStep::stepped(shown_db, direction, NumberStep::DB_STEP_DB, -DB_LIMIT_DB, DB_LIMIT_DB);
 }
 
 void ControlsModel::stepTune(int direction)
