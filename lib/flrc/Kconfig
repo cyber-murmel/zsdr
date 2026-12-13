@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+config ZSDR_FLRC
+	bool "Soft FLRC and SX1280 GFSK framers"
+	select ZSDR_GFSK
+	help
+	  The framers behind lib/gfsk's 2 samples per symbol receiver: sync patterns, header,
+	  payload, CRC, whitening and the MSK precoding of FLRC (coding rate 1 only), see
+	  include/zsdr/flrc_phy.h. sources.cmake lists the source for apps that compile it into
+	  their own target, next to gfsk's GFSK_RATE_SOURCES.

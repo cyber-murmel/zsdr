@@ -1,0 +1,296 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * Soft receiver framers for the SX1280's FLRC and GFSK packet modes (lib/flrc), on the generalised
+ * GFSK modem of lib/gfsk: the 2 samples per symbol receiver (gfsk_d2.h) with its power trigger,
+ * timing loop and carrier offset estimate, the sync word correlator (gfsk_sync.h) and, here, the
+ * framing. The framing is the one measured on air and written down in doc/apps/flrc-internals.md;
+ * apps/flrc/tools/flrc_ref.py is its executable form and the vectors of
+ * tests/unit/flrc_phy/src/vectors.h are made from it.
+ *
+ * FLRC (coding rate 1): AGC preamble 1010..., the fixed 21 bit preamble 0x1E4D25, a 32 bit sync
+ * word (up to 3 slots, or none), an optional 16 bit header (9 RFU bits and the 7 bit length), the
+ * payload MSB first and a CRC of 2, 3 or 4 bytes (polynomials 0x755B, 0x5D6DCB, 0xF4ACFB13, init
+ * all ones, MSB first, over sync word, header and payload). The bits go through the MSK
+ * precoding (f_k = d_k ^ d_(k-1) ^ ((k + 1) & 1)), so the receiver searches the sync word in the
+ * precoded stream and undoes the precoding after it. Coding rates 1/2 and 3/4 (convolutional code)
+ * are not measured: flrc_phy_mem_size() returns 0 and flrc_phy_init() -ENOTSUP for them.
+ *
+ * GFSK: preamble 0101..., a sync word of 1 to 5 bytes (up to 3 slots), an optional 9 bit header (8
+ * bit length and a zero bit), the payload MSB first, a CRC of 1 or 2 bytes (0x07, 0x1021, init all
+ * ones, over header and payload, not the sync word) and, when enabled, the whitening x^7 + x^4 + 1
+ * (seed 0000001) over header, payload and CRC.
+ *
+ * Timing is the receiver's own: its loop locks on the alternating AGC preamble and follows the
+ * clock through the frame (a 127 byte FLRC frame at 50 ppm drifts less than 0.1 bit; the frame
+ * reports the rate the loop found). The sync word search tolerates cfg.sync_tol bit errors in the
+ * precoded (FLRC) or the raw (GFSK) stream. No allocation: the caller gives the memory
+ * flrc_phy_mem_size() asks for.
+ *
+ * Input is interleaved int16 IQ at fs_hz, 2 to 21 samples per bit (4 MS/s: 0.19 to 2 Mb/s; 2 Mb/s
+ * at h = 1.0 needs more than 4 MS/s). The frame callback runs in the context of
+ * flrc_phy_feed() / flrc_phy_work().
+ */
+
+#ifndef ZSDR_FLRC_PHY_H_
+#define ZSDR_FLRC_PHY_H_
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include <zsdr/gfsk_d2.h>
+#include <zsdr/gfsk_sync.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/** Longest payload (GFSK; FLRC has 127 bytes at most). */
+#define FLRC_PHY_MAX_PAYLOAD 255U
+/** Sync word slots. */
+#define FLRC_PHY_SYNC_SLOTS GFSK_SYNC_SLOTS
+/** Input samples one flrc_phy_work() step takes at most. */
+#define FLRC_PHY_BLK 64U
+/** Symbols one block of FLRC_PHY_BLK samples can make at most (2 samples per bit, the loop's clamp). */
+#define FLRC_PHY_SYM_CAP (FLRC_PHY_BLK + 2U)
+
+enum flrc_phy_mode {
+	FLRC_PHY_MODE_FLRC = 0,
+	FLRC_PHY_MODE_GFSK = 1,
+};
+
+/** FLRC coding rate: only 1 is implemented. */
+enum flrc_phy_cr {
+	FLRC_PHY_CR_1 = 0,
+	FLRC_PHY_CR_3_4 = 1,
+	FLRC_PHY_CR_1_2 = 2,
+};
+
+/** A sync word: len bytes (FLRC 4, GFSK 1 to 5, 0 = the slot is unused), first byte sent first. */
+struct flrc_phy_sync {
+	uint8_t len;
+	uint8_t word[5];
+};
+
+struct flrc_phy_cfg {
+	/** enum flrc_phy_mode. */
+	uint8_t mode;
+	/** enum flrc_phy_cr (FLRC only). */
+	uint8_t cr;
+	/** Input sample rate and bit rate (symbol rate at coding rate 1), Hz. */
+	uint32_t fs_hz;
+	uint32_t rate_hz;
+	/** Intermediate frequency the signal sits at, and the carrier offset known beforehand, Hz. */
+	int32_t if_hz;
+	int32_t cfo_prior_hz;
+	/** Modulation index in Q12 (0: 0.5, 2048; FLRC is always 0.5), from 0.35 to below 2. */
+	uint16_t h_q12;
+	/** Receive filter BT in Q8 (0: the receiver's default, 0.7; not the transmitter's BT). */
+	uint16_t bt_q8;
+	/** Power trigger in dB above the noise floor (0: 5). */
+	uint8_t trig_db;
+	/** DC remover time constant 2^shift, 0 off (with an IF the filter's null does it), else 10 to 20.
+	 * Left at 0 with if_hz == 0 the receiver uses 14. */
+	uint8_t dc_shift;
+	/** Input samples are shifted right by this many bits (0 to 4) before the receiver. The symbol
+	 * power is a 32 bit sum: a signal near full scale (the recordings, 31600) overflows it and the
+	 * acquisition fails at random; keep the amplitude below about 12000. */
+	uint8_t in_shift;
+	/** The signal's frequency sign is flipped (an IQ swap). */
+	bool invert;
+	/** Sync words. FLRC with all slots unused: the 21 bit preamble alone (sync word off). */
+	struct flrc_phy_sync sync[FLRC_PHY_SYNC_SLOTS];
+	/** Bit errors tolerated in the sync search (0 to len / 2). */
+	uint8_t sync_tol;
+	/** A header precedes the payload and carries its length (FLRC 16 bits, GFSK 9 bits). */
+	bool header;
+	/** Payload length without a header, FLRC 1 to 127, GFSK 1 to 255. */
+	uint8_t length;
+	/** CRC: 0 none; FLRC 1 to 3 (2, 3, 4 bytes); GFSK 1 to 2 (1, 2 bytes). */
+	uint8_t crc;
+	/** GFSK: whitening. */
+	bool whiten;
+	/** Transmit side only (flrc_phy_data_bits): AGC preamble bits, FLRC 8 to 32 in steps of 4, GFSK 4 to 32. */
+	uint8_t pre_bits;
+	/** Samples of the ingest ring of flrc_phy_ingest() (0: none, ingest is refused). */
+	uint16_t ring_samples;
+};
+
+/** A received frame. */
+struct flrc_phy_frame {
+	uint8_t payload[FLRC_PHY_MAX_PAYLOAD];
+	uint8_t len;
+	uint8_t mode;
+	/** The raw header bits (FLRC 16, GFSK 9) when cfg.header. */
+	bool header_present;
+	uint16_t header;
+	bool crc_present;
+	/** The CRC matched (true if there is none). */
+	bool crc_ok;
+	uint32_t crc_rx;
+	uint32_t crc_calc;
+	/** The slot that matched and its bit errors. */
+	uint8_t sync_slot;
+	uint8_t sync_err;
+	/** Signal power at the filter output when the sync word was found, 1/100 dB re 1 LSB^2. */
+	int32_t power_cdb;
+	/** Carrier offset on top of the IF at the end of the frame, Hz (sign: the signal sits at if + cfo). */
+	int32_t cfo_hz;
+	/** The timing loop's clock offset (positive: the transmitter's bits are longer) in ppm, and the
+	 * bit rate that follows from it, Hz. */
+	int32_t clock_ppm;
+	uint32_t rate_hz;
+	/** Input sample index of the sync word's end and of the last bit decided (since reset). */
+	uint64_t sync_sample;
+	uint64_t end_sample;
+};
+
+typedef void (*flrc_phy_frame_cb_t)(const struct flrc_phy_frame *f, void *user);
+
+/** Counters since flrc_phy_reset(). */
+struct flrc_phy_stats {
+	/** Frames delivered (CRC good or not). */
+	uint32_t frames;
+	/** Frames with a CRC that did not match. */
+	uint32_t crc_bad;
+	/** Sync words found. */
+	uint32_t syncs;
+	/** Frames cut off because the burst ended (or the sync was too late to reach the bits). */
+	uint32_t aborted;
+	/** Samples ingest could not take because the ring was full, and symbols the receiver dropped. */
+	uint32_t overrun;
+	uint32_t dropped_syms;
+};
+
+/* receive state, see flrc_phy.c */
+enum flrc_phy_state {
+	FLRC_PHY_ST_SEARCH = 0,
+	FLRC_PHY_ST_HEADER,
+	FLRC_PHY_ST_PAYLOAD,
+	FLRC_PHY_ST_CRC,
+};
+
+struct flrc_phy {
+	struct flrc_phy_cfg cfg;
+	flrc_phy_frame_cb_t cb;
+	void *user;
+	struct gfsk_d2 d2;
+	struct gfsk_sync sync;
+	struct flrc_phy_stats stats;
+	struct flrc_phy_frame frame;
+	struct gfsk_d2_sym *sym;
+	int16_t *ring;
+	uint32_t ring_cap, ring_rd, ring_wr, ring_fill;
+	uint64_t nin;
+	/* the sync patterns (precoded domain for FLRC) and the data they stand for */
+	uint64_t pat[FLRC_PHY_SYNC_SLOTS];
+	uint8_t pat_len[FLRC_PHY_SYNC_SLOTS];
+	uint8_t marker_len[FLRC_PHY_SYNC_SLOTS];
+	uint8_t marker_last[FLRC_PHY_SYNC_SLOTS];
+	/* the frame being received */
+	uint8_t nstage;
+	uint8_t state;
+	uint8_t slot;
+	uint8_t dprev;
+	uint8_t wh;
+	uint8_t crc_w;
+	uint8_t hdr_bits;
+	uint16_t n;
+	uint16_t pay_bits;
+	uint32_t jidx;
+	uint32_t hdr;
+	uint32_t crc_reg;
+	uint32_t crc_rx;
+	uint32_t crc_poly;
+	int32_t power_cdb;
+	int16_t bi[FLRC_PHY_BLK], bq[FLRC_PHY_BLK];
+};
+
+/* ------------------------------------------------------------------ framing primitives */
+
+/** Width in bits of CRC @p code of @p mode (0 for none or an invalid code), and its polynomial. */
+unsigned int flrc_phy_crc_width(enum flrc_phy_mode mode, uint8_t code);
+uint32_t flrc_phy_crc_poly(enum flrc_phy_mode mode, uint8_t code);
+
+/** One bit (MSB first, not reflected) into the CRC register of the given width. */
+uint32_t flrc_phy_crc_step(uint32_t reg, unsigned int bit, unsigned int width, uint32_t poly);
+
+/** CRC of @p len bytes, init all ones. */
+uint32_t flrc_phy_crc_bytes(enum flrc_phy_mode mode, uint8_t code, const uint8_t *data, size_t len);
+
+/** The next bit of the whitening stream (state starts at FLRC_PHY_WHITEN_SEED): 02 4d 3d c3 f8 ec ... */
+#define FLRC_PHY_WHITEN_SEED 0x01U
+unsigned int flrc_phy_whiten_next(uint8_t *state);
+
+/** MSK precoding of FLRC: data bits (one per byte) to the frequency bits; @p alt is the alternation
+ * phase (the measured one is 1), @p inv inverts the data first (0). The inverse needs the same. */
+void flrc_phy_msk_precode(const uint8_t *d, size_t n, uint8_t *f, unsigned int alt, unsigned int inv);
+
+/** Check @p cfg and set @p cfg's defaults aside: 0 or a negative errno (-ENOTSUP for FLRC coding
+ * rates 1/2 and 3/4, -EINVAL for the rest). */
+int flrc_phy_cfg_check(const struct flrc_phy_cfg *cfg);
+
+/** A configuration with the usual sync word (FLRC 8c432e8c, GFSK 2dd42dd4), 4 MS/s, tolerance 3, a
+ * fixed length of 6 bytes, no CRC and 16 preamble bits. */
+void flrc_phy_cfg_default(struct flrc_phy_cfg *cfg, enum flrc_phy_mode mode, uint32_t rate_hz);
+
+/**
+ * The bits of a frame before the modulator (one bit per byte, sent first first): for FLRC the data
+ * bits (AGC preamble, 21 bit preamble, sync word of slot 0, header, payload, CRC), which
+ * flrc_phy_msk_precode() turns into the frequency bits; for GFSK the bits on air.
+ * @return the bit count, or a negative errno (-EINVAL, -E2BIG when @p cap is too small)
+ */
+int flrc_phy_data_bits(const struct flrc_phy_cfg *cfg, const uint8_t *payload, size_t len,
+		       uint8_t *bits, size_t cap);
+
+/** The bits on air (the frequency signs, 1 positive): flrc_phy_data_bits() and, for FLRC, the precoding. */
+int flrc_phy_air_bits(const struct flrc_phy_cfg *cfg, const uint8_t *payload, size_t len,
+		      uint8_t *bits, size_t cap);
+
+/* ------------------------------------------------------------------ receiver */
+
+/** Bytes of memory flrc_phy_init() needs for @p cfg, 0 if the configuration is invalid. */
+size_t flrc_phy_mem_size(const struct flrc_phy_cfg *cfg);
+
+/**
+ * Initialise a receiver.
+ * @param mem At least flrc_phy_mem_size() bytes, 4 byte aligned, kept by the receiver.
+ * @return 0, or a negative errno.
+ */
+int flrc_phy_init(struct flrc_phy *rx, const struct flrc_phy_cfg *cfg, void *mem, size_t mem_size,
+		  flrc_phy_frame_cb_t cb, void *user);
+
+/** Forget the stream (keeps the tables): sample 0 again. */
+void flrc_phy_reset(struct flrc_phy *rx);
+
+/** Run @p n complex samples (interleaved int16 I, Q) through the receiver now. */
+void flrc_phy_feed(struct flrc_phy *rx, const int16_t *iq, size_t n);
+
+/** Put samples into the ingest ring (what fits; the rest counts as overrun). Returns how many. */
+size_t flrc_phy_ingest(struct flrc_phy *rx, const int16_t *iq, size_t n);
+
+/** Run the next block of the ring. Returns true if samples are left. */
+bool flrc_phy_work(struct flrc_phy *rx);
+
+/** Samples the ring can still take (the caller works when this is low). */
+int32_t flrc_phy_slack(const struct flrc_phy *rx);
+
+/** End of the stream: silence long enough to push the last bits out of the filter, then an
+ * unfinished frame is counted as aborted. */
+void flrc_phy_flush(struct flrc_phy *rx);
+
+static inline const struct flrc_phy_stats *flrc_phy_stats(const struct flrc_phy *rx)
+{
+	return &rx->stats;
+}
+
+/** The frames of an array of @p n samples: reset, feed in blocks of @p block samples (0: all), flush. */
+size_t flrc_phy_decode_buffer(struct flrc_phy *rx, const int16_t *iq, size_t n, size_t block,
+			      struct flrc_phy_frame *out, size_t max);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* ZSDR_FLRC_PHY_H_ */
