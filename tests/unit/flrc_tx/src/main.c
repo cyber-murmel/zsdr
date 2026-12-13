@@ -136,8 +136,12 @@ ZTEST(flrc_tx, test_chunk_invariance)
 {
 	static const size_t sizes_extra[] = {64, 100, 511, 512, 513, 1000};
 
-	for (size_t k = 0; k < ARRAY_LEN(tx_iqs); k += 3) {
+	for (size_t k = 0; k < ARRAY_LEN(tx_iqs); k++) {
 		const struct tx_iq *r = &tx_iqs[k];
+
+		if (k % 3U != 0U && r->ramp == 0U) {
+			continue; /* every third case, and every ramp case */
+		}
 		const struct tx_frame *v = &tx_frames[r->frame];
 		struct flrc_tx_cfg c = cfg_of(v);
 		size_t total;
@@ -180,8 +184,30 @@ static void payload_fill(uint8_t *p, unsigned int len, unsigned int salt)
 	}
 }
 
-/* Transmit one frame with the configuration and receive it; false (and a message) on a failure. */
-static bool round_trip(const struct flrc_tx_cfg *c, unsigned int len, unsigned int salt, const char *what)
+/* A deterministic gaussian (the sum of 12 uniforms), xorshift32. */
+static uint32_t prng_state;
+
+static float prng_gauss(void)
+{
+	float sum = -6.0f;
+
+	for (int i = 0; i < 12; i++) {
+		prng_state ^= prng_state << 13;
+		prng_state ^= prng_state >> 17;
+		prng_state ^= prng_state << 5;
+		sum += (float)(prng_state >> 8) / 16777216.0f;
+	}
+	return sum;
+}
+
+/*
+ * Transmit one frame with the configuration and receive it; false (and a message) on a failure.
+ * rx_if_hz is the intermediate frequency the receiver is told, snr_db (0: none) the signal to noise
+ * ratio over the whole sample rate of white noise on the burst and the silence around it. The
+ * transmitter's if_hz carries the intermediate frequency and any carrier offset. quiet: no message.
+ */
+static bool round_trip_ex(const struct flrc_tx_cfg *c, unsigned int len, unsigned int salt, const char *what,
+			  int32_t rx_if_hz, unsigned int snr_db, bool quiet)
 {
 	uint8_t p[255];
 	struct flrc_phy_cfg rc = c->phy;
@@ -199,7 +225,17 @@ static bool round_trip(const struct flrc_tx_cfg *c, unsigned int len, unsigned i
 		iq[2U * (lead + s)] = frame[s].i;
 		iq[2U * (lead + s) + 1U] = frame[s].q;
 	}
+	if (snr_db != 0U) {
+		/* the burst's power is amp^2 (constant envelope), the noise sigma per component amp / sqrt(2 snr) */
+		float sigma = (float)(c->amp != 0 ? c->amp : 16000) / sqrtf(2.0f * powf(10.0f, (float)snr_db / 10.0f));
+
+		prng_state = 0x9e3779b9U ^ salt;
+		for (size_t s = 0; s < 2U * total; s++) {
+			iq[s] = (int16_t)CLAMP((int)lroundf((float)iq[s] + sigma * prng_gauss()), -32768, 32767);
+		}
+	}
 	rc.fs_hz = c->out_hz;
+	rc.if_hz = rx_if_hz;
 	rc.in_shift = 0;
 	ret = flrc_phy_init(&rx, &rc, memory, sizeof(memory), NULL, NULL);
 	zassert_equal(ret, 0, "%s: rx init %d", what, ret);
@@ -207,16 +243,23 @@ static bool round_trip(const struct flrc_tx_cfg *c, unsigned int len, unsigned i
 	rt_run++;
 	if (nf != 1U || got[0].len != len || memcmp(got[0].payload, p, len) != 0 || !got[0].crc_ok) {
 		rt_fail++;
-		printk("ROUND TRIP FAIL %s: %zu frames (syncs %u, aborted %u)", what, nf, rx.stats.syncs,
-		       rx.stats.aborted);
-		if (nf > 0U) {
-			printk(", len %u, crc_ok %d, payload %s", got[0].len, got[0].crc_ok,
-			       memcmp(got[0].payload, p, MIN(len, (unsigned int)got[0].len)) == 0 ? "same" : "differs");
+		if (!quiet) {
+			printk("ROUND TRIP FAIL %s: %zu frames (syncs %u, aborted %u)", what, nf, rx.stats.syncs,
+			       rx.stats.aborted);
+			if (nf > 0U) {
+				printk(", len %u, crc_ok %d, payload %s", got[0].len, got[0].crc_ok,
+				       memcmp(got[0].payload, p, MIN(len, (unsigned int)got[0].len)) == 0 ? "same" : "differs");
+			}
+			printk("\n");
 		}
-		printk("\n");
 		return false;
 	}
 	return true;
+}
+
+static bool round_trip(const struct flrc_tx_cfg *c, unsigned int len, unsigned int salt, const char *what)
+{
+	return round_trip_ex(c, len, salt, what, 0, 0U, false);
 }
 
 static const unsigned int plens[] = {6, 64, 117};
@@ -286,4 +329,76 @@ ZTEST(flrc_tx, test_roundtrip_gfsk)
 	}
 	printk("GFSK round trips: %u run, %u failed\n", rt_run, rt_fail);
 	zassert_equal(rt_fail, 0U, "%u of %u round trips failed", rt_fail, rt_run);
+}
+
+/*
+ * The transmitter as an app would run it: 5 MS/s, an IF of 1.2 MHz that the receiver is told, a ramp
+ * of one symbol, a carrier offset of tens of kHz and noise. The receiver takes 5 MS/s itself (2 to
+ * 21 samples per bit), so no resampler is needed.
+ */
+#define IMP_FS     5000000U
+#define IMP_IF_HZ  1200000
+#define IMP_SNR_DB 10U
+
+static struct flrc_tx_cfg imp_cfg(enum flrc_phy_mode mode, uint32_t rate, int32_t cfo, uint16_t bt)
+{
+	struct flrc_tx_cfg c;
+
+	memset(&c, 0, sizeof(c));
+	flrc_phy_cfg_default(&c.phy, mode, rate);
+	c.phy.header = true;
+	c.phy.length = 40;
+	c.phy.crc = 2;
+	c.out_hz = IMP_FS;
+	c.bt_q8 = bt;
+	c.if_hz = IMP_IF_HZ + cfo;
+	c.ramp_samples = (uint16_t)((IMP_FS + rate - 1U) / rate);
+	c.amp = AMP;
+	return c;
+}
+
+ZTEST(flrc_tx, test_roundtrip_impaired)
+{
+	static const struct {
+		enum flrc_phy_mode mode;
+		uint32_t rate;
+		uint16_t bt;
+	} cases[] = {
+		{FLRC_PHY_MODE_FLRC, 260000, FLRC_TX_BT_0_5},  {FLRC_PHY_MODE_FLRC, 650000, FLRC_TX_BT_1_0},
+		{FLRC_PHY_MODE_FLRC, 1040000, FLRC_TX_BT_0_5}, {FLRC_PHY_MODE_FLRC, 1300000, FLRC_TX_BT_OFF},
+		{FLRC_PHY_MODE_GFSK, 250000, FLRC_TX_BT_0_5},  {FLRC_PHY_MODE_GFSK, 1000000, FLRC_TX_BT_OFF},
+	};
+	static const int32_t cfos[] = {-30000, 0, 40000};
+
+	rt_run = rt_fail = 0;
+	for (size_t i = 0; i < ARRAY_LEN(cases); i++) {
+		for (size_t f = 0; f < ARRAY_LEN(cfos); f++) {
+			struct flrc_tx_cfg c = imp_cfg(cases[i].mode, cases[i].rate, cfos[f], cases[i].bt);
+			char what[80];
+
+			snprintk(what, sizeof(what), "%s %u b/s IF %d cfo %d snr %u dB bt_q8 %u",
+				 cases[i].mode == FLRC_PHY_MODE_FLRC ? "FLRC" : "GFSK", cases[i].rate, IMP_IF_HZ,
+				 cfos[f], IMP_SNR_DB, cases[i].bt);
+			round_trip_ex(&c, 40U, (unsigned int)(i * 3U + f), what, IMP_IF_HZ, IMP_SNR_DB, false);
+		}
+	}
+	printk("Impaired round trips: %u run, %u failed\n", rt_run, rt_fail);
+	zassert_equal(rt_fail, 0U, "%u of %u round trips failed", rt_fail, rt_run);
+}
+
+ZTEST(flrc_tx, test_roundtrip_wrong_if_sign)
+{
+	/* the same bursts, the receiver told the IF with the other sign: none may decode */
+	static const struct {
+		enum flrc_phy_mode mode;
+		uint32_t rate;
+	} cases[] = {{FLRC_PHY_MODE_FLRC, 650000}, {FLRC_PHY_MODE_GFSK, 250000}};
+
+	for (size_t i = 0; i < ARRAY_LEN(cases); i++) {
+		struct flrc_tx_cfg c = imp_cfg(cases[i].mode, cases[i].rate, 0, FLRC_TX_BT_0_5);
+
+		zassert_true(round_trip_ex(&c, 40U, 1U, "control", IMP_IF_HZ, 0U, false), "control %zu", i);
+		zassert_false(round_trip_ex(&c, 40U, 1U, "flipped IF", -IMP_IF_HZ, 0U, true), "flipped IF decoded, %zu", i);
+	}
+	rt_fail = 0; /* the negative cases are expected failures */
 }

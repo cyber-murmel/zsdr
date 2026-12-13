@@ -1,8 +1,8 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * Generalised binary CPFSK / GFSK / GMSK modulator (lib/gfsk/gfsk_modx.c) for the FLRC, SX1280
- * GFSK and BLE framers: any bit rate and any output sample rate (fractional samples per symbol),
+ * Generalised binary CPFSK / GFSK / GMSK modulator (lib/gfsk/gfsk_modx.c) for the FLRC and SX1280
+ * GFSK framers: any bit rate and any output sample rate (fractional samples per symbol),
  * any modulation index h up to 4, Gaussian BT off (rectangular frequency pulse), 0.5 or more. The
  * Ubertooth modulator (gfsk_mod.h) stays the fixed 1 Msym/s at 40 MS/s one.
  *

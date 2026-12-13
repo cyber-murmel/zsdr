@@ -16,27 +16,47 @@ int flrc_tx_init(struct flrc_tx *tx, const struct flrc_tx_cfg *cfg, const uint8_
 {
 	struct flrc_phy_cfg phy;
 	struct gfsk_modx_cfg mc;
-	uint8_t bits[FLRC_TX_MAX_BITS];
-	int nb;
+	int nb, ret;
 
 	if (tx == NULL || cfg == NULL || payload == NULL || len == 0U) {
 		return -EINVAL;
 	}
+	/* invalid until the frame is complete: a failed init leaves render at 0 samples */
+	tx->nbits = 0;
+
+	/* the framers check the whole receiver configuration: give them a sanitised copy */
 	phy = cfg->phy;
-	/* the framers check the receive rate relation: give them one that always holds */
 	phy.fs_hz = 2U * phy.rate_hz;
-	nb = flrc_phy_air_bits(&phy, payload, len, bits, sizeof(bits));
+	phy.if_hz = 0;
+	phy.cfo_prior_hz = 0;
+	phy.bt_q8 = 0;
+	phy.trig_db = 0;
+	phy.dc_shift = 0;
+	phy.in_shift = 0;
+	phy.invert = false;
+	phy.sync_tol = 0;
+	phy.ring_samples = 0;
+
+	/* the bits go one a byte into the state's buffer, then are packed in place (byte j only
+	 * reads bits 8j to 8j + 7, at or after its own index): no frame sized array on the stack
+	 */
+	nb = flrc_phy_air_bits(&phy, payload, len, tx->packed, sizeof(tx->packed));
 	if (nb < 0) {
 		return nb;
 	}
 	if (nb == 0) {
 		return -EINVAL;
 	}
-	memset(tx->packed, 0, sizeof(tx->packed));
-	for (int k = 0; k < nb; k++) {
-		tx->packed[k >> 3] |= (uint8_t)(bits[k] << (7 - (k & 7)));
+	for (int j = 0; j < (nb + 7) / 8; j++) {
+		uint8_t v = 0;
+
+		for (int k = 0; k < 8; k++) {
+			int idx = 8 * j + k;
+
+			v |= (uint8_t)((idx < nb ? (tx->packed[idx] & 1U) : 0U) << (7 - k));
+		}
+		tx->packed[j] = v;
 	}
-	tx->nbits = (uint32_t)nb;
 
 	memset(&mc, 0, sizeof(mc));
 	mc.bit_rate_hz = phy.rate_hz;
@@ -46,12 +66,19 @@ int flrc_tx_init(struct flrc_tx *tx, const struct flrc_tx_cfg *cfg, const uint8_
 	mc.if_hz = cfg->if_hz;
 	mc.amp = cfg->amp != 0 ? cfg->amp : DEFAULT_AMP;
 	mc.ramp_samples = cfg->ramp_samples;
-	mc.nbits = tx->nbits;
-	return gfsk_modx_init(&tx->mod, &mc, tx->packed, ((size_t)nb + 7U) / 8U);
+	mc.nbits = (uint32_t)nb;
+	ret = gfsk_modx_init(&tx->mod, &mc, tx->packed, ((size_t)nb + 7U) / 8U);
+	if (ret > 0) {
+		tx->nbits = (uint32_t)nb;
+	}
+	return ret;
 }
 
 size_t flrc_tx_render(struct flrc_tx *tx, struct zsdr_iq16 *out, size_t n)
 {
+	if (tx->nbits == 0U) {
+		return 0;
+	}
 	return gfsk_modx_render(&tx->mod, out, n);
 }
 

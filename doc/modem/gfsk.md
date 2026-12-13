@@ -20,6 +20,9 @@ The parts of this page:
 
 The decoders of the pcap app, with their Bluetooth LE gates, are in [Burst gating and detection](burst-gating.md). The 2-GFSK parameters and the frame of the MicroPython data link are in [micropython](../../apps/micropython/README.rst).
 
+```{include} _gfsk/01-ubertooth-demodulator.md
+```
+
 ## The software modem library
 
 The modem lives in `lib/gfsk`, with its API in `include/zsdr/`. It has two paths that share a few files.
@@ -33,19 +36,16 @@ The modem lives in `lib/gfsk`, with its API in `include/zsdr/`. It has two paths
 - It is bit-exact: the demodulator emits the same symbols as the reference `gfsk_ref`, which the unit tests and `ubt rx bench` check.
 - The app compiles it into its own target through `lib/gfsk/sources.cmake`, so the objects keep their names and placement. The lists are `GFSK_SOURCES`, `GFSK_ASM` and `GFSK_REF_SOURCES`.
 
-**Generalised path, opt-in.** The FLRC, SX1280 GFSK and BLE framers of `lib/flrc` use it (`flrc_phy.h`). It changes nothing in the frozen path.
+**Generalised path, opt-in.** The FLRC and SX1280 GFSK framers of `lib/flrc` use it (`flrc_phy.h`). It changes nothing in the frozen path.
 
 - `gfsk_rate` (`gfsk_rate.c`, `gfsk_rate.h`): the rate front end. It turns planar int16 I/Q at the capture rate into the 4 samples per symbol int8 stream of the frozen demodulator, at 125 kb/s to 2.6 Mb/s.
 - `gfsk_d2` (`gfsk_d2.c`, `gfsk_d2.h`): the alternative receiver at 2 samples per symbol, with its own trigger, timing and carrier offset tracking.
 - `gfsk_sync` (`gfsk_sync.c`, `gfsk_sync.h`): the search for sync words of 8 to 64 bits in up to three slots.
-- `gfsk_modx` (`gfsk_modx.c`, `gfsk_modx.h`): the modulator for any bit rate, a modulation index up to 4 and Gaussian BT.
+- `gfsk_modx` (`gfsk_modx.c`, `gfsk_modx.h`): the modulator for any bit rate and a modulation index up to 4. Its Gaussian BT is off or 0.5 and above; the FLRC transmitter offers off, 0.5 and 1.0.
 - The receive sources are `GFSK_RATE_SOURCES` in `sources.cmake`, the modulator's `GFSK_MODX_SOURCES`.
 - The filters come from `sdr_taps_init()`. It lives in `sdrdsp.h`, the generic DSP of `lib/sdrdsp` that moved out of `lib/lora`.
 
 Kconfig: `CONFIG_ZSDR_GFSK` selects the library, `CONFIG_ZSDR_SDRDSP` the generic DSP and `CONFIG_ZSDR_FLRC` the framers. `CONFIG_APP_UBERTOOTH_GFSK_REF` keeps the frozen reference in the Ubertooth image (default on). The tests are in [Testing: unit tests](../dev/testing-unit.md#gfsk-modem-and-flrc).
-
-```{include} _gfsk/01-ubertooth-demodulator.md
-```
 
 ```{include} _gfsk/02-burst-edge-in-an-open-squelch.md
 ```

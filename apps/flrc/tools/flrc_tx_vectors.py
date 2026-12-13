@@ -119,13 +119,14 @@ def model_iq(bits, fs, rate, h, bt, if_hz, ramp, amp):
 def crosscheck():
     """Phase difference of model_iq and flrc_ref.cpfsk_mod (integer samples per symbol)."""
     out = []
-    for fi, fs, bt, _if, _ramp, _amp in ((0, 4000000, 0.0, 0, 0, 1), (6, 4000000, 0.0, 0, 0, 1),
-                                         (6, 4000000, 0.5, 0, 0, 1), (11, 8000000, 0.5, 0, 0, 1)):
+    # frame 0 (1.3 Mb/s) needs a common multiple: 52 MS/s is 40 samples per symbol, compared at every 13th
+    for fi, fs, bt, _if, _ramp, _amp in ((0, 52000000, 0.0, 0, 0, 1), (0, 52000000, 0.5, 0, 0, 1),
+                                         (6, 4000000, 0.0, 0, 0, 1), (6, 4000000, 0.5, 0, 0, 1),
+                                         (11, 8000000, 0.5, 0, 0, 1)):
         fr = FRAMES[fi]
         bits = frame_bits(fr, payload_of(fi, fr[8]))
         sps = fs // fr[1]
-        if sps * fr[1] != fs:
-            continue
+        assert sps * fr[1] == fs, "frame %d: %d Hz is not an integer multiple of the bit rate" % (fi, fs)
         _m, ph = model_iq(bits, fs, fr[1], fr[2], bt, 0, 0, 1)
         ref = R.cpfsk_mod(bits, fs, fr[1], fr[2], bt or None, guard_us=0)
         k = fs // fr[1]                          # one symbol of lead
@@ -133,6 +134,8 @@ def crosscheck():
         mp = ph[k:k + len(rp)]
         n = min(len(rp), len(mp)) - 2 * k        # the Gaussian tail of the last bits differs
         d = rp[:n] - mp[:n]
+        if fs == 52000000:
+            d = d[::13]                          # 4 MS/s of a 52 MS/s comparison
         if bt:                                   # cpfsk_mod drops the pulse's part before sample 0
             d = d - np.median(d)
         err = np.max(np.abs(np.angle(np.exp(1j * d))))

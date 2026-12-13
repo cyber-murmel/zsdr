@@ -10,9 +10,10 @@
  *
  * The functions have the signatures of the sample source of the shared S3 transmit engine
  * (struct app_s3tx_source of app_s3tx.h): flrc_tx_source_init() with cfg a struct flrc_tx_cfg, and
- * flrc_tx_source_render(). flrc_tx_init() encodes the frame into the state (about 1.9 kB) and
- * needs about 2.2 kB of stack for the bit buffer; the payload is copied, so it may go away
- * after. Rendering in chunks of any size gives the same samples. The output is Q15 int16 IQ.
+ * flrc_tx_source_render(). flrc_tx_init() encodes the frame into the state (about 3.8 kB: the
+ * modulator's phase table and one byte a bit of buffer, packed in place) and uses little stack
+ * (a few hundred bytes plus the libm calls of the modulator's table); the payload is copied, so
+ * it may go away after. A failed init leaves the state rendering 0 samples. Rendering in chunks of any size gives the same samples. The output is Q15 int16 IQ.
  */
 #ifndef ZSDR_FLRC_TX_H_
 #define ZSDR_FLRC_TX_H_
@@ -39,7 +40,8 @@ struct flrc_tx_cfg {
 	 * The frame: mode, cr (FLRC: only coding rate 1), rate_hz (bit rate), h_q12 (GFSK; 0: 0.5,
 	 * FLRC is always 0.5), sync[0] (len 0 in FLRC: the 21 bit preamble alone), header, length
 	 * (without a header the payload length), crc, whiten (GFSK), pre_bits (0: 16). fs_hz and
-	 * the receive-only fields are ignored.
+	 * the receive-only fields (if_hz, cfo_prior_hz, bt_q8, trig_db, dc_shift, in_shift, invert,
+	 * sync_tol, ring_samples) are ignored, so an app can reuse its receive configuration.
 	 */
 	struct flrc_phy_cfg phy;
 	/** Output sample rate in Hz, at least twice the bit rate. */
@@ -48,17 +50,18 @@ struct flrc_tx_cfg {
 	uint16_t bt_q8;
 	/** Added to the carrier (IF plus offset), Hz. */
 	int32_t if_hz;
-	/** Peak of each component (0: 16000). */
+	/** Peak of each component (0: 16000, 2.5 times the LoRa transmitter's default: set it). */
 	int16_t amp;
-	/** Raised cosine ramp at each end, in samples (0: none), see gfsk_modx.h. */
+	/** Raised cosine ramp at each end, in samples (0: none), see gfsk_modx.h. Apps should use at
+	 * least one symbol (out_hz / rate_hz) to keep the spectrum of the burst edges down. */
 	uint16_t ramp_samples;
 };
 
 /** The frame's state. */
 struct flrc_tx {
 	struct gfsk_modx mod;
-	/** The bits on air, MSB first, and their number. */
-	uint8_t packed[(FLRC_TX_MAX_BITS + 7U) / 8U];
+	/** The bits on air, MSB first (the buffer is one byte a bit while encoding), and their number; 0: invalid. */
+	uint8_t packed[FLRC_TX_MAX_BITS];
 	uint32_t nbits;
 };
 
