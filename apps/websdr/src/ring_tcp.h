@@ -12,7 +12,8 @@
  * The caller of rt_poll() does NOT call rs_tx_begin() for NEW and RETX (rt_poll did, through rt_ops.tx_begin); it
  * calls rs_tx_done() once per such frame when the MAC is done with it (or when the frame was not queued).
  *
- * struct rs_pool (about 2.1 KB) and struct rt (about 0.6 KB) go into PSRAM in the glue, with the slot metadata.
+ * struct rs_pool (about 1.5 KB) and struct rt (about 0.6 KB) and the slot metadata sit in internal RAM in the glue,
+ * the payload slots in PSRAM or (WEBSDR_STAGING) in cells of internal RAM.
  *
  * All sequence compares are (int32_t)(a - b).
  */
@@ -23,13 +24,24 @@
 #include <stddef.h>
 #include <stdint.h>
 
+struct rt;
+
 /* ---- the slot pool ---- */
 
-/* The staging build holds cells + spill slots + control slots (about 100), the PSRAM build 252 data slots + 4 control. */
+/* The staging build holds cells + spill slots + control slots (at most 44 + 64 + 4), the PSRAM build 252 data slots +
+ * 4 control. RS_MAX_SPILL: the spill slots the pool can hold (the unit test of a build without the config sets it). */
 #ifdef CONFIG_WEBSDR_STAGING
 #define RS_MAX_SLOTS 128U
+#ifdef CONFIG_WEBSDR_SPILL
+#define RS_MAX_SPILL CONFIG_WEBSDR_SPILL_SLOTS
+#else
+#define RS_MAX_SPILL 0U
+#endif
 #else
 #define RS_MAX_SLOTS 256U
+#ifndef RS_MAX_SPILL
+#define RS_MAX_SPILL 0U
+#endif
 #endif
 
 
@@ -68,7 +80,8 @@ struct rs_pool {
 	struct rs_slot *s;
 	uint16_t n;    /* all slots, the last nctl are for control */
 	uint16_t nctl; /* control slots */
-	uint16_t free_n[RS_KINDS], free_[RS_KINDS][RS_MAX_SLOTS]; /* stacks of free ids by kind */
+	uint16_t free_n[RS_KINDS], free_[RS_SPILL][RS_MAX_SLOTS]; /* stacks of free ids of the data and control kinds */
+	uint16_t free_spill[RS_MAX_SPILL]; /* the stack of the spill kind */
 	uint16_t rd_head, rd_n, rd[RS_MAX_SLOTS];   /* FIFO of ready data slots */
 	uint16_t ctl_head, ctl_n, ctl[RS_MAX_SLOTS]; /* FIFO of ready control slots */
 	uint32_t gen;      /* the generation the producer's slots must have */
@@ -127,9 +140,10 @@ void rs_drop_unsent(struct rs_pool *pool);
 /**
  * Starts moving the newest sent data slot, that the MAC no longer reads and no ACK covers yet, to a free spill slot:
  * true with `job` set, false when there is none or no spill slot is free. The caller copies the segment to the spill
- * slot (the data slot is held meanwhile) and calls rs_spill_commit() or rs_spill_cancel().
+ * slot (the data slot is held meanwhile) and calls rs_spill_commit() or rs_spill_cancel(). A segment the peer SACKed
+ * in `window` is not picked: its cumulative ACK is due.
  */
-bool rs_spill_pick(struct rs_pool *pool, struct rs_spill *job);
+bool rs_spill_pick(struct rs_pool *pool, const struct rt *window, struct rs_spill *job);
 
 /** The segment is in the spill slot: it takes over the identity (length, sum, generation, sequence) of the data slot,
  * which is freed as soon as the MAC is done with it. */
@@ -139,6 +153,9 @@ void rs_spill_commit(struct rs_pool *pool, const struct rs_spill *job);
 void rs_spill_cancel(struct rs_pool *pool, const struct rs_spill *job);
 
 unsigned int rs_free_count(const struct rs_pool *pool);
+
+/** The window segment in `slot` is SACKed (false when it is not in the window). */
+bool rt_slot_sacked(const struct rt *sender, uint16_t slot);
 
 /* ---- the sender ---- */
 

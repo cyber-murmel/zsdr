@@ -1096,8 +1096,12 @@ static void spill_cells_for_node(void)
 	for (;;) {
 		struct rs_spill job;
 		k_spinlock_key_t key = k_spin_lock(&lock);
-		const bool picked = pool.free_n[RS_DATA] < PER_NODE && rs_spill_pick(&pool, &job);
+		/* only on an attached connection: a reset (find_attachable_connection()) never meets a held cell */
+		const bool picked = rt_ready && pool.free_n[RS_DATA] < PER_NODE && rs_spill_pick(&pool, &rt, &job);
 
+		if (picked) {
+			atomic_inc(&outstanding); /* the hold counts like a frame of the MAC: attach waits for it */
+		}
 		k_spin_unlock(&lock, key);
 		if (!picked) {
 			return;
@@ -1111,6 +1115,7 @@ static void spill_cells_for_node(void)
 			rs_spill_cancel(&pool, &job);
 		}
 		k_spin_unlock(&lock, key);
+		atomic_dec(&outstanding);
 	}
 }
 
@@ -1227,8 +1232,9 @@ static int cmd_ring(const struct shell *sh, size_t argc, char **argv)
 		shell_print(sh, "ring not attached");
 		return 0;
 	}
-	shell_print(sh, "ring %s, free slots %u, inflight %u B, headers free %u, MAC frames %d", ring_active() ? "on" : "off",
-		    rs_free_count(&pool), (unsigned int)rt_inflight_bytes(&rt), hdr_n, (int)atomic_get(&outstanding));
+	shell_print(sh, "ring %s, free cells %u, free spill slots %u, inflight %u B, headers free %u, MAC frames %d",
+		    ring_active() ? "on" : "off", (unsigned int)pool.free_n[RS_DATA], (unsigned int)pool.free_n[RS_SPILL],
+		    (unsigned int)rt_inflight_bytes(&rt), hdr_n, (int)atomic_get(&outstanding));
 	shell_print(sh, "pie %s, %u packets copied with it", ws_pack_pie_active() ? "on (self-check passed)" : "off",
 		    ws_pack_pie_packets());
 	print_isr(sh);

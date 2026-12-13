@@ -18,8 +18,9 @@ config WEBSDR_STAGING
 	help
 	  The data slots of the ring are cells in internal RAM, which the CPU does not cache: the packer on CPU 1
 	  saves the 22 cache line write-back per packet that the PSRAM slots cost, and the MAC reads the segment
-	  from internal RAM. The cell is also the retransmit copy until the segment is acknowledged, so the
-	  window is the cell count. Without it the 252 data slots live in PSRAM (src/ring.c).
+	  from internal RAM. The cell is also the retransmit copy until the segment is acknowledged or spilled
+	  (WEBSDR_SPILL), so the window is the cell count plus the spill slots. Without it the 252 data slots live in
+	  PSRAM (src/ring.c).
 
 config WEBSDR_STAGING_CELLS
 	int "Cells of the staging pool"
@@ -43,7 +44,7 @@ config WEBSDR_SPILL
 config WEBSDR_SPILL_SLOTS
 	int "PSRAM slots for spilled segments"
 	default 64
-	range 8 90
+	range 8 64
 	depends on WEBSDR_SPILL
 	help
 	  The sender keeps at most RT_MAX_INFLIGHT (64) segments in flight, so more than that is unused.

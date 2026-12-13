@@ -9,16 +9,21 @@
 
 /* ---- the slot pool ---- */
 
+static uint16_t *free_stack(struct rs_pool *pool, unsigned int kind)
+{
+	return kind == RS_SPILL ? pool->free_spill : pool->free_[kind];
+}
+
 static void rs_free(struct rs_pool *pool, uint16_t id)
 {
 	struct rs_slot *slot = &pool->s[id];
 	const unsigned int kind = slot->kind;
 
 	assert(slot->state != RS_FREE); /* a double free */
-	assert(pool->free_n[kind] < RS_MAX_SLOTS);
+	assert(pool->free_n[kind] < (kind == RS_SPILL ? RS_MAX_SPILL : RS_MAX_SLOTS));
 	slot->state = RS_FREE;
 	slot->tx_pending = 0;
-	pool->free_[kind][pool->free_n[kind]++] = id;
+	free_stack(pool, kind)[pool->free_n[kind]++] = id;
 }
 
 void rs_init(struct rs_pool *pool, struct rs_slot *slots, uint16_t slot_count, uint16_t nctl)
@@ -36,7 +41,7 @@ static uint8_t kind_of_slot(uint16_t id, uint16_t slot_count, uint16_t nspill, u
 
 void rs_init_spill(struct rs_pool *pool, struct rs_slot *slots, uint16_t slot_count, uint16_t nspill, uint16_t nctl)
 {
-	assert(slot_count <= RS_MAX_SLOTS && nctl + nspill <= slot_count);
+	assert(slot_count <= RS_MAX_SLOTS && nspill <= RS_MAX_SPILL && nctl + nspill <= slot_count);
 	memset(pool, 0, sizeof(*pool));
 	pool->s = slots;
 	pool->n = slot_count;
@@ -229,7 +234,7 @@ unsigned int rs_free_count(const struct rs_pool *pool)
 }
 
 /* the newest sent data slot (the last to be acknowledged) that no frame holds: the best one to give up */
-static int find_spill_candidate(const struct rs_pool *pool)
+static int find_spill_candidate(const struct rs_pool *pool, const struct rt *window)
 {
 	int best = -1;
 
@@ -239,7 +244,7 @@ static int find_spill_candidate(const struct rs_pool *pool)
 		if (slot->kind != RS_DATA) {
 			break; /* the data slots come first */
 		}
-		if (slot->state != RS_SENT || slot->tx_pending != 0) {
+		if (slot->state != RS_SENT || slot->tx_pending != 0 || rt_slot_sacked(window, id)) {
 			continue;
 		}
 		if (best < 0 || (int32_t)(slot->prod_seq - pool->s[best].prod_seq) > 0) {
@@ -249,19 +254,19 @@ static int find_spill_candidate(const struct rs_pool *pool)
 	return best;
 }
 
-bool rs_spill_pick(struct rs_pool *pool, struct rs_spill *job)
+bool rs_spill_pick(struct rs_pool *pool, const struct rt *window, struct rs_spill *job)
 {
 	int from;
 
 	if (pool->free_n[RS_SPILL] == 0U) {
 		return false;
 	}
-	from = find_spill_candidate(pool);
+	from = find_spill_candidate(pool, window);
 	if (from < 0) {
 		return false;
 	}
 	job->from = (uint16_t)from;
-	job->to = pool->free_[RS_SPILL][--pool->free_n[RS_SPILL]];
+	job->to = pool->free_spill[--pool->free_n[RS_SPILL]];
 	pool->s[job->to].state = RS_TAKEN;
 	pool->s[from].tx_pending++; /* held while the caller copies */
 	return true;
@@ -460,6 +465,18 @@ WS_ISR_FN static ALWAYS_INLINE void release_acked_segments(struct rt *sender, ui
 		sender->cnt--;
 		sender->done++;
 	}
+}
+
+bool rt_slot_sacked(const struct rt *sender, uint16_t slot)
+{
+	for (unsigned int i = 0; i < sender->cnt; i++) {
+		const struct rt_seg *seg = &sender->seg[(sender->head + i) % RT_MAX_INFLIGHT];
+
+		if (seg->slot == slot) {
+			return (seg->flags & RTS_SACKED) != 0U;
+		}
+	}
+	return false;
 }
 
 bool rt_retarget(struct rt *sender, uint16_t from, uint16_t to)

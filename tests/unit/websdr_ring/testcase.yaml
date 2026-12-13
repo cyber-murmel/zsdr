@@ -9,3 +9,5 @@ tests:
   unit.zsdr.websdr_ring:
     integration_platforms:
       - native_sim
+  unit.zsdr.websdr_ring.shipped_pool:
+    extra_args: SHIPPED_POOL=1

@@ -1690,17 +1690,24 @@ ZTEST(websdr_ring, test_drop_off_and_rate)
 #define SP_SPILL 6U
 #define SP_CTL   2U
 
-static struct rs_slot sp_slots[SP_CELLS + SP_SPILL + SP_CTL];
+static struct rs_slot sp_slots[RS_MAX_SLOTS];
+static unsigned int sp_ncells = SP_CELLS;
 static struct rs_pool sp_pool;
 static struct rt sp_rt;
 static uint32_t sp_prod;
 
-static void sp_setup(void)
+static void sp_setup_dims(unsigned int cells, unsigned int spill, unsigned int ctl)
 {
-	rs_init_spill(&sp_pool, sp_slots, SP_CELLS + SP_SPILL + SP_CTL, SP_SPILL, SP_CTL);
+	sp_ncells = cells;
+	rs_init_spill(&sp_pool, sp_slots, (uint16_t)(cells + spill + ctl), (uint16_t)spill, (uint16_t)ctl);
 	rs_set_gen(&sp_pool, 1);
 	sp_prod = 0;
 	rt_init(&sp_rt, &rs_rt_ops, &sp_pool, 1000, 65535, 5000, false, 0);
+}
+
+static void sp_setup(void)
+{
+	sp_setup_dims(SP_CELLS, SP_SPILL, SP_CTL);
 }
 
 /* the producer fills n cells; returns nothing, ids come from the pool */
@@ -1709,7 +1716,7 @@ static void sp_feed(unsigned int n)
 	for (unsigned int i = 0; i < n; i++) {
 		const int id = rs_take(&sp_pool);
 
-		zassert_true(id >= 0 && id < (int)SP_CELLS, "the producer only gets cells, got %d", id);
+		zassert_true(id >= 0 && id < (int)sp_ncells, "the producer only gets cells, got %d", id);
 		rs_ready(&sp_pool, (uint16_t)id, SEGLEN, 0x100U + (uint64_t)id, 1, sp_prod++);
 	}
 }
@@ -1764,14 +1771,14 @@ ZTEST(websdr_ring, test_spill_picks_only_sent_not_held_cells)
 	struct rt_tx last;
 
 	sp_setup();
-	zassert_false(rs_spill_pick(&sp_pool, &job), "nothing sent");
+	zassert_false(rs_spill_pick(&sp_pool, &sp_rt, &job), "nothing sent");
 	sp_feed(4);
-	zassert_false(rs_spill_pick(&sp_pool, &job), "ready is not sent");
+	zassert_false(rs_spill_pick(&sp_pool, &sp_rt, &job), "ready is not sent");
 	/* the MAC holds all four: not spillable */
 	zassert_equal(sp_send(true, &last), 4U);
-	zassert_false(rs_spill_pick(&sp_pool, &job), "the MAC still reads them");
+	zassert_false(rs_spill_pick(&sp_pool, &sp_rt, &job), "the MAC still reads them");
 	rs_tx_done(&sp_pool, 1);
-	zassert_true(rs_spill_pick(&sp_pool, &job));
+	zassert_true(rs_spill_pick(&sp_pool, &sp_rt, &job));
 	zassert_equal(job.from, 1U, "the only one the MAC is done with");
 	zassert_true(job.to >= SP_CELLS && job.to < SP_CELLS + SP_SPILL);
 	zassert_equal(sp_slots[job.to].state, RS_TAKEN);
@@ -1785,7 +1792,7 @@ ZTEST(websdr_ring, test_spill_takes_the_newest_sent_cell)
 	sp_setup();
 	sp_feed(3);
 	zassert_equal(sp_send(false, &last), 3U);
-	zassert_true(rs_spill_pick(&sp_pool, &job));
+	zassert_true(rs_spill_pick(&sp_pool, &sp_rt, &job));
 	zassert_equal(job.from, 2U, "the last sent is the last to be acknowledged");
 }
 
@@ -1798,7 +1805,7 @@ ZTEST(websdr_ring, test_spill_commit_moves_identity_and_frees_the_cell)
 	sp_feed(4);
 	zassert_equal(sp_send(false, &last), 4U);
 	zassert_equal(rs_take(&sp_pool), -1, "no free cell");
-	zassert_true(rs_spill_pick(&sp_pool, &job));
+	zassert_true(rs_spill_pick(&sp_pool, &sp_rt, &job));
 	zassert_true(rt_retarget(&sp_rt, job.from, job.to));
 	rs_spill_commit(&sp_pool, &job);
 	zassert_equal(sp_slots[job.from].state, RS_FREE);
@@ -1821,7 +1828,7 @@ ZTEST(websdr_ring, test_spill_ack_frees_the_spill_slot)
 	sp_setup();
 	sp_feed(4);
 	sp_send(false, &last);
-	zassert_true(rs_spill_pick(&sp_pool, &job));
+	zassert_true(rs_spill_pick(&sp_pool, &sp_rt, &job));
 	zassert_true(rt_retarget(&sp_rt, job.from, job.to));
 	rs_spill_commit(&sp_pool, &job);
 	zassert_equal(sp_pool.free_n[RS_SPILL], SP_SPILL - 1U);
@@ -1842,7 +1849,7 @@ ZTEST(websdr_ring, test_spill_retransmit_uses_the_spilled_copy)
 	sp_setup();
 	sp_feed(4);
 	sp_send(false, &last);
-	zassert_true(rs_spill_pick(&sp_pool, &job));
+	zassert_true(rs_spill_pick(&sp_pool, &sp_rt, &job));
 	zassert_equal(job.from, 3U);
 	zassert_true(rt_retarget(&sp_rt, job.from, job.to));
 	rs_spill_commit(&sp_pool, &job);
@@ -1870,7 +1877,7 @@ ZTEST(websdr_ring, test_spill_retransmit_queued_during_the_copy_keeps_the_cell_u
 	sp_setup();
 	sp_feed(1);
 	sp_send(false, &last);
-	zassert_true(rs_spill_pick(&sp_pool, &job));
+	zassert_true(rs_spill_pick(&sp_pool, &sp_rt, &job));
 	/* an RTO retransmission of the cell goes to the MAC while the copy runs */
 	rt_poll(&sp_rt, RT_RTO_INIT_MS + 1U, &tx);
 	zassert_equal(tx.kind, RT_TX_RETX);
@@ -1891,7 +1898,7 @@ ZTEST(websdr_ring, test_spill_acked_during_the_copy_is_cancelled)
 	sp_setup();
 	sp_feed(2);
 	sp_send(false, &last);
-	zassert_true(rs_spill_pick(&sp_pool, &job));
+	zassert_true(rs_spill_pick(&sp_pool, &sp_rt, &job));
 	zassert_equal(job.from, 1U);
 	/* the ACK covers it and the reap releases it while the copy runs */
 	sp_ack_all_below(2);
@@ -1913,7 +1920,7 @@ ZTEST(websdr_ring, test_spill_stops_when_no_spill_slot_is_free)
 	sp_setup();
 	sp_feed(4);
 	zassert_equal(sp_send(false, &last), 4U);
-	while (rs_spill_pick(&sp_pool, &job)) {
+	while (rs_spill_pick(&sp_pool, &sp_rt, &job)) {
 		zassert_true(rt_retarget(&sp_rt, job.from, job.to));
 		rs_spill_commit(&sp_pool, &job);
 		spilled++;
@@ -1924,7 +1931,7 @@ ZTEST(websdr_ring, test_spill_stops_when_no_spill_slot_is_free)
 	sp_feed(4);
 	zassert_equal(sp_send(false, &last), 4U);
 	spilled = 0;
-	while (rs_spill_pick(&sp_pool, &job)) {
+	while (rs_spill_pick(&sp_pool, &sp_rt, &job)) {
 		zassert_true(rt_retarget(&sp_rt, job.from, job.to));
 		rs_spill_commit(&sp_pool, &job);
 		spilled++;
@@ -1932,3 +1939,270 @@ ZTEST(websdr_ring, test_spill_stops_when_no_spill_slot_is_free)
 	zassert_equal(spilled, SP_SPILL - 4U, "the spill slots run out");
 	zassert_equal(sp_pool.free_n[RS_SPILL], 0U);
 }
+
+/* every slot is free or in use exactly once: the stacks hold the FREE slots, each once, under its own kind */
+static void sp_check_conserved(void)
+{
+	bool seen[RS_MAX_SLOTS] = {false};
+	unsigned int on_stacks = 0U;
+	unsigned int free_slots = 0U;
+
+	for (unsigned int kind = 0; kind < RS_KINDS; kind++) {
+		const uint16_t *stack = kind == RS_SPILL ? sp_pool.free_spill : sp_pool.free_[kind];
+
+		for (unsigned int i = 0; i < sp_pool.free_n[kind]; i++) {
+			zassert_false(seen[stack[i]], "slot %u is on the stacks twice", stack[i]);
+			seen[stack[i]] = true;
+			zassert_equal(sp_slots[stack[i]].state, RS_FREE, "slot %u on a stack is not free", stack[i]);
+			zassert_equal(sp_slots[stack[i]].kind, kind);
+			on_stacks++;
+		}
+	}
+	for (unsigned int i = 0; i < sp_pool.n; i++) {
+		free_slots += sp_slots[i].state == RS_FREE ? 1U : 0U;
+	}
+	zassert_equal(on_stacks, free_slots, "a free slot is on no stack");
+	zassert_equal(rs_free_count(&sp_pool), free_slots);
+}
+
+ZTEST(websdr_ring, test_spill_ack_counted_but_not_reaped_during_the_copy)
+{
+	struct rs_spill job;
+	struct rt_tx last;
+
+	sp_setup();
+	sp_feed(2);
+	sp_send(false, &last);
+	zassert_true(rs_spill_pick(&sp_pool, &sp_rt, &job));
+	zassert_equal(job.from, 1U);
+	/* the interrupt counted the ACK, the ring thread did not reap yet */
+	rt_ack_in(&sp_rt, &(struct rt_ack){.seq = 5000, .ack = seq_of(2), .win = 65535, .flags = 0x10}, 1);
+	zassert_false(rt_retarget(&sp_rt, job.from, job.to), "the segment left the window");
+	rs_spill_cancel(&sp_pool, &job);
+	zassert_equal(sp_slots[job.to].state, RS_FREE);
+	zassert_not_equal(sp_slots[job.from].state, RS_FREE, "the reap has not released the cell yet");
+	rt_reap(&sp_rt);
+	zassert_equal(sp_slots[job.from].state, RS_FREE, "the later reap frees the cell");
+	sp_check_conserved();
+	zassert_equal(sp_pool.free_n[RS_SPILL], SP_SPILL);
+}
+
+ZTEST(websdr_ring, test_spill_flush_between_pick_and_commit)
+{
+	struct rs_spill job;
+	struct rt_tx last;
+
+	sp_setup();
+	sp_feed(3);
+	sp_send(false, &last);
+	zassert_true(rs_spill_pick(&sp_pool, &sp_rt, &job));
+	/* the connection goes away (detach) while the copy runs */
+	rt_flush(&sp_rt);
+	zassert_false(rt_retarget(&sp_rt, job.from, job.to), "the window is empty");
+	rs_spill_cancel(&sp_pool, &job);
+	sp_check_conserved();
+	zassert_equal(rs_free_count(&sp_pool), SP_CELLS + SP_SPILL + SP_CTL, "everything is back");
+}
+
+ZTEST(websdr_ring, test_spill_retransmit_done_before_commit)
+{
+	struct rs_spill job;
+	struct rt_tx last;
+	struct rt_tx tx;
+
+	sp_setup();
+	sp_feed(1);
+	sp_send(false, &last);
+	zassert_true(rs_spill_pick(&sp_pool, &sp_rt, &job));
+	rt_poll(&sp_rt, RT_RTO_INIT_MS + 1U, &tx);
+	zassert_equal(tx.kind, RT_TX_RETX);
+	zassert_equal(tx.slot, job.from);
+	rs_tx_done(&sp_pool, tx.slot); /* the MAC is done before the copy is */
+	zassert_equal(sp_slots[job.from].state, RS_SENT, "the copy still holds the cell");
+	zassert_true(rt_retarget(&sp_rt, job.from, job.to));
+	rs_spill_commit(&sp_pool, &job);
+	zassert_equal(sp_slots[job.from].state, RS_FREE, "the commit releases the last hold");
+	sp_check_conserved();
+	sp_ack_all_below(1);
+	zassert_equal(rs_free_count(&sp_pool), SP_CELLS + SP_SPILL + SP_CTL);
+}
+
+ZTEST(websdr_ring, test_spill_retransmit_during_the_copy_then_ack_of_the_spilled_segment)
+{
+	struct rs_spill job;
+	struct rt_tx last;
+	struct rt_tx tx;
+
+	sp_setup();
+	sp_feed(1);
+	sp_send(false, &last);
+	zassert_true(rs_spill_pick(&sp_pool, &sp_rt, &job));
+	rt_poll(&sp_rt, RT_RTO_INIT_MS + 1U, &tx);
+	zassert_equal(tx.kind, RT_TX_RETX);
+	zassert_true(rt_retarget(&sp_rt, job.from, job.to));
+	rs_spill_commit(&sp_pool, &job);
+	/* the ACK of the renamed segment arrives while the MAC still reads the cell */
+	sp_ack_all_below(1);
+	zassert_equal(sp_slots[job.to].state, RS_FREE, "the spill slot is released by the ACK");
+	zassert_not_equal(sp_slots[job.from].state, RS_FREE, "the MAC reads the cell");
+	sp_check_conserved();
+	rs_tx_done(&sp_pool, tx.slot);
+	zassert_equal(sp_slots[job.from].state, RS_FREE);
+	sp_check_conserved();
+	zassert_equal(rs_free_count(&sp_pool), SP_CELLS + SP_SPILL + SP_CTL);
+}
+
+#define SW_MAC 6U
+
+/* random walk over the whole spill protocol: whatever the order, no slot is lost or freed twice */
+ZTEST(websdr_ring, test_spill_never_leaks_or_double_frees)
+{
+	struct rs_spill job;
+	struct rt_tx tx;
+	uint16_t mac[SW_MAC];
+	unsigned int nmac = 0U;
+	unsigned int sent = 0U;
+	unsigned int acked = 0U;
+	uint32_t now = 0U;
+	bool held = false;
+
+	sp_setup();
+	for (unsigned int step = 0; step < 6000U; step++) {
+		switch (rnd() % 9U) {
+		case 0:
+		case 1: {
+			const int id = rs_take(&sp_pool);
+
+			if (id >= 0) {
+				rs_ready(&sp_pool, (uint16_t)id, SEGLEN, 0x100U + (uint64_t)id, 1, sp_prod++);
+			}
+			break;
+		}
+		case 2:
+			now += rnd() % 400U; /* some of these reach an RTO */
+			rt_poll(&sp_rt, now, &tx);
+			if (tx.kind == RT_TX_NEW || tx.kind == RT_TX_RETX) {
+				sent += tx.kind == RT_TX_NEW ? 1U : 0U;
+				if (nmac < SW_MAC) {
+					mac[nmac++] = tx.slot;
+				} else {
+					rs_tx_done(&sp_pool, tx.slot);
+				}
+			}
+			break;
+		case 3:
+			held = held || rs_spill_pick(&sp_pool, &sp_rt, &job);
+			break;
+		case 4:
+			if (held) {
+				if (rt_retarget(&sp_rt, job.from, job.to)) {
+					rs_spill_commit(&sp_pool, &job);
+				} else {
+					rs_spill_cancel(&sp_pool, &job);
+				}
+				held = false;
+			}
+			break;
+		case 5:
+			acked += rnd() % (sent - acked + 1U);
+			rt_ack_in(&sp_rt, &(struct rt_ack){.seq = 5000, .ack = seq_of(acked), .win = 65535, .flags = 0x10}, now);
+			break;
+		case 6:
+			rt_reap(&sp_rt);
+			break;
+		case 7:
+			if (nmac != 0U) {
+				rs_tx_done(&sp_pool, mac[--nmac]);
+			}
+			break;
+		default:
+			if (rnd() % 40U == 0U) {
+				rt_flush(&sp_rt); /* the connection goes away, a held spill included */
+				acked = sent;
+			}
+			break;
+		}
+		sp_check_conserved();
+	}
+	if (held) {
+		if (rt_retarget(&sp_rt, job.from, job.to)) {
+			rs_spill_commit(&sp_pool, &job);
+		} else {
+			rs_spill_cancel(&sp_pool, &job);
+		}
+	}
+	while (nmac != 0U) {
+		rs_tx_done(&sp_pool, mac[--nmac]);
+	}
+	rt_flush(&sp_rt);
+	rs_drop_unsent(&sp_pool);
+	sp_check_conserved();
+	zassert_equal(rs_free_count(&sp_pool), SP_CELLS + SP_SPILL + SP_CTL, "nothing leaked");
+}
+
+#ifdef CONFIG_WEBSDR_STAGING
+/* The shipped pool (the firmware's defaults: 36 cells, 64 spill slots, 4 control slots) on the 128 entry stacks. */
+#define SH_CELLS CONFIG_WEBSDR_STAGING_CELLS
+#define SH_SPILL CONFIG_WEBSDR_SPILL_SLOTS
+#define SH_CTL   4U
+#define SH_MORE  (65535U / SEGLEN - SH_CELLS) /* the peer's window of 65535 bytes holds 47 segments */
+
+BUILD_ASSERT(RS_MAX_SLOTS == 128U, "the variant builds the firmware's pool size");
+
+ZTEST(websdr_ring, test_shipped_pool_fifos_wrap_at_128)
+{
+	struct rt_tx last;
+
+	sp_setup_dims(SH_CELLS, SH_SPILL, SH_CTL);
+	zassert_equal(sp_pool.n, 104U);
+	zassert_equal(sp_pool.free_n[RS_DATA], SH_CELLS);
+	zassert_equal(sp_pool.free_n[RS_SPILL], SH_SPILL);
+	zassert_equal(sp_pool.free_n[RS_CTL], SH_CTL);
+	/* 6 rounds of all cells: the ready FIFO's head passes 128 */
+	for (unsigned int round = 0; round < 6U; round++) {
+		sp_feed(SH_CELLS);
+		zassert_equal(sp_send(false, &last), SH_CELLS);
+		sp_ack_all_below((round + 1U) * SH_CELLS);
+		zassert_equal(sp_pool.free_n[RS_DATA], SH_CELLS);
+	}
+	zassert_true(sp_pool.rd_head < RS_MAX_SLOTS);
+	/* the control FIFO wraps too: 40 packets through 4 slots */
+	for (unsigned int i = 0; i < 40U * 4U; i++) {
+		struct rs_item it;
+		const int id = rs_ctl_take(&sp_pool);
+
+		zassert_true(id >= (int)(SH_CELLS + SH_SPILL));
+		rs_ctl_ready(&sp_pool, (uint16_t)id, 60U, 0U);
+		zassert_true(rs_peek(&sp_pool, &it));
+		zassert_equal(it.slot, (uint16_t)id);
+		rs_pop(&sp_pool);
+		rs_acked(&sp_pool, (uint16_t)id);
+	}
+	zassert_true(sp_pool.ctl_head < RS_MAX_SLOTS);
+	sp_check_conserved();
+}
+
+ZTEST(websdr_ring, test_shipped_pool_spills_to_the_window_limit)
+{
+	struct rt_tx last;
+	struct rs_spill job;
+	unsigned int spilled = 0U;
+
+	sp_setup_dims(SH_CELLS, SH_SPILL, SH_CTL);
+	sp_feed(SH_CELLS);
+	zassert_equal(sp_send(false, &last), SH_CELLS);
+	while (rs_spill_pick(&sp_pool, &sp_rt, &job)) {
+		zassert_true(rt_retarget(&sp_rt, job.from, job.to));
+		rs_spill_commit(&sp_pool, &job);
+		spilled++;
+	}
+	zassert_equal(spilled, SH_CELLS);
+	/* cells again: the window holds the spilled segments and as many new ones as the peer's 64 KB window allows */
+	sp_feed(SH_MORE);
+	zassert_equal(sp_send(false, &last), SH_MORE);
+	sp_check_conserved();
+	sp_ack_all_below(SH_CELLS + SH_MORE);
+	zassert_equal(rs_free_count(&sp_pool), SH_CELLS + SH_SPILL + SH_CTL);
+	sp_check_conserved();
+}
+#endif
