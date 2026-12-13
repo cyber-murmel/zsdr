@@ -15,6 +15,7 @@ tests:
     tags: hardware
     platform_allow:
       - xiao_esp32s3/esp32s3/procpu
+      - esp32s3_devkitc/esp32s3/procpu
   bench.zsdr.zdsp_kern.c6:
     build_only: true
     platform_allow:
