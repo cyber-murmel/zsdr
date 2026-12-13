@@ -290,6 +290,16 @@ def test_a_new_connection_ends_the_wait_for_an_epoch(lib):
     assert core.stat("samples") == 300
 
 
+def test_a_new_connection_reports_no_context_until_its_own_arrives(lib):
+    core = Core(lib, 256, rate=256_000)
+    core.send(core.context(epoch=1, rate=256_000))
+    assert core.stat("contexts") == 1
+    lib.zsdr_reset_stream()
+    assert core.stat("contexts") == 0                 # a stale reading must not look like a fresh context
+    core.send(core.context(epoch=1, rate=256_000))
+    assert core.stat("contexts") == 1
+
+
 def test_gaps_and_loss_of_an_epoch_change_are_not_counted(lib):
     """The board drops its old buffers on a change and flags loss and a counter jump on the next packet."""
     core = Core(lib, 256, rate=256_000)

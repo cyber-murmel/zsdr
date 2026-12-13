@@ -537,6 +537,13 @@ LOSE_THE_CONTEXT = """async (gap_ms) => {
 }""" % QT_GL
 
 
+def assert_the_waterfall_shows_the_tone(page):
+    """The brightest column of the waterfall is the tone's: an undrawn or blank waterfall has none."""
+    distances = column_distances(screenshot(page), WATERFALL_TOP_PX, WATERFALL_ROWS_PX)
+    tone_x = (TONE_BIN + 0.5) / FFT_SIZE * PLOT_WIDTH_PX
+    assert abs(distances.index(max(distances)) - tone_x) <= TONE_COLUMN_TOLERANCE_PX, distances.index(max(distances))
+
+
 def test_a_lost_webgl_context_is_rebuilt(mock_url, open_page):
     page, errors = open_page(mock_url)
     wait_for_stream(page)
@@ -546,9 +553,7 @@ def test_a_lost_webgl_context_is_rebuilt(mock_url, open_page):
     assert page.evaluate("window.__old_document") is None
     page.wait_for_function("window.zsdr && window.zsdr.qt_drawn_rows > 50", timeout=LOAD_TIMEOUT_MS)   # rows are drawn
     assert not page.evaluate(f"({QT_GL})().isContextLost()")
-    distances = column_distances(screenshot(page), WATERFALL_TOP_PX, WATERFALL_ROWS_PX)
-    tone_x = (TONE_BIN + 0.5) / FFT_SIZE * PLOT_WIDTH_PX
-    assert abs(distances.index(max(distances)) - tone_x) <= TONE_COLUMN_TOLERANCE_PX   # not blank: the tone shows
+    assert_the_waterfall_shows_the_tone(page)   # not blank
     assert not errors, errors
 
 

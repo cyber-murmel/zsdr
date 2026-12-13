@@ -65,9 +65,11 @@ void zsdr_expect_epoch(uint32_t epoch)
 	vrt_in_expect_epoch(epoch);
 }
 
+/* A new connection has seen no context yet: the context count of the old one must not pass for its own. */
 void zsdr_reset_stream(void)
 {
 	vrt_in_reset_stream();
+	stats_values[ZSDR_STAT_CONTEXTS] = 0;
 }
 
 uint32_t zsdr_frames_per_row(void)

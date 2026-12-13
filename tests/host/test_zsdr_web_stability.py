@@ -11,7 +11,6 @@ Working command (NixOS, from the repository root, see test_zsdr_web_browser.py f
     nix-shell web/zsdr-qt/shell.nix --run 'python3 -m pytest -q tests/host/test_zsdr_web_stability.py'
 """
 
-import re
 import shutil
 import socket
 import subprocess
@@ -27,8 +26,8 @@ pytest.importorskip("playwright")
 pytest.importorskip("websockets")
 from playwright.sync_api import sync_playwright  # noqa: E402
 # the helpers that both pages share with the browser tests, and what the Qt context-loss test reads of the canvas
-from test_zsdr_qt_page import LOSE_THE_CONTEXT, QT_GL, WATERFALL_ROWS_PX, WATERFALL_TOP_PX, mean_color  # noqa: E402
-from test_zsdr_web_browser import APPS, LOAD_TIMEOUT_MS, VIEWPORTS, select_rate, status_fields, tune_mhz  # noqa: E402
+from test_zsdr_qt_page import LOSE_THE_CONTEXT, QT_GL, assert_the_waterfall_shows_the_tone  # noqa: E402
+from test_zsdr_web_browser import APPS, LOAD_TIMEOUT_MS, VIEWPORTS, select_rate, tune_mhz  # noqa: E402
 
 GL_ARGS = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"]
 RATE_SPS = 1250000
@@ -161,10 +160,6 @@ def assert_stream_clean_since_reconnect(page):
     assert s["gaps"] == 0 and s["parse_errors"] == 0, s
 
 
-def change_tune(page, mhz):
-    tune_mhz(page, mhz)
-
-
 def select_gain(page, db):
     if page.app == "zsdr-qt":
         page.evaluate(f"window.zsdr.configure({{ gain: '{db}' }})")
@@ -190,7 +185,7 @@ def test_changes_during_a_radio_restart_pause_do_not_freeze_the_waterfall(mock_f
     mock = mock_factory("--restart-ms", str(RESTART_MS))
     page = open_page(mock)
     wait_for_stream(page)
-    for apply_change in (lambda: change_tune(page, 2412), lambda: select_rate(page, 1600000),
+    for apply_change in (lambda: tune_mhz(page, 2412), lambda: select_rate(page, 1600000),
                          lambda: select_gain(page, 30)):
         apply_change()
         time.sleep(SETTLE_S)
@@ -221,7 +216,7 @@ def test_a_change_does_not_flag_loss_or_gaps_of_a_clean_stream(mock_factory, ope
     mock = mock_factory()
     page = open_page(mock)
     wait_for_stream(page)
-    change_tune(page, 2412)
+    tune_mhz(page, 2412)
     select_rate(page, 1600000)
     time.sleep(2)
     after = stats(page)
@@ -235,7 +230,7 @@ def test_an_op_while_disconnected_does_not_stall_the_next_connection(mock_factor
     mock.stop()
     page.wait_for_function(f"{CONNECTION_TEXT[page.app]}.includes('closed')", timeout=10000)
     select_rate(page, 1600000)
-    change_tune(page, 2412)
+    tune_mhz(page, 2412)
     mock.start()
     page.wait_for_function("window.zsdr.stats.rate_hz === 1600000 && window.zsdr.stats.freq_hz === 2412e6 && "
                            "window.zsdr.stats.frames_analysed > 50", timeout=15000)
@@ -304,7 +299,6 @@ LOSE_THE_JS_CONTEXTS = """async (id) => {
   return { lost: gl.isContextLost(), pixel: Array.from(pixel) };
 }"""
 QT_CONTEXT_GAP_MS = 500
-QT_WATERFALL_BLACK_MAX = 30   # the sum of the mean colour channels of the waterfall: a blank canvas is black
 
 
 def check_the_js_page_rebuilds_its_contexts(page):
@@ -326,8 +320,7 @@ def check_the_qt_page_restarts_on_a_restored_context(page):
     assert not page.evaluate(f"({QT_GL})().isContextLost()")
     assert page.evaluate("window.zsdr.rows") > 0
     page.wait_for_timeout(300)   # a frame after the last row
-    waterfall = mean_color(page.locator("canvas").first.screenshot(), WATERFALL_TOP_PX, WATERFALL_ROWS_PX)
-    assert sum(waterfall) > QT_WATERFALL_BLACK_MAX, f"the waterfall stays black after the restore: {waterfall}"
+    assert_the_waterfall_shows_the_tone(page)
 
 
 def test_a_lost_webgl_context_is_rebuilt(mock_factory, open_page, app):
@@ -342,8 +335,11 @@ def test_a_lost_webgl_context_is_rebuilt(mock_factory, open_page, app):
 
 
 # What a new FFT size must not leave behind. The JS page counts vertex arrays only: it makes nothing else per size.
-# Qt makes textures and buffers for the new size too: its counters are the balance of create and delete.
-GL_COUNTED = {"zsdr-web": ["VertexArray"], "zsdr-qt": ["VertexArray", "Texture", "Buffer", "Framebuffer"]}
+# Qt makes textures, buffers and shaders for the new size too: its counters are the balance of create and delete.
+GL_COUNTED = {
+    "zsdr-web": ["VertexArray"],
+    "zsdr-qt": ["VertexArray", "Texture", "Buffer", "Framebuffer", "Program", "Shader", "Renderbuffer"],
+}
 
 
 def counting_script(kinds):
@@ -474,7 +470,7 @@ def test_an_ack_does_not_overtake_older_data_in_a_batch(mock_factory, open_page)
     page = open_page(mock, hash_text="#rate=640000&fft=1024&rps=60&window=1&running=1")
     wait_for_stream(page)
     for mhz in (2412, 2437, 2462, 2412, 2437):
-        change_tune(page, mhz)
+        tune_mhz(page, mhz)
         time.sleep(0.7)
     s = stats(page)
     assert s["samples_gated"] == 0 and s["gaps"] == 0 and s["parse_errors"] == 0, s

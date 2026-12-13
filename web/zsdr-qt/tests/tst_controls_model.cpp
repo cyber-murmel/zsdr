@@ -155,6 +155,9 @@ void TstControlsModel::contextIsShownNotSentBack()
     QCOMPARE(f.model.freqMhz(), 2450.0);   // the stale context of the old connection does not overwrite it
     f.model.connectionOpened();
     f.sent.clear();
+    // the core reports no context until the new connection's own: the stats of the old one are told apart by that
+    f.model.reflectContext({{"contexts", 0}, {"epoch", 3}, {"freq_hz", 2412e6}, {"rate_hz", 640000}});
+    QCOMPARE(f.model.freqMhz(), 2450.0);
     f.model.reflectContext({{"contexts", 1}, {"epoch", 3}, {"freq_hz", 2480e6}, {"rate_hz", 640000}});
     QCOMPARE(f.model.freqMhz(), 2480.0);   // an open forgets the epoch
     QVERIFY(f.sent.isEmpty());
