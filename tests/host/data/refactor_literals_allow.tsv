@@ -257,3 +257,7 @@
 25f7c167	lib/app_common	#include <zsdr/zsdr.h>	Include list of code moved between apps/lora/src and lib/app_common (S3 TX engine, calibration shell), as the code needs it at its new place
 25f7c167	lib/app_common	#include <zsdr/zsdr_cal.h>	Include list of code moved between apps/lora/src and lib/app_common (S3 TX engine, calibration shell), as the code needs it at its new place
 25f7c167	lib/app_common	#include <zsdr/zsdr_tx.h>	Include list of code moved between apps/lora/src and lib/app_common (S3 TX engine, calibration shell), as the code needs it at its new place
+25f7c167	lib/gfsk	#include <errno.h>	new gfsk_modx.c returns -EINVAL for settings out of range; a system header, no behaviour
+25f7c167	lib/gfsk	#include <zsdr/gfsk_modx.h>	new generalised modulator gfsk_modx.c includes its own header
+25f7c167	include	#include <zsdr/sdrdsp.h>	include/zsdr/gfsk_modx.h needs SDR_COS_N for its state (the cosine table), no behaviour
+25f7c167	include	#include <zsdr/zsdr.h>	include/zsdr/gfsk_modx.h writes struct zsdr_iq16 samples, no behaviour
