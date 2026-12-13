@@ -1103,8 +1103,8 @@ def cmd_txper(tx, rx, a, switch=None):
 # Hz. A carrier below the SX1280 gives a POSITIVE FEI: FEI_SIGN = -1. Valid only for --sx-iq 1
 # (the polarity that receives the S3); with --sx-iq 0 the sign is not established, --store then
 # needs --fei-sign given explicitly.
-# ppb. zsdr_tune asks the PLL for f / (1 + ppb) (include/zsdr/zsdr_cal.h, apps/lora/src/
-# cal.c), so the LO sits at f (1 + e - ppb) for a crystal error e: the carrier error that remains
+# ppb. zsdr_tune asks the PLL for f / (1 + ppb) (include/zsdr/zsdr_cal.h, lib/app_common/src/
+# app_cal.c), so the LO sits at f (1 + e - ppb) for a crystal error e: the carrier error that remains
 # is e - ppb, and a ppb change by +remaining zeroes it: new_ppb = old_ppb + err_hz / f * 1e9.
 # PLL residual. The PLL takes whole kHz: the LO sits residual_hz (the TX LO's, zsdr_get_lo_residual_hz(),
 # `residual_hz=` of `slora tx show`, LO minus asked, latched at the start of the last transmission,
@@ -1113,7 +1113,7 @@ def cmd_txper(tx, rx, a, switch=None):
 # crystal part = FEI_SIGN * mean_fei - residual_hz.
 FEI_SIGN = -1
 TXCAL_MIN_FRAMES = 10
-TXCAL_SD_MAX_PPB = 1000  # LORA_CAL_SD_MAX_PPB of apps/lora/src/cal_math.h
+TXCAL_SD_MAX_PPB = 1000  # APP_CAL_SD_MAX_PPB of lib/app_common/include/app_cal_math.h
 SXFEI_LINE = re.compile(r"^SXFEI\s+seq=(\d+)\s+hz=(-?\d+)$")
 CAL_APPLIED = re.compile(r"^cal:\s+applied_ppb=(-?\d+)\b")
 

@@ -147,13 +147,36 @@
 25f7c167	lib/gfsk	#include <zsdr/gfsk_demod.h>	The GFSK modem's public headers moved to include/zsdr/gfsk_*.h (lib/gfsk extraction): the include now names the new path
 25f7c167	lib/gfsk	#include <zsdr/gfsk_mod.h>	The GFSK modem's public headers moved to include/zsdr/gfsk_*.h (lib/gfsk extraction): the include now names the new path
 25f7c167	lib/gfsk	#include <zsdr/gfsk_ref.h>	The GFSK modem's public headers moved to include/zsdr/gfsk_*.h (lib/gfsk extraction): the include now names the new path
+25f7c167	apps/lora	" (applied at radio start)"	Moved out of apps/lora/src into lib/app_common (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
+25f7c167	apps/lora	"<n 3..64> <timeout_s>: measure n frames, store"	Moved out of apps/lora/src into lib/app_common (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
+25f7c167	apps/lora	"<ppb>: apply and store by hand"	Moved out of apps/lora/src into lib/app_common (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
+25f7c167	apps/lora	"Applied ppb, its source, the stored record"	Moved out of apps/lora/src into lib/app_common (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
+25f7c167	apps/lora	"Drop the stored value, back to the board's"	Moved out of apps/lora/src into lib/app_common (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
 25f7c167	apps/lora	"TX %u fail err=%d"	Moved out of apps/lora/src into lib/app_common (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
 25f7c167	apps/lora	"TX %u ok samples=%u late=%u drop=%u pre=%u"	Moved out of apps/lora/src into lib/app_common (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
+25f7c167	apps/lora	"board default"	Moved out of apps/lora/src into lib/app_common (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
+25f7c167	apps/lora	"cal: %d ppb is beyond +-%d"	Moved out of apps/lora/src into lib/app_common (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
+25f7c167	apps/lora	"cal: %d ppb would be beyond +-%d, nothing changed"	Moved out of apps/lora/src into lib/app_common (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
+25f7c167	apps/lora	"cal: %s ppb=%d spread_ppb=%d carrier_khz=%u estimates=%u points=%u"	Moved out of apps/lora/src into lib/app_common (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
+25f7c167	apps/lora	"cal: applied %d ppb, this image cannot store it"	Moved out of apps/lora/src into lib/app_common (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
+25f7c167	apps/lora	"cal: applied but not stored: %d"	Moved out of apps/lora/src into lib/app_common (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
+25f7c167	apps/lora	"cal: applied_ppb=%d source=%s%s"	Moved out of apps/lora/src into lib/app_common (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
+25f7c167	apps/lora	"cal: cannot clear: %d"	Moved out of apps/lora/src into lib/app_common (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
+25f7c167	apps/lora	"cal: cleared, applied_ppb=%d"	Moved out of apps/lora/src into lib/app_common (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
+25f7c167	apps/lora	"cal: n=%u mean_hz=%d sd_hz=%d min_hz=%d max_hz=%d lo_khz=%u residual_hz=%d"	Moved out of apps/lora/src into lib/app_common (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
+25f7c167	apps/lora	"cal: old_ppb=%d new_ppb=%d, restart the receiver"	Moved out of apps/lora/src into lib/app_common (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
+25f7c167	apps/lora	"cal: only %u of %ld frames in %lds, nothing changed"	Moved out of apps/lora/src into lib/app_common (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
+25f7c167	apps/lora	"cal: spread beyond %d ppb: one transmitter, steady? nothing changed"	Moved out of apps/lora/src into lib/app_common (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
+25f7c167	apps/lora	"cal: store failed: %d (storage partition not ZMS? erase it, see doc)"	Moved out of apps/lora/src into lib/app_common (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
+25f7c167	apps/lora	"cal: store unreadable: %d"	Moved out of apps/lora/src into lib/app_common (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
 25f7c167	apps/lora	"dac: fill_us=%u/%u blocks=%u/%u cpu=%u/%u fill_us_max=%u slack_us_min=%d "	Moved out of apps/lora/src into lib/app_common (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
 25f7c167	apps/lora	"dac: played=%u dropped=%u underruns=%u overruns=%u switches=%u errors=%u "	Moved out of apps/lora/src into lib/app_common (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
 25f7c167	apps/lora	"frame refused: %d"	Moved out of apps/lora/src into lib/app_common (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
 25f7c167	apps/lora	"lo offset failed: %d"	Moved out of apps/lora/src into lib/app_common (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
 25f7c167	apps/lora	"restarts=%u interp=%u elapsed_us=%u simd=%u/%u"	Moved out of apps/lora/src into lib/app_common (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
+25f7c167	apps/lora	"saved"	Moved out of apps/lora/src into lib/app_common (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
+25f7c167	apps/lora	"set by hand this boot, not stored"	Moved out of apps/lora/src into lib/app_common (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
+25f7c167	apps/lora	"stored"	Moved out of apps/lora/src into lib/app_common (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
 25f7c167	apps/lora	"the ring is too small for the prebuffer: ZSDR_TX_DAC_RING_SAMPLES or ..._PREBUF_MS"	Moved out of apps/lora/src into lib/app_common (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
 25f7c167	apps/lora	"the transmitter is busy"	Moved out of apps/lora/src into lib/app_common (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
 25f7c167	apps/lora	"tx gain %d above the limit %d (CONFIG_APP_LORA_TX_GAIN_MAX)"	Moved out of apps/lora/src into lib/app_common (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
@@ -163,16 +186,46 @@
 25f7c167	apps/lora	"tx start failed: %d (LO %u MHz)"	Moved out of apps/lora/src into lib/app_common (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
 25f7c167	apps/lora	"tx start refused: the receiver or the player is busy"	Moved out of apps/lora/src into lib/app_common (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
 25f7c167	apps/lora	"wake_late_us_max=%u idle_us_max=%u switch_us_max=%u start_margin_us=%d"	Moved out of apps/lora/src into lib/app_common (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
+25f7c167	apps/lora	"CONFIG_APP_LORA_TX_GAIN_MAX"	Moved out of apps/lora/src into lib/app_common (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
+25f7c167	apps/lora	#include "cal_math.h"	Include list of code moved between apps/lora/src and lib/app_common (S3 TX engine, calibration shell), as the code needs it at its new place
 25f7c167	apps/lora	#include <zsdr/util/cycles.h>	Include list of code moved between apps/lora/src and lib/app_common (S3 TX engine, calibration shell), as the code needs it at its new place
+25f7c167	apps/lora	#include <zsdr/zsdr_cal.h>	Include list of code moved between apps/lora/src and lib/app_common (S3 TX engine, calibration shell), as the code needs it at its new place
+25f7c167	apps/lora	#include "app_cal.h"	Include list of code moved between apps/lora/src and lib/app_common (S3 TX engine, calibration shell), as the code needs it at its new place
 25f7c167	apps/lora	#include "app_s3tx.h"	Include list of code moved between apps/lora/src and lib/app_common (S3 TX engine, calibration shell), as the code needs it at its new place
+25f7c167	apps/lora	#include <stdint.h>	Include list of code moved between apps/lora/src and lib/app_common (S3 TX engine, calibration shell), as the code needs it at its new place
+25f7c167	lib/app_common	" (applied at radio start)"	Moved into lib/app_common from apps/lora/src (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
+25f7c167	lib/app_common	""	Moved into lib/app_common from apps/lora/src (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
 25f7c167	lib/app_common	"%s"	New with the S3 TX engine and the calibration shell of lib/app_common: they print a message the app hands them, which the app used to spell in its own format string
+25f7c167	lib/app_common	"<n 3..64> <timeout_s>: measure n frames, store"	Moved into lib/app_common from apps/lora/src (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
+25f7c167	lib/app_common	"<ppb>: apply and store by hand"	Moved into lib/app_common from apps/lora/src (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
+25f7c167	lib/app_common	"Applied ppb, its source, the stored record"	Moved into lib/app_common from apps/lora/src (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
+25f7c167	lib/app_common	"Drop the stored value, back to the board's"	Moved into lib/app_common from apps/lora/src (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
 25f7c167	lib/app_common	"TX %u fail err=%d"	Moved into lib/app_common from apps/lora/src (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
 25f7c167	lib/app_common	"TX %u ok samples=%u late=%u drop=%u pre=%u"	Moved into lib/app_common from apps/lora/src (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
+25f7c167	lib/app_common	"board default"	Moved into lib/app_common from apps/lora/src (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
+25f7c167	lib/app_common	"cal: %d ppb is beyond +-%d"	Moved into lib/app_common from apps/lora/src (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
+25f7c167	lib/app_common	"cal: %d ppb would be beyond +-%d, nothing changed"	Moved into lib/app_common from apps/lora/src (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
+25f7c167	lib/app_common	"cal: %s ppb=%d spread_ppb=%d carrier_khz=%u estimates=%u points=%u"	Moved into lib/app_common from apps/lora/src (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
+25f7c167	lib/app_common	"cal: applied %d ppb, this image cannot store it"	Moved into lib/app_common from apps/lora/src (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
+25f7c167	lib/app_common	"cal: applied but not stored: %d"	Moved into lib/app_common from apps/lora/src (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
+25f7c167	lib/app_common	"cal: applied_ppb=%d source=%s%s"	Moved into lib/app_common from apps/lora/src (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
+25f7c167	lib/app_common	"cal: cannot clear: %d"	Moved into lib/app_common from apps/lora/src (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
+25f7c167	lib/app_common	"cal: cleared, applied_ppb=%d"	Moved into lib/app_common from apps/lora/src (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
+25f7c167	lib/app_common	"cal: n=%u mean_hz=%d sd_hz=%d min_hz=%d max_hz=%d lo_khz=%u residual_hz=%d"	Moved into lib/app_common from apps/lora/src (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
+25f7c167	lib/app_common	"cal: old_ppb=%d new_ppb=%d, restart the receiver"	Moved into lib/app_common from apps/lora/src (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
+25f7c167	lib/app_common	"cal: only %u of %ld frames in %lds, nothing changed"	Moved into lib/app_common from apps/lora/src (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
+25f7c167	lib/app_common	"cal: spread beyond %d ppb: one transmitter, steady? nothing changed"	Moved into lib/app_common from apps/lora/src (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
+25f7c167	lib/app_common	"cal: store failed: %d (storage partition not ZMS? erase it, see doc)"	Moved into lib/app_common from apps/lora/src (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
+25f7c167	lib/app_common	"cal: store unreadable: %d"	Moved into lib/app_common from apps/lora/src (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
 25f7c167	lib/app_common	"dac: fill_us=%u/%u blocks=%u/%u cpu=%u/%u fill_us_max=%u slack_us_min=%d "	Moved into lib/app_common from apps/lora/src (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
 25f7c167	lib/app_common	"dac: played=%u dropped=%u underruns=%u overruns=%u switches=%u errors=%u "	Moved into lib/app_common from apps/lora/src (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
 25f7c167	lib/app_common	"frame refused: %d"	Moved into lib/app_common from apps/lora/src (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
 25f7c167	lib/app_common	"lo offset failed: %d"	Moved into lib/app_common from apps/lora/src (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
+25f7c167	lib/app_common	"none"	Moved into lib/app_common from apps/lora/src (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
 25f7c167	lib/app_common	"restarts=%u interp=%u elapsed_us=%u simd=%u/%u"	Moved into lib/app_common from apps/lora/src (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
+25f7c167	lib/app_common	"saved"	Moved into lib/app_common from apps/lora/src (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
+25f7c167	lib/app_common	"set by hand this boot, not stored"	Moved into lib/app_common from apps/lora/src (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
+25f7c167	lib/app_common	"stored"	Moved into lib/app_common from apps/lora/src (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
 25f7c167	lib/app_common	"the ring is too small for the prebuffer: ZSDR_TX_DAC_RING_SAMPLES or ..._PREBUF_MS"	Moved into lib/app_common from apps/lora/src (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
 25f7c167	lib/app_common	"the transmitter is busy"	Moved into lib/app_common from apps/lora/src (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
 25f7c167	lib/app_common	"tx gain %d above the limit %d (%s)"	Moved into lib/app_common from apps/lora/src (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
@@ -182,16 +235,19 @@
 25f7c167	lib/app_common	"tx start failed: %d (LO %u MHz)"	Moved into lib/app_common from apps/lora/src (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
 25f7c167	lib/app_common	"tx start refused: the receiver or the player is busy"	Moved into lib/app_common from apps/lora/src (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
 25f7c167	lib/app_common	"wake_late_us_max=%u idle_us_max=%u switch_us_max=%u start_margin_us=%d"	Moved into lib/app_common from apps/lora/src (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
+25f7c167	lib/app_common	#include "cal_math.h"	Include list of code moved between apps/lora/src and lib/app_common (S3 TX engine, calibration shell), as the code needs it at its new place
+25f7c167	lib/app_common	#include "app_cal.h"	Include list of code moved between apps/lora/src and lib/app_common (S3 TX engine, calibration shell), as the code needs it at its new place
+25f7c167	lib/app_common	#include "app_cal_math.h"	Include list of code moved between apps/lora/src and lib/app_common (S3 TX engine, calibration shell), as the code needs it at its new place
 25f7c167	lib/app_common	#include "app_s3tx.h"	Include list of code moved between apps/lora/src and lib/app_common (S3 TX engine, calibration shell), as the code needs it at its new place
-25f7c167	lib/app_common	#include <errno.h>	Include list of the S3 TX engine, moved from apps/lora/src/s3tx.c into lib/app_common/src/app_s3tx.c as the code needs it at its new place
-25f7c167	lib/app_common	#include <stdbool.h>	Include list of the S3 TX engine, moved from apps/lora/src/s3tx.c into lib/app_common/src/app_s3tx.c as the code needs it at its new place
-25f7c167	lib/app_common	#include <stddef.h>	Include list of the S3 TX engine, moved from apps/lora/src/s3tx.c into lib/app_common/src/app_s3tx.c as the code needs it at its new place
-25f7c167	lib/app_common	#include <stdint.h>	Include list of the S3 TX engine, moved from apps/lora/src/s3tx.c into lib/app_common/src/app_s3tx.c as the code needs it at its new place
-25f7c167	lib/app_common	#include <string.h>	Include list of the S3 TX engine, moved from apps/lora/src/s3tx.c into lib/app_common/src/app_s3tx.c as the code needs it at its new place
-25f7c167	lib/app_common	#include <zephyr/kernel.h>	Include list of the S3 TX engine, moved from apps/lora/src/s3tx.c into lib/app_common/src/app_s3tx.c as the code needs it at its new place
-25f7c167	lib/app_common	#include <zephyr/shell/shell.h>	Include list of the S3 TX engine, moved from apps/lora/src/s3tx.c into lib/app_common/src/app_s3tx.c as the code needs it at its new place
-25f7c167	lib/app_common	#include <zephyr/sys/atomic.h>	Include list of the S3 TX engine, moved from apps/lora/src/s3tx.c into lib/app_common/src/app_s3tx.c as the code needs it at its new place
-25f7c167	lib/app_common	#include <zephyr/sys/util.h>	Include list of the S3 TX engine, moved from apps/lora/src/s3tx.c into lib/app_common/src/app_s3tx.c as the code needs it at its new place
-25f7c167	lib/app_common	#include <zsdr/zsdr.h>	Include list of the S3 TX engine, moved from apps/lora/src/s3tx.c into lib/app_common/src/app_s3tx.c as the code needs it at its new place
-25f7c167	lib/app_common	#include <zsdr/zsdr_tx.h>	Include list of the S3 TX engine, moved from apps/lora/src/s3tx.c into lib/app_common/src/app_s3tx.c as the code needs it at its new place
-25f7c167	apps/lora	"CONFIG_APP_LORA_TX_GAIN_MAX"	The gain limit message of the S3 TX engine now takes the name of the limit symbol from the app, which passes this string; the message text is unchanged
+25f7c167	lib/app_common	#include "app_shell.h"	Include list of code moved between apps/lora/src and lib/app_common (S3 TX engine, calibration shell), as the code needs it at its new place
+25f7c167	lib/app_common	#include <stdbool.h>	Include list of code moved between apps/lora/src and lib/app_common (S3 TX engine, calibration shell), as the code needs it at its new place
+25f7c167	lib/app_common	#include <stdlib.h>	Include list of code moved between apps/lora/src and lib/app_common (S3 TX engine, calibration shell), as the code needs it at its new place
+25f7c167	lib/app_common	#include <string.h>	Include list of code moved between apps/lora/src and lib/app_common (S3 TX engine, calibration shell), as the code needs it at its new place
+25f7c167	lib/app_common	#include <zephyr/init.h>	Include list of code moved between apps/lora/src and lib/app_common (S3 TX engine, calibration shell), as the code needs it at its new place
+25f7c167	lib/app_common	#include <zephyr/kernel.h>	Include list of code moved between apps/lora/src and lib/app_common (S3 TX engine, calibration shell), as the code needs it at its new place
+25f7c167	lib/app_common	#include <zephyr/shell/shell.h>	Include list of code moved between apps/lora/src and lib/app_common (S3 TX engine, calibration shell), as the code needs it at its new place
+25f7c167	lib/app_common	#include <zephyr/sys/atomic.h>	Include list of code moved between apps/lora/src and lib/app_common (S3 TX engine, calibration shell), as the code needs it at its new place
+25f7c167	lib/app_common	#include <zephyr/sys/util.h>	Include list of code moved between apps/lora/src and lib/app_common (S3 TX engine, calibration shell), as the code needs it at its new place
+25f7c167	lib/app_common	#include <zsdr/zsdr.h>	Include list of code moved between apps/lora/src and lib/app_common (S3 TX engine, calibration shell), as the code needs it at its new place
+25f7c167	lib/app_common	#include <zsdr/zsdr_cal.h>	Include list of code moved between apps/lora/src and lib/app_common (S3 TX engine, calibration shell), as the code needs it at its new place
+25f7c167	lib/app_common	#include <zsdr/zsdr_tx.h>	Include list of code moved between apps/lora/src and lib/app_common (S3 TX engine, calibration shell), as the code needs it at its new place

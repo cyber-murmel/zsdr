@@ -97,6 +97,13 @@ config APP_USB_MSG_HOOK
 	  For code that uses the application's USB device without owning it:
 	  multiapp's extensions, which bring their USB up themselves standalone.
 
+config ZSDR_APP_CAL_RUN
+	bool
+	help
+	  The `cal run` command of app_cal.c: measure the carrier offsets of the frames a live receiver
+	  decodes and store the crystal correction. Selected by the app that has such a receiver and
+	  calls app_cal_feed().
+
 config APP_PROF_SHELL
 	bool "Shell command prof (zsdr_prof.h)"
 	default y

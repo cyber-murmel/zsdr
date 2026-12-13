@@ -43,6 +43,7 @@
 #endif
 #endif
 
+#include "app_cal.h"
 #include "app_cpu.h"
 #include "app_crash.h"
 #include "app_shell.h"
@@ -1495,7 +1496,7 @@ static void live_frame_cb(const struct lora_phy_frame *frame, void *user)
 	live.cfo_hz = live_frame.cfo_hz;
 	live.snr_x10 = live_frame.snr_x10;
 	if (frame->crc_ok) {
-		lora_cal_feed(frame->cfo_hz);
+		app_cal_feed(frame->cfo_hz);
 	}
 	if (k_msgq_put(&live_q, &live_frame, K_NO_WAIT) != 0) {
 		/* Full: the oldest frame goes, the host reads late. */
@@ -3977,7 +3978,7 @@ SHELL_STATIC_SUBCMD_SET_CREATE(
 #if IS_ENABLED(CONFIG_APP_LORA_TX)
 	SHELL_CMD(tx, &lora_s3tx_cmds, "S3 LoRa transmitter: cfg, opt, show, send, sendn, bench", NULL),
 #endif
-	SHELL_CMD(cal, &lora_cal_cmds, "Crystal correction: show, run, set, clear", NULL),
+	SHELL_CMD(cal, &app_cal_cmds, "Crystal correction: show, run, set, clear", NULL),
 	SHELL_CMD(show, NULL, "SX1280 and receiver settings", cmd_show),
 	SHELL_CMD(mem, NULL, "Heap and PSRAM use", cmd_mem),
 	SHELL_CMD(crash, NULL, "Reset cause and last crash", cmd_crash), SHELL_SUBCMD_SET_END);
