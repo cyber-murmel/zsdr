@@ -122,6 +122,8 @@ struct sx128x_data {
 	/* The same for FLRC, GFSK and BLE: the LoRa counters stay LoRa's */
 	uint32_t mode_crc_errors;
 	uint32_t mode_header_errors;
+	/* 0x09C6..0x09C9 as the reset left them: the CRC polynomial and seed, which BLE overlays */
+	uint8_t crc_regs_reset[SX128X_CRC_REGS_LEN];
 };
 
 static int bandwidth_info(enum lora_signal_bandwidth bandwidth, uint8_t *reg,
@@ -1337,13 +1339,17 @@ static int sx128x_write_be(const struct device *dev, uint16_t addr, uint32_t val
 static int sx128x_mode_crc_regs(const struct device *dev, bool custom, uint16_t poly,
 				uint16_t seed)
 {
-	int ret = 0;
+	struct sx128x_data *data = dev->data;
+	int ret;
 
-	if (custom) {
-		ret = sx128x_write_be(dev, SX128X_REG_CRC_POLY, poly, 2);
-		if (ret == 0) {
-			ret = sx128x_write_be(dev, SX128X_REG_CRC_SEED, seed, 2);
-		}
+	if (!custom) {
+		/* BLE writes its CRC init over these, so put the reset state back */
+		return sx128x_write_regs(dev, SX128X_REG_CRC_POLY, data->crc_regs_reset,
+					 sizeof(data->crc_regs_reset));
+	}
+	ret = sx128x_write_be(dev, SX128X_REG_CRC_POLY, poly, 2);
+	if (ret == 0) {
+		ret = sx128x_write_be(dev, SX128X_REG_CRC_SEED, seed, 2);
 	}
 	return ret;
 }
@@ -1449,6 +1455,11 @@ static int sx128x_mode_apply(const struct device *dev)
 			if (ret == 0 && stored->u.ble.crc_init_set) {
 				ret = sx128x_write_be(dev, SX128X_REG_BLE_CRC_INIT,
 						      stored->u.ble.crc_init, 3);
+			} else if (ret == 0) {
+				/* No seed of FLRC or GFSK carries over: the reset state */
+				ret = sx128x_write_regs(dev, SX128X_REG_BLE_CRC_INIT,
+							&data->crc_regs_reset[1],
+							SX128X_BLE_CRC_INIT_LEN);
 			}
 			break;
 		}
@@ -1951,6 +1962,7 @@ static int sx128x_gpio_out(const struct gpio_dt_spec *pin, gpio_flags_t flags, c
 static int sx128x_chip_init(const struct device *dev)
 {
 	const struct sx128x_config *cfg = dev->config;
+	struct sx128x_data *data = dev->data;
 	uint8_t type = SX128X_PACKET_TYPE_LORA;
 	uint8_t regulator = cfg->regulator_ldo ? SX128X_REGULATOR_LDO : SX128X_REGULATOR_DCDC;
 	int ret;
@@ -1989,6 +2001,14 @@ static int sx128x_chip_init(const struct device *dev)
 	if (ret < 0 || type != SX128X_PACKET_TYPE_LORA) {
 		LOG_ERR("Packet type readback failed: ret=%d type=0x%02x", ret, type);
 		return ret < 0 ? ret : -EIO;
+	}
+
+	/* The reset state of the CRC registers, before any mode writes them */
+	ret = sx128x_read_regs(dev, SX128X_REG_CRC_POLY, data->crc_regs_reset,
+			       sizeof(data->crc_regs_reset));
+	if (ret < 0) {
+		LOG_ERR("Chip setup failed: %d", ret);
+		return ret;
 	}
 
 	return 0;

@@ -140,7 +140,8 @@ struct sx128x_flrc_cfg {
 	uint8_t payload_len;
 	/** Raw CRC code, see enum sx128x_flrc_crc; the default is SX128X_FLRC_CRC_CODE1 */
 	enum sx128x_flrc_crc crc;
-	/** Write crc_poly (0x09C6/7) and crc_seed (0x09C8/9) when a CRC is on; else chip defaults */
+	/** Write crc_poly (0x09C6/7) and crc_seed (0x09C8/9) when a CRC is on;
+	 * else the values the chip had after reset */
 	bool crc_custom;
 	uint16_t crc_poly;
 	uint16_t crc_seed;
@@ -238,7 +239,8 @@ struct sx128x_gfsk_cfg {
 	 * Phase 4 checks which byte the chip uses.
 	 */
 	uint8_t crc_bytes;
-	/** Write crc_poly (0x09C6/7) and crc_seed (0x09C8/9) when a CRC is on; else chip defaults */
+	/** Write crc_poly (0x09C6/7) and crc_seed (0x09C8/9) when a CRC is on;
+	 * else the values the chip had after reset */
 	bool crc_custom;
 	uint16_t crc_poly;
 	uint16_t crc_seed;

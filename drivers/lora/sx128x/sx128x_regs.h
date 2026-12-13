@@ -73,6 +73,8 @@
 #define SX128X_REG_CRC_POLY       0x09C6 /* 2 bytes, MSB first */
 #define SX128X_REG_CRC_SEED       0x09C8 /* 2 bytes, MSB first */
 #define SX128X_REG_BLE_CRC_INIT   0x09C7 /* 3 bytes, MSB first */
+#define SX128X_BLE_CRC_INIT_LEN   3
+#define SX128X_CRC_REGS_LEN       4      /* 0x09C6 to 0x09C9 */
 #define SX128X_REG_FLRC_SYNC_1    0x09CF /* 4 bytes, MSB first; also the BLE access address */
 #define SX128X_REG_FLRC_SYNC_2    0x09D4
 #define SX128X_REG_FLRC_SYNC_3    0x09D9

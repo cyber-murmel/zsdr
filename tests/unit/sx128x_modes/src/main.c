@@ -53,7 +53,10 @@ static struct {
 	uint8_t rx_rssi;
 	uint8_t rx_errors;
 	uint8_t rx_sync;
-} chip;
+} chip = {
+	/* What the reset leaves in the CRC registers; the driver reads it at init */
+	.regs = {[0x09C6] = 0xA1, [0x09C7] = 0xA2, [0x09C8] = 0xA3, [0x09C9] = 0xA4},
+};
 
 static const struct device *gpio_dev(void)
 {
@@ -116,7 +119,7 @@ static int chip_io(const struct emul *target, const struct spi_config *config,
 	case 0x19: { /* ReadRegister: 0x19, addr hi, addr lo, status, then the data */
 		uint16_t addr = (uint16_t)((t->b[1] << 8) | t->b[2]);
 
-		chip_reply(rx, &chip.regs[addr], 1);
+		chip_reply(rx, &chip.regs[addr], rx->buffers[1].len);
 		break;
 	}
 	case 0x8A: /* SetPacketType */
@@ -571,6 +574,34 @@ ZTEST(sx128x_modes, test_ble)
 	zassert_equal(sx128x_mode_tx(dev(), pdu, sizeof(pdu), 100), 0);
 	EXPECT_HAS(0x8C, 0x20, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00);
 	zassert_false(HAS(0x18, 0x09, 0xC7, 0x55, 0x55, 0x55));
+}
+
+ZTEST(sx128x_modes, test_crc_registers_return_to_the_reset_state)
+{
+	const uint8_t pdu[5] = {0x02, 0x03, 0xAA, 0xBB, 0xCC};
+	struct sx128x_ble_cfg b;
+	struct sx128x_flrc_cfg c;
+
+	sx128x_ble_cfg_default(&b);
+	b.crc_init_set = true;
+	b.crc_init = 0x555555;
+	zassert_equal(sx128x_ble_config(dev(), &b), 0);
+	zassert_equal(sx128x_mode_tx(dev(), pdu, sizeof(pdu), 100), 0);
+	EXPECT_HAS(0x18, 0x09, 0xC7, 0x55, 0x55, 0x55);
+
+	/* FLRC without a custom CRC must not send with the BLE seed left in 0x09C8 */
+	flrc_cfg(&c);
+	zassert_equal(sx128x_flrc_config(dev(), &c), 0);
+	log_clear();
+	zassert_equal(sx128x_mode_tx(dev(), frame8, 8, 100), 0);
+	EXPECT_HAS(0x18, 0x09, 0xC6, 0xA1, 0xA2, 0xA3, 0xA4);
+
+	/* BLE without an init gets the reset bytes 0x09C7 to 0x09C9 back */
+	b.crc_init_set = false;
+	zassert_equal(sx128x_ble_config(dev(), &b), 0);
+	log_clear();
+	zassert_equal(sx128x_mode_tx(dev(), pdu, sizeof(pdu), 100), 0);
+	EXPECT_HAS(0x18, 0x09, 0xC7, 0xA2, 0xA3, 0xA4);
 }
 
 ZTEST(sx128x_modes, test_power_clamp)
