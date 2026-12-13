@@ -1,13 +1,13 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * From the ring to the WebSocket. The sink (radio thread) packs the nodes into a pool of message buffers, eight VRT
+ * From the ring to the WebSocket. The sink (radio thread) packs the nodes into a pool of message buffers, four VRT
  * packets each (pack.c); the sender thread writes the ready ones to the client, ahead of them a context packet when the
  * settings changed and once a second; the connection thread reads the client's control messages. One client at a time.
  *
- * The buffers are PSRAM (plain static arrays: 256 KB), the queues of their indices internal. Messages of an older
- * generation of the settings are dropped, not sent. When no buffer is free the node is dropped and the next packet
- * carries the loss bit.
+ * The buffers are PSRAM (plain static arrays: NBUF messages of 16 KB), the queues of their indices internal. Messages of an older
+ * generation of the settings are dropped, not sent. When no buffer is free the oldest queued message is reused and the
+ * next message sent carries the loss bit.
  */
 
 #include <errno.h>
@@ -31,7 +31,7 @@
 
 LOG_MODULE_REGISTER(stream, LOG_LEVEL_INF);
 
-#define NBUF          8U
+#define NBUF          24U
 #define STREAM_ID     1U
 #define CTX_WORDS     80U
 #define CTX_PERIOD_MS 1000
@@ -39,8 +39,8 @@ LOG_MODULE_REGISTER(stream, LOG_LEVEL_INF);
 #define POLL_MS       20
 #define RECV_MS       200
 #define CTL_MAX       256U
-#define SEND_STACK    3072
-#define CONN_STACK    4096
+#define SEND_STACK    1920
+#define CONN_STACK    1792
 
 BUILD_ASSERT(ZSDR_DIAG16_PAYLOAD == WS_PKT_PAYLOAD, "a node is a packet");
 
@@ -49,6 +49,8 @@ static uint8_t bufs[NBUF][WS_MSG_BYTES] ZSDR_PSRAM_NOINIT_ATTR __aligned(4);
 struct meta {
 	size_t len;
 	uint32_t gen;
+	/* the order of the messages: a gap tells the sender that the ones between were dropped */
+	uint32_t seq;
 };
 static struct meta meta[NBUF];
 K_MSGQ_DEFINE(free_q, 1, NBUF, 1);
@@ -64,8 +66,14 @@ static uint32_t last_run_gen;
 static bool have_last_run;
 static atomic_t in_run;
 static uint32_t drops;
+static uint32_t stale;
+static uint32_t flush_seq;
+/* boot-relative sample index minus the ring's: both the run start and the nodes use the boot-relative space */
+static uint64_t run_offset;
+static uint32_t slow, slow_max;
 
 static atomic_t busy;
+static bool conn_started;
 static atomic_t stop_req;
 static atomic_t ctx_req;
 static int sock = -1;
@@ -82,7 +90,15 @@ static bool take(void)
 	uint8_t idx;
 
 	if (k_msgq_get(&free_q, &idx, K_NO_WAIT) != 0) {
-		return false;
+		/*
+		 * No free buffer: the live view prefers fresh samples, so the oldest message that waits is
+		 * overwritten. One the sender has taken out of the queue is in its hands and not touched.
+		 * The sender marks the next message it sends with the loss bit (gap of `seq`).
+		 */
+		if (k_msgq_get(&ready_q, &idx, K_NO_WAIT) != 0) {
+			return false;
+		}
+		stale++;
 	}
 	cur = idx;
 	cur_len = 0U;
@@ -103,10 +119,11 @@ static void flush(void)
 	}
 	meta[idx].len = cur_len;
 	meta[idx].gen = cur_gen;
+	meta[idx].seq = ++flush_seq;
 	(void)k_msgq_put(&ready_q, &idx, K_NO_WAIT);
 }
 
-void stream_run_start(const struct radio_state *state, uint64_t index)
+void stream_run_start(const struct radio_state *state, uint64_t boot_index, uint64_t ring_index)
 {
 	if (atomic_get(&busy) == 0) {
 		return;
@@ -117,7 +134,8 @@ void stream_run_start(const struct radio_state *state, uint64_t index)
 	}
 	flush();
 	/* the same settings again (the ring restarted): samples went missing */
-	ws_pack_run(&pack, state->rate_hz, index, have_last_run && last_run_gen == state->gen);
+	run_offset = boot_index - ring_index;
+	ws_pack_run(&pack, state->rate_hz, boot_index, have_last_run && last_run_gen == state->gen);
 	last_run_gen = state->gen;
 	have_last_run = true;
 	cur_gen = state->gen;
@@ -141,7 +159,8 @@ void stream_node(const uint8_t *payload, uint64_t index, bool (*valid)(void *arg
 		}
 		save = pack;
 		save_len = cur_len;
-		ret = ws_pack_add(&pack, bufs[cur], &cur_len, payload, ZSDR_DIAG16_PAYLOAD, index);
+		ret = ws_pack_add(&pack, bufs[cur], &cur_len, payload, ZSDR_DIAG16_PAYLOAD,
+				  index + run_offset);
 		if (ret == -ENOSPC) {
 			flush();
 			continue;
@@ -154,6 +173,7 @@ void stream_node(const uint8_t *payload, uint64_t index, bool (*valid)(void *arg
 	}
 	/* copy first, ask after: a consumer held off long enough has copied what the DMA wrote */
 	if (!valid(arg)) {
+		stale++;
 		pack = save;
 		cur_len = save_len;
 		ws_pack_loss(&pack);
@@ -208,6 +228,8 @@ static void sender_entry(void *p1, void *p2, void *p3)
 	uint8_t last_epoch = 0U;
 	bool ctx_valid = false;
 	int64_t last_ctx = 0;
+	uint32_t last_seq = 0U;
+	bool have_seq = false;
 
 	ARG_UNUSED(p1);
 	ARG_UNUSED(p2);
@@ -220,16 +242,21 @@ static void sender_entry(void *p1, void *p2, void *p3)
 		bool changed;
 		int ret;
 
-		/* data of settings that are gone is not sent */
-		if (have && meta[idx].gen != radio_gen()) {
+		/* one snapshot for the check and the context: data of settings that are gone is not sent */
+		k_mutex_lock(&tx_lock, K_FOREVER); /* the settings and the context under one lock, see control() */
+		radio_get(&st);
+		if (have && meta[idx].gen != st.gen) {
+			k_mutex_unlock(&tx_lock);
+			last_seq = meta[idx].seq;
+			have_seq = true;
 			recycle(idx);
 			continue;
 		}
-		radio_get(&st);
 		changed = !ctx_valid || (uint8_t)st.gen != last_epoch;
 		if (changed || atomic_cas(&ctx_req, 1, 0) || now - last_ctx >= CTX_PERIOD_MS) {
 			ret = send_context(&st, changed, &count);
 			if (ret < 0) {
+				k_mutex_unlock(&tx_lock);
 				if (have) {
 					recycle(idx);
 				}
@@ -239,8 +266,21 @@ static void sender_entry(void *p1, void *p2, void *p3)
 			last_epoch = (uint8_t)st.gen;
 			last_ctx = now;
 		}
+		k_mutex_unlock(&tx_lock);
 		if (have) {
+			int64_t t0 = k_uptime_get();
+
+			if (have_seq && meta[idx].seq != last_seq + 1U) {
+				ws_pack_mark_loss(bufs[idx]);
+			}
+			last_seq = meta[idx].seq;
+			have_seq = true;
 			ret = send_msg(bufs[idx], meta[idx].len, WEBSOCKET_OPCODE_DATA_BINARY);
+			t0 = k_uptime_get() - t0;
+			if (t0 >= 20) {
+				slow++;
+				slow_max = MAX(slow_max, (uint32_t)t0);
+			}
 			recycle(idx);
 			if (ret < 0) {
 				break;
@@ -269,6 +309,12 @@ static void control(const char *text, size_t len)
 		reply(ctl_err(out, sizeof(out), err), out);
 		return;
 	}
+	/*
+	 * The ack must reach the client before a context of the new settings: tx_lock (recursive) is held from the
+	 * change to the end of the ack, so the sender, which sends under it, cannot overtake. No deadlock: the sender
+	 * never waits for this thread while holding it, and a send under it is bounded by SEND_MS.
+	 */
+	k_mutex_lock(&tx_lock, K_FOREVER);
 	switch (req.op) {
 	case CTL_TUNE:
 		gen = radio_set_freq(req.hz);
@@ -287,6 +333,7 @@ static void control(const char *text, size_t len)
 		break;
 	}
 	reply(ctl_ack(out, sizeof(out), (uint8_t)gen), out);
+	k_mutex_unlock(&tx_lock);
 	/* the context follows the ack */
 	atomic_set(&ctx_req, 1);
 }
@@ -295,6 +342,8 @@ static void conn_entry(void *p1, void *p2, void *p3)
 {
 	int s = POINTER_TO_INT(p1);
 	int waited = 0;
+	bool discard = false;
+	bool sender_gone = false;
 	uint8_t idx;
 
 	ARG_UNUSED(p2);
@@ -302,7 +351,8 @@ static void conn_entry(void *p1, void *p2, void *p3)
 	sock = s;
 	atomic_set(&stop_req, 0);
 	atomic_set(&ctx_req, 1);
-	k_thread_create(&send_thread, send_stack, K_THREAD_STACK_SIZEOF(send_stack), sender_entry, NULL, NULL, NULL,
+	/* the previous sender was joined before busy was cleared, so the thread struct is free */
+	(void)k_thread_create(&send_thread, send_stack, K_THREAD_STACK_SIZEOF(send_stack), sender_entry, NULL, NULL, NULL,
 			K_PRIO_PREEMPT(4), 0, K_NO_WAIT);
 	k_thread_name_set(&send_thread, "ws_send");
 	LOG_INF("client connected");
@@ -317,13 +367,32 @@ static void conn_entry(void *p1, void *p2, void *p3)
 		if (n < 0 || (type & WEBSOCKET_FLAG_CLOSE) != 0U) {
 			break;
 		}
-		if ((type & WEBSOCKET_FLAG_TEXT) != 0U && remaining == 0U) {
+		if (remaining != 0U) {
+			/* longer than the buffer: dropped whole, up to and including its last fragment */
+			discard = true;
+			continue;
+		}
+		if (discard) {
+			char out[64];
+
+			discard = false;
+			reply(ctl_err(out, sizeof(out), "message too long"), out);
+		} else if ((type & WEBSOCKET_FLAG_TEXT) != 0U) {
 			control((const char *)ws_recv_buf, (size_t)n);
 		}
 	}
 	atomic_set(&stop_req, 1);
 	(void)radio_set_on(false);
-	(void)k_thread_join(&send_thread, K_SECONDS(SEND_MS / 1000 + 2));
+	/* the sender's send is bounded by SEND_MS; wait for it, never leave it running into the next connection */
+	for (int tries = 0; tries < 5 && !sender_gone; tries++) {
+		sender_gone = k_thread_join(&send_thread, K_SECONDS(SEND_MS / 1000 + 2)) == 0;
+	}
+	if (!sender_gone) {
+		LOG_ERR("sender thread does not end: no new client");
+		(void)websocket_unregister(s);
+		sock = -1;
+		return; /* busy stays set */
+	}
 	/* the ring's run ends with the setting: the buffers are the sink's until then */
 	while (atomic_get(&in_run) != 0 && waited < 2000) {
 		k_msleep(10);
@@ -337,7 +406,7 @@ static void conn_entry(void *p1, void *p2, void *p3)
 	}
 	(void)websocket_unregister(s);
 	sock = -1;
-	LOG_INF("client gone");
+	LOG_INF("client gone, %u nodes dropped for lack of a buffer, %u overwritten, %u sends over 20 ms, longest %u ms", drops, stale, slow, slow_max);
 	atomic_set(&busy, 0);
 }
 
@@ -346,6 +415,12 @@ int stream_accept(int s)
 	if (!atomic_cas(&busy, 0, 1)) {
 		return -EBUSY;
 	}
+	/* conn_entry clears busy just before it returns: wait until the thread is really gone */
+	if (conn_started && k_thread_join(&conn_thread, K_SECONDS(2)) != 0) {
+		atomic_set(&busy, 0);
+		return -EBUSY;
+	}
+	conn_started = true;
 	k_thread_create(&conn_thread, conn_stack, K_THREAD_STACK_SIZEOF(conn_stack), conn_entry, INT_TO_POINTER(s),
 			NULL, NULL, K_PRIO_PREEMPT(5), 0, K_NO_WAIT);
 	k_thread_name_set(&conn_thread, "ws_conn");

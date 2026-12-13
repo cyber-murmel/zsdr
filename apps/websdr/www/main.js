@@ -52,6 +52,19 @@ function drawRow(row) {
   wctx.putImageData(img, 0, 0);
 }
 
+// The controls show what the board reports in its context packets (a change of the settings, or the first
+// context of the connection), except the one the user is editing.
+let ctxSeen = false;
+function reflect(c) {
+  const set = (id, v) => { const el = $(id); if (document.activeElement !== el && v !== null) el.value = v; };
+  if (c.freqHz !== null) set("freq", String(+(c.freqHz / 1e6).toFixed(6)));
+  if (c.rateHz !== null && [...$("rate").options].some((o) => o.value === String(Math.round(c.rateHz)))) {
+    set("rate", String(Math.round(c.rateHz)));
+  }
+  const g = c.gain === null || c.gain < 0 ? "auto" : String(Math.round(c.gain));
+  if ([...$("gain").options].some((o) => o.value === g)) set("gain", g);
+}
+
 function send(msg) { worker.postMessage({ cmd: "send", msg }); }
 function sendSettings() {
   send({ op: "tune", hz: Math.round(parseFloat($("freq").value) * 1e6) });
@@ -70,20 +83,20 @@ async function init() {
     return;
   }
   $("board").textContent = `${info.board} fw ${info.fw}`;
-  for (const r of info.rates) $("rate").add(new Option((r / 1e6) + " MS/s", r, false, r === 2000000));
+  for (const r of info.rates) $("rate").add(new Option((r / 1e6) + " MS/s", r, false, r === 1250000));
   for (const g of info.gains) $("gain").add(new Option(g === "auto" ? "auto" : g + " dB", g));
   $("freq").min = info.freq_min_hz / 1e6; $("freq").max = info.freq_max_hz / 1e6;
-  if (!$("rate").value || !info.rates.includes(2000000)) $("rate").selectedIndex = 0;
+  if (!$("rate").value || !info.rates.includes(1250000)) $("rate").selectedIndex = 0;
 
   worker = new Worker("worker.js", { type: "module" });
   worker.onmessage = ({ data: m }) => {
     switch (m.type) {
       case "row": drawRow(m.row); break;
-      case "ctx": stats.ctx = m.ctx; break;
+      case "ctx": stats.ctx = m.ctx; if (m.ctx.changed || !ctxSeen) reflect(m.ctx); ctxSeen = true; break;
       case "stats": Object.assign(stats, { msps: m.msps, gaps: m.gaps, lost: m.lost, buffered: m.buffered,
         fftMs: m.fftMs || stats.fftMs, fftN: m.fftN, open: m.open }); showStatus(); break;
       case "open": stats.open = true; sendSettings(); if (running) send({ op: "start" }); break;
-      case "closed": stats.open = false; showStatus(); break;
+      case "closed": stats.open = false; ctxSeen = false; showStatus(); break;
       case "ctl": if (m.msg.op === "err") status("board: " + m.msg.msg, true); break;
     }
   };

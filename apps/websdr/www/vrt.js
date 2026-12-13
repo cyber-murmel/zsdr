@@ -15,15 +15,25 @@ function q20(dv, off) {
 const CIF0_FIELDS = [[30, 1], [29, 2], [28, 2], [27, 2], [26, 2], [25, 2], [24, 1], [23, 1], [22, 1],
   [21, 2], [20, 2], [19, 1], [18, 1], [17, 2], [16, 1], [15, 2]];
 
-function parseContext(dv, off, h) {
+class Short extends Error {}
+
+// Every read is checked against the end of its packet: a malformed packet throws Short, which
+// parseMessage turns into an error count. Nothing else leaves this module.
+function need(off, n, end) {
+  if (off < 0 || off + n > end) throw new Short();
+}
+
+function parseContext(dv, off, end, h) {
   const c = { count: h.count, changed: false, freqHz: null, rateHz: null, bwHz: null, gain: null,
     epoch: null, failed: false, format: null };
+  need(off, 4, end);
   const cif0 = dv.getUint32(off);
   off += 4;
   c.changed = !!(cif0 >>> 31);
-  if (cif0 & 2) off += 4; // CIF1 present: its word follows CIF0, its fields come last
+  if (cif0 & 2) { need(off, 4, end); off += 4; } // CIF1 present: its word follows CIF0, its fields come last
   for (const [bit, words] of CIF0_FIELDS) {
     if (!((cif0 >>> bit) & 1)) continue;
+    need(off, 4 * words, end);
     switch (bit) {
       case 29: c.bwHz = q20(dv, off); break;
       case 27: c.freqHz = q20(dv, off); break;
@@ -42,35 +52,55 @@ function parseContext(dv, off, h) {
   return c;
 }
 
+// Parse one packet at pos into an event {kind, ...}, or null for a type that is skipped.
+function parsePacket(buf, dv, pos, end, hdr) {
+  const type = hdr >>> 28, count = (hdr >>> 16) & 15;
+  const tsi = (hdr >>> 22) & 3, tsf = (hdr >>> 20) & 3;
+  let off = pos + 4;
+  if (type === TYPE_DATA || type === TYPE_CONTEXT || type === 0 || type === 2 || type === 3) {
+    need(off, 4, end); off += 4; // stream id
+  }
+  if ((hdr >>> 27) & 1) { need(off, 8, end); off += 8; } // class id
+  let sec = 0, ps = 0;
+  if (tsi) { need(off, 4, end); sec = dv.getUint32(off); off += 4; }
+  if (tsf) { need(off, 8, end); ps = dv.getUint32(off) * 4294967296 + dv.getUint32(off + 4); off += 8; }
+  if (type === TYPE_DATA || type === 0) {
+    let payEnd = end, trailer = null;
+    if ((hdr >>> 26) & 1) { need(off, 4, end); payEnd -= 4; trailer = dv.getUint32(payEnd); }
+    if (payEnd < off) throw new Short();
+    const nbytes = payEnd - off;
+    return { kind: "data", d: { count, sec, ps, trailer, i8: new Int8Array(buf, off, nbytes), nsamp: nbytes >> 1,
+      // sample loss indicator (bit 12) with its enable (bit 24)
+      lost: trailer !== null && ((trailer >>> 24) & 1) === 1 && ((trailer >>> 12) & 1) === 1 } };
+  }
+  if (type === TYPE_CONTEXT) return { kind: "context", c: parseContext(dv, off, end, { count }) };
+  return null;
+}
+
 // Walk the packets of one WebSocket message. handlers.data({count, sec, ps, trailer, i8, nsamp,
 // lost}), handlers.context(ctx). Returns the number of bytes that did not parse (0 when clean).
+// A message with a malformed packet is skipped whole (no handler runs) and counts as an error.
 export function parseMessage(buf, handlers) {
   const dv = new DataView(buf);
+  const events = [];
   let pos = 0;
-  while (pos + 4 <= buf.byteLength) {
-    const hdr = dv.getUint32(pos);
-    const size = hdr & 0xffff;
-    if (size < 2 || pos + 4 * size > buf.byteLength) return buf.byteLength - pos;
-    const type = hdr >>> 28, count = (hdr >>> 16) & 15;
-    const tsi = (hdr >>> 22) & 3, tsf = (hdr >>> 20) & 3;
-    const end = pos + 4 * size;
-    let off = pos + 4;
-    if (type === TYPE_DATA || type === TYPE_CONTEXT || type === 0 || type === 2 || type === 3) off += 4; // stream id
-    if ((hdr >>> 27) & 1) off += 8; // class id
-    let sec = 0, ps = 0;
-    if (tsi) { sec = dv.getUint32(off); off += 4; }
-    if (tsf) { ps = dv.getUint32(off) * 4294967296 + dv.getUint32(off + 4); off += 8; }
-    if (type === TYPE_DATA || type === 0) {
-      let payEnd = end, trailer = null;
-      if ((hdr >>> 26) & 1) { payEnd -= 4; trailer = dv.getUint32(payEnd); }
-      const nbytes = Math.max(0, payEnd - off);
-      handlers.data({ count, sec, ps, trailer, i8: new Int8Array(buf, off, nbytes), nsamp: nbytes >> 1,
-        // sample loss indicator (bit 12) with its enable (bit 24)
-        lost: trailer !== null && ((trailer >>> 24) & 1) === 1 && ((trailer >>> 12) & 1) === 1 });
-    } else if (type === TYPE_CONTEXT) {
-      handlers.context(parseContext(dv, off, { count }));
+  try {
+    while (pos + 4 <= buf.byteLength) {
+      const hdr = dv.getUint32(pos);
+      const size = hdr & 0xffff;
+      if (size < 2 || pos + 4 * size > buf.byteLength) return buf.byteLength - pos;
+      const ev = parsePacket(buf, dv, pos, pos + 4 * size, hdr);
+      if (ev) events.push(ev);
+      pos += 4 * size;
     }
-    pos = end;
+  } catch (e) {
+    if (e instanceof Short) return buf.byteLength - pos;
+    throw e;
   }
-  return buf.byteLength - pos;
+  if (pos < buf.byteLength) return buf.byteLength - pos; // a tail shorter than a header
+  for (const ev of events) {
+    if (ev.kind === "data") handlers.data(ev.d);
+    else handlers.context(ev.c);
+  }
+  return 0;
 }

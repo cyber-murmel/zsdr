@@ -168,6 +168,60 @@ ZTEST(websdr_pack, test_loss_bit)
 	zassert_mem_equal(msg + 3U * WS_PKT_BYTES, want, WS_PKT_BYTES);
 }
 
+ZTEST(websdr_pack, test_run_index_space_with_offset)
+{
+	/* as stream.c does: the run starts at the boot-relative index, the nodes' ring index gets the offset added */
+	struct ws_pack p;
+	struct vrt_clock c;
+	uint8_t want[WS_PKT_BYTES];
+	size_t len = 0;
+	const uint64_t ring0 = 777000U;
+	const uint64_t boot0 = 123456789U;
+	const uint64_t offset = boot0 - ring0;
+
+	ws_pack_init(&p, STREAM_ID);
+	fill(1);
+	ws_pack_run(&p, RATE, boot0, false);
+	for (unsigned int k = 0; k < 3U; k++) {
+		uint64_t ring = ring0 + k * (sizeof(node) / 2U);
+
+		zassert_equal(ws_pack_add(&p, msg, &len, node, sizeof(node), ring + offset), 0);
+		vrt_clock_seek(&c, RATE, boot0 + k * (sizeof(node) / 2U));
+		libvrt_packet(want, sizeof(want), node, sizeof(node), (uint8_t)k, c.sec, vrt_clock_ps(&c), false,
+			      false);
+		zassert_mem_equal(msg + k * WS_PKT_BYTES, want, WS_PKT_BYTES, "packet %u", k);
+	}
+}
+
+ZTEST(websdr_pack, test_mark_loss)
+{
+	struct ws_pack p;
+	struct vrt_clock c;
+	uint8_t want[WS_PKT_BYTES];
+	size_t len = 0;
+	const uint64_t index = 5000;
+
+	/* a message after dropped ones: the loss bit in the first packet's trailer, the rest as it was */
+	ws_pack_init(&p, STREAM_ID);
+	fill(9);
+	ws_pack_run(&p, RATE, index, false);
+	zassert_equal(ws_pack_add(&p, msg, &len, node, sizeof(node), index), 0);
+	ws_pack_mark_loss(msg);
+	vrt_clock_seek(&c, RATE, index);
+	libvrt_packet(want, sizeof(want), node, sizeof(node), 0, c.sec, vrt_clock_ps(&c), false, true);
+	zassert_mem_equal(msg, want, WS_PKT_BYTES);
+
+	/* with the over-range flag set by the packer: it stays */
+	len = 0;
+	ws_pack_run(&p, RATE, index, false);
+	node[0] = 0x7f;
+	zassert_equal(ws_pack_add(&p, msg, &len, node, sizeof(node), index), 0);
+	ws_pack_mark_loss(msg);
+	vrt_clock_seek(&c, RATE, index);
+	libvrt_packet(want, sizeof(want), node, sizeof(node), 1, c.sec, vrt_clock_ps(&c), true, true);
+	zassert_mem_equal(msg, want, WS_PKT_BYTES);
+}
+
 ZTEST(websdr_pack, test_over_range)
 {
 	struct ws_pack p;

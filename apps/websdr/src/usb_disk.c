@@ -7,6 +7,8 @@
  */
 
 #include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <zephyr/device.h>
@@ -18,6 +20,8 @@
 #include <zephyr/usb/usbh.h>
 #include <ff.h>
 
+#include <zsdr/zsdr_place.h>
+
 #include "usb_disk.h"
 
 LOG_MODULE_REGISTER(usb_disk, LOG_LEVEL_INF);
@@ -25,7 +29,7 @@ LOG_MODULE_REGISTER(usb_disk, LOG_LEVEL_INF);
 #define FLASH_ROOT "/FLASH:/www"
 #define USB_ROOT   "/USB:/www"
 #define POLL_MS    500
-#define STACK_SIZE 3072
+#define STACK_SIZE 1600
 
 USBH_CONTROLLER_DEFINE(uhs_ctx, DEVICE_DT_GET(DT_NODELABEL(zephyr_uhc0)));
 
@@ -43,9 +47,17 @@ static struct fs_mount_t usb_mnt = {
 	.fs_data = &usb_fat,
 	.flags = FS_MOUNT_FLAG_NO_FORMAT,
 };
-/* the static file resource keeps a pointer to this */
-static char root[24] = FLASH_ROOT;
+/*
+ * The page's root is always one of two constant strings; switching is one pointer store (no copy over a buffer the
+ * HTTP server is reading). The server reads *root_slot (its resource's fs_path) at each request. It has no hook that
+ * tells when its files are closed, so a request in flight on the stick when it is unmounted fails: accepted.
+ */
+static const char *root = FLASH_ROOT;
+static const char **root_slot;
 static bool usb_mounted;
+
+/* the poll thread and the shell's mkfs both change the mount */
+static K_MUTEX_DEFINE(disk_lock);
 
 static K_THREAD_STACK_DEFINE(usb_stack, STACK_SIZE);
 static struct k_thread usb_thread;
@@ -55,6 +67,14 @@ const char *usb_disk_root(void)
 	return root;
 }
 
+static void set_root(const char *path)
+{
+	root = path;
+	if (root_slot != NULL) {
+		*root_slot = path;
+	}
+}
+
 static bool dir_exists(const char *path)
 {
 	struct fs_dirent ent;
@@ -62,30 +82,40 @@ static bool dir_exists(const char *path)
 	return fs_stat(path, &ent) == 0 && ent.type == FS_DIR_ENTRY_DIR;
 }
 
-static void poll_disk(void)
+/* the page comes from the stick when it is mounted and has a www directory, else from the flash */
+static void select_root(void)
+{
+	set_root(usb_mounted && dir_exists(USB_ROOT) ? USB_ROOT : FLASH_ROOT);
+}
+
+static bool poll_disk(void)
 {
 	bool ready = disk_access_status(CONFIG_USBH_MSC_DISK_NAME) == DISK_STATUS_OK;
+	bool failed = false;
 
+	k_mutex_lock(&disk_lock, K_FOREVER);
 	if (ready && !usb_mounted) {
 		int ret = fs_mount(&usb_mnt);
 
 		if (ret != 0) {
 			LOG_ERR("mount %s: %d", usb_mnt.mnt_point, ret);
-			/* not again at every poll */
-			k_msleep(5000);
-			return;
+			failed = true;
+		} else {
+			usb_mounted = true;
+			select_root();
+			LOG_INF("stick mounted, the page is served from %s", root);
 		}
-		usb_mounted = true;
-		if (dir_exists(USB_ROOT)) {
-			(void)strcpy(root, USB_ROOT);
-		}
-		LOG_INF("stick mounted, the page is served from %s", root);
 	} else if (!ready && usb_mounted) {
-		(void)strcpy(root, FLASH_ROOT);
+		set_root(FLASH_ROOT);
 		(void)fs_unmount(&usb_mnt);
 		usb_mounted = false;
 		LOG_INF("stick removed, the page is served from %s", root);
+	} else if (usb_mounted) {
+		/* a www directory made or removed (websdr cp) */
+		select_root();
 	}
+	k_mutex_unlock(&disk_lock);
+	return failed;
 }
 
 static void usb_entry(void *p1, void *p2, void *p3)
@@ -94,17 +124,23 @@ static void usb_entry(void *p1, void *p2, void *p3)
 	ARG_UNUSED(p2);
 	ARG_UNUSED(p3);
 	for (;;) {
-		poll_disk();
-		k_msleep(POLL_MS);
+		/* a failed mount is not tried again at every poll */
+		k_msleep(poll_disk() ? 5000 : POLL_MS);
 	}
 }
 
-int usb_disk_init(void)
+int usb_disk_init(const char **root_path)
 {
 	int ret = fs_mount(&flash_mnt);
 
+	root_slot = root_path;
+	set_root(FLASH_ROOT);
 	if (ret != 0) {
 		LOG_WRN("mount %s: %d", flash_mnt.mnt_point, ret);
+	} else if (!dir_exists("/FLASH:/www")) {
+		/* MCUmgr's file put creates files, not directories */
+		ret = fs_mkdir("/FLASH:/www");
+		LOG_INF("created /FLASH:/www: %d", ret);
 	}
 	ret = usbh_init(&uhs_ctx);
 	if (ret != 0) {
@@ -130,6 +166,181 @@ static int cmd_www(const struct shell *sh, size_t argc, char **argv)
 	return 0;
 }
 
+/* ---- shell: mkfs, cp, ls ---- */
+
+#define MKFS_WORK_BYTES 32768
+#define COPY_BYTES      4096
+#define PATH_MAX_LEN    80
+#define MAX_DEPTH       4
+
+static uint8_t mkfs_work[MKFS_WORK_BYTES] ZSDR_PSRAM_NOINIT_ATTR __aligned(4);
+static uint8_t copy_buf[COPY_BYTES] __aligned(4);
+
+static int cmd_mkfs(const struct shell *sh, size_t argc, char **argv)
+{
+	MKFS_PARM opt = {.fmt = FM_FAT32 | FM_SFD, .n_fat = 1, .align = 0, .n_root = 0, .au_size = 32768};
+	FRESULT res;
+	int ret;
+
+	if (argc < 2 || strcmp(argv[1], "yes") != 0) {
+		shell_error(sh, "this erases the USB stick: type `websdr mkfs yes`");
+		return -EINVAL;
+	}
+	if (disk_access_status(CONFIG_USBH_MSC_DISK_NAME) != DISK_STATUS_OK) {
+		shell_error(sh, "no USB disk");
+		return -ENODEV;
+	}
+	k_mutex_lock(&disk_lock, K_FOREVER);
+	if (usb_mounted) {
+		set_root(FLASH_ROOT);
+		ret = fs_unmount(&usb_mnt);
+		usb_mounted = false;
+		shell_print(sh, "unmount: %d", ret);
+	}
+	shell_print(sh, "formatting FAT32, 32 KB clusters (takes a while)...");
+	res = f_mkfs(CONFIG_USBH_MSC_DISK_NAME ":", &opt, mkfs_work, sizeof(mkfs_work));
+	shell_print(sh, "f_mkfs: FRESULT %d", (int)res);
+	ret = fs_mount(&usb_mnt);
+	if (ret == 0) {
+		usb_mounted = true;
+		select_root();
+	}
+	shell_print(sh, "mount %s: %d, the page is served from %s", usb_mnt.mnt_point, ret, root);
+	k_mutex_unlock(&disk_lock);
+	return (res == FR_OK && ret == 0) ? 0 : -EIO;
+}
+
+static int copy_file(const struct shell *sh, const char *src, const char *dst, size_t *total)
+{
+	struct fs_file_t in;
+	struct fs_file_t out;
+	size_t bytes = 0;
+	int ret;
+	ssize_t n;
+
+	fs_file_t_init(&in);
+	fs_file_t_init(&out);
+	ret = fs_open(&in, src, FS_O_READ);
+	if (ret != 0) {
+		shell_error(sh, "open %s: %d", src, ret);
+		return ret;
+	}
+	ret = fs_open(&out, dst, FS_O_CREATE | FS_O_WRITE | FS_O_TRUNC);
+	if (ret != 0) {
+		shell_error(sh, "create %s: %d", dst, ret);
+		(void)fs_close(&in);
+		return ret;
+	}
+	while ((n = fs_read(&in, copy_buf, sizeof(copy_buf))) > 0) {
+		ssize_t w = fs_write(&out, copy_buf, (size_t)n);
+
+		if (w != n) {
+			shell_error(sh, "write %s: %d", dst, (int)w);
+			ret = w < 0 ? (int)w : -ENOSPC;
+			break;
+		}
+		bytes += (size_t)n;
+	}
+	if (n < 0) {
+		shell_error(sh, "read %s: %d", src, (int)n);
+		ret = (int)n;
+	}
+	(void)fs_close(&in);
+	(void)fs_close(&out);
+	shell_print(sh, "%s -> %s  %u bytes", src, dst, (unsigned int)bytes);
+	*total += bytes;
+	return ret;
+}
+
+static int copy_tree(const struct shell *sh, const char *src, const char *dst, size_t *total, int depth)
+{
+	struct fs_dirent st;
+	struct fs_dir_t dir;
+	struct fs_dirent ent;
+	char s[PATH_MAX_LEN];
+	char d[PATH_MAX_LEN];
+	int ret = fs_stat(src, &st);
+
+	if (ret != 0) {
+		shell_error(sh, "stat %s: %d", src, ret);
+		return ret;
+	}
+	if (st.type == FS_DIR_ENTRY_FILE) {
+		return copy_file(sh, src, dst, total);
+	}
+	if (depth >= MAX_DEPTH) {
+		shell_error(sh, "too deep: %s", src);
+		return -ENAMETOOLONG;
+	}
+	if (!dir_exists(dst)) {
+		ret = fs_mkdir(dst);
+		if (ret != 0) {
+			shell_error(sh, "mkdir %s: %d", dst, ret);
+			return ret;
+		}
+	}
+	fs_dir_t_init(&dir);
+	ret = fs_opendir(&dir, src);
+	if (ret != 0) {
+		shell_error(sh, "opendir %s: %d", src, ret);
+		return ret;
+	}
+	while (ret == 0 && fs_readdir(&dir, &ent) == 0 && ent.name[0] != '\0') {
+		if (snprintf(s, sizeof(s), "%s/%s", src, ent.name) >= (int)sizeof(s) ||
+		    snprintf(d, sizeof(d), "%s/%s", dst, ent.name) >= (int)sizeof(d)) {
+			shell_error(sh, "path too long: %s", ent.name);
+			ret = -ENAMETOOLONG;
+			break;
+		}
+		ret = copy_tree(sh, s, d, total, depth + 1);
+	}
+	(void)fs_closedir(&dir);
+	return ret;
+}
+
+static int cmd_cp(const struct shell *sh, size_t argc, char **argv)
+{
+	const char *src = argc > 1 ? argv[1] : FLASH_ROOT;
+	const char *dst = argc > 2 ? argv[2] : USB_ROOT;
+	size_t total = 0;
+	int ret;
+
+	k_mutex_lock(&disk_lock, K_FOREVER);
+	ret = copy_tree(sh, src, dst, &total, 0);
+	shell_print(sh, "copied %u bytes: %d", (unsigned int)total, ret);
+	select_root();
+	k_mutex_unlock(&disk_lock);
+	shell_print(sh, "the page is served from %s", root);
+	return ret;
+}
+
+static int cmd_ls(const struct shell *sh, size_t argc, char **argv)
+{
+	const char *path = argc > 1 ? argv[1] : root;
+	struct fs_dir_t dir;
+	struct fs_dirent ent;
+	int ret;
+
+	fs_dir_t_init(&dir);
+	ret = fs_opendir(&dir, path);
+	if (ret != 0) {
+		shell_error(sh, "opendir %s: %d", path, ret);
+		return ret;
+	}
+	while (fs_readdir(&dir, &ent) == 0 && ent.name[0] != '\0') {
+		if (ent.type == FS_DIR_ENTRY_DIR) {
+			shell_print(sh, "%10s  %s/", "<dir>", ent.name);
+		} else {
+			shell_print(sh, "%10u  %s", (unsigned int)ent.size, ent.name);
+		}
+	}
+	(void)fs_closedir(&dir);
+	return 0;
+}
+
 SHELL_STATIC_SUBCMD_SET_CREATE(websdr_cmds, SHELL_CMD(www, NULL, "the directory the page is served from", cmd_www),
+			       SHELL_CMD_ARG(mkfs, NULL, "yes: format the USB disk as FAT32 (erases it)", cmd_mkfs, 1, 1),
+			       SHELL_CMD_ARG(cp, NULL, "[src [dst]]: copy a tree, default /FLASH:/www to /USB:/www", cmd_cp, 1, 2),
+			       SHELL_CMD_ARG(ls, NULL, "[path]: list a directory with sizes", cmd_ls, 1, 1),
 			       SHELL_SUBCMD_SET_END);
 SHELL_CMD_REGISTER(websdr, &websdr_cmds, "browser SDR", NULL);

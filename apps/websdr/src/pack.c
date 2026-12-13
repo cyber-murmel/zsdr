@@ -60,3 +60,11 @@ int ws_pack_add(struct ws_pack *p, uint8_t *msg, size_t *len, const uint8_t *pay
 
 	return 0;
 }
+
+void ws_pack_mark_loss(uint8_t *msg)
+{
+	uint8_t *tr = msg + VRT_DATA_HDR_BYTES + WS_PKT_PAYLOAD;
+	const uint32_t cur = ((uint32_t)tr[0] << 24) | ((uint32_t)tr[1] << 16) | ((uint32_t)tr[2] << 8) | tr[3];
+
+	vrt_put_trailer(tr, cur | vrt_trailer_word(false, false, true));
+}

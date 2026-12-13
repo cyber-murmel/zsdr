@@ -13,10 +13,10 @@
 
 #include "vrt_pkt.h"
 
-/* One ring node of 8+8 bit items per packet, 8 packets per message: 32832 bytes. */
+/* One ring node of 8+8 bit items per packet, WS_MSG_PKTS packets per message (4: 16 KB). */
 #define WS_PKT_PAYLOAD 4080U
 #define WS_PKT_BYTES   (VRT_DATA_HDR_BYTES + WS_PKT_PAYLOAD + VRT_TRAILER_BYTES)
-#define WS_MSG_PKTS    8U
+#define WS_MSG_PKTS    4U
 #define WS_MSG_BYTES   (WS_MSG_PKTS * WS_PKT_BYTES)
 
 /* every this many words of a payload are looked at for the over-range flag */
@@ -51,5 +51,11 @@ void ws_pack_loss(struct ws_pack *p);
  */
 int ws_pack_add(struct ws_pack *p, uint8_t *msg, size_t *len, const uint8_t *payload, size_t bytes,
 		uint64_t index);
+
+/**
+ * Messages before `msg` were dropped: set the sample loss bit in the trailer of its first packet (a packet of
+ * WS_PKT_PAYLOAD bytes), keeping the other indicators. The packet count and the time stamp show the gap too.
+ */
+void ws_pack_mark_loss(uint8_t *msg);
 
 #endif

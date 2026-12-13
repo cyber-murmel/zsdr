@@ -8,8 +8,11 @@
 #ifndef WEBSDR_USB_DISK_H_
 #define WEBSDR_USB_DISK_H_
 
-/** Mount the flash volume, bring up the USB host and the thread that follows the stick. */
-int usb_disk_init(void);
+/**
+ * Mount the flash volume, bring up the USB host and the thread that follows the stick. `root_path` is the HTTP
+ * resource's fs_path: it is set to the current root, and kept up to date with one pointer store.
+ */
+int usb_disk_init(const char **root_path);
 
 /** The directory the page is served from (changes with the stick). */
 const char *usb_disk_root(void);

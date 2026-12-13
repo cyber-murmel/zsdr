@@ -24,3 +24,8 @@ target_include_directories(app PRIVATE src ${vrt_dir} ${CMAKE_CURRENT_LIST_DIR}/
 zephyr_linker_sources(SECTIONS sections-rom.ld)
 zephyr_linker_section(NAME http_resource_desc_websdr_service KVMA RAM_REGION GROUP RODATA_REGION)
 zephyr_linker_sources(RAM_SECTIONS net_psram_s31.ld)
+
+# MCUmgr's arm gate (src/netsvc.c, lib/app_common/net/mcumgr.conf appended by sysbuild.cmake)
+if(CONFIG_MCUMGR)
+  target_sources(app PRIVATE src/netsvc.c)
+endif()

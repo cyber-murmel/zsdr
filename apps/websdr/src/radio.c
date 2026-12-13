@@ -24,7 +24,7 @@ LOG_MODULE_REGISTER(radio, LOG_LEVEL_INF);
 
 extern bool zsdr_ready;
 
-#define STACK_SIZE 3072
+#define STACK_SIZE 1920
 #define PRIO       K_PRIO_PREEMPT(2)
 #define WAKE_NODES 4U
 /* the bandwidth the filter gets is the rate in MHz, not below this */
@@ -38,7 +38,7 @@ static struct k_spinlock lock;
 
 static struct radio_state want = {
 	.freq_hz = 2437000000ULL,
-	.rate_hz = 1000000U,
+	.rate_hz = 1250000U,
 	.gain = 0,
 	.on = false,
 	.gen = 1U,
@@ -196,7 +196,7 @@ static void ring_sink(void *user, uint8_t *node, uint64_t index)
 	/* index counts bytes, two to a sample (8+8 bit) */
 	if (run_first) {
 		run_first = false;
-		stream_run_start(&run_state, radio_boot_index(run_rate) - (index >> 1));
+		stream_run_start(&run_state, radio_boot_index(run_rate), index >> 1);
 	}
 	at = index;
 	stream_node(node + ZSDR_DIAG16_HOLE, at >> 1, node_valid, &at);

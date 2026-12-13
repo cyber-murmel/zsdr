@@ -3,7 +3,7 @@
 """Host stand-in for the board's web side: static files, GET /info and the WebSocket /iq with a
 synthetic complex tone in noise as VRT 49.2 packets, paced in real time (needs `websockets`).
 
-  mock_server.py [--port 8080] [--www DIR] [--rate 2000000] [--tone 125000]
+  mock_server.py [--port 8080] [--www DIR] [--rate 1250000] [--tone 125000]
 
 Control (text JSON): tune, rate, gain, start, stop. Each setting change bumps the settings epoch, answers
 {"op":"ack","epoch":N} and sends a context packet carrying it. A context also goes out at connect and
@@ -187,7 +187,7 @@ def parser():
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8080)
     p.add_argument("--www", default=str(Path(__file__).resolve().parents[1] / "www"))
-    p.add_argument("--rate", type=int, default=2000000, choices=RATES)
+    p.add_argument("--rate", type=int, default=1250000, choices=RATES)
     p.add_argument("--tone", type=float, default=125000.0)
     return p
 

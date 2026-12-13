@@ -24,7 +24,7 @@ from conftest import REPO
 pytest.importorskip("playwright")
 from playwright.sync_api import sync_playwright  # noqa: E402
 
-RATE = 2000000
+RATE = 1250000
 N = 1024
 
 

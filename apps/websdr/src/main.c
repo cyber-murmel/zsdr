@@ -98,8 +98,7 @@ int main(void)
 	}
 	len = ctl_info(info_json, sizeof(info_json), BOARD_NAME, APP_VERSION_STRING, radio_gain_max());
 	info_len = len > 0 ? (size_t)len : 0U;
-	(void)usb_disk_init();
-	page_detail.fs_path = usb_disk_root();
+	(void)usb_disk_init(&page_detail.fs_path);
 	ret = http_server_start();
 	if (ret != 0) {
 		LOG_ERR("http_server_start: %d", ret);

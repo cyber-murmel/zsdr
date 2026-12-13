@@ -36,6 +36,11 @@
 	/* the stream sender and connection stacks (sockets only, no flash) */
 	*(.noinit.*apps/websdr/src/stream.c.3)
 	*(.noinit.*apps/websdr/src/stream.c.4)
+	/* the transmit data buffers and their net_buf records (net_pkt.c.7, .6): the MAC's DMA reads them from PSRAM
+	 * with the mixed bursts of the driver (eth_esp32_dwc_ether_1000.c). Not the net_pkt slab (slab free lists are
+	 * built before PSRAM is accessible) and not the receive buffers. */
+	*(.noinit.*subsys/net/ip/net_pkt.c.7)
+	*(.noinit.*subsys/net/ip/net_pkt.c.6)
 	. = ALIGN(64);
 } > ext_dram_seg
 #endif

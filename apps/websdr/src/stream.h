@@ -16,8 +16,9 @@
 
 /* the radio thread's side */
 
-/** A run of the ring starts with the settings `state`; its first node is the sample `index` of the boot's time. */
-void stream_run_start(const struct radio_state *state, uint64_t index);
+/** A run of the ring starts with the settings `state`; its first node is the sample `boot_index` of the boot's time
+ * and `ring_index` of the ring; the nodes' indices of stream_node() are the ring's. */
+void stream_run_start(const struct radio_state *state, uint64_t boot_index, uint64_t ring_index);
 
 /** One node of the ring: `payload` (ZSDR_DIAG16_PAYLOAD bytes), `index` its first sample, `valid` asks after the copy. */
 void stream_node(const uint8_t *payload, uint64_t index, bool (*valid)(void *arg), void *arg);
