@@ -170,6 +170,8 @@ bool ws_pack_copy_sum_pie(uint8_t *dst, const uint8_t *src, size_t length_bytes,
 		return false;
 	}
 	ws_pie_copy_sum(dst, src, length_bytes / PIE_BLOCK_BYTES, out);
+	/* the vector stores must have reached the cache before the caller's write back of the segment reads it */
+	__asm__ volatile("fence" ::: "memory");
 	ws_pack_pie_fold(out, sum, clipped);
 	pie_packets++;
 	return true;
