@@ -50,6 +50,14 @@ void mode_stamp(enum mode_stamp stamp);
 /** Once from main(), with the network up: the owner thread; it brings the library up and starts the first mode. */
 void mode_init(struct net_if *iface);
 
+#if defined(CONFIG_MULTIAPP_WEB)
+/**
+ * Web build: end the subscription and the receive mode, then the owner thread. Bounded: -EBUSY when the
+ * receive mode would not stop or the thread did not end (the host then reboots).
+ */
+int mode_stop(void);
+#endif
+
 /** The subscriber came (a new one or a takeover) or went. */
 void mode_sub(bool live);
 /** `vrt rx start` and `vrt rx stop`. */

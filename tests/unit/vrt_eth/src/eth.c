@@ -225,6 +225,8 @@ ZTEST(vrt_eth, test_cells_span_nodes_and_flag_loss)
 	zassert_equal(vrt_cell_meta(&cells, rd)->index, index);
 	zassert_false(vrt_cell_meta(&cells, rd + 1U)->loss);
 	zassert_equal(vrt_cell_meta(&cells, rd + 1U)->index, index + pl / 2U);
+	/* the 5 nodes skipped (5 * 2040 samples) and the half cell of 720 B (360 samples) that went with them */
+	zassert_equal(vrt_cells_lost_samples(&cells), 5U * 2040U + 360U);
 }
 
 /* 80 MS/s, 4+4 bit: a byte is a sample, so the index runs one a byte, packets cover as many samples as bytes */
@@ -285,17 +287,30 @@ ZTEST(vrt_eth, test_cells_at_80_ms_s_count_one_sample_a_byte)
 
 ZTEST(vrt_eth, test_cells_full_drops_whole_nodes_and_aborts)
 {
-	uint64_t index = 0;
+	uint64_t index = 0, lost;
 	uint32_t rd = 0, dropped = 0;
 
 	vrt_cells_init(&cells, &cell_mem[0][0], cell_meta, NCELLS, STRIDE);
 	vrt_cells_start(&cells, 1440, 20000000U, 2412000000ULL, -1, 0, false, false);
 	/* nothing is sent: the cells fill after 8 * 1440 B, then whole nodes drop */
 	for (int n = 0; n < 10; n++) {
+		uint64_t before = vrt_cells_lost_samples(&cells);
+
 		fill_node(index);
 		if (vrt_cells_push(&cells, node, sizeof(node), index) == 0) {
 			vrt_cells_commit(&cells);
+			zassert_equal(vrt_cells_lost_samples(&cells), before, "a node that fits loses nothing");
 		} else {
+			/* a dropped node is 4080 B of 2 B samples; the first drop also counts the part cell
+			 * that was under construction, the next ones find none
+			 */
+			uint64_t step = vrt_cells_lost_samples(&cells) - before;
+
+			if (dropped == 0U) {
+				zassert_true(step >= 2040U, "first drop %llu", (unsigned long long)step);
+			} else {
+				zassert_equal(step, 2040U, "later drop");
+			}
 			dropped++;
 		}
 		index += 2040U;
@@ -320,7 +335,10 @@ ZTEST(vrt_eth, test_cells_full_drops_whole_nodes_and_aborts)
 	index += 2040U;
 	fill_node(index);
 	zassert_equal(vrt_cells_push(&cells, node, sizeof(node), index), 0);
+	lost = vrt_cells_lost_samples(&cells);
 	vrt_cells_abort(&cells);
+	/* the node that was copied is lost with all it filled: 2040 samples less the part sent before it */
+	zassert_true(vrt_cells_lost_samples(&cells) > lost, "an abort counts what the node had filled");
 	zassert_equal(vrt_cells_avail(&cells, rd), 0U);
 	index += 2040U;
 	fill_node(index);

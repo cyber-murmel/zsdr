@@ -23,6 +23,16 @@
 /** Open the control port, start the control thread (and the status thread, take the receive hook, in a build with the transmit mode). */
 int net_init(const struct device *eth, struct net_if *iface);
 
+#if defined(CONFIG_MULTIAPP_WEB)
+/**
+ * Web build, first half of the stop: close both control ports, wait for the receive callbacks, end the control
+ * thread. -EBUSY when one does not end in its bound. Nothing queues a reply after it returns 0.
+ */
+int net_stop_input(void);
+/** Second half, once the receive mode is stopped: no reply frame is in the MAC any more. -EBUSY if one is. */
+int net_stop_output(void);
+#endif
+
 /**
  * A datagram of up to VRT_CMD_ACK_BYTES (replies, acknowledges of VITA commands) to a host that wrote to us: from the
  * slots in group 3, in every mode. 0, or -errno (too long, no slot, no descriptor).

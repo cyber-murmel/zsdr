@@ -820,10 +820,8 @@ cd75f756	apps/ubertooth	#include "../../../tests/unit/ubertooth/src/txref.h"	The
 73c4c5180342	apps/multiapp	"/zsdr-web/index.html"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
 73c4c5180342	apps/multiapp	"1"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
 73c4c5180342	apps/multiapp	"192.0.2.77"	Text of the web build's test apps (webtest, failtest, hello) or their shell commands, new with the web build
-73c4c5180342	apps/multiapp	"<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>vrt_49_2</title></head><body>"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
 73c4c5180342	apps/multiapp	"<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>zsdr-web</title></head><body>"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
 73c4c5180342	apps/multiapp	"<h1>The zsdr-web page is not on this board</h1><p>Its files belong in the folder www/zsdr-web of the "	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
-73c4c5180342	apps/multiapp	"<h1>vrt_49_2</h1><p>This app streams VITA 49.2 over UDP. It has no page of its own yet.</p>"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
 73c4c5180342	apps/multiapp	"<p><a href=\"/\">Back to the list of apps</a></p></body></html>\n"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
 73c4c5180342	apps/multiapp	"Browser SDR: VITA 49.2 over a WebSocket to the page"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
 73c4c5180342	apps/multiapp	"Host"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
@@ -956,3 +954,18 @@ cd75f756	apps/ubertooth	#include "../../../tests/unit/ubertooth/src/txref.h"	The
 73c4c5180342	apps/multiapp	"busy: a command of the app is not finished"	HTTP 409 body of the stop refused while a disk command runs
 73c4c5180342	apps/multiapp	"busy: a command of the running app is not finished"	HTTP 409 body of the run (a switch) refused while a disk command runs
 73c4c5180342	apps/zsdr-web	"the app is being stopped: no disk command now"	Shell error of a disk command refused once the unload was agreed
+73c4c5180342	apps/multiapp	"\""	State and stop hook of vrt_49_2 in the web build (apps/multiapp/ext/vrt_ext.c) and its gzipped page: JSON, include and log text, new with the web build
+73c4c5180342	apps/multiapp	"\"rate_hz\":%u,\"frequency_hz\":%llu,\"gain\":%d,\"streaming\":%s,\"dropped_samples\":%llu}"	State and stop hook of vrt_49_2 in the web build (apps/multiapp/ext/vrt_ext.c) and its gzipped page: JSON, include and log text, new with the web build
+73c4c5180342	apps/multiapp	"null"	State and stop hook of vrt_49_2 in the web build (apps/multiapp/ext/vrt_ext.c) and its gzipped page: JSON, include and log text, new with the web build
+73c4c5180342	apps/multiapp	"web callbacks: %d"	State and stop hook of vrt_49_2 in the web build (apps/multiapp/ext/vrt_ext.c) and its gzipped page: JSON, include and log text, new with the web build
+73c4c5180342	apps/multiapp	"{\"address\":\"%s\",\"control_port\":%d,\"subscriber\":%s%s%s,\"subscriber_port\":%u,"	State and stop hook of vrt_49_2 in the web build (apps/multiapp/ext/vrt_ext.c) and its gzipped page: JSON, include and log text, new with the web build
+73c4c5180342	apps/multiapp	#include "multiapp_vrt_49_2.html.gz.inc"	State and stop hook of vrt_49_2 in the web build (apps/multiapp/ext/vrt_ext.c) and its gzipped page: JSON, include and log text, new with the web build
+73c4c5180342	apps/multiapp	#include "peer.h"	State and stop hook of vrt_49_2 in the web build (apps/multiapp/ext/vrt_ext.c) and its gzipped page: JSON, include and log text, new with the web build
+73c4c5180342	apps/multiapp	#include "vrt_app.h"	State and stop hook of vrt_49_2 in the web build (apps/multiapp/ext/vrt_ext.c) and its gzipped page: JSON, include and log text, new with the web build
+73c4c5180342	apps/multiapp	#include <zephyr/net/ethernet.h>	State and stop hook of vrt_49_2 in the web build (apps/multiapp/ext/vrt_ext.c) and its gzipped page: JSON, include and log text, new with the web build
+73c4c5180342	apps/multiapp	#include <zephyr/net/net_if.h>	State and stop hook of vrt_49_2 in the web build (apps/multiapp/ext/vrt_ext.c) and its gzipped page: JSON, include and log text, new with the web build
+73c4c5180342	apps/vrt_49_2	"a receive callback does not end"	Log text of the web build's stop (net_stop_input, mode_stop, net_stop_output), new with the stop hook; extension-only code
+73c4c5180342	apps/vrt_49_2	"a reply frame never completed"	Log text of the web build's stop (net_stop_input, mode_stop, net_stop_output), new with the stop hook; extension-only code
+73c4c5180342	apps/vrt_49_2	"the control thread did not end"	Log text of the web build's stop (net_stop_input, mode_stop, net_stop_output), new with the stop hook; extension-only code
+73c4c5180342	apps/vrt_49_2	"the mode owner did not end"	Log text of the web build's stop (net_stop_input, mode_stop, net_stop_output), new with the stop hook; extension-only code
+73c4c5180342	apps/vrt_49_2	"the receive mode did not stop"	Log text of the web build's stop (net_stop_input, mode_stop, net_stop_output), new with the stop hook; extension-only code

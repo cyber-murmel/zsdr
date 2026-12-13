@@ -26,3 +26,5 @@ target_include_directories(app PRIVATE ${APP} ${CMAKE_CURRENT_LIST_DIR}/../../..
 # rx_verify.c is compiled with the check on and nothing else is.
 set_source_files_properties(${APP}/rx_verify.c src/vfy.c
   PROPERTIES COMPILE_DEFINITIONS CONFIG_APP_VRT_RX80_VERIFY=1)
+# the count of lost samples is kept by the web build only: the test asks for it
+target_compile_definitions(app PRIVATE VRT_CELLS_COUNT_LOST=1)

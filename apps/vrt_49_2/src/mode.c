@@ -434,12 +434,23 @@ static int perform(enum vrt_mode_act act)
 ZSDR_STACK_DEFINE(owner_stack, 4096);
 static struct k_thread owner_thread;
 
+#if defined(CONFIG_MULTIAPP_WEB)
+static atomic_t owner_quit;
+static bool owner_started;
+#endif
+
 static void owner_loop(void)
 {
 	int64_t last_retry = 0;
 
 	for (;;) {
 		const int tmo = k_sem_take(&wake, K_MSEC(RETRY_MS));
+
+#if defined(CONFIG_MULTIAPP_WEB)
+		if (atomic_get(&owner_quit) != 0) {
+			return;
+		}
+#endif
 
 		for (int i = 0; i < 16; i++) {
 			enum vrt_mode_act act;
@@ -517,6 +528,10 @@ void mode_init(struct net_if *iface)
 {
 	ARG_UNUSED(iface);
 	vrt_mode_init(&owner_state);
+#if defined(CONFIG_MULTIAPP_WEB)
+	atomic_set(&owner_quit, 0);
+	owner_started = true;
+#endif
 	k_thread_create(&owner_thread, owner_stack, K_THREAD_STACK_SIZEOF(owner_stack), owner_entry, NULL, NULL,
 			NULL, OWNER_PRIO, 0, K_FOREVER);
 	k_thread_name_set(&owner_thread, "vrt_mode");
@@ -529,6 +544,45 @@ void mode_init(struct net_if *iface)
 		(unsigned int)(G3_MAX - ROUND_UP((uintptr_t)__zsdr_grp3_end, 16U)));
 #endif
 }
+
+#if defined(CONFIG_MULTIAPP_WEB)
+#define OWNER_IDLE_WAIT_MS 8000
+#define OWNER_JOIN_MS 5000
+
+static bool owner_is_idle(void)
+{
+	k_spinlock_key_t key = k_spin_lock(&mlock);
+	const bool idle = owner_state.state == VRT_MODE_IDLE && cur_act == VRT_ACT_NONE;
+
+	k_spin_unlock(&mlock, key);
+	return idle;
+}
+
+int mode_stop(void)
+{
+	if (!owner_started) {
+		return 0;
+	}
+	mode_sub(false);
+	mode_rx_enable(false);
+	for (int waited_ms = 0; !owner_is_idle(); waited_ms += 10) {
+		/* A failed stop of the radio is tried again by the owner within about a second: wait out the bound. */
+		if (waited_ms >= OWNER_IDLE_WAIT_MS) {
+			LOG_ERR("the receive mode did not stop");
+			return -EBUSY;
+		}
+		k_msleep(10);
+	}
+	atomic_set(&owner_quit, 1);
+	k_sem_give(&wake);
+	if (k_thread_join(&owner_thread, K_MSEC(OWNER_JOIN_MS)) != 0) {
+		LOG_ERR("the mode owner did not end");
+		return -EBUSY;
+	}
+	owner_started = false;
+	return 0;
+}
+#endif
 
 void mode_print(const struct shell *sh)
 {

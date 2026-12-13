@@ -68,6 +68,9 @@ PROGRAM = textwrap.dedent("""\
             }
             int ret = body.too_long ? -90 : webproto_parse_request(body.text, &r);
             printf("%d|%s|%d\\n", ret, ret ? "" : r.app, ret ? 0 : r.force);
+        } else if (argv[1][0] == 's') {
+            printf("%d %d %d %d\\n", webproto_stop_has_work(0), webproto_stop_has_work(1), webproto_stop_has_work(2),
+                   webproto_stop_has_work(3));
         } else if (argv[1][0] == 'r') {
             printf("%d %d %d %d\\n", webproto_run_status(0, 0), webproto_run_status(1, 0),
                    webproto_run_status(1, 1), webproto_run_status(0, 1));
@@ -235,3 +238,15 @@ def test_an_origin_the_capture_buffer_dropped_does_not_count_as_no_origin(driver
     assert driver("w", "http://192.0.2.7", "192.0.2.7", "zsdr", "0") == "1"
     assert driver("w", "http://192.0.2.7", "192.0.2.7", "zsdr", "1") == "0"
     assert driver("w", "http://evil.example", "192.0.2.7", "zsdr", "0") == "0"
+
+
+def test_a_stop_has_work_while_the_app_runs_or_starts(driver):
+    # stopped, starting, running, stopping: a stop in the start waits behind it (web.c act_stop)
+    assert driver("s") == "0 1 1 0"
+
+
+def test_act_stop_asks_the_helper_and_not_for_running_alone():
+    text = (SRC / "web.c").read_text()
+    body = text[text.index("static void act_stop"):]
+    body = body[:body.index("\n}\n")]
+    assert "webproto_stop_has_work(" in body and "MULTIAPP_RUNNING" not in body

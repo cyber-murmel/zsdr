@@ -262,6 +262,26 @@ ZSDR_STACK_DEFINE(ctl_stack, 4096);
 static const struct device *eth_dev;
 static struct net_if *iface;
 
+#if defined(CONFIG_MULTIAPP_WEB)
+/* the two control ports, kept so that the web build's stop can close them */
+static struct net_context *ctl_contexts[2];
+static atomic_t ctl_quit;
+static atomic_t ctl_closing;   /* the stop began: a datagram that still arrives is dropped */
+static atomic_t recv_active;   /* receive callbacks inside recv_cb() */
+static bool ctl_started;
+
+static bool ctl_wanted(void)
+{
+	return atomic_get(&ctl_quit) == 0;
+}
+#else
+/* The standalone image's control thread runs until the board is reset. */
+static bool ctl_wanted(void)
+{
+	return true;
+}
+#endif
+
 static uint64_t now_ns(void)
 {
 	return k_cyc_to_ns_floor64(k_cycle_get_64());
@@ -590,8 +610,8 @@ static bool peer_valid(const struct peer *peer)
 }
 
 /* Called by the RX thread: copy out what is needed, give the packet back. */
-static void recv_cb(struct net_context *ctx, struct net_pkt *pkt, union net_ip_header *ip_header,
-		    union net_proto_header *proto_hdr, int status, void *user)
+static void recv_packet(struct net_pkt *pkt, union net_ip_header *ip_header, union net_proto_header *proto_hdr,
+			int status)
 {
 	struct ctlmsg message;
 	struct net_linkaddr *link_address;
@@ -599,11 +619,6 @@ static void recv_cb(struct net_context *ctx, struct net_pkt *pkt, union net_ip_h
 	bool accepted;
 	const int64_t now = k_uptime_get();
 
-	ARG_UNUSED(ctx);
-	ARG_UNUSED(user);
-	if (pkt == NULL) {
-		return;
-	}
 	message.ns = now_ns();
 	if (status != 0) {
 		goto out;
@@ -651,6 +666,27 @@ out:
 	net_pkt_unref(pkt);
 }
 
+static void recv_cb(struct net_context *ctx, struct net_pkt *pkt, union net_ip_header *ip_header,
+		    union net_proto_header *proto_hdr, int status, void *user)
+{
+	ARG_UNUSED(ctx);
+	ARG_UNUSED(user);
+	if (pkt == NULL) {
+		return;
+	}
+#if defined(CONFIG_MULTIAPP_WEB)
+	atomic_inc(&recv_active);
+	if (atomic_get(&ctl_closing) != 0) {
+		net_pkt_unref(pkt);
+	} else {
+		recv_packet(pkt, ip_header, proto_hdr, status);
+	}
+	atomic_dec(&recv_active);
+#else
+	recv_packet(pkt, ip_header, proto_hdr, status);
+#endif
+}
+
 static int open_ctx(net_sa_family_t family)
 {
 	struct net_context *ctx;
@@ -659,6 +695,9 @@ static int open_ctx(net_sa_family_t family)
 	if (ret != 0) {
 		return ret;
 	}
+#if defined(CONFIG_MULTIAPP_WEB)
+	ctl_contexts[family == NET_AF_INET6 ? 0 : 1] = ctx;
+#endif
 	if (family == NET_AF_INET6) {
 		struct net_sockaddr_in6 address = {.sin6_family = NET_AF_INET6, .sin6_port = net_htons(CONFIG_APP_VRT_PORT)};
 
@@ -1094,7 +1133,7 @@ static void ctl_entry(void *p1, void *p2, void *p3)
 	ARG_UNUSED(p1);
 	ARG_UNUSED(p2);
 	ARG_UNUSED(p3);
-	for (;;) {
+	while (ctl_wanted()) {
 		k_timeout_t wait = K_MSEC(100);
 
 		/* Silence is credited at receipt (ctl_proto_heard()), so the drain only keeps the tick's view fresh.
@@ -1169,6 +1208,14 @@ int net_init(const struct device *eth, struct net_if *netif)
 	eth_dev = eth;
 	iface = netif;
 	memset(&net, 0, sizeof(net));
+#if defined(CONFIG_MULTIAPP_WEB)
+	/* a thread object that ended earlier is not started again */
+	memset(&ctl_thread, 0, sizeof(ctl_thread));
+	memset(ctl_contexts, 0, sizeof(ctl_contexts));
+	atomic_set(&ctl_quit, 0);
+	atomic_set(&ctl_closing, 0);
+	atomic_set(&recv_active, 0);
+#endif
 	memcpy(net.mac, net_if_get_link_addr(netif)->addr, 6);
 	k_mutex_init(&plk);
 	k_msgq_init(&ctl_q, ctl_q_buf, sizeof(struct ctlmsg), CTL_Q_MSGS);
@@ -1198,6 +1245,9 @@ int net_init(const struct device *eth, struct net_if *netif)
 	k_thread_name_set(thread, "vrt_ctl");
 	VRT_PIN(thread, 0);
 	k_thread_start(thread);
+#if defined(CONFIG_MULTIAPP_WEB)
+	ctl_started = true;
+#endif
 #if defined(CONFIG_APP_VRT_TX)
 	thread = k_thread_create(&st_thread, st_stack, K_THREAD_STACK_SIZEOF(st_stack), st_entry, NULL, NULL, NULL,
 			    ST_PRIO, 0, K_FOREVER);
@@ -1217,6 +1267,94 @@ int net_init(const struct device *eth, struct net_if *netif)
 #endif
 	return ret;
 }
+
+#if defined(CONFIG_MULTIAPP_WEB)
+#define RECV_WAIT_MS 500
+#define RECV_SETTLE_MS 10   /* a callback the stack dispatched just before the counter: it ends in a few instructions */
+#define CTL_JOIN_MS 12000   /* a command inside mode_rx_enter() waits for an owner action (6 s at most) */
+#define SLOTS_WAIT_MS 500
+
+static void close_control_ports(void)
+{
+	for (unsigned int k = 0; k < ARRAY_SIZE(ctl_contexts); k++) {
+		struct net_context *ctx = ctl_contexts[k];
+
+		if (ctx == NULL) {
+			continue;
+		}
+		ctl_contexts[k] = NULL;
+		(void)net_context_recv(ctx, NULL, K_NO_WAIT, NULL);
+		(void)net_context_put(ctx);
+	}
+}
+
+static int wait_receive_callbacks(void)
+{
+	for (int waited_ms = 0; atomic_get(&recv_active) != 0; waited_ms++) {
+		if (waited_ms >= RECV_WAIT_MS) {
+			return -EBUSY;
+		}
+		k_msleep(1);
+	}
+	k_msleep(RECV_SETTLE_MS);
+	return 0;
+}
+
+static bool slots_busy(void)
+{
+	for (unsigned int k = 0; k < SLOTS; k++) {
+		if (atomic_get(&net.slots[k].busy) != 0) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static int wait_reply_slots(void)
+{
+	for (int waited_ms = 0; slots_busy(); waited_ms++) {
+		if (waited_ms >= SLOTS_WAIT_MS) {
+			return -EBUSY;
+		}
+		k_msleep(1);
+	}
+	/* slot_done() clears the flag and returns: the same few instructions as above */
+	k_msleep(RECV_SETTLE_MS);
+	return 0;
+}
+
+int net_stop_input(void)
+{
+	int ret;
+
+	if (!ctl_started) {
+		return 0;
+	}
+	atomic_set(&ctl_closing, 1);
+	close_control_ports();
+	ret = wait_receive_callbacks();
+	if (ret != 0) {
+		LOG_ERR("a receive callback does not end");
+		return ret;
+	}
+	atomic_set(&ctl_quit, 1);
+	if (k_thread_join(&ctl_thread, K_MSEC(CTL_JOIN_MS)) != 0) {
+		LOG_ERR("the control thread did not end");
+		return -EBUSY;
+	}
+	ctl_started = false;
+	return 0;
+}
+
+int net_stop_output(void)
+{
+	if (wait_reply_slots() != 0) {
+		LOG_ERR("a reply frame never completed");
+		return -EBUSY;
+	}
+	return 0;
+}
+#endif
 
 void net_print(const struct shell *sh)
 {

@@ -85,9 +85,21 @@ uint64_t copy_sum(uint32_t *restrict dest, const uint32_t *restrict source, size
 	return ((uint64_t)sum_high << 32) | sum_low;
 }
 
+/* The count of lost samples exists in the web build only (vrt_cells.h). */
+static ALWAYS_INLINE void count_lost(struct vrt_cells *cells, uint64_t samples)
+{
+#if VRT_CELLS_LOST_SAMPLES
+	cells->lost_samples += samples;
+#else
+	(void)cells;
+	(void)samples;
+#endif
+}
+
 static void gap(struct vrt_cells *cells)
 {
 	/* The cell under construction is not a packet: its samples are lost too. */
+	count_lost(cells, (((uint64_t)(cells->wr - cells->wr_c) * cells->pl) + cells->off) >> cells->shift);
 	cells->wr = cells->wr_c;
 	cells->off = 0U;
 	cells->off_c = 0U;
@@ -105,12 +117,14 @@ int vrt_cells_push(struct vrt_cells *cells, const uint8_t *data, size_t len, uin
 	if (cells->have_next && index != cells->next_index) {
 		/* The ring skipped nodes. */
 		gap(cells);
+		count_lost(cells, index - cells->next_index);
 	}
 	cells->next_index = index + (len >> cells->shift);
 	cells->have_next = true;
 	need = (uint32_t)((cells->off + len + cells->pl - 1U) / cells->pl);
 	if (cells->wr + need - (uint32_t)atomic_get(&cells->released) > cells->ncells) {
 		gap(cells);
+		count_lost(cells, len >> cells->shift);
 		cells->dropped_nodes++;
 		return -ENOSPC;
 	}

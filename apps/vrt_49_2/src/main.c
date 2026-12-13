@@ -30,6 +30,11 @@
 LOG_MODULE_REGISTER(vrt, LOG_LEVEL_INF);
 
 static struct net_mgmt_event_callback addr_cb;
+#if defined(CONFIG_MULTIAPP_WEB)
+static bool addr_cb_added;
+/* main() has run to its end: a stop that came earlier would find nothing set up yet, and main() would then set it up */
+static atomic_t main_finished;
+#endif
 
 /* The board's addresses to the log: where to point the host tools */
 static void addr_event(struct net_mgmt_event_callback *callback, uint64_t event, struct net_if *iface)
@@ -58,7 +63,21 @@ static void addr_event(struct net_mgmt_event_callback *callback, uint64_t event,
 	}
 }
 
+#if defined(CONFIG_MULTIAPP_WEB)
+static int bring_up(void);
+
 int main(void)
+{
+	int ret = bring_up();
+
+	atomic_set(&main_finished, 1);
+	return ret;
+}
+
+static int bring_up(void)
+#else
+int main(void)
+#endif
 {
 	struct net_if *iface = net_if_get_first_by_type(&NET_L2_GET_NAME(ETHERNET));
 	const struct device *eth;
@@ -78,6 +97,9 @@ int main(void)
 	}
 	net_mgmt_init_event_callback(&addr_cb, addr_event, NET_EVENT_IPV4_ADDR_ADD | NET_EVENT_IPV6_ADDR_ADD);
 	net_mgmt_add_event_callback(&addr_cb);
+#if defined(CONFIG_MULTIAPP_WEB)
+	addr_cb_added = true;
+#endif
 	eth = net_if_get_device(iface);
 	/* what the control path reports to is there before it opens the port: the receive path, the command handler, the
 	 * mode owner (a subscriber's first datagram is a request to it) */
@@ -96,6 +118,9 @@ int main(void)
 	tx_shell_init(eth, iface);
 #endif
 	vrt_app_set_up();
+#if defined(CONFIG_MULTIAPP_WEB)
+	vrt_ext_register();
+#endif
 #if defined(CONFIG_APP_VRT_TX)
 	LOG_INF("receive: vrt_udp (or any VRT receiver) on UDP %d, transmit: vrt_tx (RF only after \"tx init\", \"tx arm\")",
 		CONFIG_APP_VRT_PORT);
@@ -105,3 +130,58 @@ int main(void)
 	return 0;
 #endif
 }
+
+#if defined(CONFIG_MULTIAPP_WEB)
+/* Time for a callback that the stack or the MAC started just before its counter reached zero to run out */
+#define STOP_SETTLE_MS 10
+/* The longest main() takes to bring the app up (the control port and the owner's first steps), with room to spare */
+#define MAIN_WAIT_MS   5000
+#define MAIN_POLL_MS   10
+
+/* A stop right after the start waits for main() to finish; -EBUSY if it does not. */
+static int wait_for_main(void)
+{
+	for (int waited_ms = 0; !atomic_get(&main_finished); waited_ms += MAIN_POLL_MS) {
+		if (waited_ms >= MAIN_WAIT_MS) {
+			return -EBUSY;
+		}
+		k_msleep(MAIN_POLL_MS);
+	}
+	return 0;
+}
+
+/*
+ * The web build's stop (multiapp_app_stop() in apps/multiapp/ext/vrt_ext.c). The order: the control ports and thread
+ * (nothing asks for a subscription any more), the subscription, the receive mode and the owner (the radio off, the
+ * radio and sender threads end, the MAC has sent what it held), the frames of the replies, the address callback.
+ * Every wait is bounded; the first that fails ends the stop with its error and the host reboots instead. The shell
+ * roots and the web callbacks are gone before this runs. Run again after a failed stop it continues where it can.
+ */
+int vrt_app_stop(void)
+{
+	int ret = wait_for_main();
+
+	if (ret != 0) {
+		return ret;
+	}
+	ret = net_stop_input();
+	if (ret != 0) {
+		return ret;
+	}
+	rxs_unsubscribe();
+	ret = mode_stop();
+	if (ret != 0) {
+		return ret;
+	}
+	ret = net_stop_output();
+	if (ret != 0) {
+		return ret;
+	}
+	if (addr_cb_added) {
+		(void)net_mgmt_del_event_callback(&addr_cb);
+		addr_cb_added = false;
+	}
+	k_msleep(STOP_SETTLE_MS);
+	return 0;
+}
+#endif

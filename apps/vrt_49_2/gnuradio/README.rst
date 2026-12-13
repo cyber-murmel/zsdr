@@ -4,6 +4,8 @@ GNU Radio examples for the VITA 49.2 stream
 GNU Radio flowgraphs and a Python source block that receive the VITA 49.2 stream of the vrt_49_2 app (ESP32-S3 and ESP32-S31) on a host. Read it
 to watch the band, to feed GNU Radio, or to test without the board. Run each tool inside
 ``nix-shell -p gnuradio.pythonEnv``.
+Where that does not build (the tests of pyqtgraph fail in some nixpkgs releases), use ``nix-shell shell.nix`` of this folder:
+the same tools, with gr-osmosdr, and the pyqtgraph tests switched off.
 
 Stream and tools
 ================

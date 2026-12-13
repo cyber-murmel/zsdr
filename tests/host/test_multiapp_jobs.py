@@ -294,3 +294,16 @@ def test_an_unknown_app_is_stopped_and_has_no_error(driver):
         ann run 9 0
     """)
     assert out == ["state stopped", "err 0", "ann 0"]
+
+
+def test_a_stop_queued_behind_a_start_that_fails_does_nothing(driver):
+    # The page's Exit during the start: the stop waits, the start fails, the stop finds nothing loaded.
+    out = driver("""
+        ann run 1 NONE
+        ann stop 1 NONE
+        begin run 1 NONE 0 0
+        fin 1 -12
+        begin stop 1 NONE 0 0
+        state 1 NONE
+    """.replace("NONE", "-1"))
+    assert out == ["ann 0", "ann 0", "plan RUN", "plan DONE_NOT_LOADED", "state stopped"]

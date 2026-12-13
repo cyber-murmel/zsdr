@@ -610,12 +610,15 @@ static void act_run(struct http_response_ctx *rsp, const struct webproto_request
 	answer_queue(rsp, multiapp_request_async(request->app, request->force));
 }
 
-/* Stop @p name: 200 if it does not run, 409 while it is in use, else queued (202), for this app only. */
+/*
+ * Stop @p name: 200 if it neither runs nor starts, 409 while it is in use, else queued (202), for this app only. A
+ * stop during the start waits behind it on the worker (a stop of an app that is no longer there does nothing).
+ */
 static void act_stop(struct http_response_ctx *rsp, const struct webproto_request *request)
 {
 	char who[WHO_BYTES];
 
-	if (multiapp_state_of(request->app, NULL) != MULTIAPP_RUNNING) {
+	if (!webproto_stop_has_work(multiapp_state_of(request->app, NULL))) {
 		reply_ok(rsp, 200);
 		return;
 	}
@@ -707,19 +710,19 @@ static struct http_resource_detail_static index_detail = {
 };
 HTTP_RESOURCE_DEFINE(index_resource, web_service, "/", &index_detail);
 
-static const uint8_t vrt_page[] =
-	"<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>vrt_49_2</title></head><body>"
-	"<h1>vrt_49_2</h1><p>This app streams VITA 49.2 over UDP. It has no page of its own yet.</p>"
-	"<p><a href=\"/\">Back to the list of apps</a></p></body></html>\n";
+static const uint8_t vrt_page[] = {
+#include "multiapp_vrt_49_2.html.gz.inc"
+};
 
 static struct http_resource_detail_static vrt_detail = {
 	.common = {
 		.type = HTTP_RESOURCE_TYPE_STATIC,
 		.bitmask_of_supported_http_methods = BIT(HTTP_GET),
 		.content_type = "text/html",
+		.content_encoding = "gzip",
 	},
 	.static_data = vrt_page,
-	.static_data_len = sizeof(vrt_page) - 1U,
+	.static_data_len = sizeof(vrt_page),
 };
 HTTP_RESOURCE_DEFINE(vrt_resource, web_service, "/vrt_49_2/", &vrt_detail);
 /* Without the slash, as /zsdr-web works either way. */

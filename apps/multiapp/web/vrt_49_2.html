@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>vrt_49_2</title>
+<style>
+body { font: 1rem/1.4 system-ui, sans-serif; margin: 0 auto; max-width: 46rem; padding: 1rem; color: #111; background: #fff; }
+h1 { font-size: 1.4rem; margin: 0 0 .5rem; }
+h2 { font-size: 1.15rem; margin: 1.25rem 0 .25rem; }
+h3 { font-size: 1rem; margin: 1rem 0 .25rem; }
+.banner { border: 2px solid #b00020; padding: .5rem .75rem; margin: .5rem 0; font-weight: bold; }
+.note { border: 2px solid #555; padding: .5rem .75rem; margin: .5rem 0; }
+[hidden] { display: none !important; }
+.state { display: inline-block; border: 2px solid #111; border-radius: .3rem; padding: 0 .4rem; margin: .25rem 0; font-weight: bold; }
+.state.running { background: #d7f5dc; }
+.state.starting, .state.stopping { background: #fff2c2; }
+.state.stopped { background: #eee; }
+.error { color: #b00020; font-weight: bold; margin: .25rem 0; }
+dl { display: grid; grid-template-columns: max-content 1fr; gap: .15rem 1rem; margin: .5rem 0; }
+dt { font-weight: bold; }
+dd { margin: 0; }
+.command { border: 1px solid #555; border-radius: .4rem; padding: .5rem .75rem; margin: .5rem 0; }
+.command pre { margin: 0 0 .25rem; white-space: pre-wrap; overflow-wrap: anywhere; font: .9rem/1.3 ui-monospace, monospace; }
+.command p { margin: 0 0 .25rem; }
+button { font: inherit; min-height: 2.75rem; min-width: 5.5rem; padding: 0 1rem; margin: .25rem .5rem .25rem 0; }
+button:focus-visible { outline: 3px solid #0050d0; outline-offset: 2px; }
+button[aria-disabled="true"] { opacity: .5; }
+</style>
+</head>
+<body>
+<h1>vrt_49_2: I/Q samples over UDP</h1>
+<div id="lost" class="banner" role="alert" hidden>Cannot reach the board. It may be restarting. This page keeps trying.</div>
+<div id="note" class="note" role="status" hidden></div>
+
+<h2>State</h2>
+<p><span id="appstate" class="state stopped">Waiting for the board</span></p>
+<p id="apperror" class="error" hidden></p>
+<p id="noinfo" class="note" hidden>The board does not give its state now. This page asks again.</p>
+<dl id="info">
+  <dt>Board address</dt><dd id="i-address">-</dd>
+  <dt>Control port</dt><dd id="i-port">-</dd>
+  <dt>Subscriber</dt><dd id="i-subscriber">-</dd>
+  <dt>Sample rate</dt><dd id="i-rate">-</dd>
+  <dt>Frequency</dt><dd id="i-frequency">-</dd>
+  <dt>Dropped samples</dt><dd id="i-dropped">-</dd>
+</dl>
+<p>
+  <button id="start" type="button" aria-label="Start vrt_49_2" hidden>Start</button>
+  <button id="exit" type="button" aria-label="Exit vrt_49_2">Exit</button>
+</p>
+<p>The app receives only. One host at a time subscribes, at up to 40 MS/s. Exit stops the app and goes back to the list of apps.</p>
+
+<h2>GNU Radio and gqrx</h2>
+<p>Open a terminal in the folder <code>zsdr</code> of your checkout (the one with <code>apps</code> in it). Use that
+terminal and that folder for every command below, in the order given: each command works from there, and the settings
+that <code>export</code> makes stay for the commands after it. The commands use the address
+<strong id="addr-hint">of the board</strong>. Frequencies from 2200 to 2900 MHz work.</p>
+<p>The numbers are the data rate of the VRT packets, as <code>vrt_udp</code> prints it: 20 MS/s is about 325 Mb/s and
+40 MS/s about 651 Mb/s. The link carries a little more for its headers, so use a gigabit link. First let the system
+keep large receive buffers:</p>
+<div class="command" data-template="sudo sysctl -w net.core.rmem_max=134217728"></div>
+<h3>GNU Radio, up to about 10 MS/s: the vrt_source block</h3>
+<p>A Python block that subscribes to the board and gives complex samples. The first start of the shell builds GNU
+Radio from source, which takes a long time (the file <code>shell.nix</code> switches off tests of a Python package that fail
+in some Nix releases). Save this as <code>my_flowgraph.py</code> in the folder <code>zsdr</code>. It receives 10 s at
+8 MS/s and counts the samples. <code>gain</code> is <code>"auto"</code> or an index from 0 to 71.</p>
+<div class="command" data-template="import sys&#10;sys.path.insert(0, &quot;apps/vrt_49_2/gnuradio&quot;)&#10;from gnuradio import gr, blocks&#10;from vrt_source import vrt_source&#10;&#10;tb = gr.top_block()&#10;src = vrt_source(&quot;@ADDR@&quot;, rate=8e6, freq=2.44e9, gain=&quot;auto&quot;)&#10;head = blocks.head(gr.sizeof_gr_complex, 80000000)&#10;tb.connect(src, head, blocks.null_sink(gr.sizeof_gr_complex))&#10;tb.run()&#10;print(&quot;received&quot;, head.nitems_read(0), &quot;lost&quot;, src.lost)"></div>
+<div class="command" data-template="nix-shell apps/vrt_49_2/gnuradio/shell.nix --run &#x27;python3 my_flowgraph.py&#x27;"></div>
+<h3>GNU Radio, above 10 MS/s: vrt_pipe.py</h3>
+<p>It starts the C receiver <code>vrt_udp</code> and shows spectrum and waterfall. Build <code>vrt_udp</code> once. It
+needs the libvrt sources, which sit next to <code>zsdr</code> in the west workspace.</p>
+<div class="command" data-template="make -C apps/vrt_49_2/tools rx"></div>
+<p>Then run it. <code>-r</code> is the sample rate, 40e6 is the most. Close the window to stop it.</p>
+<div class="command" data-template="nix-shell apps/vrt_49_2/gnuradio/shell.nix --run &#x27;python3 apps/vrt_49_2/gnuradio/vrt_pipe.py @ADDR@ -r 40e6 -f 2.44e9 -g auto --vrt-udp apps/vrt_49_2/tools/vrt_udp&#x27;"></div>
+<h3>The Soapy module, for gqrx and for the Osmocom Source</h3>
+<p>Both reach the board through SoapySDR. Build the Soapy module of this project once. It needs cmake, a C++
+compiler, and the SoapySDR and libusb development files (here from Nix). Then point SoapySDR at it, and check that the
+board answers:</p>
+<div class="command" data-template="nix-shell -p cmake gcc soapysdr libusb1 pkg-config --run &#x27;cmake -S apps/osmosdr/soapy -B build-soapy &amp;&amp; cmake --build build-soapy&#x27;"></div>
+<div class="command" data-template="export SOAPY_SDR_PLUGIN_PATH=$PWD/build-soapy"></div>
+<div class="command" data-template="nix-shell -p soapysdr --run &#x27;SoapySDRUtil --probe=&quot;driver=zsdr,vrt=@ADDR@&quot;&#x27;"></div>
+<p>The block <em>Osmocom Source</em> (gr-osmosdr) takes this device string. Set the sample rate to 20e6 or 40e6. In
+Python the source is <code>osmosdr.source(...)</code> with the same string. The shell of <code>shell.nix</code> has
+gr-osmosdr in it:</p>
+<div class="command" data-template="soapy=0,driver=zsdr,vrt=@ADDR@"></div>
+<h3>gqrx</h3>
+<p>Your gqrx needs SoapySDR support. Start it in the same terminal, so that it has
+<code>SOAPY_SDR_PLUGIN_PATH</code>:</p>
+<div class="command" data-template="gqrx"></div>
+<p>If gqrx shows no window, it may hang while it looks for UHD radios (a lock in UHD 4.11 with Boost 1.91, seen with
+the gqrx of this machine). A small library that finds no UHD radio helps. Build it, and start gqrx with it:</p>
+<div class="command" data-template="echo &#x27;void _ZN3uhd6device4findERKNS_13device_addr_tENS0_15device_filter_tE(void *found) { __builtin_memset(found, 0, 3 * sizeof(void *)); }&#x27; | nix-shell -p gcc --run &#x27;gcc -shared -fPIC -x c - -o nouhdfind.so&#x27;"></div>
+<div class="command" data-template="LD_PRELOAD=$PWD/nouhdfind.so gqrx"></div>
+<p>In gqrx open <em>File, Configure I/O devices</em> and set:</p>
+<ul>
+  <li>Device: <code>Other</code>, with the device string below (<code>soapy=0</code> is needed).</li>
+  <li>Input rate: <code>20000000</code>, or <code>40000000</code>. Start at 8 or 10 MS/s and go up while the waterfall shows no gaps.</li>
+  <li>Decimation: <code>None</code>. Bandwidth: <code>0</code>. LNB LO: <code>0</code>.</li>
+</ul>
+<div class="command" data-template="soapy=0,driver=zsdr,vrt=@ADDR@"></div>
+<p>On the main window the frequency must be from 2200 to 2900 MHz. The <em>RF</em> gain slider is the gain index, 0 to 71.
+<em>Hardware AGC</em> is automatic gain.</p>
+<h3>What was tested</h3>
+<p>These commands, as written here, were run in a NixOS terminal: vrt_source at 8 MS/s, vrt_pipe.py at 20e6 and 40e6
+(in a virtual display), <code>osmosdr.source</code> at 8 and 20 MS/s, and the probe. gqrx was run at 20 and 40 MS/s with a
+ready-made configuration file in a virtual display, with the UHD library above. Not tested: the Osmocom Source block
+in GNU Radio Companion, the gqrx dialog set by hand, and systems other than NixOS.</p>
+<script>
+"use strict";
+var APP = "vrt_49_2";
+var POLL_MS = 1500;
+var INFO_MS = 1000;
+var BUSY_RETRIES = 3;     // a bare 409: another client holds the request a moment, try again
+var BUSY_WAIT_MS = 400;
+var GET_LIMIT_MS = 3000;
+var POST_LIMIT_MS = 8000;
+var COPIED_MS = 1500;
+var lastApp = null;
+var lastApps = [];
+var address = "";
+var busy = false;
+var startTried = false;   // the page asks for the start once; after that the Start button does
+var leaving = false;
+var commands = [];        // { code, template } of every command box
+
+function $(id) { return document.getElementById(id); }
+
+function say(text) {
+  var note = $("note");
+  note.textContent = text;
+  note.hidden = text === "";
+}
+
+function request(method, path, body) {
+  var options = { method: method, cache: "no-store" };
+  if (body) {
+    options.headers = { "X-Zsdr-Request": "1", "Content-Type": "application/json" };
+    options.body = JSON.stringify(body);
+  }
+  var abort = new AbortController();
+  var timer = setTimeout(function () { abort.abort(); }, body ? POST_LIMIT_MS : GET_LIMIT_MS);
+  options.signal = abort.signal;
+  return fetch(path, options).then(function (response) {
+    return response.text().then(function (text) {
+      var data = null;
+      try { data = text ? JSON.parse(text) : null; } catch (e) { data = null; }
+      return { status: response.status, data: data };
+    });
+  }).then(function (result) { clearTimeout(timer); return result; },
+          function (error) { clearTimeout(timer); throw error; });
+}
+
+function wait(ms) { return new Promise(function (resolve) { setTimeout(resolve, ms); }); }
+
+function explain(result, what) {
+  var reason = result.data && result.data.error ? result.data.error : "the board answered " + result.status;
+  say("Could not " + what + ": " + reason + ".");
+}
+
+// The board's own 409 says "in use" (and by whom); the HTTP server's, when another client holds the request, has no words.
+function inUse(result) { return result.status === 409 && result.data && result.data.error === "in use"; }
+
+// Ask for a start or stop; when an app is in use ask the person once, then repeat with force.
+function act(path, what) {
+  function send(force, triesLeft) {
+    return request("POST", path, { app: APP, force: force }).then(function (result) {
+      if (inUse(result) && !force) {
+        var who = result.data.user ? result.data.user : "someone";
+        if (window.confirm("An app is in use by " + who + ". " + what + " anyway?")) { return send(true, BUSY_RETRIES); }
+        say("Left as it was.");
+        return false;
+      }
+      if (result.status === 409) {
+        if (triesLeft > 0) { return wait(BUSY_WAIT_MS).then(function () { return send(force, triesLeft - 1); }); }
+        say("The board is busy with another request. Try again.");
+        return false;
+      }
+      if (result.status === 200 || result.status === 202) { return true; }
+      explain(result, what.toLowerCase());
+      return false;
+    });
+  }
+  busy = true;
+  showApp();
+  return send(false, BUSY_RETRIES).then(function (accepted) { busy = false; showApp(); return accepted; },
+                                        function () { busy = false; showApp(); say("Could not reach the board."); return false; });
+}
+
+function startApp() {
+  var other = null;
+  lastApps.forEach(function (app) { if (app.name !== APP && app.state !== "stopped") { other = app; } });
+  var what = other ? "Switch away from " + other.name + " and start " + APP : "Start " + APP;
+  startTried = true;
+  say("");
+  return act("/apps/run", what).then(function (accepted) {
+    if (accepted) { say("Starting " + APP + "."); }
+    return poll();
+  });
+}
+
+function exitApp() {
+  say("");
+  if (!lastApp || lastApp.state === "stopped") { leaving = true; window.location.href = "/"; return; }
+  act("/apps/stop", "Stop " + APP).then(function (accepted) {
+    if (accepted) { leaving = true; window.location.href = "/"; }
+  });
+}
+
+function showApp() {
+  var state = lastApp ? lastApp.state : "stopped";
+  var element = $("appstate");
+  var words = lastApp ? state.charAt(0).toUpperCase() + state.slice(1) : "Waiting for the board";
+  element.className = "state " + (lastApp ? state : "stopped");
+  element.textContent = words;
+  $("apperror").hidden = !(lastApp && lastApp.error);
+  $("apperror").textContent = lastApp && lastApp.error ? "Last attempt failed: " + lastApp.error + "." : "";
+  $("start").hidden = !(lastApp && state === "stopped");
+  $("start").setAttribute("aria-disabled", String(busy));
+  $("exit").setAttribute("aria-disabled", String(busy));
+}
+
+function button(element, handler) {
+  element.addEventListener("click", function () {
+    if (element.getAttribute("aria-disabled") !== "true") { handler(); }
+  });
+}
+
+// ---- the board's state ----
+
+function hertz(value) {
+  if (value >= 1e9) { return (value / 1e9).toFixed(4).replace(/0+$/, "").replace(/\.$/, "") + " GHz"; }
+  return (value / 1e6) + " MHz";
+}
+
+function showInfo(info) {
+  $("i-address").textContent = info.address ? info.address : "none yet";
+  $("i-port").textContent = String(info.control_port);
+  $("i-subscriber").textContent = info.subscriber ? info.subscriber + " port " + info.subscriber_port : "none";
+  $("i-rate").textContent = info.rate_hz ? (info.rate_hz / 1e6) + " MS/s" : "-";
+  $("i-frequency").textContent = info.frequency_hz ? hertz(info.frequency_hz) : "-";
+  $("i-dropped").textContent = String(info.dropped_samples);
+  if (info.address !== address) { address = info.address || ""; renderCommands(); }
+}
+
+function clearInfo() {
+  ["i-port", "i-subscriber", "i-rate", "i-frequency", "i-dropped"].forEach(function (id) { $(id).textContent = "-"; });
+}
+
+function pollInfo() {
+  if (leaving) { return; }
+  if (!lastApp || lastApp.state !== "running") {
+    $("noinfo").hidden = true;
+    setTimeout(pollInfo, INFO_MS);
+    return;
+  }
+  request("GET", "/" + APP + "/info").then(function (result) {
+    if (result.status !== 200 || !result.data) { throw new Error("bad answer"); }
+    $("noinfo").hidden = true;
+    showInfo(result.data);
+  }).catch(function () {
+    $("noinfo").hidden = false;
+    clearInfo();
+  }).then(function () { setTimeout(pollInfo, INFO_MS); });
+}
+
+// ---- the commands: the board's address is filled in, each has a Copy button ----
+
+var PLACEHOLDER = "<board address>";
+
+function fillIn(template) {
+  return template.split("@ADDR@").join(address ? address : PLACEHOLDER);
+}
+
+function copyText(text) {
+  if (navigator.clipboard && window.isSecureContext) { return navigator.clipboard.writeText(text); }
+  return new Promise(function (resolve, reject) {
+    var area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.select();
+    var done = false;
+    try { done = document.execCommand("copy"); } catch (e) { done = false; }
+    document.body.removeChild(area);
+    if (done) { resolve(); } else { reject(new Error("copy refused")); }
+  });
+}
+
+function makeCommand(box, number) {
+  var code = document.createElement("pre");
+  var copy = document.createElement("button");
+  var template = box.getAttribute("data-template");
+  copy.type = "button";
+  copy.textContent = "Copy";
+  copy.setAttribute("aria-label", "Copy command " + number);
+  button(copy, function () {
+    copyText(code.textContent).then(function () {
+      copy.textContent = "Copied";
+      setTimeout(function () { copy.textContent = "Copy"; }, COPIED_MS);
+    }, function () { say("The browser would not copy. Select the command and copy it."); });
+  });
+  box.appendChild(code);
+  box.appendChild(copy);
+  commands.push({ code: code, template: template });
+}
+
+function renderCommands() {
+  commands.forEach(function (command) {
+    var text = fillIn(command.template);
+    if (command.code.textContent !== text) { command.code.textContent = text; }
+  });
+  $("addr-hint").textContent = address ? address : "of the board (shown above once the board has one)";
+}
+
+// ---- the app ----
+
+// Opening the page starts the app once, when it is stopped and the last start did not fail; the Start button does it after.
+// A page that has seen the app running or starting never starts it again: a stop from another tab is the user's choice.
+function follow() {
+  if (!lastApp || leaving) { return; }
+  if (lastApp.state !== "stopped") { startTried = true; }
+  if (lastApp.state === "running") {
+    if ($("note").textContent.indexOf("Starting") === 0) { say(""); }
+    return;
+  }
+  if (lastApp.state === "stopped" && !lastApp.error && !startTried && !busy) { startApp(); }
+}
+
+function poll() {
+  return request("GET", "/apps").then(function (result) {
+    if (result.status !== 200 || !result.data) { throw new Error("bad answer"); }
+    $("lost").hidden = true;
+    lastApps = result.data.apps;
+    lastApp = null;
+    lastApps.forEach(function (app) { if (app.name === APP) { lastApp = app; } });
+    showApp();
+    follow();
+  }).catch(function () {
+    $("lost").hidden = false;
+  });
+}
+
+function tick() {
+  if (leaving) { return; }
+  poll().then(function () { setTimeout(tick, POLL_MS); });
+}
+
+Array.prototype.forEach.call(document.getElementsByClassName("command"), function (box, index) { makeCommand(box, index + 1); });
+renderCommands();
+button($("start"), startApp);
+button($("exit"), exitApp);
+tick();
+pollInfo();
+</script>
+</body>
+</html>

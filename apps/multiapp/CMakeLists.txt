@@ -719,11 +719,11 @@ add_custom_command(OUTPUT ${vrt_sum_o}
 set_source_files_properties(${vrt_sum_o} PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
 multiapp_extension(vrt_49_2 APP ${apps_dir}/vrt_49_2 APP_KCONFIG ${apps_dir}/vrt_49_2/Kconfig.s31
   APP_CONF ${CMAKE_CURRENT_LIST_DIR}/vrt_web.conf STACK 4096 INTERNAL BANK2 REQUIRES sdr
-  INCLUDES ${apps_dir}/../include ${apps_dir}/../lib/zsdr/src/txs ${apps_dir}/../lib/app_common/include
+  INCLUDES ${vrt} ${apps_dir}/../include ${apps_dir}/../lib/zsdr/src/txs ${apps_dir}/../lib/app_common/include
   SOURCES ${vrt}/main.c ${vrt}/mode.c ${vrt}/vrt_mode.c ${vrt}/net.c ${vrt}/vrt_disp.c ${vrt}/vrt_cmd.c
           ${vrt}/ctlproto.c ${vrt}/netframe.c ${vrt}/vrt_pkt.c ${vrt}/vrt_cells.c ${vrt}/rx_radio.c
           ${vrt}/rx_send.c ${vrt}/rx_ctl.c ${vrt}/shell.c ${vrt}/tx_sess.c
-          ${vrt}/sum_pie.c ${vrt_sum_o} ${CMAKE_CURRENT_LIST_DIR}/ext/vrt_stop.c)
+          ${vrt}/sum_pie.c ${vrt_sum_o} ${CMAKE_CURRENT_LIST_DIR}/ext/vrt_ext.c)
 # -O2 as the standalone image (apps/vrt_49_2/sources.cmake), not the -Os of the extensions: the hot code is its own
 llext_compile_options(vrt_49_2_ext -O2)
 # zsdr-web: radio, stream and ring of apps/zsdr-web; the HTTP service, the stick and MCUmgr's gate are the host's. Its PIE
@@ -750,15 +750,17 @@ multiapp_extension(zsdr_web APP ${apps_dir}/zsdr-web APP_KCONFIG ${apps_dir}/zsd
           ${zweb}/pack.c ${zweb}/pack_hot.c ${zweb}/ring.c ${zweb}/ring_tcp.c ${zweb}/tcpframe.c
           ${zweb}/ackparse.c ${zweb}/macdiag.c ${vrt}/vrt_pkt.c ${vrt}/vrt_cmd.c ${zweb_pie_o})
 llext_compile_options(zsdr_web_ext -O2 -falign-functions=16)
-# The list page, gzipped into the image; usb_disk.c is zsdr-web's drive code (the flash and the stick), shared.
+# The list page and vrt_49_2's page, gzipped into the image; usb_disk.c is zsdr-web's drive code (the flash and the stick), shared.
 generate_inc_file_for_target(app ${CMAKE_CURRENT_LIST_DIR}/web/index.html
   ${ZEPHYR_BINARY_DIR}/include/generated/multiapp_index.html.gz.inc --gzip)
+generate_inc_file_for_target(app ${CMAKE_CURRENT_LIST_DIR}/web/vrt_49_2.html
+  ${ZEPHYR_BINARY_DIR}/include/generated/multiapp_vrt_49_2.html.gz.inc --gzip)
 target_sources(app PRIVATE src/osmosdr_none.c src/web.c ${apps_dir}/zsdr-web/src/usb_disk.c)
 set_source_files_properties(src/web.c ${apps_dir}/zsdr-web/src/usb_disk.c PROPERTIES
   INCLUDE_DIRECTORIES "${apps_dir}/zsdr-web/src;${CMAKE_CURRENT_LIST_DIR}/src;${apps_dir}/../include;${apps_dir}/../lib/app_common/include")
 if(CONFIG_MULTIAPP_WEB_TEST)
   # Test apps (the option is off by default): hello, and webtest, which registers web callbacks and runs threads
-  # on both cores, so that switching in place can be tested without vrt_49_2 (which cannot stop before its step).
+  # on both cores, so that switching in place can be tested without a radio app.
   multiapp_extension(hello REQUIRES sdr INTERNAL BANK2 DEFINES MULTIAPP_STAGE_ABI_hello_op=${stage_abi_hello_op}
     SOURCES ${CMAKE_CURRENT_LIST_DIR}/ext/hello.c)
   multiapp_extension(webtest REQUIRES sdr INTERNAL BANK2 STACK 2048

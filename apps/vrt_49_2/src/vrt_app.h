@@ -42,6 +42,13 @@ bool vrt_app_up(const struct shell *sh);
 void vrt_app_set_up(void);
 void vrt_app_failed(const char *reason);
 
+#if defined(CONFIG_MULTIAPP_WEB)
+/** Web build: register the live state with the host's web server (apps/multiapp/ext/vrt_ext.c), once main() is done. */
+void vrt_ext_register(void);
+/** Web build: end the app so that no code of it runs on either core (main.c). 0, or -EBUSY when a wait ran out. */
+int vrt_app_stop(void);
+#endif
+
 /* rx_radio.c */
 struct radio_state {
 	uint64_t freq_hz;

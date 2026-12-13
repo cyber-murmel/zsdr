@@ -18,6 +18,16 @@
 
 #include <zephyr/sys/atomic.h>
 
+/*
+ * The count of samples lost in the gaps is for the web build's live state (apps/multiapp/ext/vrt_ext.c); the standalone
+ * image does not keep it (the host tests ask for it with -DVRT_CELLS_COUNT_LOST).
+ */
+#if defined(CONFIG_MULTIAPP_WEB) || defined(VRT_CELLS_COUNT_LOST)
+#define VRT_CELLS_LOST_SAMPLES 1
+#else
+#define VRT_CELLS_LOST_SAMPLES 0
+#endif
+
 struct vrt_cell_meta {
 	/** Sample index of the first sample. */
 	uint64_t index;
@@ -58,6 +68,11 @@ struct vrt_cells {
 	bool sum_on;
 	/** Gaps: skipped nodes, nodes dropped for want of room. */
 	uint32_t gaps;
+#if VRT_CELLS_LOST_SAMPLES
+	/** Samples lost in those gaps: the jump of the index at a ring skip, the length of a node dropped for want of
+	 * room, and the part of the cell under construction that a gap throws away. */
+	uint64_t lost_samples;
+#endif
 
 	/* the consumer's */
 	uint32_t wr;
@@ -115,6 +130,32 @@ static inline const struct vrt_cell_meta *vrt_cell_meta(const struct vrt_cells *
 {
 	return &cells->meta[count & (cells->ncells - 1U)];
 }
+
+#if VRT_CELLS_LOST_SAMPLES
+/** Tries the reader of the 64 bit count makes to read it twice the same (it is torn on a 32 bit CPU). */
+#define VRT_CELLS_LOST_READS 4
+
+/**
+ * The samples lost so far, for a thread other than the consumer: read again until two reads agree (a bounded number
+ * of times), so that the two halves of a 64 bit value on a 32 bit CPU come from the same count. The consumer takes
+ * no lock for it.
+ */
+static inline uint64_t vrt_cells_lost_samples(const struct vrt_cells *cells)
+{
+	const volatile uint64_t *count = &cells->lost_samples;
+	uint64_t last = *count;
+
+	for (int tries = 0; tries < VRT_CELLS_LOST_READS; tries++) {
+		uint64_t again = *count;
+
+		if (again == last) {
+			break;
+		}
+		last = again;
+	}
+	return last;
+}
+#endif
 
 /** The MAC has sent the frame of cell n (in order). */
 static inline void vrt_cells_done(struct vrt_cells *cells, uint32_t count)

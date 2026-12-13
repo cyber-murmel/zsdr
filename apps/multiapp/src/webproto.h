@@ -44,6 +44,15 @@ static inline const char *webproto_state_name(int state)
 	return state >= 0 && state < 4 ? names[state] : "stopped";
 }
 
+/*
+ * Whether a stop request has something to do in @p state (multiapp_state): the app runs, or its start is queued or
+ * under way, in which case the stop waits behind the start on the one worker and ends what that start made.
+ */
+static inline bool webproto_stop_has_work(int state)
+{
+	return state == 1 || state == 2;
+}
+
 /* An errno of a start or stop in words for the page; "" for 0. */
 static inline const char *webproto_error_text(int err)
 {
