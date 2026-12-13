@@ -268,3 +268,6 @@
 25f7c167	lib/gfsk	#include <zsdr/gfsk_rate.h>	new rate front end gfsk_rate.c includes its own header
 25f7c167	lib/gfsk	#include <zsdr/gfsk_sync.h>	new sync correlator gfsk_sync.c includes its own header
 25f7c167	lib/gfsk	"the tap count fits its byte"	gfsk_rate.c static assertion message, no runtime string
+25f7c167	include	#include <zsdr/gfsk_rate.h>	New header gfsk_d2.h (2 sps receiver) includes the shared gfsk_fe stage from gfsk_rate.h
+25f7c167	include	#include <zsdr/gfsk_sync.h>	New header gfsk_d2.h (2 sps receiver) includes gfsk_sync.h for its sync push helper
+25f7c167	lib/gfsk	#include <zsdr/gfsk_d2.h>	New file lib/gfsk/gfsk_d2.c includes its own header

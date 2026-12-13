@@ -1,0 +1,20 @@
+tests:
+  unit.zsdr.gfsk_d2:
+    tags:
+      - zsdr
+      - gfsk
+    platform_allow:
+      - native_sim
+      - native_sim/native/64
+    integration_platforms:
+      - native_sim
+  unit.zsdr.gfsk_d2.sweep:
+    tags:
+      - zsdr
+      - gfsk
+      - sweep
+    extra_configs:
+      - CONFIG_GFSK_D2_SWEEP=y
+    platform_allow:
+      - native_sim/native/64
+    timeout: 900
