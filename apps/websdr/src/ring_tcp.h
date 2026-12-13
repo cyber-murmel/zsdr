@@ -72,41 +72,41 @@ struct rs_pool {
 	uint32_t losses;         /* loss indications handed out */
 };
 
-void rs_init(struct rs_pool *p, struct rs_slot *slots, uint16_t n, uint16_t nctl);
+void rs_init(struct rs_pool *pool, struct rs_slot *slots, uint16_t slot_count, uint16_t nctl);
 
 /** A new run (a setting changed): slots of other generations are recycled unsent; no loss is shown across it. */
-void rs_set_gen(struct rs_pool *p, uint32_t gen);
+void rs_set_gen(struct rs_pool *pool, uint32_t gen);
 
 /** A data slot for the producer: a free one, else the oldest unsent (counted), else -1 (all in flight). */
-int rs_take(struct rs_pool *p);
+int rs_take(struct rs_pool *pool);
 
 /** The producer filled the slot: `len` payload bytes, their sum, the generation and a count of its packets. */
-void rs_ready(struct rs_pool *p, uint16_t id, uint16_t len, uint64_t sum, uint32_t gen, uint32_t prod_seq);
+void rs_ready(struct rs_pool *pool, uint16_t id, uint16_t len, uint64_t sum, uint32_t gen, uint32_t prod_seq);
 
 /** A control slot, or -1. */
-int rs_ctl_take(struct rs_pool *p);
-void rs_ctl_ready(struct rs_pool *p, uint16_t id, uint16_t len, uint64_t sum);
+int rs_ctl_take(struct rs_pool *pool);
+void rs_ctl_ready(struct rs_pool *pool, uint16_t id, uint16_t len, uint64_t sum);
 
 /** A taken slot that is not used after all. */
-void rs_put_back(struct rs_pool *p, uint16_t id);
+void rs_put_back(struct rs_pool *pool, uint16_t id);
 
 /** The next slot to send (control before data; stale generations are recycled on the way), or false. */
-bool rs_peek(struct rs_pool *p, struct rs_item *it);
+bool rs_peek(struct rs_pool *pool, struct rs_item *item);
 
 /** The item rs_peek() showed goes on the wire: it is in flight now. */
-void rs_pop(struct rs_pool *p);
+void rs_pop(struct rs_pool *pool);
 
 /** The slot is acknowledged: free it once the MAC is done with it. */
-void rs_acked(struct rs_pool *p, uint16_t id);
+void rs_acked(struct rs_pool *pool, uint16_t id);
 
 /** A frame of the slot goes to the MAC / the MAC is done with one. */
-void rs_tx_begin(struct rs_pool *p, uint16_t id);
-void rs_tx_done(struct rs_pool *p, uint16_t id);
+void rs_tx_begin(struct rs_pool *pool, uint16_t id);
+void rs_tx_done(struct rs_pool *pool, uint16_t id);
 
 /** Free all unsent slots; sent ones follow as they are acknowledged or by rs_acked(). */
-void rs_drop_unsent(struct rs_pool *p);
+void rs_drop_unsent(struct rs_pool *pool);
 
-unsigned int rs_free_count(const struct rs_pool *p);
+unsigned int rs_free_count(const struct rs_pool *pool);
 
 /* ---- the sender ---- */
 
@@ -209,11 +209,11 @@ struct rt_tx {
 };
 
 /** The connection after the handshake: nothing unacknowledged, `nxt` the next sequence number to send. */
-void rt_init(struct rt *r, const struct rt_ops *ops, void *user, uint32_t nxt, uint16_t peer_win, uint32_t rcv_nxt,
-	     bool sack_perm, uint32_t now_ms);
+void rt_init(struct rt *sender, const struct rt_ops *ops, void *user, uint32_t nxt, uint16_t peer_win,
+	     uint32_t rcv_nxt, bool sack_perm, uint32_t now_ms);
 
 /** Our own receive side (the stack's atomics), for the ACK and window fields of what we send. */
-void rt_set_rcv(struct rt *r, uint32_t rcv_nxt, uint16_t rcv_wnd);
+void rt_set_rcv(struct rt *sender, uint32_t rcv_nxt, uint16_t rcv_wnd);
 
 enum rt_ack_res {
 	RT_ACK_IGNORED, /* old, from the future or not an ACK */
@@ -223,20 +223,20 @@ enum rt_ack_res {
 	RT_ACK_NONE,   /* in sequence, nothing new */
 };
 
-enum rt_ack_res rt_ack_in(struct rt *r, const struct rt_ack *a, uint32_t now_ms);
+enum rt_ack_res rt_ack_in(struct rt *sender, const struct rt_ack *peer_ack, uint32_t now_ms);
 
 /** The next frame to send, or RT_TX_NONE. Retransmissions come before new data. */
-void rt_poll(struct rt *r, uint32_t now_ms, struct rt_tx *tx);
+void rt_poll(struct rt *sender, uint32_t now_ms, struct rt_tx *out);
 
 /** Milliseconds until rt_poll() has something to do for a timer (0: now, UINT32_MAX: nothing armed). */
-uint32_t rt_wait_ms(const struct rt *r, uint32_t now_ms);
+uint32_t rt_wait_ms(const struct rt *sender, uint32_t now_ms);
 
 /** The peer is gone or the ring detaches: release all in flight slots (they count as acknowledged). */
-void rt_flush(struct rt *r);
+void rt_flush(struct rt *sender);
 
-static inline uint32_t rt_inflight_bytes(const struct rt *r)
+static inline uint32_t rt_inflight_bytes(const struct rt *sender)
 {
-	return r->nxt - r->una;
+	return sender->nxt - sender->una;
 }
 
 /** Fault injection: drops a fraction of the outgoing frames (xorshift32, so a run repeats). 0 permille is off. */
@@ -245,22 +245,22 @@ struct rt_drop {
 	uint32_t permille;
 };
 
-void rt_drop_set(struct rt_drop *d, uint32_t permille);
+void rt_drop_set(struct rt_drop *drop, uint32_t permille);
 
 /** True when the next frame is to be dropped; a load and a compare when off. */
-static inline bool rt_drop_hit(struct rt_drop *d)
+static inline bool rt_drop_hit(struct rt_drop *drop)
 {
-	uint32_t x;
+	uint32_t bits;
 
-	if (d->permille == 0U) {
+	if (drop->permille == 0U) {
 		return false;
 	}
-	x = d->state;
-	x ^= x << 13;
-	x ^= x >> 17;
-	x ^= x << 5;
-	d->state = x;
-	return (uint32_t)(((uint64_t)x * 1000U) >> 32) < d->permille;
+	bits = drop->state;
+	bits ^= bits << 13;
+	bits ^= bits >> 17;
+	bits ^= bits << 5;
+	drop->state = bits;
+	return (uint32_t)(((uint64_t)bits * 1000U) >> 32) < drop->permille;
 }
 
 #endif
