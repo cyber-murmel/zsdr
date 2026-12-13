@@ -8,3 +8,9 @@ config ZSDR_GFSK
 	  Ubertooth app compiles lib/gfsk/sources.cmake into its own target (its placement rules
 	  apply to the objects), so the symbol gates nothing yet; the FLRC, SX1280 GFSK and BLE
 	  framers that share the modem select it.
+
+	  sources.cmake also lists the generalised modem for those framers, in two groups the app adds
+	  to its target as it needs them: GFSK_RATE_SOURCES, the receive side (gfsk_rate.c, the rate
+	  front end to 4 samples per symbol; gfsk_d2.c, the 2 samples per symbol receiver with its
+	  trigger, timing and CFO tracking; gfsk_sync.c, the sync word search), and GFSK_MODX_SOURCES
+	  (gfsk_modx.c, the modulator for any bit rate, modulation index and Gaussian BT).

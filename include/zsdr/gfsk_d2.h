@@ -7,6 +7,13 @@
  * symbol, normally 4 or 2 MS/s) to bits with soft values for gfsk_sync.h. Not used by the
  * Ubertooth app.
  *
+ * Samples per symbol window: 2 to about 21 (Fin / Rb; the filter has about 3 Fin / Rb taps and
+ * the polyphase table is sized for that). 4 MS/s therefore covers 0.19 to 2 Mb/s, 2 MS/s 0.1 to
+ * 1 Mb/s: a framer that wants 0.125 and 0.25 Mb/s runs them from a 2 MS/s ring (16 and 8
+ * samples per symbol, tested), the FLRC rates 0.26 to 1.3 Mb/s from 4 MS/s. Not supported (and
+ * not tested): 2 Mb/s at modulation index 1.0 from a 4 MS/s capture, where the signal's 2 Rb
+ * wide spectrum has no room left in 2 samples per symbol.
+ *
  * Chain, per input sample: optional DC remover (the shared gfsk_fe stage of gfsk_rate.h), then
  * ONE polyphase decimating FIR, which is the receive filter, the resampler and, with cfg.if_hz,
  * the frequency translation of a low-IF receiver: its taps are a Gaussian of the receive BT
@@ -55,6 +62,17 @@
  * scale at h 0.5: about +-512). The half symbol variant sums Im(ym conj(y[n-1])) and
  * Im(y[n] conj(ym)), the two half steps, instead. No division or arctangent per symbol. The
  * decision range is |cfo| < h Rb / 2 (Rb / 4 at h 0.5).
+ *
+ * Modulation index (cfg.h_q12, 0: 0.5): the one symbol detector's metric is sin(pi h), which
+ * vanishes at h 1.0, so from h 0.8 the half symbol detector is selected automatically (its
+ * metric is 2 sin(pi h / 2), still full size at h 1.0) when cfg.det is left at its default;
+ * h >= 2 is refused with -EINVAL. The soft value is scaled by the detector's own nominal metric,
+ * so a clean symbol is about +-512 at any h. Acquisition, the CFO estimate and the timing loop
+ * work at h 1.0 (round trips with noise and carrier offset at 0.25, 1 and 1.3 Mb/s, BT 0.5 to
+ * 1.0). Between h 1 and 2 nothing is tested, and h > 1 waits for later work.
+ *
+ * Fallback without the estimator: GFSK_D2_NO_CFO_EST with cfg.cfo_hz holds a fixed offset and is
+ * tested for both signs at h 0.5 and 1.0.
  *
  * Acquisition (gfsk_d2_acquire(), or the optional power trigger): on the alternating preamble
  * the products d[n] d[n+1] are all exp(j 2 pi 2 cfo / Rb) (the data terms cancel), whatever the
@@ -107,13 +125,19 @@ struct gfsk_d2_cfg {
 			       * translates it to DC, see the IF placement rule above */
 	int32_t cfo_hz;       /* carrier offset on top of the IF, Hz (the signal sits at if_hz + cfo_hz) */
 	uint16_t bt_q8;       /* receive filter BT in Q8 (0: 0.7; not the transmitter's BT) */
+	uint16_t h_q12;       /* modulation index in Q12 (2048 = 0.5), 0 means 2048; below 8192 (h < 2) */
 	uint8_t dc_shift;     /* DC remover before the filter: 0 (off, with an IF the filter's exact null
 			       * at DC does it) or GFSK_FE_DC_MIN..GFSK_FE_DC_MAX */
-	uint8_t det;          /* enum gfsk_d2_det */
+	uint8_t det;          /* enum gfsk_d2_det; the symbol detector is replaced by the half symbol one
+			       * at h >= 0.8 (see the detection paragraph) */
 	uint8_t flags;
 	uint8_t trig_db;      /* 0: always in tracking mode, the caller calls gfsk_d2_acquire();
-			       * else: acquire by itself when two symbols are trig_db dB above the noise
-			       * floor, and fall back to idle when the burst ends */
+			       * else: acquire by itself when the running mean (about 7 symbols) of the power is
+			       * trig_db dB above the noise floor (set over the first 16 symbols), and fall back to idle
+			       * when the burst ends. At 12 to 14 dB Eb/N0 the filtered signal is only about 8 to
+			       * 10 dB above the filter output noise, so use 5 (a 9 dB threshold never fires there).
+			       * After acquisition a medium bandwidth timing loop settles the first 48 symbols
+			       * before the tracking one takes over. */
 	uint8_t acq_syms;     /* symbols of the acquisition: wide timing loop and CFO sum (0: 10) */
 	uint16_t bl_acq_q12;  /* loop noise bandwidth x symbol time while acquiring, Q12 (0: 0.3) */
 	uint16_t bl_track_q12; /* ... while tracking, Q12 (0: 0.011) */
@@ -149,12 +173,16 @@ struct gfsk_d2 {
 	uint32_t nsym;        /* symbols emitted */
 	uint32_t dropped;     /* symbols that did not fit the output */
 	int16_t dh_i[GFSK_D2_DH], dh_q[GFSK_D2_DH]; /* d of the last symbols, normalised */
-	int32_t kp_acq, ki_acq, kp_trk, ki_trk; /* loop gains, Q32 samples per unit of Q12 error */
+	int32_t kp_acq, ki_acq, kp_mid, ki_mid, kp_trk, ki_trk; /* loop gains, Q32 samples per unit of Q12 error */
 	int32_t ym_i, ym_q, yp_i, yp_q; /* the midpoint, the previous symbol instant */
 	int32_t dp_i, dp_q;   /* the previous symbol's d, normalised (CFO stages) */
 	int64_t sum_i, sum_q; /* sum of d[n] d[n+1] */
 	int32_t pavg;         /* running power at the symbol instants */
 	int32_t nfloor;       /* noise floor of that power (trigger) */
+	int32_t pfast;        /* fast running mean of the symbol power (trigger) */
+	int32_t pd[8];        /* the last symbol powers while idle (the floor takes them 8 symbols late) */
+	uint8_t pdi;
+	uint8_t warm;         /* symbols that have set the noise floor */
 	uint32_t prec;        /* 2^24 / (pavg >> psh) */
 	uint8_t psh;
 	uint8_t pseed;
@@ -170,6 +198,9 @@ struct gfsk_d2 {
 	int16_t taps_q[(GFSK_D2_PH + 1U) * GFSK_D2_NT_MAX];
 	uint32_t ps;          /* (if_hz + cfo_hz) / in_rate, turns per input sample, Q32 */
 	uint32_t ph_off;      /* the output rotator's phase offset, turns Q32 (keeps it continuous) */
+	uint32_t rssi;        /* running mean of the filter output power at the symbol instants, before
+			       * the magnitude limiter (so linear up to the input's own saturation) */
+	uint16_t soft_q12;    /* soft value gain, Q12: a clean symbol is +-512 at any index */
 	uint8_t lowif;        /* complex taps (if_hz != 0) */
 	/* History, each plane mirrored so that the window is contiguous. */
 	int16_t hi[2U * GFSK_D2_RS], hq[2U * GFSK_D2_RS];
@@ -192,11 +223,22 @@ int32_t gfsk_d2_cfo_hz(const struct gfsk_d2 *recv);
  * The carrier offset goes back to the nominal cfg.cfo_hz first: no packet inherits the last one's. */
 void gfsk_d2_acquire(struct gfsk_d2 *recv);
 
-/** Acquired (past both stages and tracking). */
+/** Acquired: the acquisition stage is over, the loop is in tracking. */
 static inline bool gfsk_d2_tracking(const struct gfsk_d2 *recv)
 {
 	return recv->state == GFSK_D2_TRACK;
 }
+
+/** Signal power at the filter output, a running mean (1/8) over the symbol instants, in input
+ * LSB squared (|y|^2 of the complex int16 samples; the filter has unit gain at DC and the signal
+ * band). Taken before the magnitude limiter, so it stays linear for any input level up to the
+ * int16 saturation, whatever the loop's own scaling. Runs in every state (the noise power while
+ * idle). 0 until the first symbol instant. */
+uint32_t gfsk_d2_power(const struct gfsk_d2 *recv);
+
+/** The same in 1/100 dB (10 log10 of gfsk_d2_power(), relative to 1 LSB^2, error below 0.05 dB),
+ * INT32_MIN while there is no power. For display and tests, no float. */
+int32_t gfsk_d2_power_db(const struct gfsk_d2 *recv);
 
 /** The sample clock offset the timing loop has found, in ppm of the bit rate (positive: the
  * transmitter's symbols are longer than the nominal). Division: for display and tests.

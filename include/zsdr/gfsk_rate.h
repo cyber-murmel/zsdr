@@ -126,7 +126,7 @@ struct gfsk_rate {
 
 /**
  * Set up (tables, demodulator emitting always). 0, or -EINVAL for a rate outside the limits, a
- * decimation by more than 16, or a bad dc_shift.
+ * decimation by more than 8, or a bad dc_shift.
  */
 int gfsk_rate_init(struct gfsk_rate *rate, const struct gfsk_rate_cfg *cfg);
 

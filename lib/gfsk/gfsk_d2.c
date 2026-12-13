@@ -21,8 +21,14 @@
  * the alternating preamble, where every symbol is a transition, and 1.1 on random data. */
 #define TED_KD_ACQ   2.2
 #define TED_KD_TRK   1.1
+#define H_Q12_MAX    8192U /* h < 2: a half symbol step stays below pi */
+#define H_HALF_DET   3277U /* h 0.8: from here the half symbol detector (sin(pi h) goes to 0 at h 1) */
 #define ZETA         0.707
-#define QUIET_SYMS   8U
+#define SETTLE_SYMS  48U /* symbols after the acquisition that run the medium loop bandwidth */
+#define SETTLE_BL    4U  /* ... which is this many times the tracking one */
+#define QUIET_SYMS   3U
+#define TRIG_DELAY   8U  /* symbols between a power and its use in the noise floor */
+#define TRIG_WARM    16U /* symbols that set the noise floor before the trigger may fire */
 #define DEFAULT_ACQ_SYMS 10U
 /* Symbols of the acquisition whose d stays out of the CFO sum: the start of the burst (the carrier
  * lead, the first half formed phase steps) and the timing loop still pulling in. Summed, they put a
@@ -94,7 +100,12 @@ void gfsk_d2_reset(struct gfsk_d2 *recv)
 	recv->dp_i = recv->dp_q = 0;
 	recv->sum_i = recv->sum_q = 0;
 	recv->pavg = 0;
+	recv->rssi = 0;
 	recv->nfloor = 0;
+	recv->warm = 0;
+	recv->pfast = 0;
+	recv->pdi = 0;
+	memset(recv->pd, 0, sizeof(recv->pd));
 	recv->pseed = 1;
 	recv->npow = 0;
 	recv->quiet = 0;
@@ -271,7 +282,7 @@ static int check_cfg(const struct gfsk_d2_cfg *cfg, uint32_t *ntaps_out)
 
 	if (cfg->bit_rate_hz < GFSK_D2_RATE_MIN || cfg->bit_rate_hz > GFSK_D2_RATE_MAX ||
 	    cfg->in_rate_hz < 2U * cfg->bit_rate_hz || cfg->in_rate_hz > 20000000U ||
-	    cfg->det > GFSK_D2_DET_HALF || cfg->bt_q8 > 1024U) {
+	    cfg->det > GFSK_D2_DET_HALF || cfg->bt_q8 > 1024U || cfg->h_q12 >= H_Q12_MAX) {
 		return -EINVAL;
 	}
 	sps = (double)cfg->in_rate_hz / (double)cfg->bit_rate_hz;
@@ -287,6 +298,12 @@ static void apply_defaults(struct gfsk_d2_cfg *cfg)
 {
 	if (cfg->acq_syms == 0U) {
 		cfg->acq_syms = DEFAULT_ACQ_SYMS;
+	}
+	if (cfg->h_q12 == 0U) {
+		cfg->h_q12 = 2048U;
+	}
+	if (cfg->det == GFSK_D2_DET_SYMBOL && cfg->h_q12 >= H_HALF_DET) {
+		cfg->det = GFSK_D2_DET_HALF;
 	}
 	if (cfg->bl_acq_q12 == 0U) {
 		cfg->bl_acq_q12 = 1230U;
@@ -308,11 +325,19 @@ int gfsk_d2_init(struct gfsk_d2 *recv, const struct gfsk_d2_cfg *cfg)
 	recv->cfg = *cfg;
 	apply_defaults(&recv->cfg);
 	recv->nt = ntaps;
+	/* The metric of a clean symbol: sin(pi h) for the symbol step, 2 sin(pi h / 2) for the two half steps. */
+	{
+		double index = (double)recv->cfg.h_q12 / 4096.0;
+		double full = recv->cfg.det == GFSK_D2_DET_HALF ? 2.0 * sin(1.5707963268 * index) : sin(3.14159265359 * index);
+
+		recv->soft_q12 = (uint16_t)fmin(65535.0, lrint(4096.0 / full));
+	}
 	recv->step = (((uint64_t)cfg->in_rate_hz << 32) + cfg->bit_rate_hz / 2U) / cfg->bit_rate_hz;
 	thr = 4.0 * pow(10.0, (double)cfg->trig_db / 10.0);
 	recv->trig_thr = (uint16_t)(thr > 65535.0 ? 65535.0 : thr);
 	loop_gains(recv, recv->cfg.bl_acq_q12, TED_KD_ACQ, &recv->kp_acq, &recv->ki_acq);
 	loop_gains(recv, recv->cfg.bl_track_q12, TED_KD_TRK, &recv->kp_trk, &recv->ki_trk);
+	loop_gains(recv, SETTLE_BL * recv->cfg.bl_track_q12, TED_KD_TRK, &recv->kp_mid, &recv->ki_mid);
 	recv->lowif = cfg->if_hz != 0 ? 1U : 0U;
 	recv->ps = turns_per_sample(recv, cfg->if_hz + cfg->cfo_hz);
 	pulse_grid(grid, (float)cfg->bt_q8 / 256.0f);
@@ -348,7 +373,8 @@ static inline void limit_magnitude(int32_t *out_i, int32_t *out_q)
 }
 
 /* The filter output at @p pos (input samples, Q32), rotated to baseband. */
-static inline void filt(const struct gfsk_d2 *recv, uint64_t pos, int32_t *out_i, int32_t *out_q)
+static inline void filt(const struct gfsk_d2 *recv, uint64_t pos, int32_t *out_i, int32_t *out_q,
+			uint32_t *pwr)
 {
 	uint64_t on_row = row_pos(pos);
 	uint32_t row = (uint32_t)((on_row & 0xFFFFFFFFULL) >> (32U - GFSK_D2_PHB));
@@ -381,6 +407,10 @@ static inline void filt(const struct gfsk_d2 *recv, uint64_t pos, int32_t *out_i
 	} else {
 		*out_i = raw_i;
 		*out_q = raw_q;
+	}
+	if (pwr != NULL) {
+		/* before the limiter: linear in the input power up to the 16 bit saturation */
+		*pwr = (uint32_t)((int64_t)*out_i * *out_i + (int64_t)*out_q * *out_q);
 	}
 	limit_magnitude(out_i, out_q);
 }
@@ -466,22 +496,38 @@ static inline void cfo_accumulate(struct gfsk_d2 *recv, int32_t diff_i, int32_t 
 	recv->have_dp = 1U;
 }
 
-/* Power trigger while idle: the noise floor, and two symbols above the threshold start the acquisition. */
+/*
+ * Power trigger while idle. The noise floor is the mean of the first TRIG_WARM symbols and then
+ * a running mean (1/16) of the powers TRIG_DELAY symbols ago, so that the front of a burst is
+ * not in it by the time the fast mean has seen it: the update is skipped while the fast mean is
+ * 3 dB above the floor, and a symbol counts at most 4 times the floor. The trigger is a fast
+ * running mean of the symbol power (1/4, about 7 symbols) above the threshold: at 12 to 14 dB
+ * Eb/N0 the filtered signal is only 8 to 10 dB above the noise, a single symbol or two in a row
+ * would need a threshold the burst does not reach, and a mean of 7 has so little spread that a
+ * threshold of 5 dB false-triggers about once in 10^4 symbols.
+ */
 static void idle_step(struct gfsk_d2 *recv, int32_t power)
 {
-	if (recv->nfloor == 0) {
-		recv->nfloor = power;
+	int32_t old = recv->pd[recv->pdi];
+
+	recv->pd[recv->pdi] = power;
+	recv->pdi = (recv->pdi + 1U) % TRIG_DELAY;
+	if (recv->warm < TRIG_WARM) {
+		recv->nfloor += (power - recv->nfloor) / (int32_t)(recv->warm + 1U);
+		recv->pfast = recv->nfloor;
+		recv->warm++;
+		return;
 	}
-	if ((int64_t)power * 4 > (int64_t)recv->nfloor * recv->trig_thr) {
-		if (++recv->cnt >= 2U) {
-			gfsk_d2_acquire(recv);
-			recv->pavg = power;
-			pow_refresh(recv);
-			recv->pseed = 0;
-		}
-	} else {
-		recv->cnt = 0;
-		recv->nfloor += (power - recv->nfloor) >> 4;
+	recv->pfast += (power - recv->pfast) >> 2;
+	if ((int64_t)recv->pfast * 4 > (int64_t)recv->nfloor * recv->trig_thr) {
+		gfsk_d2_acquire(recv);
+		recv->pavg = power;
+		pow_refresh(recv);
+		recv->pseed = 0;
+	} else if (recv->pfast < 2 * recv->nfloor) {
+		int32_t capped = old > 4 * recv->nfloor ? 4 * recv->nfloor : old;
+
+		recv->nfloor += (capped - recv->nfloor) >> 4;
 	}
 }
 
@@ -490,8 +536,9 @@ static int64_t timing_loop(struct gfsk_d2 *recv, int32_t err)
 {
 	bool acq = recv->state != GFSK_D2_TRACK;
 	int32_t norm_err = norm(recv, err, 12);
-	int32_t gain_p = acq ? recv->kp_acq : recv->kp_trk;
-	int32_t gain_i = acq ? recv->ki_acq : recv->ki_trk;
+	bool settle = !acq && recv->cnt < SETTLE_SYMS;
+	int32_t gain_p = acq ? recv->kp_acq : (settle ? recv->kp_mid : recv->kp_trk);
+	int32_t gain_i = acq ? recv->ki_acq : (settle ? recv->ki_mid : recv->ki_trk);
 	int64_t freq;
 	int64_t freq_max = (int64_t)(recv->step >> 11);
 
@@ -521,10 +568,17 @@ static void acquisition_step(struct gfsk_d2 *recv, int32_t diff_i, int32_t diff_
 	}
 }
 
-/* With the trigger on, a quiet channel for QUIET_SYMS symbols ends the packet. */
+/*
+ * With the trigger on, a quiet channel ends the packet, or drops a false start: the fast mean of
+ * the power (the trigger's) below the middle between the floor and the trigger level for
+ * QUIET_SYMS symbols in a row. A burst, even at 8 dB over the noise, is far above that; noise
+ * alone stays below the trigger level and is released within a few symbols, so a false trigger
+ * does not hold the receiver for the length of a burst.
+ */
 static void release_step(struct gfsk_d2 *recv, int32_t power)
 {
-	if ((int64_t)power * 8 >= (int64_t)recv->nfloor * recv->trig_thr) {
+	recv->pfast += (power - recv->pfast) >> 2;
+	if ((int64_t)recv->pfast * 8 >= (int64_t)recv->nfloor * (recv->trig_thr + 4U)) {
 		recv->quiet = 0;
 	} else if (++recv->quiet >= QUIET_SYMS) {
 		recv->state = GFSK_D2_IDLE;
@@ -546,7 +600,7 @@ static void emit_symbol(struct gfsk_d2 *recv, struct gfsk_d2_sym *out, size_t ca
 		recv->dropped++;
 		return;
 	}
-	soft = norm(recv, metric, 9);
+	soft = (int32_t)(((int64_t)norm(recv, metric, 9) * recv->soft_q12) >> 12);
 	out[*nout].t = (uint32_t)(recv->edge_pos >> 32);
 	out[*nout].soft = (int16_t)(soft > 32767 ? 32767 : (soft < -32767 ? -32767 : soft));
 	out[*nout].bit = metric > 0 ? 1U : 0U;
@@ -588,7 +642,10 @@ static int64_t symbol_step(struct gfsk_d2 *recv, struct gfsk_d2_sym *out, size_t
 	}
 	if (recv->state != GFSK_D2_TRACK) {
 		acquisition_step(recv, diff_i, diff_q);
-	} else if (recv->cfg.trig_db != 0U) {
+	} else {
+		recv->cnt = recv->cnt < 255U ? recv->cnt + 1U : 255U;
+	}
+	if (recv->cfg.trig_db != 0U) {
 		release_step(recv, power);
 	}
 	return corr;
@@ -598,10 +655,12 @@ static int64_t symbol_step(struct gfsk_d2 *recv, struct gfsk_d2_sym *out, size_t
 static void edge_event(struct gfsk_d2 *recv, struct gfsk_d2_sym *out, size_t cap, size_t *nout)
 {
 	int32_t cur_i, cur_q, power;
+	uint32_t raw_pw;
 	int64_t corr = 0;
 	int64_t inc;
 
-	filt(recv, recv->edge_pos, &cur_i, &cur_q);
+	filt(recv, recv->edge_pos, &cur_i, &cur_q, &raw_pw);
+	recv->rssi = recv->have_prev ? recv->rssi + (int32_t)((raw_pw >> 3) - (recv->rssi >> 3)) : raw_pw;
 	recv->last_pos = recv->edge_pos;
 	power = cur_i * cur_i + cur_q * cur_q;
 	if (recv->pseed) {
@@ -632,7 +691,7 @@ static void run_events(struct gfsk_d2 *recv, struct gfsk_d2_sym *out, size_t cap
 {
 	while ((int32_t)(recv->nin - recv->due) >= 0) {
 		if (recv->ev == EV_MID) {
-			filt(recv, recv->mid_pos, &recv->ym_i, &recv->ym_q);
+			filt(recv, recv->mid_pos, &recv->ym_i, &recv->ym_q, NULL);
 			recv->last_pos = recv->mid_pos;
 			recv->ev = EV_EDGE;
 			schedule(recv, recv->edge_pos);
@@ -714,4 +773,30 @@ int32_t gfsk_d2_refine_cfo(struct gfsk_d2 *recv, uint32_t back, uint64_t pattern
 		set_cfo_at(recv, total, recv->last_pos);
 	}
 	return total;
+}
+
+uint32_t gfsk_d2_power(const struct gfsk_d2 *recv)
+{
+	return recv->rssi;
+}
+
+int32_t gfsk_d2_power_db(const struct gfsk_d2 *recv)
+{
+	/* 10 log10(p) = 3.0103 log2(p): the exponent by clz, the mantissa's log2 by a 16 entry table
+	 * with linear interpolation (error a few 0.01 dB), in 1/100 dB; INT32_MIN for no power. */
+	static const uint16_t log_tab[17] = {0, 87, 170, 248, 322, 392, 459, 524, 585,
+					644, 700, 755, 807, 858, 907, 954, 1000}; /* 1000 log2(1 + k/16), rounded */
+	uint32_t power = recv->rssi;
+	uint32_t expo, frac, idx, rem;
+	int64_t lg2;
+
+	if (power == 0U) {
+		return INT32_MIN;
+	}
+	expo = 31U - (uint32_t)__builtin_clz(power);
+	frac = expo >= 12U ? (power >> (expo - 12U)) & 0xFFFU : (power << (12U - expo)) & 0xFFFU;
+	idx = frac >> 8;
+	rem = frac & 0xFFU;
+	lg2 = (int64_t)expo * 1000 + log_tab[idx] + (((int64_t)log_tab[idx + 1U] - log_tab[idx]) * rem >> 8);
+	return (int32_t)(lg2 * 30103 / 100000);
 }

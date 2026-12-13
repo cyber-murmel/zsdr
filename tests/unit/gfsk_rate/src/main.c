@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * Unit test of the rate front end (lib/gfsk/gfsk_rate.c) with the demodulator core behind it,
- * on bursts of a float reference GFSK / MSK modulator of the suite: round trips over bit rate,
+ * on bursts of the product modulator (gfsk_modx.c): round trips over bit rate,
  * modulation index, Gaussian BT, carrier offset (with and without the NCO), sample clock offset
  * and noise; the exact output rate; chunk-split invariance; the 2 samples per symbol output.
  */
@@ -17,12 +17,12 @@
 
 #include <test_rng.h>
 
+#include <zsdr/gfsk_modx.h>
 #include <zsdr/gfsk_rate.h>
 #include <zsdr/gfsk_sync.h>
 
 #define ARRAY_LEN(a) (sizeof(a) / sizeof((a)[0]))
 
-#define LG       32U  /* grid points per symbol of the modulator's phase */
 #define LEAD     96U  /* symbols of noise before the burst */
 #define NPRE     64U  /* alternating symbols before the data */
 #define DATA0    (LEAD + NPRE)
@@ -32,7 +32,6 @@
 #define AMP      3000.0
 #define MAXN     (NSYM * 40U)
 
-static double phase_grid[NSYM * LG + 1U];
 static int16_t xi[MAXN], xq[MAXN];
 static uint8_t txbits[NSYM];
 static struct gfsk_sym syms[NSYM + 400U], syms2[NSYM + 400U];
@@ -58,62 +57,53 @@ static void make_bits(void)
 	}
 }
 
-/* Phase (radians) of the GFSK signal on a grid of LG points a symbol: NRZ, Gaussian BT (0: none). */
+/* The shape of the next burst: modulation index and Gaussian BT (0: none), for make_iq(). */
+static double shape_h, shape_bt;
+
 static void make_phase(double h, double bt)
 {
-	static double f[NSYM * LG + 1U];
-	const int hw = 2 * (int)LG;
-	double g[4 * LG + 1U], gs = 0, ph = 0;
-
-	for (int k = -hw; k <= hw; k++) {
-		double t = (double)k / LG;
-
-		g[k + hw] = bt > 0 ? exp(-ZSDR_TAU * ZSDR_TAU / 2.0 * bt * bt * t * t / log(2.0)) : 0;
-		gs += g[k + hw];
-	}
-	for (unsigned int n = 0; n < NSYM * LG; n++) {
-		double acc = 0;
-
-		if (bt > 0) {
-			for (int k = -hw; k <= hw; k++) {
-				int idx = (int)n - k;
-
-				if (idx >= 0 && idx < (int)(NSYM * LG)) {
-					acc += g[k + hw] / gs * (txbits[idx / LG] ? 1.0 : -1.0);
-				}
-			}
-		} else {
-			acc = txbits[n / LG] ? 1.0 : -1.0;
-		}
-		f[n] = acc;
-	}
-	phase_grid[0] = 0;
-	for (unsigned int n = 0; n < NSYM * LG; n++) {
-		ph += ZSDR_TAU * h / 2.0 * f[n] / LG;
-		phase_grid[n + 1U] = ph;
-	}
+	shape_h = h;
+	shape_bt = bt;
 }
 
+static uint8_t payload[(NSYM + 7U) / 8U];
+static struct zsdr_iq16 frame[MAXN];
+
 /*
- * IQ at @p fs of the modulated carrier (bit rate @p rb, carrier offset @p cfo, transmitter clock
- * @p ppm fast), noise sigma per axis @p sigma. Returns the sample count.
+ * IQ at @p fs of the modulated carrier (the modulator of the product, gfsk_modx.c: bit rate @p rb,
+ * carrier offset @p cfo, transmitter clock @p ppm fast), noise sigma per axis @p sigma, silent
+ * (noise only) for the first LEAD symbols. Bit k starts k symbols past the burst's origin (the
+ * modulator's own one symbol of lead is skipped). Returns the sample count.
  */
 static size_t make_iq(double rb, double fs, double cfo, double ppm, double sigma)
 {
 	size_t n = (size_t)((double)(NSYM - 2U) / rb * fs / (1.0 + ppm * 1e-6));
+	double fs_tx = fs / (1.0 + ppm * 1e-6);
+	/* The modulator wants at least 2 samples per symbol: render at ov times the rate and pick (as
+	 * point sampling of the phase would) when the capture rate is lower, like 2.6 Mb/s from 4 MS/s. */
+	unsigned int ov = fs_tx < 2.0 * rb + 1.0 ? 2U : 1U;
+	struct gfsk_modx_cfg mcfg = {
+		.bit_rate_hz = (uint32_t)rb, .sample_rate_hz = (uint32_t)lrint(fs_tx * (double)ov),
+		.h = (float)shape_h, .bt = (float)shape_bt, .if_hz = (int32_t)lrint(cfo),
+		.amp = (int16_t)AMP, .nbits = NSYM,
+	};
+	struct gfsk_modx mod;
+	size_t nfr, off;
+	double sg = sigma > 40.0 ? sigma : 40.0; /* the noise floor the squelch tracks */
 
+	off = (size_t)lrint(fs_tx * (double)ov / rb);
+	memset(payload, 0, sizeof(payload));
+	for (unsigned int k = 0; k < NSYM; k++) {
+		payload[k / 8U] |= (uint8_t)(txbits[k] << (7U - (k & 7U)));
+	}
+	zassert_true(gfsk_modx_init(&mod, &mcfg, payload, sizeof(payload)) > 0, "modx init");
+	nfr = gfsk_modx_render(&mod, frame, MAXN);
+	zassert_true(n * ov + off <= nfr, "frame %zu < %zu", nfr, n * ov + off);
 	for (size_t m = 0; m < n; m++) {
-		double ts = (double)m / fs * (1.0 + ppm * 1e-6);
-		double g = ts * rb * LG, ph;
-		size_t i0 = (size_t)g;
-		double fr = g - (double)i0;
+		bool on = (double)m / fs * rb * (1.0 + ppm * 1e-6) >= (double)LEAD;
 
-		ph = phase_grid[i0] * (1.0 - fr) + phase_grid[i0 + 1U] * fr + ZSDR_TAU * cfo * ts;
-		double amp = ts * rb < (double)LEAD ? 0.0 : AMP;
-		double sg = sigma > 40.0 ? sigma : 40.0; /* the noise floor the squelch tracks */
-
-		xi[m] = (int16_t)lrint(amp * cos(ph) + sg * test_rng_gauss());
-		xq[m] = (int16_t)lrint(amp * sin(ph) + sg * test_rng_gauss());
+		xi[m] = (int16_t)lrint((on ? frame[m * ov + off].i : 0) + sg * test_rng_gauss());
+		xq[m] = (int16_t)lrint((on ? frame[m * ov + off].q : 0) + sg * test_rng_gauss());
 	}
 	return n;
 }
@@ -205,7 +195,7 @@ ZTEST(gfsk_rate, test_round_trip_rates)
 ZTEST(gfsk_rate, test_round_trip_index_and_bt)
 {
 	static const double hs[] = {0.35, 0.5, 0.7, 1.0};
-	static const double bts[] = {0.0, 0.5};
+	static const double bts[] = {0.0, 0.5, 1.0};
 
 	for (unsigned int a = 0; a < ARRAY_LEN(hs); a++) {
 		for (unsigned int b = 0; b < ARRAY_LEN(bts); b++) {
@@ -224,7 +214,7 @@ ZTEST(gfsk_rate, test_round_trip_index_and_bt)
 ZTEST(gfsk_rate, test_cfo)
 {
 	static const double cfos[] = {-50e3, 50e3};
-	static const double bts[] = {0.0, 0.5};
+	static const double bts[] = {0.0, 0.5, 1.0};
 
 	for (unsigned int c = 0; c < 2U; c++) {
 		for (unsigned int b = 0; b < 2U; b++) {
