@@ -12,10 +12,10 @@ static int cmd_macdiag(const struct shell *sh, size_t argc, char **argv)
 	const struct device *dev = net_if_get_device(iface);
 
 #if defined(CONFIG_ETH_DWMAC_RX_FAST)
-	struct dwmac_rx_stats ds;
+	struct dwmac_rx_stats rx_stats;
 
-	dwmac_rx_stats_get(dev, &ds);
-	shell_print(sh, "dwmac irqs %u starved %u missed %u fifo_overflow %u", ds.irqs, ds.starved, ds.missed, ds.fifo_overflow);
+	dwmac_rx_stats_get(dev, &rx_stats);
+	shell_print(sh, "dwmac irqs %u starved %u missed %u fifo_overflow %u", rx_stats.irqs, rx_stats.starved, rx_stats.missed, rx_stats.fifo_overflow);
 #endif
 #if defined(CONFIG_ETH_DWMAC_TX_FAST)
 	shell_print(sh, "dwmac tx_underflow %u", dwmac_tx_underflows(dev));

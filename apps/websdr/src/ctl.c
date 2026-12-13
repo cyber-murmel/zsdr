@@ -17,249 +17,320 @@ struct scan {
 	const char *end;
 };
 
-static void skip_ws(struct scan *s)
+static void skip_ws(struct scan *scan)
 {
-	while (s->p < s->end && isspace((unsigned char)*s->p)) {
-		s->p++;
+	while (scan->p < scan->end && isspace((unsigned char)*scan->p)) {
+		scan->p++;
 	}
 }
 
-static bool take(struct scan *s, char c)
+static bool take(struct scan *scan, char expected)
 {
-	skip_ws(s);
-	if (s->p < s->end && *s->p == c) {
-		s->p++;
+	skip_ws(scan);
+	if (scan->p < scan->end && *scan->p == expected) {
+		scan->p++;
 		return true;
 	}
 	return false;
 }
 
 /* A string without escapes (every key and value of the protocol is plain ASCII). */
-static bool take_string(struct scan *s, char *out, size_t size)
+static bool take_string(struct scan *scan, char *out, size_t size)
 {
-	size_t n = 0;
+	size_t length_chars = 0;
 
-	if (!take(s, '"')) {
+	if (!take(scan, '"')) {
 		return false;
 	}
-	while (s->p < s->end && *s->p != '"') {
-		if (*s->p == '\\' || n + 1 >= size) {
+	while (scan->p < scan->end && *scan->p != '"') {
+		if (*scan->p == '\\' || length_chars + 1 >= size) {
 			return false;
 		}
-		out[n++] = *s->p++;
+		out[length_chars++] = *scan->p++;
 	}
-	if (s->p >= s->end) {
+	if (scan->p >= scan->end) {
 		return false;
 	}
-	s->p++;
-	out[n] = '\0';
+	scan->p++;
+	out[length_chars] = '\0';
 	return true;
 }
 
-/* A number as a double (integers up to 2^53 are exact), optional sign, fraction and exponent. */
-static bool take_number(struct scan *s, double *out)
+static bool is_number_char(char character)
 {
-	char tmp[32];
-	size_t n = 0;
+	return isdigit((unsigned char)character) || character == '-' || character == '+' ||
+	       character == '.' || character == 'e' || character == 'E';
+}
 
-	skip_ws(s);
-	while (s->p < s->end && (isdigit((unsigned char)*s->p) || *s->p == '-' || *s->p == '+' ||
-				 *s->p == '.' || *s->p == 'e' || *s->p == 'E')) {
-		if (n + 1 >= sizeof(tmp)) {
+/* A number as a double (integers up to 2^53 are exact), optional sign, fraction and exponent. */
+static bool take_number(struct scan *scan, double *out)
+{
+	char text[32];
+	size_t length_chars = 0;
+	char *text_end;
+
+	skip_ws(scan);
+	while (scan->p < scan->end && is_number_char(*scan->p)) {
+		if (length_chars + 1 >= sizeof(text)) {
 			return false;
 		}
-		tmp[n++] = *s->p++;
+		text[length_chars++] = *scan->p++;
 	}
-	if (n == 0) {
+	if (length_chars == 0) {
 		return false;
 	}
-	tmp[n] = '\0';
-	{
-		char *end;
+	text[length_chars] = '\0';
+	*out = strtod(text, &text_end);
+	return *text_end == '\0';
+}
 
-		*out = strtod(tmp, &end);
-		return *end == '\0';
+/* The fields of a request object, before they are checked against the protocol. */
+struct fields {
+	char op[16];
+	bool have_hz, have_sps, have_db;
+	double hz, sps, db;
+	bool db_auto;
+};
+
+static int store_string_field(struct fields *fields, const char *key, const char *value,
+			      const char **err)
+{
+	if (strcmp(key, "op") == 0) {
+		strcpy(fields->op, value);
+	} else if (strcmp(key, "db") == 0) {
+		if (strcmp(value, "auto") != 0) {
+			*err = "gain must be a number or auto";
+			return -EINVAL;
+		}
+		fields->db_auto = true;
+		fields->have_db = true;
 	}
+	return 0;
+}
+
+static void store_number_field(struct fields *fields, const char *key, double value)
+{
+	if (strcmp(key, "hz") == 0) {
+		fields->hz = value;
+		fields->have_hz = true;
+	} else if (strcmp(key, "sps") == 0) {
+		fields->sps = value;
+		fields->have_sps = true;
+	} else if (strcmp(key, "db") == 0) {
+		fields->db = value;
+		fields->have_db = true;
+	}
+}
+
+static int parse_member(struct scan *scan, struct fields *fields, const char **err)
+{
+	char key[16], text_value[16];
+	double number_value;
+
+	if (!take_string(scan, key, sizeof(key)) || !take(scan, ':')) {
+		*err = "bad key";
+		return -EINVAL;
+	}
+	skip_ws(scan);
+	if (scan->p < scan->end && *scan->p == '"') {
+		if (!take_string(scan, text_value, sizeof(text_value))) {
+			*err = "bad string";
+			return -EINVAL;
+		}
+		return store_string_field(fields, key, text_value, err);
+	}
+	if (!take_number(scan, &number_value)) {
+		*err = "bad value";
+		return -EINVAL;
+	}
+	store_number_field(fields, key, number_value);
+	return 0;
+}
+
+static int parse_object(struct scan *scan, struct fields *fields, const char **err)
+{
+	int status;
+
+	if (!take(scan, '{')) {
+		*err = "not an object";
+		return -EINVAL;
+	}
+	if (take(scan, '}')) {
+		return 0;
+	}
+	do {
+		status = parse_member(scan, fields, err);
+		if (status != 0) {
+			return status;
+		}
+	} while (take(scan, ','));
+	if (!take(scan, '}')) {
+		*err = "unterminated object";
+		return -EINVAL;
+	}
+	return 0;
+}
+
+static int build_tune(const struct fields *fields, struct ctl_req *out, const char **err)
+{
+	if (!fields->have_hz || fields->hz < (double)CTL_FREQ_MIN_HZ ||
+	    fields->hz > (double)CTL_FREQ_MAX_HZ) {
+		*err = "frequency outside 2200 to 2900 MHz";
+		return -EINVAL;
+	}
+	out->op = CTL_TUNE;
+	out->hz = (uint64_t)(fields->hz + 0.5);
+	return 0;
+}
+
+static int build_rate(const struct fields *fields, struct ctl_req *out, const char **err)
+{
+	bool offered = false;
+
+	if (fields->have_sps) {
+		for (size_t i = 0; i < ctl_rates_count; i++) {
+			offered = offered || (double)ctl_rates[i] == fields->sps;
+		}
+	}
+	if (!offered) {
+		*err = "rate not offered";
+		return -EINVAL;
+	}
+	out->op = CTL_RATE;
+	out->sps = (uint32_t)fields->sps;
+	return 0;
+}
+
+static int build_gain(const struct fields *fields, int gain_max, struct ctl_req *out,
+		      const char **err)
+{
+	if (!fields->have_db) {
+		*err = "gain missing";
+		return -EINVAL;
+	}
+	out->op = CTL_GAIN;
+	if (fields->db_auto) {
+		out->gain_auto = 1;
+		return 0;
+	}
+	if (fields->db < 0 || fields->db > (double)gain_max) {
+		*err = "gain out of range";
+		return -EINVAL;
+	}
+	out->gain = (int)(fields->db + 0.5);
+	return 0;
+}
+
+static int build_request(const struct fields *fields, int gain_max, struct ctl_req *out,
+			 const char **err)
+{
+	if (strcmp(fields->op, "tune") == 0) {
+		return build_tune(fields, out, err);
+	}
+	if (strcmp(fields->op, "rate") == 0) {
+		return build_rate(fields, out, err);
+	}
+	if (strcmp(fields->op, "gain") == 0) {
+		return build_gain(fields, gain_max, out, err);
+	}
+	if (strcmp(fields->op, "start") == 0) {
+		out->op = CTL_START;
+		return 0;
+	}
+	if (strcmp(fields->op, "stop") == 0) {
+		out->op = CTL_STOP;
+		return 0;
+	}
+	*err = "unknown op";
+	return -EINVAL;
 }
 
 int ctl_parse(const char *text, size_t len, int gain_max, struct ctl_req *out, const char **err)
 {
-	struct scan s = {.p = text, .end = text + len};
-	char key[16], str[16];
-	char op[16] = "";
-	bool have_hz = false, have_sps = false, have_db = false;
-	double hz = 0, sps = 0, db = 0;
-	bool db_auto = false;
+	struct scan scan = {.p = text, .end = text + len};
+	struct fields fields = {.op = ""};
+	int status;
 
 	memset(out, 0, sizeof(*out));
-
-	if (!take(&s, '{')) {
-		*err = "not an object";
-		return -EINVAL;
+	status = parse_object(&scan, &fields, err);
+	if (status != 0) {
+		return status;
 	}
-	if (!take(&s, '}')) {
-		do {
-			if (!take_string(&s, key, sizeof(key)) || !take(&s, ':')) {
-				*err = "bad key";
-				return -EINVAL;
-			}
-			skip_ws(&s);
-			if (s.p < s.end && *s.p == '"') {
-				if (!take_string(&s, str, sizeof(str))) {
-					*err = "bad string";
-					return -EINVAL;
-				}
-				if (strcmp(key, "op") == 0) {
-					strcpy(op, str);
-				} else if (strcmp(key, "db") == 0) {
-					if (strcmp(str, "auto") != 0) {
-						*err = "gain must be a number or auto";
-						return -EINVAL;
-					}
-					db_auto = true;
-					have_db = true;
-				}
-			} else {
-				double v;
-
-				if (!take_number(&s, &v)) {
-					*err = "bad value";
-					return -EINVAL;
-				}
-				if (strcmp(key, "hz") == 0) {
-					hz = v;
-					have_hz = true;
-				} else if (strcmp(key, "sps") == 0) {
-					sps = v;
-					have_sps = true;
-				} else if (strcmp(key, "db") == 0) {
-					db = v;
-					have_db = true;
-				}
-			}
-		} while (take(&s, ','));
-		if (!take(&s, '}')) {
-			*err = "unterminated object";
-			return -EINVAL;
-		}
-	}
-
-	if (strcmp(op, "tune") == 0) {
-		if (!have_hz || hz < (double)CTL_FREQ_MIN_HZ || hz > (double)CTL_FREQ_MAX_HZ) {
-			*err = "frequency outside 2200 to 2900 MHz";
-			return -EINVAL;
-		}
-		out->op = CTL_TUNE;
-		out->hz = (uint64_t)(hz + 0.5);
-	} else if (strcmp(op, "rate") == 0) {
-		bool ok = false;
-
-		if (have_sps) {
-			for (size_t i = 0; i < ctl_rates_count; i++) {
-				ok = ok || (double)ctl_rates[i] == sps;
-			}
-		}
-		if (!ok) {
-			*err = "rate not offered";
-			return -EINVAL;
-		}
-		out->op = CTL_RATE;
-		out->sps = (uint32_t)sps;
-	} else if (strcmp(op, "gain") == 0) {
-		if (!have_db) {
-			*err = "gain missing";
-			return -EINVAL;
-		}
-		out->op = CTL_GAIN;
-		if (db_auto) {
-			out->gain_auto = 1;
-		} else {
-			if (db < 0 || db > (double)gain_max) {
-				*err = "gain out of range";
-				return -EINVAL;
-			}
-			out->gain = (int)(db + 0.5);
-		}
-	} else if (strcmp(op, "start") == 0) {
-		out->op = CTL_START;
-	} else if (strcmp(op, "stop") == 0) {
-		out->op = CTL_STOP;
-	} else {
-		*err = "unknown op";
-		return -EINVAL;
-	}
-
-	return 0;
+	return build_request(&fields, gain_max, out, err);
 }
 
 int ctl_ack(char *buf, size_t size, uint8_t epoch)
 {
-	int n = snprintf(buf, size, "{\"op\":\"ack\",\"epoch\":%u}", (unsigned int)epoch);
+	int written_chars = snprintf(buf, size, "{\"op\":\"ack\",\"epoch\":%u}", (unsigned int)epoch);
 
-	return (n < 0 || (size_t)n >= size) ? -ENOSPC : n;
+	return (written_chars < 0 || (size_t)written_chars >= size) ? -ENOSPC : written_chars;
 }
 
 int ctl_err(char *buf, size_t size, const char *msg)
 {
-	size_t n = 0;
+	size_t length_chars = 0;
 	static const char head[] = "{\"op\":\"err\",\"msg\":\"";
 
 	if (size < sizeof(head) + 3) {
 		return -ENOSPC;
 	}
 	memcpy(buf, head, sizeof(head) - 1);
-	n = sizeof(head) - 1;
+	length_chars = sizeof(head) - 1;
 	for (; *msg != '\0'; msg++) {
-		bool esc = *msg == '"' || *msg == '\\';
+		bool escaped = *msg == '"' || *msg == '\\';
 
-		if (n + (esc ? 2 : 1) + 3 > size) {
+		if (length_chars + (escaped ? 2 : 1) + 3 > size) {
 			return -ENOSPC;
 		}
-		if (esc) {
-			buf[n++] = '\\';
+		if (escaped) {
+			buf[length_chars++] = '\\';
 		}
-		buf[n++] = ((unsigned char)*msg < 0x20) ? ' ' : *msg;
+		buf[length_chars++] = ((unsigned char)*msg < 0x20) ? ' ' : *msg;
 	}
-	buf[n++] = '"';
-	buf[n++] = '}';
-	buf[n] = '\0';
-	return (int)n;
+	buf[length_chars++] = '"';
+	buf[length_chars++] = '}';
+	buf[length_chars] = '\0';
+	return (int)length_chars;
 }
 
-int ctl_info(char *buf, size_t size, const char *board, const char *fw, int gain_max)
+int ctl_info(char *buf, size_t size, const char *board, const char *firmware, int gain_max)
 {
-	size_t n = 0;
-	int w;
+	size_t length_chars = 0;
+	int written_chars;
 
-	w = snprintf(buf, size, "{\"board\":\"%s\",\"fw\":\"%s\",\"proto\":\"1.0\",\"rates\":[", board, fw);
-	if (w < 0 || (size_t)w >= size) {
+	written_chars = snprintf(buf, size, "{\"board\":\"%s\",\"fw\":\"%s\",\"proto\":\"1.0\",\"rates\":[",
+				 board, firmware);
+	if (written_chars < 0 || (size_t)written_chars >= size) {
 		return -ENOSPC;
 	}
-	n = (size_t)w;
+	length_chars = (size_t)written_chars;
 	for (size_t i = 0; i < ctl_rates_count; i++) {
-		w = snprintf(buf + n, size - n, "%s%u", i ? "," : "", (unsigned int)ctl_rates[i]);
-		if (w < 0 || (size_t)w >= size - n) {
+		written_chars = snprintf(buf + length_chars, size - length_chars, "%s%u", i ? "," : "",
+					 (unsigned int)ctl_rates[i]);
+		if (written_chars < 0 || (size_t)written_chars >= size - length_chars) {
 			return -ENOSPC;
 		}
-		n += (size_t)w;
+		length_chars += (size_t)written_chars;
 	}
-	w = snprintf(buf + n, size - n,
-		     "],\"formats\":[\"8+8\"],\"freq_min_hz\":%llu,\"freq_max_hz\":%llu,\"gains\":[",
-		     (unsigned long long)CTL_FREQ_MIN_HZ, (unsigned long long)CTL_FREQ_MAX_HZ);
-	if (w < 0 || (size_t)w >= size - n) {
+	written_chars = snprintf(buf + length_chars, size - length_chars,
+				 "],\"formats\":[\"8+8\"],\"freq_min_hz\":%llu,\"freq_max_hz\":%llu,\"gains\":[",
+				 (unsigned long long)CTL_FREQ_MIN_HZ, (unsigned long long)CTL_FREQ_MAX_HZ);
+	if (written_chars < 0 || (size_t)written_chars >= size - length_chars) {
 		return -ENOSPC;
 	}
-	n += (size_t)w;
-	for (int g = 0; g <= gain_max; g++) {
-		w = snprintf(buf + n, size - n, "%s%d", g ? "," : "", g);
-		if (w < 0 || (size_t)w >= size - n) {
+	length_chars += (size_t)written_chars;
+	for (int gain_db = 0; gain_db <= gain_max; gain_db++) {
+		written_chars = snprintf(buf + length_chars, size - length_chars, "%s%d",
+					 gain_db ? "," : "", gain_db);
+		if (written_chars < 0 || (size_t)written_chars >= size - length_chars) {
 			return -ENOSPC;
 		}
-		n += (size_t)w;
+		length_chars += (size_t)written_chars;
 	}
-	w = snprintf(buf + n, size - n, "%s\"auto\"]}", gain_max >= 0 ? "," : "");
-	if (w < 0 || (size_t)w >= size - n) {
+	written_chars = snprintf(buf + length_chars, size - length_chars, "%s\"auto\"]}",
+				 gain_max >= 0 ? "," : "");
+	if (written_chars < 0 || (size_t)written_chars >= size - length_chars) {
 		return -ENOSPC;
 	}
-	return (int)(n + (size_t)w);
+	return (int)(length_chars + (size_t)written_chars);
 }

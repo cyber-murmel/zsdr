@@ -212,15 +212,15 @@ static int cmd_mkfs(const struct shell *sh, size_t argc, char **argv)
 
 static int copy_file(const struct shell *sh, const char *src, const char *dst, size_t *total)
 {
-	struct fs_file_t in;
+	struct fs_file_t input_file;
 	struct fs_file_t out;
 	size_t bytes = 0;
 	int ret;
-	ssize_t n;
+	ssize_t read_bytes;
 
-	fs_file_t_init(&in);
+	fs_file_t_init(&input_file);
 	fs_file_t_init(&out);
-	ret = fs_open(&in, src, FS_O_READ);
+	ret = fs_open(&input_file, src, FS_O_READ);
 	if (ret != 0) {
 		shell_error(sh, "open %s: %d", src, ret);
 		return ret;
@@ -228,24 +228,24 @@ static int copy_file(const struct shell *sh, const char *src, const char *dst, s
 	ret = fs_open(&out, dst, FS_O_CREATE | FS_O_WRITE | FS_O_TRUNC);
 	if (ret != 0) {
 		shell_error(sh, "create %s: %d", dst, ret);
-		(void)fs_close(&in);
+		(void)fs_close(&input_file);
 		return ret;
 	}
-	while ((n = fs_read(&in, copy_buf, sizeof(copy_buf))) > 0) {
-		ssize_t w = fs_write(&out, copy_buf, (size_t)n);
+	while ((read_bytes = fs_read(&input_file, copy_buf, sizeof(copy_buf))) > 0) {
+		ssize_t written_bytes = fs_write(&out, copy_buf, (size_t)read_bytes);
 
-		if (w != n) {
-			shell_error(sh, "write %s: %d", dst, (int)w);
-			ret = w < 0 ? (int)w : -ENOSPC;
+		if (written_bytes != read_bytes) {
+			shell_error(sh, "write %s: %d", dst, (int)written_bytes);
+			ret = written_bytes < 0 ? (int)written_bytes : -ENOSPC;
 			break;
 		}
-		bytes += (size_t)n;
+		bytes += (size_t)read_bytes;
 	}
-	if (n < 0) {
-		shell_error(sh, "read %s: %d", src, (int)n);
-		ret = (int)n;
+	if (read_bytes < 0) {
+		shell_error(sh, "read %s: %d", src, (int)read_bytes);
+		ret = (int)read_bytes;
 	}
-	(void)fs_close(&in);
+	(void)fs_close(&input_file);
 	(void)fs_close(&out);
 	shell_print(sh, "%s -> %s  %u bytes", src, dst, (unsigned int)bytes);
 	*total += bytes;
@@ -254,18 +254,18 @@ static int copy_file(const struct shell *sh, const char *src, const char *dst, s
 
 static int copy_tree(const struct shell *sh, const char *src, const char *dst, size_t *total, int depth)
 {
-	struct fs_dirent st;
+	struct fs_dirent source_stat;
 	struct fs_dir_t dir;
 	struct fs_dirent ent;
-	char s[PATH_MAX_LEN];
-	char d[PATH_MAX_LEN];
-	int ret = fs_stat(src, &st);
+	char source_path[PATH_MAX_LEN];
+	char dest_path[PATH_MAX_LEN];
+	int ret = fs_stat(src, &source_stat);
 
 	if (ret != 0) {
 		shell_error(sh, "stat %s: %d", src, ret);
 		return ret;
 	}
-	if (st.type == FS_DIR_ENTRY_FILE) {
+	if (source_stat.type == FS_DIR_ENTRY_FILE) {
 		return copy_file(sh, src, dst, total);
 	}
 	if (depth >= MAX_DEPTH) {
@@ -286,13 +286,13 @@ static int copy_tree(const struct shell *sh, const char *src, const char *dst, s
 		return ret;
 	}
 	while (ret == 0 && fs_readdir(&dir, &ent) == 0 && ent.name[0] != '\0') {
-		if (snprintf(s, sizeof(s), "%s/%s", src, ent.name) >= (int)sizeof(s) ||
-		    snprintf(d, sizeof(d), "%s/%s", dst, ent.name) >= (int)sizeof(d)) {
+		if (snprintf(source_path, sizeof(source_path), "%s/%s", src, ent.name) >= (int)sizeof(source_path) ||
+		    snprintf(dest_path, sizeof(dest_path), "%s/%s", dst, ent.name) >= (int)sizeof(dest_path)) {
 			shell_error(sh, "path too long: %s", ent.name);
 			ret = -ENAMETOOLONG;
 			break;
 		}
-		ret = copy_tree(sh, s, d, total, depth + 1);
+		ret = copy_tree(sh, source_path, dest_path, total, depth + 1);
 	}
 	(void)fs_closedir(&dir);
 	return ret;

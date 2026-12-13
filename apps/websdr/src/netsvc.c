@@ -68,14 +68,14 @@ static bool path_ok(const char *path)
 static void make_parents(const char *path)
 {
 	char dir[CONFIG_MCUMGR_GRP_FS_PATH_LEN + 1];
-	size_t n = strlen(path);
+	size_t path_length_chars = strlen(path);
 
-	if (n >= sizeof(dir)) {
+	if (path_length_chars >= sizeof(dir)) {
 		return;
 	}
-	memcpy(dir, path, n + 1U);
+	memcpy(dir, path, path_length_chars + 1U);
 	/* the first '/' ends the mount point ("/USB:"), the one after it the first directory */
-	for (size_t i = strcspn(dir + 1, "/") + 2U; i < n; i++) {
+	for (size_t i = strcspn(dir + 1, "/") + 2U; i < path_length_chars; i++) {
 		if (dir[i] == '/') {
 			dir[i] = '\0';
 			(void)fs_mkdir(dir);

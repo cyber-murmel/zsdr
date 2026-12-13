@@ -96,31 +96,31 @@ static uint32_t change(void (*set)(const void *), const void *value)
 	return gen;
 }
 
-static void set_freq(const void *v)
+static void set_freq(const void *value)
 {
-	want.freq_hz = *(const uint64_t *)v;
+	want.freq_hz = *(const uint64_t *)value;
 	/* the old centre is stale until the radio tuned again */
 	have_valid = false;
 }
 
-static void set_rate(const void *v)
+static void set_rate(const void *value)
 {
-	want.rate_hz = *(const uint32_t *)v;
+	want.rate_hz = *(const uint32_t *)value;
 }
 
-static void set_gain(const void *v)
+static void set_gain(const void *value)
 {
-	want.gain = *(const int *)v;
+	want.gain = *(const int *)value;
 }
 
-static void set_on(const void *v)
+static void set_on(const void *value)
 {
-	want.on = *(const bool *)v;
+	want.on = *(const bool *)value;
 }
 
-uint32_t radio_set_freq(uint64_t hz)
+uint32_t radio_set_freq(uint64_t freq_hz)
 {
-	return change(set_freq, &hz);
+	return change(set_freq, &freq_hz);
 }
 
 uint32_t radio_set_rate(uint32_t sps)
@@ -133,9 +133,9 @@ uint32_t radio_set_gain(int gain)
 	return change(set_gain, &gain);
 }
 
-uint32_t radio_set_on(bool on)
+uint32_t radio_set_on(bool enabled)
 {
-	return change(set_on, &on);
+	return change(set_on, &enabled);
 }
 
 /* Tune, gain and bandwidth for the settings; 0 or the tune's -errno. */
@@ -185,7 +185,7 @@ static bool node_valid(void *arg)
 
 static void ring_sink(void *user, uint8_t *node, uint64_t index)
 {
-	uint64_t at;
+	uint64_t node_index;
 
 	ARG_UNUSED(user);
 	/* zsdr_diag16_run() clears a stop requested just before it starts: this ends that run. */
@@ -198,8 +198,8 @@ static void ring_sink(void *user, uint8_t *node, uint64_t index)
 		run_first = false;
 		stream_run_start(&run_state, radio_boot_index(run_rate), index >> 1);
 	}
-	at = index;
-	stream_node(node + ZSDR_DIAG16_HOLE, at >> 1, node_valid, &at);
+	node_index = index;
+	stream_node(node + ZSDR_DIAG16_HOLE, node_index >> 1, node_valid, &node_index);
 }
 
 static void radio_entry(void *p1, void *p2, void *p3)
