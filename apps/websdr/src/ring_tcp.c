@@ -2,6 +2,8 @@
 #include <assert.h>
 #include <string.h>
 
+#include <zephyr/toolchain.h>
+
 #include "ring_tcp.h"
 #include "ws_isr.h"
 
@@ -373,8 +375,7 @@ WS_ISR_FN static void mark_hole(struct rt *sender, uint32_t *counter)
 
 /* The segments the ACK covers leave the window. Their slots go back to the pool later, in rt_reap(): the pool and the
  * slot table live in PSRAM, and a cache miss per slot is most of the time of an ACK in the interrupt. */
-WS_ISR_FN static inline __attribute__((always_inline)) void release_acked_segments(struct rt *sender,
-										 uint32_t acked_seq)
+WS_ISR_FN static ALWAYS_INLINE void release_acked_segments(struct rt *sender, uint32_t acked_seq)
 {
 	while (sender->cnt != 0U &&
 	       sdiff(seg_at(sender, 0)->seq + seg_at(sender, 0)->len, acked_seq) <= 0) {
@@ -395,7 +396,7 @@ void rt_reap(struct rt *sender)
 }
 
 /* leaves recovery at the recover point; before it a NewReno sender marks the next hole, the head */
-WS_ISR_FN static inline __attribute__((always_inline)) void advance_recovery(struct rt *sender, uint32_t acked_seq)
+WS_ISR_FN static ALWAYS_INLINE void advance_recovery(struct rt *sender, uint32_t acked_seq)
 {
 	struct rt_seg *head;
 
@@ -417,7 +418,7 @@ WS_ISR_FN static inline __attribute__((always_inline)) void advance_recovery(str
 }
 
 /* the ACK moves una: the covered segments are released, the RTT sampled, the timers restarted */
-WS_ISR_FN static inline __attribute__((always_inline)) void advance_una(struct rt *sender, const struct rt_ack *peer_ack,
+WS_ISR_FN static ALWAYS_INLINE void advance_una(struct rt *sender, const struct rt_ack *peer_ack,
 									uint32_t now_ms)
 {
 	release_acked_segments(sender, peer_ack->ack);
@@ -489,7 +490,7 @@ WS_ISR_FN enum rt_ack_res rt_ack_in(struct rt *sender, const struct rt_ack *peer
 }
 
 /* the RTO fired: give up, or back off and retransmit the head with the SACK state forgotten (true: out is set) */
-static inline __attribute__((always_inline)) bool poll_timeout(struct rt *sender, uint32_t now_ms, struct rt_tx *out)
+static ALWAYS_INLINE bool poll_timeout(struct rt *sender, uint32_t now_ms, struct rt_tx *out)
 {
 	struct rt_seg *head;
 
@@ -530,7 +531,7 @@ static inline __attribute__((always_inline)) bool poll_timeout(struct rt *sender
 }
 
 /* a lost segment, the oldest first, once (true: out is set) */
-static inline __attribute__((always_inline)) bool poll_lost_segment(struct rt *sender, struct rt_tx *out)
+static ALWAYS_INLINE bool poll_lost_segment(struct rt *sender, struct rt_tx *out)
 {
 	for (unsigned int i = 0; i < sender->cnt; i++) {
 		struct rt_seg *seg = seg_at(sender, i);
@@ -552,8 +553,8 @@ static inline __attribute__((always_inline)) bool poll_lost_segment(struct rt *s
 }
 
 /* the item enters the window as a new segment ending at end_seq */
-static inline __attribute__((always_inline)) void poll_send_new(struct rt *sender, const struct rs_item *item,
-								  uint32_t end_seq, uint32_t now_ms, struct rt_tx *out)
+static ALWAYS_INLINE void poll_send_new(struct rt *sender, const struct rs_item *item, uint32_t end_seq,
+				      uint32_t now_ms, struct rt_tx *out)
 {
 	struct rt_seg *seg = &sender->seg[(sender->head + sender->cnt) % RT_MAX_INFLIGHT];
 
@@ -587,7 +588,7 @@ static inline __attribute__((always_inline)) void poll_send_new(struct rt *sende
 }
 
 /* the window is shut and nothing is in flight to bring a window update: arm the persist timer, then probe */
-static inline __attribute__((always_inline)) void poll_persist(struct rt *sender, uint32_t now_ms, struct rt_tx *out)
+static ALWAYS_INLINE void poll_persist(struct rt *sender, uint32_t now_ms, struct rt_tx *out)
 {
 	if (!sender->persist_armed) {
 		sender->persist_armed = true;

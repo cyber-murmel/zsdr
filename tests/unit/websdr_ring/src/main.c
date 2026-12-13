@@ -724,7 +724,7 @@ ZTEST(websdr_ring, test_rt_ack_defers_the_release_to_reap)
 	zassert_equal(rs_free_count(&bpool), free_before + 10U, "the ten sent and the eleventh, minus the one fed");
 }
 
-/* the segment ring wraps with acknowledged segments waiting behind its head, and the window never overruns them */
+/* the segment ring wraps (head moves on by the acknowledged segments of each round); rt_reap() frees them in order */
 ZTEST(websdr_ring, test_rt_reap_across_the_wrap)
 {
 	rt_setup(1000, 65535, false);
@@ -742,6 +742,42 @@ ZTEST(websdr_ring, test_rt_reap_across_the_wrap)
 		rt_reap(&rt);
 		zassert_equal(rs_free_count(&bpool), BIGSLOT);
 	}
+}
+
+/* acknowledged segments wait behind head until rt_reap(): the ring is full (64 in flight), a partial ACK leaves 10 of
+ * them done, and the next segment must not overwrite them nor reuse their slots before the release */
+ZTEST(websdr_ring, test_rt_full_ring_partial_ack_keeps_done_segments)
+{
+	uint16_t first_slot[10];
+	uint32_t first_seq[10];
+
+	rt_setup(1000, 65535, false);
+	rt.wnd = 1U << 22;
+	feed(70);
+	zassert_equal(drain(0), 64U);
+	zassert_equal(rt.cnt, RT_MAX_INFLIGHT);
+	for (unsigned int k = 0; k < 10U; k++) {
+		first_slot[k] = sent[k].slot;
+		first_seq[k] = sent[k].seq;
+	}
+	zassert_equal(ack_to(seq_of(10), 1), RT_ACK_ADVANCED);
+	rt.wnd = 1U << 22;
+	zassert_equal(rt.cnt, 54U);
+	zassert_equal(rt.done, 10U);
+	zassert_true(rt.cnt + rt.done <= RT_MAX_INFLIGHT);
+	for (unsigned int k = 0; k < 10U; k++) {
+		zassert_equal(rt.seg[k].seq, first_seq[k], "the done segment is kept until the release");
+		zassert_equal(rt.seg[k].slot, first_slot[k]);
+		zassert_equal(bslots[first_slot[k]].state, RS_SENT, "no slot back before rt_reap()");
+	}
+	/* the producer's own slots (taken by feed()) are none of the unreleased ones */
+	for (unsigned int k = 0; k < 10U; k++) {
+		zassert_true(rs_take(&bpool) != first_slot[k]);
+	}
+	/* rt_poll() releases first; the 6 segments left of the 70 fed go into the ring behind the 54 */
+	zassert_equal(drain(1), 6U);
+	zassert_equal(rt.done, 0U);
+	zassert_equal(rt.cnt, 60U);
 }
 
 /* the slot of a frame handed out by rt_poll() stays allocated until rs_tx_done(), whatever the ACK path does */
@@ -1259,6 +1295,7 @@ static struct ap_conn conn4(void)
 
 	memcpy(c.local_ip, IP4_US, 4);
 	memcpy(c.remote_ip, IP4_PEER, 4);
+	ap_conn_seal(&c);
 	return c;
 }
 
@@ -1268,6 +1305,7 @@ static struct ap_conn conn6(void)
 
 	memcpy(c.local_ip, IP6_US, 16);
 	memcpy(c.remote_ip, IP6_PEER, 16);
+	ap_conn_seal(&c);
 	return c;
 }
 
@@ -1374,30 +1412,56 @@ ZTEST(websdr_ring, test_ap_plain_ack_v4_v6)
 	check_plain(&c6);
 }
 
-/* the pseudo header's sum computed once per connection (ap_conn_seal()) gives the verdicts of the per frame sum */
+/* the pseudo header's sum is computed once per connection (ap_conn_seal()); an unsealed conn claims nothing */
 ZTEST(websdr_ring, test_ap_sealed_conn_same_verdicts)
 {
-	struct ap_conn plain[2] = {conn4(), conn6()};
+	static const uint8_t sack_opts[12] = {1, 1, 5, 10, 0, 0, 0x10, 0, 0, 0, 0x20, 0};
+	struct ap_conn conns[2] = {conn4(), conn6()};
 
 	for (unsigned int k = 0; k < 2U; k++) {
-		struct ap_conn sealed = plain[k];
+		const struct ap_conn *sealed = &conns[k];
+		struct ap_conn unsealed = conns[k], other = conns[k];
 		struct rt_ack a, b;
 		struct fopt o = {0};
 		unsigned int n;
 
-		ap_conn_seal(&sealed);
-		zassert_true(sealed.pseudo_set);
-		zassert_false(plain[k].pseudo_set);
+		zassert_true(sealed->pseudo_set);
+		unsealed.pseudo_set = false;
+		other.remote_ip[3] ^= 1U;
+		ap_conn_seal(&other);
+		zassert_not_equal(other.pseudo, sealed->pseudo);
 		for (int csum_error = 0; csum_error < 3; csum_error++) {
 			o.csum_error = csum_error;
-			n = mkframe(fb, &plain[k], &o);
-			zassert_equal(ap_parse(fb, (uint16_t)n, &sealed, &a), ap_parse(fb, (uint16_t)n, &plain[k], &b));
-			zassert_equal(ap_parse(fb, (uint16_t)n, &sealed, &a), csum_error == 0 ? AP_ACK : AP_BADSUM);
+			n = mkframe(fb, sealed, &o);
+			zassert_equal(ap_parse(fb, (uint16_t)n, sealed, &a), csum_error == 0 ? AP_ACK : AP_BADSUM);
+			zassert_equal(ap_parse(fb, (uint16_t)n, &unsealed, &a), AP_PASS, "not sealed: not claimed");
 		}
-		/* a padded frame and a SACK block: the length enters the sum too */
+		/* a padded frame: the Ethernet padding is not in the sum, the verdict and the fields stay */
+		o = (struct fopt){0};
+		n = mkframe(fb, sealed, &o);
+		zassert_equal(ap_parse(fb, (uint16_t)n, sealed, &a), AP_ACK);
 		o = (struct fopt){.pad = 6};
-		n = mkframe(fb, &plain[k], &o);
-		zassert_equal(ap_parse(fb, (uint16_t)n, &sealed, &a), AP_ACK);
+		n = mkframe(fb, sealed, &o);
+		zassert_equal(ap_parse(fb, (uint16_t)n, sealed, &b), AP_ACK);
+		zassert_equal(a.seq, b.seq);
+		zassert_equal(a.ack, b.ack);
+		zassert_equal(a.win, b.win);
+		zassert_equal(a.nsack, b.nsack);
+		/* a SACK block: the option bytes are in the sum, a wrong sum is caught */
+		o = (struct fopt){.opts = sack_opts, .nopts = sizeof(sack_opts)};
+		n = mkframe(fb, sealed, &o);
+		zassert_equal(ap_parse(fb, (uint16_t)n, sealed, &a), AP_ACK);
+		zassert_equal(a.nsack, 1);
+		zassert_equal(a.sack[0][0], 0x1000U);
+		zassert_equal(a.sack[0][1], 0x2000U);
+		o.csum_error = 1;
+		n = mkframe(fb, sealed, &o);
+		zassert_equal(ap_parse(fb, (uint16_t)n, sealed, &a), AP_BADSUM);
+		/* the frame of another connection (other peer address) is not claimed by this one */
+		o = (struct fopt){0};
+		n = mkframe(fb, &other, &o);
+		zassert_equal(ap_parse(fb, (uint16_t)n, sealed, &a), AP_PASS);
+		zassert_equal(ap_parse(fb, (uint16_t)n, &other, &a), AP_ACK);
 	}
 }
 

@@ -120,9 +120,6 @@ static uint32_t dropped_frames;
  * peer that the stack has not processed yet (data, a FIN) moves rcv_nxt past the ACKs behind it, which then fall back
  * to the stack, in the order the peer sent them. Data are never claimed.
  */
-#define ISR_TIME_EVERY 8U /* a power of 2; 1 times every ACK */
-BUILD_ASSERT((ISR_TIME_EVERY & (ISR_TIME_EVERY - 1U)) == 0U, "a mask");
-
 struct isr_stats {
 	uint32_t claimed;
 	uint32_t rej_tuple; /* not the connection's: every other frame of the interface */
@@ -133,6 +130,9 @@ struct isr_stats {
 	uint32_t cyc_max, cyc_n;
 	uint64_t cyc_sum;
 };
+/* The self measurement (cyc_*) times one claimed ACK in ISR_TIME_EVERY; a power of 2: the test is a mask. */
+#define ISR_TIME_EVERY 8U
+BUILD_ASSERT((ISR_TIME_EVERY & (ISR_TIME_EVERY - 1U)) == 0U, "ISR_TIME_EVERY must be a power of 2");
 static struct isr_stats isr_st; /* the interrupt writes, the shell reads */
 static struct ap_conn apc;      /* written before isr_armed is set */
 static atomic_t isr_armed;
@@ -249,7 +249,7 @@ WS_ISR_FN __attribute__((flatten)) static bool isr_ack(const struct dwmac_rx_fra
 	isr_woke = true;
 	net_buf_unref(frame->buf);
 	isr_st.claimed++;
-	/* the time of one in ISR_TIME_EVERY: a read of the timer is 1 us, a sixth of the time of an ACK */
+	/* only one ACK in ISR_TIME_EVERY is timed: a read of the timer costs 1 us, a sixth of an ACK */
 	if ((isr_st.claimed & (ISR_TIME_EVERY - 1U)) == 0U) {
 		const uint32_t cycles = k_cycle_get_32() - start_cycles;
 
@@ -708,6 +708,8 @@ static ALWAYS_INLINE uint32_t close_round(unsigned int frame_count, bool *idle)
 	if (ctl_unblocked) {
 		ctl_blocked = false;
 	}
+	/* the slots of the ACKs that came since the last rt_poll(): back to the pool also when no frame could be built */
+	rt_reap(&rt);
 	*idle = rt.cnt == 0U && rt.done == 0U && pool.ctl_n == 0U && frame_count == 0U && atomic_get(&outstanding) == 0;
 	clk_cyc = k_cycle_get_32();
 	clk_ms = k_uptime_get_32();
@@ -1015,7 +1017,10 @@ void ring_detach(void)
 	}
 	/* a peer that did not acknowledge everything (reset): its segments count as acknowledged, the slots go back */
 	if (rt_inited) {
+		const k_spinlock_key_t key = k_spin_lock(&lock);
+
 		rt_flush(&rt);
+		k_spin_unlock(&lock, key);
 	}
 	print_stats();
 	atomic_set(&is_active, 0);
