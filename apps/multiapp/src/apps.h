@@ -180,6 +180,8 @@ static inline bool multiapp_stage_has_kernels(void)
 void multiapp_usb_up(void);
 /* The web build's HTTP server (src/web.c) */
 void multiapp_web_start(void);
+/* The TCP port of the HTTP server. */
+uint16_t multiapp_web_port(void);
 
 /*
  * Start @p name now, or (returns 1) reboot into it: when an app is loaded or

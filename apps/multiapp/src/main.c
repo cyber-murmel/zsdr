@@ -14,6 +14,7 @@
 #endif
 #include "apps.h"
 #include "gitver.h"
+#include "watchdog.h"
 
 int main(void)
 {
@@ -21,6 +22,7 @@ int main(void)
 
 	gitver_text(ver, sizeof(ver));
 	printk("multiapp %s\n", ver);
+	multiapp_wdt_report_reset();
 	/*
 	 * Before USB and the watchdog, whose interrupts land on the CPU that allocates them: CPU 1 is
 	 * the radio's, whose ring masks interrupts. This thread could otherwise come back on it from
@@ -44,6 +46,7 @@ int main(void)
 #if defined(CONFIG_MULTIAPP_WEB)
 	/* No USB device (a host only) and no trial watchdog: the network is the way in. */
 	multiapp_web_start();
+	multiapp_wdt_start();
 #endif
 	multiapp_usb_up();
 	multiapp_note_main_stack();

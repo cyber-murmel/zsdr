@@ -42,6 +42,7 @@
 #include <multiapp/stage.h>
 
 #include "apps.h"
+#include "wdtcore.h"
 
 LOG_MODULE_DECLARE(multiapp, LOG_LEVEL_INF);
 
@@ -621,12 +622,17 @@ struct stage_call {
 static int stage_call_run(void *arg)
 {
 	struct stage_call *call = arg;
+	uint32_t timeout_ms = call->timeout_ms;
 
+#if defined(CONFIG_MULTIAPP_WEB_WATCHDOG)
+	/* The worker runs this: a wait past its watchdog's timeout would reset the board. */
+	timeout_ms = wdtcore_cap_wait(timeout_ms, CONFIG_MULTIAPP_WDT_WORKER_MS);
+#endif
 	if (call->install) {
-		return stage_install_now(call->stage, call->name, call->file, call->len, call->source,
-					 call->timeout_ms, call->res);
+		return stage_install_now(call->stage, call->name, call->file, call->len, call->source, timeout_ms,
+					 call->res);
 	}
-	return stage_revert_now(call->stage, call->timeout_ms, call->res);
+	return stage_revert_now(call->stage, timeout_ms, call->res);
 }
 
 int multiapp_stage_install(const char *stage, const char *name, const uint8_t *file, size_t len,

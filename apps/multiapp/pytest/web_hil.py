@@ -35,6 +35,11 @@ WEB_CLIENT_STALLED_LIMIT_S = 20.0
 VRT_CLIENT_GONE_LIMIT_S = VRT_SILENT_S + 5.0
 SWITCH_LIMIT_S = 40.0
 
+# The forced hangs of the watchdog (apps/multiapp/Kconfig, MULTIAPP_WDT_*_MS): the channel's timeout in seconds, and
+# the time the console may take to show the report after it (the reset, the ROM, MCUboot and the boot up to main()).
+WDT_TIMEOUT_S = {"cpu0": 10, "http": 180, "worker": 90, "tick": 15}
+WDT_BOOT_S = 25.0
+
 RUNNING_APP_BUSY_TEXT = "busy: a command of the running app is not finished"
 DISK_GATE_TEXT = "a disk command (copy, remove, format) is not finished, try again after it"
 BOOT_MARKERS = ("ESP-ROM", "rst:0x", "*** Booting")
@@ -87,6 +92,18 @@ def error_log_lines(text):
     """The `<err>` log lines of a console text that are no expected one."""
     return [line for line in text.splitlines()
             if "<err>" in line and not any(expected in line for expected in EXPECTED_ERROR_LINES)]
+
+
+def parse_watchdog_report(text):
+    """(channel, timeout in ms) of the boot line that reports a watchdog reset, None when there is none."""
+    match = re.search(r"the previous boot ended in a watchdog reset: channel (\w+) not fed for (\d+) ms", text)
+    return (match.group(1), int(match.group(2))) if match else None
+
+
+def saw_watchdog_reset(text):
+    """The console text holds the watchdog's own message that it resets the board, or the boot's report of it."""
+    return ("watchdog: channel" in text or "ended in a hardware watchdog reset" in text
+            or parse_watchdog_report(text) is not None)
 
 
 def heap_losses(before, after):
@@ -168,11 +185,33 @@ class Board:
         req = urllib.request.Request(f"http://{self.host}{path}", data=data, headers={"X-Zsdr-Request": "1"})
         try:
             with urllib.request.urlopen(req, timeout=timeout_s) as reply:
-                return reply.status, reply.read().decode()
+                return reply.status, reply.read().decode(errors="replace")
         except urllib.error.HTTPError as error:
             return error.code, error.read().decode()
         except OSError as error:
             return 0, str(error)
+
+    def download(self, path, limit_s):
+        """(status, body) of a GET with a limit of limit_s seconds for the whole body; status 0 on an error."""
+        deadline = time.monotonic() + limit_s
+        try:
+            with urllib.request.urlopen(f"http://{self.host}{path}", timeout=10.0) as reply:
+                body = bytearray()
+                while time.monotonic() < deadline:
+                    chunk = reply.read(65536)
+                    if not chunk:
+                        return reply.status, bytes(body)
+                    body += chunk
+                return 0, bytes(body)
+        except urllib.error.HTTPError as error:
+            return error.code, b""
+        except OSError:
+            return 0, b""
+
+    def serves(self):
+        """The page of apps answers."""
+        status, _ = self.request("/", timeout_s=3.0)
+        return status == 200
 
     def apps(self):
         """{name: entry} of GET /apps; empty when the board does not answer (a reply is retried by the caller)."""

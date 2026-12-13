@@ -525,6 +525,33 @@ static struct http_resource_detail_dynamic apps_detail = {
 };
 HTTP_RESOURCE_DEFINE(apps_resource, web_service, "/apps", &apps_detail);
 
+#if defined(CONFIG_MULTIAPP_WEB_TEST)
+/* GET /wdt_test/http: the HTTP server's thread blocks here for good, as a handler that hangs would (src/watchdog.c). */
+static int wdt_test_handler(struct http_client_ctx *client, enum http_transaction_status status,
+			    const struct http_request_ctx *request_ctx, struct http_response_ctx *rsp,
+			    void *user_data)
+{
+	ARG_UNUSED(client);
+	ARG_UNUSED(request_ctx);
+	ARG_UNUSED(rsp);
+	ARG_UNUSED(user_data);
+	if (status == HTTP_SERVER_REQUEST_DATA_FINAL) {
+		k_sleep(K_FOREVER);
+	}
+	return 0;
+}
+
+static struct http_resource_detail_dynamic wdt_test_detail = {
+	.common = {
+		.type = HTTP_RESOURCE_TYPE_DYNAMIC,
+		.bitmask_of_supported_http_methods = BIT(HTTP_GET),
+		.content_type = "text/plain",
+	},
+	.cb = wdt_test_handler,
+};
+HTTP_RESOURCE_DEFINE(wdt_test_resource, web_service, "/wdt_test/http", &wdt_test_detail);
+#endif
+
 /* ---- POST /apps/run and /apps/stop ---- */
 
 /* The headers the handlers read (CONFIG_HTTP_SERVER_CAPTURE_HEADER_COUNT in web.conf is the number of them). */
@@ -789,6 +816,11 @@ HTTP_SERVER_CONTENT_TYPE(wasm, "application/wasm")
 HTTP_SERVER_CONTENT_TYPE(json, "application/json")
 HTTP_SERVER_CONTENT_TYPE(ico, "image/x-icon")
 HTTP_SERVER_CONTENT_TYPE(txt, "text/plain")
+
+uint16_t multiapp_web_port(void)
+{
+	return http_port;
+}
 
 void multiapp_web_start(void)
 {

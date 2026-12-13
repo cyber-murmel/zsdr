@@ -97,3 +97,30 @@ def test_app_states_reads_the_apps_body():
 def test_error_lines_leave_out_the_missing_app_file():
     text = "[00:01:55.253,000] <err> fs: file open error (-2)\n[00:01:56.000,000] <err> vrt: stop failed (-16)\n"
     assert hil.error_log_lines(text) == ["[00:01:56.000,000] <err> vrt: stop failed (-16)"]
+
+
+WATCHDOG_BOOT = """multiapp 0.4.0 (g1)
+multiapp: reset cause 0x2 software
+multiapp: the previous boot ended in a watchdog reset: channel http not fed for 180000 ms, at uptime 91234 ms
+"""
+
+
+def test_the_boots_watchdog_report_names_the_channel_and_its_timeout():
+    assert hil.parse_watchdog_report(WATCHDOG_BOOT) == ("http", 180000)
+    assert hil.parse_watchdog_report("multiapp 0.4.0 (g1)\nmultiapp: reset cause 0x1 power-on\n") is None
+
+
+def test_the_watchdogs_own_message_counts_as_a_watchdog_reset():
+    assert hil.saw_watchdog_reset("multiapp: watchdog: channel cpu0 not fed for 10000 ms, resetting")
+    assert hil.saw_watchdog_reset(WATCHDOG_BOOT)
+    assert hil.saw_watchdog_reset("multiapp: the previous boot ended in a hardware watchdog reset (the tick ...)")
+    assert not hil.saw_watchdog_reset("uart:~$ multiapp info")
+
+
+def test_the_forced_hang_limits_are_the_kconfig_timeouts():
+    kconfig = (MODULE.parents[1] / "Kconfig").read_text()
+    for channel, symbol in (("cpu0", "MULTIAPP_WDT_CPU0_MS"), ("http", "MULTIAPP_WDT_HTTP_MS"),
+                            ("worker", "MULTIAPP_WDT_WORKER_MS")):
+        block = kconfig.split(f"config {symbol}\n")[1]
+        default_ms = int(block.split("default ", 1)[1].split()[0])
+        assert hil.WDT_TIMEOUT_S[channel] * 1000 == default_ms, channel

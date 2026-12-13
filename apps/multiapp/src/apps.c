@@ -56,6 +56,7 @@
 #include "log_drain.h"
 #include "profile.h"
 #include "runguard.h"
+#include "watchdog.h"
 
 LOG_MODULE_REGISTER(multiapp, LOG_LEVEL_INF);
 
@@ -1516,6 +1517,7 @@ static void jobs_shut(void)
 	K_SPINLOCK(&jobs_lock) {
 		jobs_close(&jobs);
 	}
+	multiapp_wdt_worker_retire();
 }
 
 static void reboot_into(const char *name)
@@ -2037,7 +2039,12 @@ static void worker_main(void *p1, void *p2, void *p3)
 	for (;;) {
 		int ret;
 
-		(void)k_msgq_get(&job_queue, &job, K_FOREVER);
+		/* The watchdog (src/watchdog.c) hears an idle worker every second, and one that begins a job. */
+		multiapp_wdt_worker_feed();
+		if (k_msgq_get(&job_queue, &job, K_SECONDS(1)) != 0) {
+			continue;
+		}
+		multiapp_wdt_worker_feed();
 		ret = run_job(&job);
 		if (job.result != NULL) {
 			*job.result = ret;
@@ -2723,6 +2730,10 @@ SHELL_STATIC_SUBCMD_SET_CREATE(app_cmds,
 		      cmd_run, 2, 0),
 	SHELL_CMD(info, NULL, "The loaded app", cmd_info),
 	SHELL_CMD(crash, NULL, "What ended the previous boot", cmd_crash),
+#if defined(CONFIG_MULTIAPP_WEB_WATCHDOG) && defined(CONFIG_MULTIAPP_WEB_TEST)
+	SHELL_CMD_ARG(wdt_test, NULL, "cpu0|worker: hang that part on purpose, the watchdog must reset the board",
+		      multiapp_wdt_test, 2, 0),
+#endif
 #if defined(CONFIG_MULTIAPP_STAGES)
 	SHELL_CMD(stage, &multiapp_stage_cmds, "Hot-swap a stage of the running app", NULL),
 #endif

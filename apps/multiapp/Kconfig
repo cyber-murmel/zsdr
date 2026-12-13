@@ -88,6 +88,56 @@ config MULTIAPP_WORKER_STACK_SIZE
 	default 4096
 	depends on MULTIAPP_WEB
 
+config MULTIAPP_WEB_WATCHDOG
+	bool "Reset the web build when it stops being served or a switch hangs (src/watchdog.c)"
+	default y
+	depends on MULTIAPP_WEB
+	select WATCHDOG
+	select TASK_WDT
+	select HWINFO
+	help
+	  Zephyr's task watchdog with the hardware watchdog behind it: channels for CPU 0 (a feeder one step above the
+	  lowest priority), the HTTP server (its progress, or a probe that asks it for its page) and the worker that
+	  switches apps. The next boot says that the watchdog reset it (doc/apps/multiapp/web-build.md, "Watchdog").
+
+if MULTIAPP_WEB_WATCHDOG
+
+config MULTIAPP_WDT_CPU0_MS
+	int "Time CPU 0 may run nothing but threads above the lowest priority, in ms"
+	default 10000
+	range 3000 60000
+	help
+	  A feeder one step above the lowest priority feeds every second; the network threads are pinned to CPU 0 and starve
+	  with it when a thread there spins. The streams at 20 and 40 MS/s did not trip it in the desk run
+	  (apps/multiapp/pytest/test_multiapp_web.py with ZSDR_HIL_STREAM_S=300).
+
+config MULTIAPP_WDT_HTTP_MS
+	int "Time the HTTP server may go without progress or an answer to its probe, in ms"
+	default 180000
+	range 60000 600000
+	help
+	  Every response and every block of a file the server sends is progress, so a slow download (the 7.4 MB
+	  wasm of zsdr-web) or many clients never reset the board. Without progress a probe asks every 5 s and waits
+	  up to 15 s. A client that stops reading in the middle of a download blocks the server's thread until the
+	  server's inactivity timeout (4 s in web.conf) closes it. A thread that stays stuck for this whole time
+	  blocks every client: the board resets, on purpose.
+
+config MULTIAPP_WDT_WORKER_MS
+	int "Time a start, stop or switch of an app may take, in ms"
+	default 90000
+	range 60000 600000
+	help
+	  The longest legal switch: a stop (the apps' hooks wait up to about 35 s together, main() up to
+	  MULTIAPP_STOP_TIMEOUT_MS, twice when the stop fails), the load, the start (30 s). A worker that stays
+	  in one job longer resets the board; a worker that scheduled a reboot stops feeding it. A stage's
+	  wait for the app's sync point is cut to half of this time.
+
+config MULTIAPP_WDT_PROBE_STACK_SIZE
+	int "Stack of the HTTP probe thread"
+	default 2048
+
+endif # MULTIAPP_WEB_WATCHDOG
+
 config MULTIAPP_STAGES
 	bool "Hot-swap a DSP stage of the running app (development)"
 	default y if SOC_SERIES_ESP32S3 || SOC_SERIES_ESP32S31

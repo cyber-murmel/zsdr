@@ -70,6 +70,20 @@ def clients(tmp_path):
         client.finish()
 
 
+@pytest.fixture(autouse=True)
+def no_unplanned_reset(request):
+    """No test but the forced hangs of section 7 sees the watchdog reset the board. A switch that changes the bank
+    reboots the board on purpose (apps.c reboot_into), so a boot alone is no failure."""
+    if request.node.get_closest_marker("resets") is not None or not os.environ.get("ZSDR_HIL_CONSOLE"):
+        yield
+        return
+    console = request.getfixturevalue("console")
+    mark = console.mark()
+    yield
+    text = console.text_since(mark)
+    assert not hil.saw_watchdog_reset(text), f"the watchdog reset the board: {text[-400:]}"
+
+
 @pytest.fixture
 def idle_board(board):
     """No app runs when a test starts."""
@@ -257,3 +271,71 @@ def test_vrt_stream_stays_within_its_loss_limit(idle_board, clients, vrt_udp, ra
     assert summary is not None, client.output()
     print(f"vrt_49_2 {rate_sps / 1e6:.0f} MS/s {STREAM_S} s: {summary} lost {hil.lost_fraction(summary) * 100:.5f} %")
     assert hil.vrt_loss_verdict(rate_sps, summary) == "", client.output()
+
+
+# ---- 6. The page and the disk ----
+
+PAGE_DOWNLOAD_LIMIT_S = 120
+
+
+def test_the_zsdr_web_page_downloads_whole_from_the_stick(idle_board, console):
+    """Every file of the page that the stick serves (the wasm of 7.4 MB among them) arrives complete, and the
+    watchdog stays quiet (the autouse fixture) while the server's thread sends them."""
+    sizes = listing_sizes(console, DISK_COPY_SOURCE)
+    assert sizes, f"no page in {DISK_COPY_SOURCE}: is the stick in?"
+    for name, size in sorted(sizes.items(), key=lambda item: item[1]):
+        start = time.monotonic()
+        status, body = idle_board.download(f"/zsdr-web/{name}", PAGE_DOWNLOAD_LIMIT_S)
+        print(f"{name}: {size} bytes, status {status}, got {len(body)} in {time.monotonic() - start:.1f} s")
+        assert (status, len(body)) == (200, size), (name, status, len(body), size)
+
+
+# ---- 7. The watchdog resets a board that hangs (needs the test image: SB_CONFIG_MULTIAPP_WEB_TEST=y) ----
+
+@pytest.fixture
+def wdt_hook(console):
+    if "wdt_test" not in console.command("multiapp"):
+        pytest.skip("this image has no `multiapp wdt_test` (build with SB_CONFIG_MULTIAPP_WEB_TEST=y)")
+
+
+def forced_hang(board, console, channel, trigger):
+    """Hang `channel` with trigger(); the console must report the watchdog reset of that channel within its timeout
+    and a boot, and the board then serves again with no app running."""
+    limit_s = hil.WDT_TIMEOUT_S[channel] + hil.WDT_BOOT_S
+    mark = console.mark()
+    start = time.monotonic()
+    trigger()
+    text = console.wait_for(r"the previous boot ended in a watchdog reset: channel \w+", mark, limit_s + 60)
+    elapsed = time.monotonic() - start
+    assert text is not None, console.text_since(mark)[-600:]
+    print(f"watchdog {channel}: report after {elapsed:.1f} s (timeout {hil.WDT_TIMEOUT_S[channel]} s)")
+    assert hil.parse_watchdog_report(text)[0] == channel, text[-600:]
+    assert "reset cause" in text
+    assert elapsed <= limit_s, f"{elapsed:.1f} s > {limit_s} s"
+    assert board.wait_for(lambda apps: bool(apps), 60) is not None, "the board does not serve after the reset"
+    assert board.serves()
+    assert all(entry["state"] == "stopped" for entry in board.apps().values()), board.apps()
+
+
+@pytest.mark.resets
+def test_a_thread_that_spins_on_cpu0_resets_the_board(wdt_hook, idle_board, console):
+    assert idle_board.switch(hil.APP_WEB) is not None
+    forced_hang(idle_board, console, "cpu0", lambda: console.send("multiapp wdt_test cpu0"))
+
+
+@pytest.mark.resets
+def test_a_worker_that_hangs_resets_the_board(wdt_hook, idle_board, console):
+    forced_hang(idle_board, console, "worker", lambda: console.send("multiapp wdt_test worker"))
+
+
+@pytest.mark.resets
+def test_an_http_server_thread_that_hangs_resets_the_board(wdt_hook, idle_board, console):
+    def trigger():
+        idle_board.request("/wdt_test/http", timeout_s=2.0)
+
+    forced_hang(idle_board, console, "http", trigger)
+
+
+@pytest.mark.resets
+def test_a_tick_that_stops_feeding_the_hardware_watchdog_resets_the_board(wdt_hook, idle_board, console):
+    forced_hang(idle_board, console, "tick", lambda: console.send("multiapp wdt_test tick"))

@@ -43,6 +43,37 @@ The page belongs in `www/zsdr-web/` on the stick. Without a stick the server loo
 | `/vrt_49_2/` | the page of the receive extension: its state and the command for the host's receiver |
 | `/zsdr-web/` | the browser SDR from the stick; a board without the page answers that it is not there |
 
+## Watchdog
+
+The web build resets itself when it stops being served or when a switch hangs. The option is `CONFIG_MULTIAPP_WEB_WATCHDOG`. It is on in this image only: the standalone apps and the other multiapp images do not have it. It uses Zephyr's task watchdog with the chip's hardware watchdog behind it. Each of three channels resets the board when it is not fed in time:
+
+| Channel | Fed by | Timeout | Hang it catches |
+|---|---|---|---|
+| `cpu0` | a thread one step above the lowest priority, pinned to CPU 0, every second | 10 s | a thread that spins on CPU 0 and starves the network threads there |
+| `http` | progress of the HTTP server, else a probe on CPU 0 that asks for `/` every 5 s (15 s to answer) | 180 s | the HTTP server's thread stuck, or CPU 0 starved |
+| `worker` | the thread that starts and stops apps, every second when idle and when a job begins | 90 s | a start, stop or switch that hangs, or a reboot that never comes |
+
+The timeouts are `MULTIAPP_WDT_CPU0_MS`, `MULTIAPP_WDT_HTTP_MS` and `MULTIAPP_WDT_WORKER_MS`. They outlast what the board legitimately does. That is a copy to the stick, 50 switches, a format of the flash and the streams at 20 and 40 MS/s. A disk command runs in the shell's thread, which has a lower priority than the cpu0 feeder.
+
+The server's progress is every response it sends and every block of a file it streams. The page's wasm is 7.4 MB. A client that reads it at 40 kB/s takes about 185 s, and still feeds the channel with each block. Eight clients that poll `/apps` feed it too. A probe that finds the connection closed at once (all slots are taken) counts as an answer: the server's thread accepted it.
+
+A client that stops reading in the middle of a download blocks the server's thread for a moment. The inactivity timeout of the server, `CONFIG_HTTP_SERVER_CLIENT_INACTIVITY_TIMEOUT=4`, then closes its connection, and the board answers again after about 7 s. If the thread stays stuck for the whole `http` timeout, the board resets. This is on purpose: the server would serve nobody else.
+
+A stop that fails ends in a reboot after `MULTIAPP_STOP_TIMEOUT_MS`. The worker's timeout covers the apps' stop hooks at 35 s, a failed stop twice and the load and start at 30 s. A worker that scheduled a reboot stops feeding. A reboot stuck behind the system work queue then ends in a reset after 90 s. CPU 1 is not watched: it is the radio's and runs flat out.
+
+The hardware watchdog is fed by a timer in the tick interrupt. If the tick is gone, its first stage interrupts after 15 s and the handler reboots the same way, as channel `tick`. A CPU 0 that has interrupts locked gets the hardware reset 15 s later, as a hardware watchdog reset. That reset does not stop the receive ring's DMA first, so the software path is the normal one.
+
+A board with no address (no cable, no lease) is not probed. After the reset no app runs: the board starts as after any reset. A stage load waits at most half of the worker's timeout for the app's sync point, whatever its last argument says.
+
+To see it, read the UART after the reset:
+
+```text
+multiapp: reset cause 0x2 software
+multiapp: the previous boot ended in a watchdog reset: channel cpu0 not fed for 10000 ms, at uptime 39333 ms
+```
+
+`multiapp crash` also reports it as `watchdog reset: thread  cpu 0 uptime 39333 ms`. A test image has a hook that hangs a part on purpose. Build it with `SB_CONFIG_MULTIAPP_WEB_TEST=y`. The hook is the shell command `multiapp wdt_test cpu0|worker|tick` and the request `GET /wdt_test/http`. The tests `test_a_thread_that_spins_on_cpu0_resets_the_board` and the three tests after it in `apps/multiapp/pytest/test_multiapp_web.py` use it.
+
 ## Further reading
 
 - **Use it:** [zsdr-web](../../dev/zsdr-web.md): the page on the stick, standalone and in this build.

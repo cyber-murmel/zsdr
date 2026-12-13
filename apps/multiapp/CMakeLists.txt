@@ -758,6 +758,11 @@ generate_inc_file_for_target(app ${CMAKE_CURRENT_LIST_DIR}/web/vrt_49_2.html
 target_sources(app PRIVATE src/osmosdr_none.c src/web.c ${apps_dir}/zsdr-web/src/usb_disk.c)
 set_source_files_properties(src/web.c ${apps_dir}/zsdr-web/src/usb_disk.c PROPERTIES
   INCLUDE_DIRECTORIES "${apps_dir}/zsdr-web/src;${CMAKE_CURRENT_LIST_DIR}/src;${apps_dir}/../include;${apps_dir}/../lib/app_common/include")
+if(CONFIG_MULTIAPP_WEB_WATCHDOG)
+  target_sources(app PRIVATE src/watchdog.c)
+  # the watchdog counts what the HTTP server sends: its progress
+  zephyr_ld_options(-Wl,--wrap=http_server_sendall -Wl,--wrap=http_server_sendall_iov)
+endif()
 if(CONFIG_MULTIAPP_WEB_TEST)
   # Test apps (the option is off by default): hello, and webtest, which registers web callbacks and runs threads
   # on both cores, so that switching in place can be tested without a radio app.

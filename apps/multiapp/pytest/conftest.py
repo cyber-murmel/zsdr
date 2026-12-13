@@ -4,10 +4,12 @@ module: an app switch is a reboot, and the board's default app comes back with t
 
 
 def pytest_configure(config):
+    config.addinivalue_line("markers", "resets: the watchdog resets the board on purpose; runs last")
     config.addinivalue_line("markers", "switches_app: reboots the board into another app; runs last")
 
 
 def pytest_collection_modifyitems(config, items):
-    plain = [i for i in items if i.get_closest_marker("switches_app") is None]
-    last = [i for i in items if i.get_closest_marker("switches_app") is not None]
+    marks = ("switches_app", "resets")
+    plain = [i for i in items if all(i.get_closest_marker(m) is None for m in marks)]
+    last = [i for i in items if any(i.get_closest_marker(m) is not None for m in marks)]
     items[:] = plain + last
