@@ -61,6 +61,9 @@ static int iq_setup(int ws_socket, struct http_request_ctx *request_ctx, void *u
 	return stream_accept(ws_socket);
 }
 
+/* clients served at once (the WebSocket is one); a further connection waits in the backlog, idle ones leave after 4 s */
+#define HTTP_CLIENTS 6
+
 static struct http_resource_detail_websocket iq_detail = {
 	.common = {
 		.type = HTTP_RESOURCE_TYPE_WEBSOCKET,
@@ -79,7 +82,7 @@ static struct http_resource_detail_static_fs page_detail = {
 	},
 };
 
-HTTP_SERVICE_DEFINE(websdr_service, NULL, &http_port, 4, 8, NULL, &page_detail.common, NULL);
+HTTP_SERVICE_DEFINE(websdr_service, NULL, &http_port, HTTP_CLIENTS, 8, NULL, &page_detail.common, NULL);
 HTTP_RESOURCE_DEFINE(info_resource, websdr_service, "/info", &info_detail);
 HTTP_RESOURCE_DEFINE(iq_resource, websdr_service, "/iq", &iq_detail);
 
