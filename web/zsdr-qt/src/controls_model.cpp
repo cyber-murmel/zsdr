@@ -455,6 +455,7 @@ void ControlsModel::autoDb()
 
 void ControlsModel::connectionOpened()
 {
+    m_last_epoch = -1;   // the new connection numbers its epochs again, and its first context is shown
     m_reconnect_visible = false;
     emit reconnectVisibleChanged();
     if (!m_ready)
@@ -468,7 +469,6 @@ void ControlsModel::connectionOpened()
 
 void ControlsModel::connectionClosed(bool replaced)
 {
-    m_last_epoch = -1;
     m_reconnect_visible = replaced;
     emit reconnectVisibleChanged();
 }

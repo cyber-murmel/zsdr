@@ -150,8 +150,13 @@ void TstControlsModel::contextIsShownNotSentBack()
     QCOMPARE(f.model.freqMhz(), 2412.0);   // the same epoch
     f.model.connectionClosed(true);
     QVERIFY(f.model.reconnectVisible());
+    f.model.tuneTo(2450);   // chosen while the board is away
+    f.model.reflectContext({{"contexts", 1}, {"epoch", 3}, {"freq_hz", 2412e6}, {"rate_hz", 640000}});
+    QCOMPARE(f.model.freqMhz(), 2450.0);   // the stale context of the old connection does not overwrite it
+    f.model.connectionOpened();
+    f.sent.clear();
     f.model.reflectContext({{"contexts", 1}, {"epoch", 3}, {"freq_hz", 2480e6}, {"rate_hz", 640000}});
-    QCOMPARE(f.model.freqMhz(), 2480.0);   // a close forgets the epoch
+    QCOMPARE(f.model.freqMhz(), 2480.0);   // an open forgets the epoch
     QVERIFY(f.sent.isEmpty());
 }
 
