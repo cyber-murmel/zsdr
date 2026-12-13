@@ -21,13 +21,12 @@ import zlib
 import pytest
 
 from conftest import REPO
+from zsdr_web_dist import build_dist
 
 pytest.importorskip("playwright")
 pytest.importorskip("websockets")
 from playwright.sync_api import sync_playwright  # noqa: E402
 
-QT_DIR = REPO / "web/zsdr-qt"
-DIST = QT_DIR / "dist"
 GL_ARGS = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"]
 LOAD_TIMEOUT_MS = 60000
 ROWS_WANTED = 100
@@ -57,16 +56,14 @@ ROWS_AFTER_RATE_CHANGE = 30   # new rows to wait for; the rows of the old rate s
 NEW_ROWS_PX = 10             # the top pixel rows of the waterfall, newest first
 OLD_ROWS_PX = (70, 90)       # pixel rows that still show the old tone, ROWS_AFTER_RATE_CHANGE + in flight < 70
 ROWS_IN_FLIGHT_MAX = 200   # rows the DSP worker posted that C++ has not been given yet when both are read
-GZIP_WASM_MAX_BYTES = 10 * 1000 * 1000
+GZIP_DIST_MAX_BYTES = 10 * 1000 * 1000   # every file of the dist gzipped on its own (-9), as the board serves it
 
 
 @pytest.fixture(scope="module")
 def dist():
     if shutil.which("qt-cmake") is None:
         pytest.skip("qt-cmake of Qt for wasm is not on PATH: run inside nix-shell web/zsdr-qt/shell.nix")
-    result = subprocess.run(["make", "-C", str(QT_DIR)], capture_output=True, text=True)
-    assert result.returncode == 0, result.stdout[-2000:] + result.stderr[-2000:]
-    return DIST
+    return build_dist("zsdr-qt")
 
 
 @contextlib.contextmanager
@@ -254,10 +251,11 @@ def test_no_console_errors(run):
     assert run[1] == []
 
 
-def test_wasm_gzip_size(dist):
-    size = len(gzip.compress((dist / "zsdr_qt.wasm").read_bytes(), 9))
-    print(f"zsdr_qt.wasm: {(dist / 'zsdr_qt.wasm').stat().st_size} B raw, {size} B gzip -9")
-    assert size < GZIP_WASM_MAX_BYTES
+def test_dist_gzip_size(dist):
+    sizes = {path.name: len(gzip.compress(path.read_bytes(), 9)) for path in dist.rglob("*") if path.is_file()}
+    total = sum(sizes.values())
+    print(f"dist: {total} B gzip -9 of {len(sizes)} files, largest {max(sizes, key=sizes.get)}")
+    assert total < GZIP_DIST_MAX_BYTES, sizes
 
 
 def wait_for_stream(page):
