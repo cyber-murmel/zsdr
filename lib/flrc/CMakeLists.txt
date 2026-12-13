@@ -24,4 +24,8 @@ if(CONFIG_ZSDR_FLRC_PIE)
   # gfsk_d2.c's filter on the vector kernel (the declarations need SDRDSP_PIE_KERN where sdrdsp.h is read).
   set_source_files_properties(${CMAKE_CURRENT_LIST_DIR}/../gfsk/gfsk_d2.c
     PROPERTIES COMPILE_DEFINITIONS "GFSK_D2_PIE;SDRDSP_PIE_KERN")
+  # The Viterbi trellis of the coded frames (flrc_fec_pie.S, flrc_fec.c has its C twin).
+  zephyr_library_sources(${CMAKE_CURRENT_LIST_DIR}/flrc_fec_pie.S)
+  set_source_files_properties(${CMAKE_CURRENT_LIST_DIR}/flrc_fec.c
+    PROPERTIES COMPILE_DEFINITIONS "FLRC_FEC_PIE;SDRDSP_PIE_KERN")
 endif()

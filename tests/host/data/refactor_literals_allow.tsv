@@ -655,3 +655,7 @@
 25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	"the Viterbi memory needs %u bytes, there are %u"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
 25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	"tx: mode=%s rate_hz=%u h_q12=%u bt_q8=%u hdr=%u len=%u crc=%u cr=%u white=%u "	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
 25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	"unknown option: %s (sync nosync tol crc len hdr cr fs inv trig pre"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	"Viterbi: vector kernel against its C twin, cycles of one frame"	New app apps/flrc: shell text and include of the Viterbi self test `sflrc rx fec`
+25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	"fec: pie selftest mismatches=%u of 200"	New app apps/flrc: shell text and include of the Viterbi self test `sflrc rx fec`
+25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	"fec: rate=%s n_info=%u decode_cycles=%u metric=%u"	New app apps/flrc: shell text and include of the Viterbi self test `sflrc rx fec`
+25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	#include <zsdr/flrc_fec.h>	New app apps/flrc: shell text and include of the Viterbi self test `sflrc rx fec`

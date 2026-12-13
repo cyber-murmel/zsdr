@@ -10,7 +10,16 @@
  */
 
 #include <stdbool.h>
+#include <string.h>
+#include <zephyr/sys/util.h>
 #include <zsdr/flrc_fec.h>
+#ifdef FLRC_FEC_PIE
+#include <zsdr/sdrdsp.h>
+
+/* flrc_fec_pie.S */
+void flrc_fec_pie_steps(int16_t *work, const uint8_t *sel, uint32_t steps, uint64_t *surv,
+			const void *tab);
+#endif
 
 #define K_STATES   64U
 #define G1         0x5BU /* 0b1011011 */
@@ -122,43 +131,116 @@ static unsigned int rx_at(const uint8_t *coded, size_t n_coded, size_t mother_id
 	return (pos < 0 || (size_t)pos >= n_coded || coded[pos] > 1U) ? FLRC_FEC_ERASED : coded[pos];
 }
 
-/* Cost of each of the four mother pairs against what step t received. */
-static void branch_costs(const uint8_t *coded, size_t n_coded, size_t step, enum flrc_fec_rate rate,
-			 unsigned int cost[4])
-{
-	unsigned int rx_g1 = rx_at(coded, n_coded, 2U * step, rate);
-	unsigned int rx_g2 = rx_at(coded, n_coded, 2U * step + 1U, rate);
+/* What the receiver knows of one mother bit: 0, 1 or erased (2), the three classes of a pair. */
+#define RX_CLASSES 3U
 
-	for (unsigned int pair = 0; pair < 4U; pair++) {
-		cost[pair] = (rx_g1 != FLRC_FEC_ERASED && rx_g1 != (pair >> 1) ? 1U : 0U) +
-			     (rx_g2 != FLRC_FEC_ERASED && rx_g2 != (pair & 1U) ? 1U : 0U);
-	}
+static unsigned int rx_class(unsigned int rx)
+{
+	return rx == FLRC_FEC_ERASED ? 2U : rx;
 }
 
 /*
- * One trellis step: new metrics from old, the survivor word of the step.
- *
- * Butterfly j joins the predecessors 2j and 2j + 1 to the next states j and j + 32. Both
- * generators tap the newest and the oldest register bit, so the four branches of a butterfly cost
- * cost[label] and cost[label ^ 3] crosswise, with the label of the branch 2j -> j.
+ * The trellis kernel's layout (flrc_fec_pie.S; trellis_steps_model() is its C twin). The metrics
+ * of the 64 states are kept as the 32 even-numbered (E) and the 32 odd-numbered (O) ones, eight
+ * to a chunk: butterfly j joins E[j] and O[j] to the next states j and j + 32.
  */
-static uint64_t trellis_step(const uint16_t *old, uint16_t *next, const unsigned int cost[4])
+#define LANES       8U
+#define CHUNKS      (K_STATES / 2U / LANES)
+#define WORK_HALVES 128U /* int16 of the work area: the metrics, then the scratch of the step */
+#define CHUNK_STEPS 32U  /* trellis steps a call of the kernel (a stretch with interrupts off) */
+
+/* Per received class pair (3 x 3) the branch costs of the 32 butterflies: straight (the branch
+ * 2j -> j and 2j + 1 -> j + 32) and crossed, in chunks of eight. */
+struct cost_tab {
+	int16_t cost[RX_CLASSES * RX_CLASSES][CHUNKS][2][LANES];
+	int16_t weight[LANES]; /* 1, 2, 4 .. 128: packs the compare lanes to a byte */
+} __aligned(16);
+
+static struct cost_tab cost_tab;
+static bool cost_tab_ready;
+
+static void cost_tab_build(void)
 {
-	uint32_t surv_low = 0, surv_high = 0;
+	for (unsigned int sel = 0; sel < RX_CLASSES * RX_CLASSES; sel++) {
+		for (unsigned int node = 0; node < K_STATES / 2U; node++) {
+			unsigned int label = BRANCH_PAIR[2U * node];
+			unsigned int rx_g1 = sel / RX_CLASSES, rx_g2 = sel % RX_CLASSES;
+			int16_t *cell = cost_tab.cost[sel][node / LANES][0];
 
-	for (unsigned int node = 0; node < K_STATES / 2U; node++) {
-		const unsigned int label = BRANCH_PAIR[2U * node];
-		const unsigned int straight = cost[label], crossed = cost[label ^ 3U];
-		const unsigned int from_even = old[2U * node], from_odd = old[2U * node + 1U];
-		const unsigned int low_even = from_even + straight, low_odd = from_odd + crossed;
-		const unsigned int high_even = from_even + crossed, high_odd = from_odd + straight;
+			for (unsigned int side = 0; side < 2U; side++) {
+				unsigned int pair = label ^ (side != 0U ? 3U : 0U);
 
-		next[node] = (uint16_t)(low_odd < low_even ? low_odd : low_even);
-		next[node + 32U] = (uint16_t)(high_odd < high_even ? high_odd : high_even);
-		surv_low |= (uint32_t)(low_odd < low_even) << node;
-		surv_high |= (uint32_t)(high_odd < high_even) << node;
+				cell[side * LANES + node % LANES] =
+					(int16_t)((rx_g1 != 2U && rx_g1 != (pair >> 1) ? 1U : 0U) +
+						  (rx_g2 != 2U && rx_g2 != (pair & 1U) ? 1U : 0U));
+			}
+		}
 	}
-	return ((uint64_t)surv_high << 32) | surv_low;
+	for (unsigned int lane = 0; lane < LANES; lane++) {
+		cost_tab.weight[lane] = (int16_t)(1U << lane);
+	}
+	cost_tab_ready = true;
+}
+
+/* The class pair of step t's two received mother bits. */
+static uint8_t step_sel(const uint8_t *coded, size_t n_coded, size_t step, enum flrc_fec_rate rate)
+{
+	unsigned int rx_g1 = rx_class(rx_at(coded, n_coded, 2U * step, rate));
+	unsigned int rx_g2 = rx_class(rx_at(coded, n_coded, 2U * step + 1U, rate));
+
+	return (uint8_t)(rx_g1 * RX_CLASSES + rx_g2);
+}
+
+/* Index of state s's metric in the work area. */
+static unsigned int work_index(unsigned int state)
+{
+	const unsigned int node = state >> 1;
+
+	return (node / LANES) * 2U * LANES + (state & 1U) * LANES + node % LANES;
+}
+
+/* The C twin of flrc_fec_pie_steps(): the same arithmetic on the same layout. */
+static void trellis_steps_model(int16_t *work, const uint8_t *sel, uint32_t steps, uint64_t *surv)
+{
+	for (uint32_t step = 0; step < steps; step++) {
+		int16_t half[2][K_STATES / 2U];
+		uint32_t bits[2] = {0, 0};
+
+		for (unsigned int node = 0; node < K_STATES / 2U; node++) {
+			const unsigned int chunk = node / LANES, lane = node % LANES;
+			const int16_t *cost = cost_tab.cost[sel[step]][chunk][0];
+			const int from_even = work[chunk * 2U * LANES + lane];
+			const int from_odd = work[chunk * 2U * LANES + LANES + lane];
+			const int straight = cost[lane], crossed = cost[LANES + lane];
+			const int low_even = from_even + straight, low_odd = from_odd + crossed;
+			const int high_even = from_even + crossed, high_odd = from_odd + straight;
+
+			half[0][node] = (int16_t)(low_odd < low_even ? low_odd : low_even);
+			half[1][node] = (int16_t)(high_odd < high_even ? high_odd : high_even);
+			bits[0] |= (uint32_t)(low_odd < low_even) << node;
+			bits[1] |= (uint32_t)(high_odd < high_even) << node;
+		}
+		surv[step] = ((uint64_t)bits[1] << 32) | bits[0];
+		for (unsigned int node = 0; node < K_STATES / 2U; node++) { /* ee.vunzip.16 */
+			const unsigned int chunk = node / LANES, lane = node % LANES;
+			const int16_t *src = half[chunk / 2U] + (chunk % 2U) * 2U * LANES;
+
+			work[chunk * 2U * LANES + lane] = src[2U * lane];
+			work[chunk * 2U * LANES + LANES + lane] = src[2U * lane + 1U];
+		}
+	}
+}
+
+static void trellis_steps(int16_t *work, const uint8_t *sel, uint32_t steps, uint64_t *surv)
+{
+#ifdef FLRC_FEC_PIE
+	unsigned int key = sdr_pie_begin();
+
+	flrc_fec_pie_steps(work, sel, steps, surv, &cost_tab);
+	sdr_pie_end(key);
+#else
+	trellis_steps_model(work, sel, steps, surv);
+#endif
 }
 
 /* The Viterbi pass over @p steps inputs; ends in state 0 (the tail) or, when @p open, in the best
@@ -167,26 +249,28 @@ static unsigned int decode_steps(const uint8_t *coded, size_t n_coded, size_t st
 				 enum flrc_fec_rate rate, uint64_t *scratch, uint8_t *info,
 				 bool open)
 {
-	uint16_t metrics_a[K_STATES], metrics_b[K_STATES];
-	uint16_t *cur = metrics_a, *nxt = metrics_b, *swap;
+	int16_t work[WORK_HALVES] __aligned(16);
 	unsigned int state = 0, metric;
 
-	for (unsigned int idx = 0; idx < K_STATES; idx++) {
-		cur[idx] = idx == 0U ? 0U : METRIC_INF;
+	if (!cost_tab_ready) {
+		cost_tab_build();
 	}
-	for (size_t step = 0; step < steps; step++) {
-		unsigned int cost[4];
+	for (unsigned int idx = 0; idx < K_STATES; idx++) {
+		work[work_index(idx)] = idx == 0U ? 0 : (int16_t)METRIC_INF;
+	}
+	for (size_t first = 0; first < steps; first += CHUNK_STEPS) {
+		uint8_t sel[CHUNK_STEPS];
+		const uint32_t count = (uint32_t)MIN(steps - first, (size_t)CHUNK_STEPS);
 
-		branch_costs(coded, n_coded, step, rate, cost);
-		scratch[step] = trellis_step(cur, nxt, cost);
-		swap = cur;
-		cur = nxt;
-		nxt = swap;
+		for (uint32_t i = 0; i < count; i++) {
+			sel[i] = step_sel(coded, n_coded, first + i, rate);
+		}
+		trellis_steps(work, sel, count, scratch + first);
 	}
 	for (unsigned int idx = 0; open && idx < K_STATES; idx++) {
-		state = cur[idx] < cur[state] ? idx : state;
+		state = work[work_index(idx)] < work[work_index(state)] ? idx : state;
 	}
-	metric = cur[state];
+	metric = (unsigned int)work[work_index(state)];
 	for (size_t step = steps; step-- > 0;) {
 		unsigned int oldest = (unsigned int)((scratch[step] >> state) & 1U);
 
@@ -210,3 +294,34 @@ unsigned int flrc_fec_decode_open(const uint8_t *coded, size_t n_coded, size_t s
 {
 	return decode_steps(coded, n_coded, steps, n_info, rate, scratch, info, true);
 }
+
+#ifdef FLRC_FEC_PIE
+unsigned int flrc_fec_pie_selftest(unsigned int trials)
+{
+	int16_t work[2][WORK_HALVES] __aligned(16);
+	uint64_t surv[2][CHUNK_STEPS];
+	uint8_t sel[CHUNK_STEPS];
+	uint32_t seed = 12345U;
+	unsigned int bad = 0;
+
+	if (!cost_tab_ready) {
+		cost_tab_build();
+	}
+	for (unsigned int trial = 0; trial < trials; trial++) {
+		for (unsigned int idx = 0; idx < K_STATES; idx++) {
+			seed = seed * 1664525U + 1013904223U;
+			work[0][work_index(idx)] = (int16_t)((seed >> 16) % 1500U);
+			work[1][work_index(idx)] = work[0][work_index(idx)];
+		}
+		for (unsigned int i = 0; i < CHUNK_STEPS; i++) {
+			seed = seed * 1664525U + 1013904223U;
+			sel[i] = (uint8_t)((seed >> 16) % (RX_CLASSES * RX_CLASSES));
+		}
+		trellis_steps_model(work[0], sel, CHUNK_STEPS, surv[0]);
+		trellis_steps(work[1], sel, CHUNK_STEPS, surv[1]);
+		bad += (memcmp(surv[0], surv[1], sizeof(surv[0])) != 0 ||
+			memcmp(work[0], work[1], sizeof(int16_t) * K_STATES) != 0) ? 1U : 0U;
+	}
+	return bad;
+}
+#endif

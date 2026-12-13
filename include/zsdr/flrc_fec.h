@@ -67,6 +67,13 @@ unsigned int flrc_fec_decode(const uint8_t *coded, size_t n_coded, size_t n_info
 unsigned int flrc_fec_decode_open(const uint8_t *coded, size_t n_coded, size_t steps, size_t n_info,
 				  enum flrc_fec_rate rate, uint64_t *scratch, uint8_t *info);
 
+/**
+ * On the S3 (CONFIG_ZSDR_FLRC_PIE): runs the vector trellis kernel and its C twin on @p trials random
+ * pieces of trellis and returns the number of trials in which the metrics or survivor bits
+ * differ (0: bit for bit the same).
+ */
+unsigned int flrc_fec_pie_selftest(unsigned int trials);
+
 #ifdef __cplusplus
 }
 #endif

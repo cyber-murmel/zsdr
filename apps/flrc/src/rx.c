@@ -29,6 +29,7 @@
 #include <zephyr/sys/crc.h>
 #include <zephyr/sys/util.h>
 
+#include <zsdr/flrc_fec.h>
 #include <zsdr/flrc_phy.h>
 #include <zsdr/zsdr.h>
 #include <zsdr/zsdr_place.h>
@@ -766,6 +767,41 @@ int flrc_rx_stop(const struct shell *sh)
 	return 0;
 }
 
+/* In the PSRAM, like the receiver's own decoder memory: internal RAM has no room for them. */
+ZSDR_BUF_DEFINE(BULK, uint8_t, fec_bits, [FLRC_FEC_MAX_CODED], 16, NOINIT);
+ZSDR_BUF_DEFINE(BULK, uint8_t, fec_info, [FLRC_FEC_MAX_INFO], 16, NOINIT);
+ZSDR_BUF_DEFINE(BULK, uint64_t, fec_surv, [FLRC_FEC_SCRATCH_WORDS], 16, NOINIT);
+
+/* sflrc rx fec: the vector trellis kernel against its C twin, and the cycles of a 117 B frame. */
+static int cmd_fec(const struct shell *sh, size_t argc, char **argv)
+{
+	const unsigned int n_info = 16U + 8U * 117U + 16U;
+
+	ARG_UNUSED(argc);
+	ARG_UNUSED(argv);
+#ifdef CONFIG_ZSDR_FLRC_PIE
+	shell_print(sh, "fec: pie selftest mismatches=%u of 200", flrc_fec_pie_selftest(200U));
+#endif
+	for (unsigned int rate = 0; rate < 2U; rate++) {
+		size_t coded;
+		uint32_t start, cycles;
+		unsigned int metric;
+
+		for (unsigned int i = 0; i < n_info; i++) {
+			fec_bits[i] = (uint8_t)((i * 2654435761U) >> 31);
+		}
+		coded = flrc_fec_encode(fec_bits, n_info, FLRC_FEC_MAX_CODED, (enum flrc_fec_rate)rate);
+		fec_bits[3] ^= 1U;
+		start = k_cycle_get_32();
+		metric = flrc_fec_decode(fec_bits, coded, n_info, (enum flrc_fec_rate)rate,
+					 fec_surv, fec_info);
+		cycles = k_cycle_get_32() - start;
+		shell_print(sh, "fec: rate=%s n_info=%u decode_cycles=%u metric=%u",
+			    rate == 0U ? "1/2" : "3/4", n_info, (unsigned int)cycles, metric);
+	}
+	return 0;
+}
+
 static int cmd_stop(const struct shell *sh, size_t argc, char **argv)
 {
 	ARG_UNUSED(argc);
@@ -971,6 +1007,7 @@ static const struct shell_static_entry rx_entries[] = {
 		      cmd_start, 4, 13),
 	SHELL_CMD(stop, NULL, "Stop the receiver", cmd_stop),
 	SHELL_CMD(stats, NULL, "PHY, ring and CPU statistics", cmd_stats),
+	SHELL_CMD(fec, NULL, "Viterbi: vector kernel against its C twin, cycles of one frame", cmd_fec),
 	SHELL_CMD_ARG(frames, NULL, "[clear]: the queued frames, one line each", cmd_frames, 1, 1),
 	SHELL_CMD(last, NULL, "The whole payload of the newest frame", cmd_last),
 	SHELL_CMD_ARG(trace, NULL, "[on|off|clear|<n>]: event trace", cmd_trace, 1, 1),
