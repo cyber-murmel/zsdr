@@ -1,0 +1,267 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * apps/websdr: the message packer against libvrt's encoding of the same packets (counter, time, loss bit), the
+ * whole-packet and counter rules, and the control parser with its replies.
+ */
+#include <errno.h>
+#include <string.h>
+
+#include <zephyr/ztest.h>
+
+#include <vrt/vrt_init.h>
+#include <vrt/vrt_types.h>
+#include <vrt/vrt_util.h>
+#include <vrt/vrt_words.h>
+#include <vrt/vrt_write.h>
+
+#include "ctl.h"
+#include "pack.h"
+
+ZTEST_SUITE(websdr_pack, NULL, NULL, NULL, NULL, NULL);
+
+#define STREAM_ID 0x5d5d0002U
+#define RATE      2500000U
+
+static uint8_t node[WS_PKT_PAYLOAD] __aligned(4);
+static uint8_t msg[WS_MSG_BYTES + 16];
+
+static void fill(uint8_t seed)
+{
+	/* values around zero: no sample at 0x7f or 0x80, so no over-range flag */
+	for (size_t k = 0; k < sizeof(node); k++) {
+		node[k] = (uint8_t)((int)((k * 7U + seed) % 100U) - 50);
+	}
+}
+
+/* libvrt's packet for the same samples as the packer makes them */
+static int32_t libvrt_packet(uint8_t *out, size_t out_max, const uint8_t *iq, size_t bytes, uint8_t count,
+			     uint32_t sec, uint64_t ps, bool over, bool loss)
+{
+	static uint32_t body[1100], buf[1200];
+	struct vrt_packet p;
+	int32_t w;
+
+	for (size_t k = 0; k < bytes / 4U; k++) {
+		body[k] = ((uint32_t)iq[4 * k] << 24) | ((uint32_t)iq[4 * k + 1] << 16) |
+			  ((uint32_t)iq[4 * k + 2] << 8) | iq[4 * k + 3];
+	}
+	vrt_init_packet(&p);
+	p.header.packet_type = VRT_PT_IF_DATA_WITH_STREAM_ID;
+	p.header.packet_count = count & 0xfU;
+	p.header.tsi = VRT_TSI_OTHER;
+	p.header.tsf = VRT_TSF_REAL_TIME;
+	p.fields.stream_id = STREAM_ID;
+	p.fields.integer_seconds_timestamp = sec;
+	p.fields.fractional_seconds_timestamp = ps;
+	p.header.has.trailer = true;
+	p.body = body;
+	p.words_body = (int32_t)(bytes / 4U);
+	p.trailer.has.valid_data = true;
+	p.trailer.valid_data = true;
+	p.trailer.has.agc_or_mgc = true;
+	p.trailer.agc_or_mgc = false;
+	p.trailer.has.over_range = true;
+	p.trailer.over_range = over;
+	p.trailer.has.sample_loss = true;
+	p.trailer.sample_loss = loss;
+	p.header.packet_size = (uint16_t)vrt_words_packet(&p);
+	w = vrt_write_packet(&p, buf, ARRAY_SIZE(buf), true);
+	zassert_true(w > 0, "libvrt: %d", w);
+	vrt_to_big_endian(buf, w);
+	zassert_true((size_t)w * 4U <= out_max);
+	memcpy(out, buf, (size_t)w * 4U);
+	return w * 4;
+}
+
+ZTEST(websdr_pack, test_message_equals_libvrt)
+{
+	struct ws_pack p;
+	struct vrt_clock c;
+	uint8_t want[WS_PKT_BYTES];
+	size_t len = 0;
+	uint64_t index = 5000000000ULL;
+
+	ws_pack_init(&p, STREAM_ID);
+	ws_pack_run(&p, RATE, index, false);
+	vrt_clock_seek(&c, RATE, index);
+
+	for (unsigned int k = 0; k < WS_MSG_PKTS; k++) {
+		int32_t n;
+
+		fill((uint8_t)k);
+		zassert_equal(ws_pack_add(&p, msg, &len, node, sizeof(node), index), 0);
+		n = libvrt_packet(want, sizeof(want), node, sizeof(node), (uint8_t)k, c.sec, vrt_clock_ps(&c),
+				  false, false);
+		zassert_equal(n, (int32_t)WS_PKT_BYTES);
+		zassert_mem_equal(msg + k * WS_PKT_BYTES, want, WS_PKT_BYTES, "packet %u", k);
+		vrt_clock_advance(&c, sizeof(node) / 2U);
+		index += sizeof(node) / 2U;
+	}
+	zassert_equal(len, WS_MSG_BYTES);
+	/* full: nothing is written, the length stays */
+	zassert_equal(ws_pack_add(&p, msg, &len, node, sizeof(node), index), -ENOSPC);
+	zassert_equal(len, WS_MSG_BYTES);
+}
+
+ZTEST(websdr_pack, test_counter_continues_over_messages)
+{
+	struct ws_pack p;
+	uint64_t index = 0;
+
+	ws_pack_init(&p, STREAM_ID);
+	ws_pack_run(&p, RATE, index, false);
+	fill(1);
+	for (unsigned int m = 0; m < 5U; m++) {
+		size_t len = 0;
+
+		for (unsigned int k = 0; k < WS_MSG_PKTS; k++) {
+			const unsigned int n = m * WS_MSG_PKTS + k;
+			const uint8_t *hdr;
+
+			zassert_equal(ws_pack_add(&p, msg, &len, node, sizeof(node), index), 0);
+			index += sizeof(node) / 2U;
+			hdr = msg + k * WS_PKT_BYTES;
+			/* word 0: type, flags and the 4 bit count in bits 19..16 */
+			zassert_equal((hdr[1] >> 0) & 0xfU, n & 0xfU, "packet %u", n);
+		}
+	}
+}
+
+ZTEST(websdr_pack, test_loss_bit)
+{
+	struct ws_pack p;
+	struct vrt_clock c;
+	uint8_t want[WS_PKT_BYTES];
+	size_t len = 0;
+	uint64_t index = 1000;
+
+	ws_pack_init(&p, STREAM_ID);
+	fill(3);
+
+	/* a continuation run: the first packet has the loss bit, the second not */
+	ws_pack_run(&p, RATE, index, true);
+	zassert_equal(ws_pack_add(&p, msg, &len, node, sizeof(node), index), 0);
+	vrt_clock_seek(&c, RATE, index);
+	libvrt_packet(want, sizeof(want), node, sizeof(node), 0, c.sec, vrt_clock_ps(&c), false, true);
+	zassert_mem_equal(msg, want, WS_PKT_BYTES);
+	index += sizeof(node) / 2U;
+	zassert_equal(ws_pack_add(&p, msg, &len, node, sizeof(node), index), 0);
+	vrt_clock_seek(&c, RATE, index);
+	libvrt_packet(want, sizeof(want), node, sizeof(node), 1, c.sec, vrt_clock_ps(&c), false, false);
+	zassert_mem_equal(msg + WS_PKT_BYTES, want, WS_PKT_BYTES);
+	index += sizeof(node) / 2U;
+
+	/* samples dropped by the sink: the next packet only */
+	ws_pack_loss(&p);
+	zassert_equal(ws_pack_add(&p, msg, &len, node, sizeof(node), index), 0);
+	vrt_clock_seek(&c, RATE, index);
+	libvrt_packet(want, sizeof(want), node, sizeof(node), 2, c.sec, vrt_clock_ps(&c), false, true);
+	zassert_mem_equal(msg + 2U * WS_PKT_BYTES, want, WS_PKT_BYTES);
+	index += sizeof(node) / 2U;
+
+	/* a gap of the index: loss, and the time of the new index */
+	index += 12345U;
+	zassert_equal(ws_pack_add(&p, msg, &len, node, sizeof(node), index), 0);
+	vrt_clock_seek(&c, RATE, index);
+	libvrt_packet(want, sizeof(want), node, sizeof(node), 3, c.sec, vrt_clock_ps(&c), false, true);
+	zassert_mem_equal(msg + 3U * WS_PKT_BYTES, want, WS_PKT_BYTES);
+}
+
+ZTEST(websdr_pack, test_over_range)
+{
+	struct ws_pack p;
+	struct vrt_clock c;
+	uint8_t want[WS_PKT_BYTES];
+	size_t len = 0;
+
+	ws_pack_init(&p, STREAM_ID);
+	ws_pack_run(&p, RATE, 0, false);
+	memset(node, 0x7f, sizeof(node));
+	zassert_equal(ws_pack_add(&p, msg, &len, node, sizeof(node), 0), 0);
+	vrt_clock_seek(&c, RATE, 0);
+	libvrt_packet(want, sizeof(want), node, sizeof(node), 0, c.sec, vrt_clock_ps(&c), true, false);
+	zassert_mem_equal(msg, want, WS_PKT_BYTES);
+}
+
+ZTEST(websdr_pack, test_bad_sizes)
+{
+	struct ws_pack p;
+	size_t len = 0;
+
+	ws_pack_init(&p, STREAM_ID);
+	ws_pack_run(&p, RATE, 0, false);
+	zassert_equal(ws_pack_add(&p, msg, &len, node, 0, 0), -EINVAL);
+	zassert_equal(ws_pack_add(&p, msg, &len, node, 6, 0), -EINVAL);
+	zassert_equal(ws_pack_add(&p, msg, &len, node, WS_PKT_PAYLOAD + 4U, 0), -EINVAL);
+	zassert_equal(len, 0U);
+}
+
+static int parse(const char *s, struct ctl_req *r, const char **err)
+{
+	return ctl_parse(s, strlen(s), 10, r, err);
+}
+
+ZTEST(websdr_pack, test_ctl_parse)
+{
+	struct ctl_req r;
+	const char *err = "";
+
+	zassert_equal(parse("{\"op\":\"tune\",\"hz\":2450000000}", &r, &err), 0);
+	zassert_equal(r.op, CTL_TUNE);
+	zassert_equal(r.hz, 2450000000ULL);
+	zassert_equal(parse(" { \"hz\" : 2200000000 , \"op\" : \"tune\" } ", &r, &err), 0);
+	zassert_equal(r.hz, CTL_FREQ_MIN_HZ);
+	zassert_equal(parse("{\"op\":\"tune\",\"hz\":2900000001}", &r, &err), -EINVAL);
+	zassert_equal(parse("{\"op\":\"tune\",\"hz\":2199999999}", &r, &err), -EINVAL);
+	zassert_equal(parse("{\"op\":\"tune\"}", &r, &err), -EINVAL);
+
+	zassert_equal(parse("{\"op\":\"rate\",\"sps\":1250000}", &r, &err), 0);
+	zassert_equal(r.op, CTL_RATE);
+	zassert_equal(r.sps, 1250000U);
+	zassert_equal(parse("{\"op\":\"rate\",\"sps\":1234567}", &r, &err), -EINVAL);
+
+	zassert_equal(parse("{\"op\":\"gain\",\"db\":7}", &r, &err), 0);
+	zassert_equal(r.op, CTL_GAIN);
+	zassert_equal(r.gain, 7);
+	zassert_equal(r.gain_auto, 0);
+	zassert_equal(parse("{\"op\":\"gain\",\"db\":\"auto\"}", &r, &err), 0);
+	zassert_equal(r.gain_auto, 1);
+	zassert_equal(parse("{\"op\":\"gain\",\"db\":11}", &r, &err), -EINVAL);
+	zassert_equal(parse("{\"op\":\"gain\",\"db\":-1}", &r, &err), -EINVAL);
+	zassert_equal(parse("{\"op\":\"gain\",\"db\":\"loud\"}", &r, &err), -EINVAL);
+
+	zassert_equal(parse("{\"op\":\"start\"}", &r, &err), 0);
+	zassert_equal(r.op, CTL_START);
+	zassert_equal(parse("{\"op\":\"stop\"}", &r, &err), 0);
+	zassert_equal(r.op, CTL_STOP);
+
+	zassert_equal(parse("{\"op\":\"reboot\"}", &r, &err), -EINVAL);
+	zassert_equal(parse("{}", &r, &err), -EINVAL);
+	zassert_equal(parse("", &r, &err), -EINVAL);
+	zassert_equal(parse("[1,2]", &r, &err), -EINVAL);
+	zassert_equal(parse("{\"op\":\"start\"", &r, &err), -EINVAL);
+	zassert_equal(parse("{\"op\":start}", &r, &err), -EINVAL);
+	zassert_true(strlen(err) > 0U);
+}
+
+ZTEST(websdr_pack, test_ctl_replies)
+{
+	char buf[512];
+
+	zassert_true(ctl_ack(buf, sizeof(buf), 17) > 0);
+	zassert_str_equal(buf, "{\"op\":\"ack\",\"epoch\":17}");
+	zassert_equal(ctl_ack(buf, 8, 1), -ENOSPC);
+
+	zassert_true(ctl_err(buf, sizeof(buf), "bad \"x\"") > 0);
+	zassert_str_equal(buf, "{\"op\":\"err\",\"msg\":\"bad \\\"x\\\"\"}");
+	zassert_equal(ctl_err(buf, 12, "text"), -ENOSPC);
+
+	zassert_true(ctl_info(buf, sizeof(buf), "coreboard", "0.1", 2) > 0);
+	zassert_str_equal(buf,
+			  "{\"board\":\"coreboard\",\"fw\":\"0.1\",\"proto\":\"1.0\","
+			  "\"rates\":[640000,800000,1000000,1250000,1600000,2000000,2500000],"
+			  "\"formats\":[\"8+8\"],\"freq_min_hz\":2200000000,\"freq_max_hz\":2900000000,"
+			  "\"gains\":[0,1,2,\"auto\"]}");
+	zassert_equal(ctl_info(buf, 40, "coreboard", "0.1", 2), -ENOSPC);
+}

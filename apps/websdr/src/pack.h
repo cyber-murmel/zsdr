@@ -1,0 +1,55 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/*
+ * The binary side of the WebSocket: whole VRT 49.2 data packets back to back in one message
+ * (apps/vrt_49_2's packet layout, vrt_pkt.c). Pure functions (no Zephyr), tested in
+ * tests/unit/websdr_pack.
+ */
+#ifndef WEBSDR_PACK_H_
+#define WEBSDR_PACK_H_
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "vrt_pkt.h"
+
+/* One ring node of 8+8 bit items per packet, 8 packets per message: 32832 bytes. */
+#define WS_PKT_PAYLOAD 4080U
+#define WS_PKT_BYTES   (VRT_DATA_HDR_BYTES + WS_PKT_PAYLOAD + VRT_TRAILER_BYTES)
+#define WS_MSG_PKTS    8U
+#define WS_MSG_BYTES   (WS_MSG_PKTS * WS_PKT_BYTES)
+
+/* every this many words of a payload are looked at for the over-range flag */
+#define WS_CLIP_STRIDE 4U
+
+struct ws_pack {
+	uint32_t stream_id;
+	uint32_t rate;
+	struct vrt_clock clk;
+	bool clk_valid;
+	/** the loss bit of the next packet's trailer */
+	bool loss;
+	/** the 4 bit packet count of the data stream */
+	uint8_t count;
+};
+
+void ws_pack_init(struct ws_pack *p, uint32_t stream_id);
+
+/**
+ * A run of the ring starts at the sample index `index` at `rate`. The next packet carries the
+ * loss bit when `continuation` (samples went missing before it), and the clock is set afresh.
+ */
+void ws_pack_run(struct ws_pack *p, uint32_t rate, uint64_t index, bool continuation);
+
+/** Samples were dropped: the loss bit of the next packet. */
+void ws_pack_loss(struct ws_pack *p);
+
+/**
+ * Append the packet of `payload` (`bytes`, 8+8 bit items, the first being the sample `index`) to
+ * the message `msg` of `*len` bytes so far. A gap of the index since the last packet sets the loss bit
+ * and the clock again. Returns 0, -ENOSPC when the message is full (nothing written) or -EINVAL.
+ */
+int ws_pack_add(struct ws_pack *p, uint8_t *msg, size_t *len, const uint8_t *payload, size_t bytes,
+		uint64_t index);
+
+#endif

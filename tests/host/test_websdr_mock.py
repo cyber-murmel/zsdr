@@ -1,0 +1,145 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The websdr mock server (apps/websdr/tools/mock_server.py) against the board contract: static files,
+/info, the control round trip with the settings epoch, VRT data packets, and install_www.py."""
+
+import gzip
+import json
+import re
+import struct
+import subprocess
+import sys
+import urllib.request
+
+import pytest
+
+from conftest import REPO
+
+pytest.importorskip("websockets")
+pytest.importorskip("numpy")
+from websockets.sync.client import connect  # noqa: E402
+
+TOOLS = REPO / "apps/websdr/tools"
+WWW = REPO / "apps/websdr/www"
+RATE = 1000000
+
+
+@pytest.fixture(scope="module")
+def mock():
+    p = subprocess.Popen([sys.executable, str(TOOLS / "mock_server.py"), "--port", "0", "--rate", str(RATE)],
+                         stdout=subprocess.PIPE, text=True)
+    m = re.search(r":(\d+)/", p.stdout.readline())
+    assert m, "mock did not report its port"
+    yield int(m.group(1))
+    p.terminate()
+    p.wait(5)
+
+
+def get(port, path):
+    return urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=5)
+
+
+def packets(msg):
+    """Split a message into (type, count, bytes) of whole VRT packets."""
+    out, pos = [], 0
+    while pos < len(msg):
+        h = struct.unpack_from(">I", msg, pos)[0]
+        n = (h & 0xFFFF) * 4
+        out.append((h >> 28, h >> 16 & 15, msg[pos:pos + n]))
+        pos += n
+    assert pos == len(msg)
+    return out
+
+
+def context_fields(pkt):
+    """freq, rate, gain, epoch of a context packet by the CIF0 layout (fields of bits 29, 27, 23, 21, 16)."""
+    w = struct.unpack(f">{len(pkt) // 4}I", pkt)
+    q = lambda i: struct.unpack(">q", struct.pack(">II", w[i], w[i + 1]))[0] / 2**20
+    assert w[6] == 8                       # CIF1: spec compliance enable only
+    return q(9), q(12), struct.unpack(">h", struct.pack(">H", w[11] & 0xFFFF))[0] / 128, w[14] & 0xFF
+
+
+def test_static_and_info(mock):
+    for name, ctype in (("/", "text/html"), ("/main.js", "javascript"), ("/style.css", "text/css")):
+        r = get(mock, name)
+        assert ctype in r.headers["Content-Type"]
+    assert get(mock, "/").read() == (WWW / "index.html").read_bytes()
+    with pytest.raises(urllib.error.HTTPError) as e:
+        get(mock, "/nope")
+    assert e.value.code == 404
+    with pytest.raises(urllib.error.HTTPError):
+        get(mock, "/../../etc/passwd")
+    info = json.load(get(mock, "/info"))
+    assert info["proto"] == "1.0" and info["formats"] == ["8+8"]
+    assert 2000000 in info["rates"] and info["freq_min_hz"] == 2200000000 and info["freq_max_hz"] == 2900000000
+    assert "auto" in info["gains"]
+
+
+def test_control_round_trip(mock):
+    with connect(f"ws://127.0.0.1:{mock}/iq") as ws:
+        first = ws.recv(timeout=5)
+        (typ, _, pkt), = packets(first)
+        assert typ == 4
+        epoch0 = context_fields(pkt)[3]
+        ws.send(json.dumps({"op": "tune", "hz": 2412000000}))
+        ws.send(json.dumps({"op": "gain", "db": 30}))
+        seen = []
+        while len(seen) < 2:
+            m = ws.recv(timeout=5)
+            if isinstance(m, str):
+                ack = json.loads(m)
+                assert ack["op"] == "ack"
+                ctx = ws.recv(timeout=5)
+                (typ, _, pkt), = packets(ctx)
+                assert typ == 4
+                freq, rate, gain, epoch = context_fields(pkt)
+                assert epoch == ack["epoch"]
+                seen.append((freq, gain, epoch))
+        assert seen[0][0] == 2412000000 and seen[0][2] == epoch0 + 1
+        assert seen[1] == (2412000000, 30, epoch0 + 2)
+        ws.send(json.dumps({"op": "rate", "sps": 123}))
+        while not isinstance(m := ws.recv(timeout=5), str):
+            pass
+        assert json.loads(m)["op"] == "err"
+        ws.send(json.dumps({"op": "gain", "db": "auto"}))
+        while not isinstance(m := ws.recv(timeout=5), str):
+            pass
+        ctx = ws.recv(timeout=5)
+        assert context_fields(packets(ctx)[0][2])[2] == -1.0
+
+
+def test_data_packets(mock):
+    with connect(f"ws://127.0.0.1:{mock}/iq") as ws:
+        ws.send(json.dumps({"op": "start"}))
+        datas = []
+        while len(datas) < 100:
+            m = ws.recv(timeout=5)
+            if isinstance(m, bytes):
+                assert len(m) <= 1 << 16
+                datas += [p for p in packets(m) if p[0] == 1]
+    last_count, last_t = None, None
+    for _, count, pkt in datas:
+        words = len(pkt) // 4
+        hdr, sid, sec, ps_hi, ps_lo = struct.unpack_from(">IIIII", pkt)
+        assert hdr >> 26 & 1 and hdr >> 22 & 3 == 1 and hdr >> 20 & 3 == 3     # trailer, UTC seconds, real time ps
+        assert words == 5 + 360 + 1 and len(pkt) - 24 == 1440                    # 720 samples of int8 I, Q
+        assert struct.unpack_from(">I", pkt, len(pkt) - 4)[0] == 0               # no loss
+        t = sec * 10**12 + (ps_hi << 32 | ps_lo)
+        if last_count is not None:
+            assert count == (last_count + 1) & 15
+            assert abs(t - last_t - 720 * 10**12 // RATE) <= 1
+        last_count, last_t = count, t
+
+
+def test_install_www(tmp_path):
+    inst = load_install()
+    written = inst.install(WWW, tmp_path)
+    for f in WWW.iterdir():
+        assert (tmp_path / f.name).read_bytes() == f.read_bytes()
+        if f.suffix in (".html", ".js", ".css"):
+            assert gzip.decompress((tmp_path / (f.name + ".gz")).read_bytes()) == f.read_bytes()
+    assert tmp_path / "worker.js.gz" in written
+
+
+def load_install():
+    from conftest import load
+    return load("apps/websdr/tools/install_www.py")

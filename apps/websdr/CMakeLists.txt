@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# The browser SDR: the CoreBoard serves a web page (from the FAT volume, a USB stick when one is in) and streams
+# VITA 49.2 packets over a WebSocket to it. The packet code is apps/vrt_49_2's.
+
+cmake_minimum_required(VERSION 3.20.0)
+
+find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
+project(zsdr_websdr)
+
+set(vrt_dir ${CMAKE_CURRENT_LIST_DIR}/../vrt_49_2/src)
+target_sources(app PRIVATE
+  src/main.c
+  src/radio.c
+  src/stream.c
+  src/usb_disk.c
+  src/ctl.c
+  src/pack.c
+  ${vrt_dir}/vrt_pkt.c
+  ${vrt_dir}/vrt_cmd.c)
+target_include_directories(app PRIVATE src ${vrt_dir} ${CMAKE_CURRENT_LIST_DIR}/../../include)
+
+# the service's resources (HTTP_RESOURCE_DEFINE) are an iterable section of their own
+zephyr_linker_sources(SECTIONS sections-rom.ld)
+zephyr_linker_section(NAME http_resource_desc_websdr_service KVMA RAM_REGION GROUP RODATA_REGION)
+zephyr_linker_sources(RAM_SECTIONS net_psram_s31.ld)
