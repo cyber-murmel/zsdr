@@ -15,7 +15,9 @@
 #define K_STATES   64U
 #define G1         0x5BU /* 0b1011011 */
 #define G2         0x79U /* 0b1111001 */
-#define METRIC_INF 0xFFFFU
+/* Metric of a state not yet reached: far above any path (2 per step, 1100 steps), and low enough
+ * that adding a branch cost to it never wraps the 16 bits. */
+#define METRIC_INF 0x4000U
 
 /* Position of mother bit r (0 to 5) of a 3/4 period among the kept bits, or -1. */
 static const int8_t PUNCT34_POS[6] = {0, 1, 2, -1, -1, 3};
@@ -133,20 +135,30 @@ static void branch_costs(const uint8_t *coded, size_t n_coded, size_t step, enum
 	}
 }
 
-/* One trellis step: new metrics from old, the survivor word of the step. */
+/*
+ * One trellis step: new metrics from old, the survivor word of the step.
+ *
+ * Butterfly j joins the predecessors 2j and 2j + 1 to the next states j and j + 32. Both
+ * generators tap the newest and the oldest register bit, so the four branches of a butterfly cost
+ * cost[label] and cost[label ^ 3] crosswise, with the label of the branch 2j -> j.
+ */
 static uint64_t trellis_step(const uint16_t *old, uint16_t *next, const unsigned int cost[4])
 {
-	uint64_t surv = 0;
+	uint32_t surv_low = 0, surv_high = 0;
 
-	for (unsigned int next_state = 0; next_state < K_STATES; next_state++) {
-		const unsigned int pred = (next_state & 31U) << 1; /* the two predecessors: pred, pred + 1 */
-		const unsigned int via0 = old[pred] + cost[BRANCH_PAIR[2U * next_state]];
-		const unsigned int via1 = old[pred + 1U] + cost[BRANCH_PAIR[2U * next_state + 1U]];
+	for (unsigned int node = 0; node < K_STATES / 2U; node++) {
+		const unsigned int label = BRANCH_PAIR[2U * node];
+		const unsigned int straight = cost[label], crossed = cost[label ^ 3U];
+		const unsigned int from_even = old[2U * node], from_odd = old[2U * node + 1U];
+		const unsigned int low_even = from_even + straight, low_odd = from_odd + crossed;
+		const unsigned int high_even = from_even + crossed, high_odd = from_odd + straight;
 
-		next[next_state] = (uint16_t)(via1 < via0 ? via1 : via0);
-		surv |= (uint64_t)(via1 < via0 ? 1U : 0U) << next_state;
+		next[node] = (uint16_t)(low_odd < low_even ? low_odd : low_even);
+		next[node + 32U] = (uint16_t)(high_odd < high_even ? high_odd : high_even);
+		surv_low |= (uint32_t)(low_odd < low_even) << node;
+		surv_high |= (uint32_t)(high_odd < high_even) << node;
 	}
-	return surv;
+	return ((uint64_t)surv_high << 32) | surv_low;
 }
 
 /* The Viterbi pass over @p steps inputs; ends in state 0 (the tail) or, when @p open, in the best

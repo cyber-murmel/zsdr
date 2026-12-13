@@ -141,6 +141,34 @@ ZTEST(flrc_fec, test_round_trip_and_noise)
 	}
 }
 
+/* A flip among the first coded bits costs exactly one: no state but the start state is a valid
+ * origin (the unreachable states must not look cheaper than the real path). */
+ZTEST(flrc_fec, test_flip_at_the_start)
+{
+	enum { N = 48 };
+
+	for (unsigned int rate = 0; rate < 2U; rate++) {
+		for (unsigned int trial = 0; trial < 40U; trial++) {
+			unsigned int nc;
+
+			for (unsigned int i = 0; i < N; i++) {
+				info[i] = (uint8_t)(rnd() & 1U);
+			}
+			for (unsigned int flip = 0; flip < 12U; flip++) {
+				memcpy(buf, info, N);
+				nc = (unsigned int)flrc_fec_encode(buf, N, sizeof(buf),
+								   (enum flrc_fec_rate)rate);
+				buf[flip] ^= 1U;
+				zassert_equal(flrc_fec_decode(buf, nc, N, (enum flrc_fec_rate)rate,
+							      scratch, dec),
+					      1U, "rate %u trial %u flip %u", rate, trial, flip);
+				zassert_mem_equal(dec, info, N, "rate %u trial %u flip %u", rate,
+						  trial, flip);
+			}
+		}
+	}
+}
+
 /* Erased bits (a frame cut short, or soft decisions that are not known) cost nothing. */
 ZTEST(flrc_fec, test_erasures)
 {
