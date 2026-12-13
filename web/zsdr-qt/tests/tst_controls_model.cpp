@@ -17,6 +17,9 @@ private slots:
     void connectionOpenedSendsTheSettings();
     void stopAndStartGoToTheBoard();
     void contextIsShownNotSentBack();
+    void aLateContextDoesNotUndoAStep();
+    void epochsAreComparedAcrossTheirWrap();
+    void aRefusedTuneShowsTheBoardsFrequency();
     void dbRangeNeedsLowBelowHigh();
     void autoDbRangeRoundsToTenDb();
     void autoDbUsesTheLatestRow();
@@ -63,6 +66,11 @@ struct Fixture {
         model.applyInfo(info(), rate);
     }
 };
+
+QVariantMap context(int epoch, double freq_mhz)
+{
+    return {{"contexts", 1}, {"epoch", epoch}, {"freq_hz", freq_mhz * 1e6}, {"rate_hz", 1250000}};
+}
 
 }   // namespace
 
@@ -161,6 +169,44 @@ void TstControlsModel::contextIsShownNotSentBack()
     f.model.reflectContext({{"contexts", 1}, {"epoch", 3}, {"freq_hz", 2480e6}, {"rate_hz", 640000}});
     QCOMPARE(f.model.freqMhz(), 2480.0);   // an open forgets the epoch
     QVERIFY(f.sent.isEmpty());
+}
+
+void TstControlsModel::aLateContextDoesNotUndoAStep()
+{
+    Fixture f(1250000, false);
+    f.model.tuneTo(2438);
+    f.board.handleMessage({{"op", "ack"}, {"epoch", 1}});
+    f.model.tuneTo(2439);
+    f.model.reflectContext(context(1, 2438));   // of the first step, while the second waits for its ack
+    QCOMPARE(f.model.freqMhz(), 2439.0);
+    f.board.handleMessage({{"op", "ack"}, {"epoch", 2}});
+    f.model.reflectContext(context(1, 2438));   // the ack can overtake it too
+    QCOMPARE(f.model.freqMhz(), 2439.0);
+    f.model.reflectContext(context(2, 2439));
+    f.model.reflectContext(context(3, 2480));   // a change the page did not ask for
+    QCOMPARE(f.model.freqMhz(), 2480.0);
+}
+
+void TstControlsModel::epochsAreComparedAcrossTheirWrap()
+{
+    Fixture f(1250000, false);
+    f.model.tuneTo(2439);
+    f.board.handleMessage({{"op", "ack"}, {"epoch", 0}});
+    f.model.reflectContext(context(255, 2438));   // the epoch before 0
+    QCOMPARE(f.model.freqMhz(), 2439.0);
+    f.model.reflectContext(context(1, 2480));
+    QCOMPARE(f.model.freqMhz(), 2480.0);
+}
+
+void TstControlsModel::aRefusedTuneShowsTheBoardsFrequency()
+{
+    Fixture f(1250000, false);
+    f.model.tuneTo(2439);
+    f.model.reflectContext(context(5, 2412));
+    QCOMPARE(f.model.freqMhz(), 2439.0);
+    f.board.handleMessage({{"op", "err"}, {"msg", "no"}});
+    f.model.reflectContext(context(5, 2412));   // held back, not forgotten
+    QCOMPARE(f.model.freqMhz(), 2412.0);
 }
 
 void TstControlsModel::dbRangeNeedsLowBelowHigh()

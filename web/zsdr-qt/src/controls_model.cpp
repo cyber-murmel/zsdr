@@ -52,10 +52,17 @@ qint64 hzOf(double mhz)
     return qRound64(mhz * HZ_PER_MHZ);
 }
 
+// Epochs are 8 bit counters: half of their range behind the other one counts as before it.
+bool isEpochBefore(qint64 epoch, qint64 other)
+{
+    return static_cast<qint8>(static_cast<quint8>(epoch - other)) < 0;
+}
+
 }   // namespace
 
 ControlsModel::ControlsModel(BoardControl &board, QObject *parent) : QObject(parent), m_board(board)
 {
+    connect(&m_board, &BoardControl::acked, this, [this](const QString &, int epoch) { m_acked_epoch = epoch; });
     connect(this, &ControlsModel::freqChanged, this, &ControlsModel::stateChanged);
     connect(this, &ControlsModel::rateChanged, this, &ControlsModel::stateChanged);
     connect(this, &ControlsModel::gainChanged, this, &ControlsModel::stateChanged);
@@ -456,6 +463,7 @@ void ControlsModel::autoDb()
 void ControlsModel::connectionOpened()
 {
     m_last_epoch = -1;   // the new connection numbers its epochs again, and its first context is shown
+    m_acked_epoch.reset();
     m_reconnect_visible = false;
     emit reconnectVisibleChanged();
     if (!m_ready)
@@ -477,6 +485,9 @@ void ControlsModel::reflectContext(const QVariantMap &stats)
 {
     const qint64 epoch = stats.value("epoch").toLongLong();
     if (stats.value("contexts").toInt() == 0 || epoch == m_last_epoch)
+        return;
+    // The context of an earlier step must not undo the later one: the next step would start from it.
+    if (m_board.waiting() > 0 || (m_acked_epoch && isEpochBefore(epoch, *m_acked_epoch)))
         return;
     m_last_epoch = epoch;
     showFreq(stats.value("freq_hz").toDouble() / HZ_PER_MHZ);

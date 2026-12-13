@@ -600,6 +600,8 @@ def test_a_context_epoch_seen_while_closed_is_forgotten_at_the_next_open(dist, o
     fresh = {**stale, "freq_hz": stale["freq_hz"] + 40e6}   # the same epoch number, another frequency
     page.evaluate("""(stats) => {   // in one call: no stale message of the worker between the open and the context
         window.zsdr.qt_worker_message({ type: 'open' });
+        for (let op = 0; op < 4; op++)   // the board answers the settings of the open: tune, rate, gain, start
+            window.zsdr.qt_worker_message({ type: 'ctl', message: { op: 'ack', epoch: stats.epoch } });
         window.zsdr.qt_worker_message({ type: 'stats', stats });
     }""", fresh)
     shown_mhz = fresh["freq_hz"] / 1e6

@@ -13,6 +13,7 @@
 #include <QString>
 #include <QVariantList>
 #include <QVariantMap>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -124,7 +125,8 @@ public:
     // The socket opened: the settings go out, as a page that has just connected sends them: tune, rate, gain, start.
     void connectionOpened();
     void connectionClosed(bool replaced);
-    // The stats of the DSP worker. A new context epoch is the board's own state: frequency and rate show it.
+    // The stats of the DSP worker. A new context epoch is the board's own state: frequency and rate show it,
+    // unless an op still waits for its answer or the context is older than the last ack.
     void reflectContext(const QVariantMap &stats);
 
 signals:
@@ -199,6 +201,7 @@ private:
         }
     } m_bands;
     qint64 m_last_epoch = -1;
+    std::optional<int> m_acked_epoch;   // of this connection
     std::vector<float> m_last_max;
     std::vector<float> m_last_mean;
 };
