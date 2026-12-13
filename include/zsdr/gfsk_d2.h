@@ -143,6 +143,18 @@ enum gfsk_d2_det {
  * and starts its sums again. A preamble of equal bits would be moved for nothing, harmlessly. */
 #define GFSK_D2_ACQ_RETIME 0x08U
 
+/** Counters of the bursts the trigger started (see gfsk_d2_get_stats()), samples in input samples. */
+struct gfsk_d2_stats {
+	uint32_t bursts;        /* bursts started by the trigger */
+	uint32_t false_starts;  /* released after fewer than GFSK_D2_FALSE_SYMS symbols, no frame ended in them */
+	uint32_t false_samples; /* samples the false starts held the receiver, trigger to release */
+	uint32_t frame_ends;    /* bursts with gfsk_d2_frame_end() called, released after it */
+	uint32_t tail_samples;  /* samples from gfsk_d2_frame_end() to the release, summed over those bursts */
+};
+
+/** A burst released with fewer symbols than this (and no frame end) was a false start. */
+#define GFSK_D2_FALSE_SYMS 32U
+
 struct gfsk_d2_cfg {
 	uint32_t in_rate_hz;  /* input sample rate, Hz: 2 to about 21 samples per symbol */
 	uint32_t bit_rate_hz; /* symbol rate, Hz */
@@ -208,6 +220,11 @@ struct gfsk_d2 {
 	int64_t rt_edge, rt_mid; /* the sums of the phase movements of the edge and the mid d */
 	uint8_t retimed;      /* the instants have been moved by ACQ_RETIME in this burst */
 	int64_t jump;         /* the half symbol move of ACQ_RETIME, Q32 samples, applied with the next step's correction */
+	struct gfsk_d2_stats stats;
+	uint32_t t_start, t_end; /* the time of the trigger, and of the end of the frame (gfsk_d2_frame_end()) */
+	uint32_t t_release;   /* the time the last burst was released */
+	uint8_t released;     /* a burst was released and no frame end was given for it */
+	uint8_t frame_ended;  /* gfsk_d2_frame_end() was called in this burst */
 	uint8_t held;         /* gfsk_d2_hold(): a sync candidate is in, the acquisition's extension ends at its window */
 	uint8_t locked;       /* gfsk_d2_refine_cfo() applied an estimate: the acquisition's must not replace it */
 	uint32_t nsym0;       /* ... before this burst's acquisition began */
@@ -293,6 +310,12 @@ int32_t gfsk_d2_clock_ppm(const struct gfsk_d2 *recv);
 /** Symbols one gfsk_d2_push() of @p n_in samples emits at most (the timing loop cannot step below
  * half a symbol, so this is twice the nominal count: no symbol is ever dropped with this size). */
 size_t gfsk_d2_out_cap(const struct gfsk_d2 *recv, size_t n_in);
+
+/** The framer has delivered a frame that ended at @p end_sample (the t of the symbols): the samples from there to the release of the burst are counted. */
+void gfsk_d2_frame_end(struct gfsk_d2 *recv, uint32_t end_sample);
+
+/** The counters since gfsk_d2_init(). */
+void gfsk_d2_get_stats(const struct gfsk_d2 *recv, struct gfsk_d2_stats *out);
 
 /** Symbols dropped because the output was full (0 with out_cap sized by gfsk_d2_out_cap()). */
 uint32_t gfsk_d2_dropped(const struct gfsk_d2 *recv);

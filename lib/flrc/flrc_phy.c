@@ -760,6 +760,7 @@ FLRC_PLACE(deliver) static void deliver(struct flrc_phy *rx, uint32_t t, int32_t
 		f->end_sample -= 1ULL << 32;
 	}
 	rx->stats.frames++;
+	gfsk_d2_frame_end(&rx->d2, t); /* the samples to the release of the burst are the tail */
 	if (!f->crc_ok) {
 		rx->stats.crc_bad++;
 	}

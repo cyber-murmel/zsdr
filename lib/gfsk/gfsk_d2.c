@@ -294,6 +294,8 @@ void gfsk_d2_reset(struct gfsk_d2 *recv)
 	recv->locked = 0;
 	recv->held = 0;
 	recv->dropped = 0;
+	recv->frame_ended = 0;
+	recv->released = 0;
 	recv->ym_i = recv->ym_q = recv->yp_i = recv->yp_q = 0;
 	recv->dp_i = recv->dp_q = 0;
 	recv->sum_i = recv->sum_q = recv->all_i = recv->all_q = 0;
@@ -319,6 +321,12 @@ void gfsk_d2_reset(struct gfsk_d2 *recv)
 	recv->mid_pos = recv->edge_pos;
 	recv->ev = EV_EDGE;
 	schedule(recv, recv->edge_pos);
+}
+
+/* The time of the symbol instant under way, in input samples (the t of the symbols). */
+static inline uint32_t burst_time(const struct gfsk_d2 *recv)
+{
+	return (uint32_t)(recv->edge_pos >> 32);
 }
 
 D2_PLACE(acquire_state) static void acquire_state(struct gfsk_d2 *recv)
@@ -534,6 +542,7 @@ int gfsk_d2_init(struct gfsk_d2 *recv, const struct gfsk_d2_cfg *cfg)
 	if (check_cfg(cfg, &ntaps) != 0 || gfsk_fe_init(&recv->fe, cfg->in_rate_hz, cfg->dc_shift, 0) != 0) {
 		return -EINVAL;
 	}
+	memset(&recv->stats, 0, sizeof(recv->stats));
 	memset(recv->taps_i, 0, sizeof(recv->taps_i));
 	memset(recv->taps_q, 0, sizeof(recv->taps_q));
 	recv->cfg = *cfg;
@@ -815,6 +824,10 @@ D2_HOT(idle_step) static void idle_step(struct gfsk_d2 *recv, int32_t power)
 	recv->pfast += (power - recv->pfast) >> 2;
 	if ((int64_t)recv->pfast * 4 > (int64_t)recv->nfloor * recv->trig_thr) {
 		acquire_state(recv);
+		recv->stats.bursts++;
+		recv->t_start = burst_time(recv);
+		recv->frame_ended = 0;
+		recv->released = 0;
 		recv->pavg = power;
 		pow_refresh(recv);
 		recv->pseed = 0;
@@ -850,9 +863,12 @@ D2_HOT(timing_loop) static int64_t timing_loop(struct gfsk_d2 *recv, int32_t err
 }
 
 /* The squared distance of two d (the movement of their phase when their magnitudes are alike). */
-static inline int64_t dist2(int32_t ai, int32_t aq, int32_t bi, int32_t bq)
+static inline int64_t dist2(int32_t first_i, int32_t first_q, int32_t second_i, int32_t second_q)
 {
-	return (int64_t)(ai - bi) * (ai - bi) + (int64_t)(aq - bq) * (aq - bq);
+	int64_t di = first_i - second_i;
+	int64_t dq = first_q - second_q;
+
+	return di * di + dq * dq;
 }
 
 /*
@@ -925,6 +941,22 @@ D2_HOT(acquisition_step) static void acquisition_step(struct gfsk_d2 *recv, int3
  * alone stays below the trigger level and is released within a few symbols, so a false trigger
  * does not hold the receiver for the length of a burst.
  */
+/* The counters of a burst that has just ended. */
+static void count_release(struct gfsk_d2 *recv)
+{
+	uint32_t now = burst_time(recv);
+
+	recv->t_release = now;
+	recv->released = 1U;
+	if (recv->frame_ended != 0U) {
+		recv->stats.frame_ends++;
+		recv->stats.tail_samples += now - recv->t_end;
+	} else if (recv->nsym - recv->nsym0 < GFSK_D2_FALSE_SYMS) {
+		recv->stats.false_starts++;
+		recv->stats.false_samples += now - recv->t_start;
+	}
+}
+
 D2_HOT(release_step) static void release_step(struct gfsk_d2 *recv, int32_t power)
 {
 	recv->pfast += (power - recv->pfast) >> 2;
@@ -934,6 +966,7 @@ D2_HOT(release_step) static void release_step(struct gfsk_d2 *recv, int32_t powe
 		recv->state = GFSK_D2_IDLE;
 		recv->cnt = 0;
 		recv->quiet = 0;
+		count_release(recv);
 	}
 }
 
@@ -1275,6 +1308,26 @@ D2_PLACE(gfsk_d2_refine_cfo) int32_t gfsk_d2_refine_cfo(struct gfsk_d2 *recv, ui
 		}
 		return total;
 	}
+}
+
+void gfsk_d2_frame_end(struct gfsk_d2 *recv, uint32_t end_sample)
+{
+	if (recv->state != GFSK_D2_IDLE) {
+		if (recv->frame_ended == 0U) {
+			recv->frame_ended = 1U;
+			recv->t_end = end_sample;
+		}
+	} else if (recv->released != 0U) {
+		/* the framer works through the symbols of a slice after the receiver has released the burst in it */
+		recv->released = 0U;
+		recv->stats.frame_ends++;
+		recv->stats.tail_samples += recv->t_release - end_sample;
+	}
+}
+
+void gfsk_d2_get_stats(const struct gfsk_d2 *recv, struct gfsk_d2_stats *out)
+{
+	*out = recv->stats;
 }
 
 void gfsk_d2_hold(struct gfsk_d2 *recv)

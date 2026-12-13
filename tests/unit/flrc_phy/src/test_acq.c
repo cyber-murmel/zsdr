@@ -174,3 +174,43 @@ ZTEST(flrc_acq, test_retime_pre8_off)
 	zassert_equal(aq_flags(8) & GFSK_D2_ACQ_RETIME, 0U);
 	zassert_not_equal(aq_flags(16) & GFSK_D2_ACQ_RETIME, 0U);
 }
+
+/* The counters of the bursts: a good burst is no false start, and the samples from the frame end to the release add up. */
+ZTEST(flrc_acq, test_burst_stats)
+{
+	struct gfsk_d2_stats st;
+
+	zassert_true(aq_run(16, 0.0, 18.0, 0xacc0ULL, true));
+	gfsk_d2_get_stats(&aq_rx.d2, &st);
+	zassert_equal(st.bursts, 1U);
+	zassert_equal(st.false_starts, 0U);
+	zassert_equal(st.frame_ends, 1U, "a decoded frame ends its burst");
+	zassert_true(st.tail_samples > 0U && st.tail_samples < TAIL * FS / RATE * 2U, "tail %u", st.tail_samples);
+}
+
+/* A short burst of noise starts the receiver and ends without a frame: only false starts are counted. */
+ZTEST(flrc_acq, test_false_starts)
+{
+	static const size_t quiet = 3000, loud = 60;
+	struct gfsk_d2_stats st;
+	struct flrc_phy_cfg cfg = aq_cfg(16);
+
+	test_rng_seed(0xfa15eULL);
+	zassert_equal(flrc_phy_init(&aq_rx, &cfg, aq_mem, sizeof(aq_mem), aq_cb, NULL), 0);
+	for (unsigned int round = 0; round < 3U; round++) {
+		for (size_t m = 0; m < quiet + loud; m++) {
+			double sigma = (m >= loud && m < quiet) ? 30.0 : (m < loud ? AMP : 30.0);
+
+			aq_iq[2U * m] = (int16_t)lrint(sigma * test_rng_gauss());
+			aq_iq[2U * m + 1U] = (int16_t)lrint(sigma * test_rng_gauss());
+		}
+		for (size_t off = 0; off < quiet + loud; off += 64U) {
+			flrc_phy_feed(&aq_rx, &aq_iq[2U * off], MIN(64U, quiet + loud - off));
+		}
+	}
+	gfsk_d2_get_stats(&aq_rx.d2, &st);
+	zassert_true(st.bursts >= 1U, "no burst started");
+	zassert_equal(st.frame_ends, 0U);
+	zassert_true(st.false_starts >= 1U && st.false_starts <= st.bursts);
+	zassert_true(st.false_samples > 0U);
+}
