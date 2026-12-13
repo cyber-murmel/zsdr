@@ -385,6 +385,24 @@ ZTEST(websdr_ring, test_pool_control_first_and_reserved)
 	zassert_equal(rs_free_count(&pool), 2U);
 }
 
+/* WEBSDR_STAGING: the data slots are the cells, ids 0..ncell-1, the control slots follow them */
+ZTEST(websdr_ring, test_pool_cell_ids_data_first_control_last)
+{
+	enum { NCELL = 30, NCTL_CELL = 4 };
+	static struct rs_slot cslots[NCELL + NCTL_CELL];
+	static struct rs_pool cpool;
+
+	rs_init(&cpool, cslots, NCELL + NCTL_CELL, NCTL_CELL);
+	rs_set_gen(&cpool, 1);
+	for (int i = 0; i < NCELL; i++) {
+		zassert_equal(rs_take(&cpool), i, "data ids are the cell indices");
+	}
+	zassert_equal(rs_take(&cpool), -1, "the cells are the window");
+	for (int i = 0; i < NCTL_CELL; i++) {
+		zassert_true(rs_ctl_take(&cpool) >= NCELL, "control ids lie beyond the cells");
+	}
+}
+
 ZTEST(websdr_ring, test_pool_acked_waits_for_mac)
 {
 	struct rs_item it;

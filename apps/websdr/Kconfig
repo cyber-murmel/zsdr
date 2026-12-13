@@ -11,6 +11,24 @@ config WEBSDR_RING
 	  path (src/ring.c), the segments' acknowledgments coming from the stack's hook. Without it, or when
 	  the peer's MSS is below 1388, the stream goes through websocket_send_msg() (src/stream.c).
 
+config WEBSDR_STAGING
+	bool "Pack into cells in internal RAM instead of PSRAM slots"
+	default y
+	depends on WEBSDR_RING
+	help
+	  The data slots of the ring are cells in internal RAM, which the CPU does not cache: the packer on CPU 1
+	  saves the 22 cache line write-back per packet that the PSRAM slots cost, and the MAC reads the segment
+	  from internal RAM. The cell is also the retransmit copy until the segment is acknowledged, so the
+	  window is the cell count. Without it the 252 data slots live in PSRAM (src/ring.c).
+
+config WEBSDR_STAGING_CELLS
+	int "Cells of the staging pool"
+	default 30
+	range 8 32
+	depends on WEBSDR_STAGING
+	help
+	  1408 bytes of internal RAM each; 30 cells fit in what the 64 KB diag ring leaves of the libc heap area.
+
 config WEBSDR_RING_ISR_ACK
 	bool "Claim the peer's pure ACKs in the MAC interrupt"
 	default y

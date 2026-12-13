@@ -45,6 +45,12 @@
 LOG_MODULE_REGISTER(ring, LOG_LEVEL_INF);
 
 #define NSLOT      256U
+#ifdef CONFIG_WEBSDR_STAGING
+#define NCELL CONFIG_WEBSDR_STAGING_CELLS
+#else
+#define NCELL 0U
+#endif
+#define CELL_STRIDE 1408U /* TCP_OFF + SEG_BYTES, rounded up to a cache line */
 #define NCTL       4U
 #define STRIDE     1536U
 #define TCP_OFF    8U /* the segment in the slot: the samples then start 16 aligned */
@@ -64,6 +70,7 @@ LOG_MODULE_REGISTER(ring, LOG_LEVEL_INF);
 #define NPEERS     8U
 
 BUILD_ASSERT(ZSDR_DIAG16_PAYLOAD == PER_NODE * PKT_SAMPLE, "a node is three packets");
+BUILD_ASSERT(TCP_OFF + SEG_BYTES <= CELL_STRIDE, "a segment fits its cell");
 BUILD_ASSERT(TCP_OFF + SEG_BYTES <= STRIDE, "a segment fits its slot");
 BUILD_ASSERT(!IS_ENABLED(CONFIG_WEBSDR_PIE) ||
 	     ((TCP_OFF + 4U + VRT_DATA_HDR_BYTES) % 16U == 0U && PKT_SAMPLE % 16U == 0U && STRIDE % 16U == 0U),
@@ -76,6 +83,10 @@ BUILD_ASSERT(TF_HDR6_LEN <= HDR_STRIDE, "a header fits");
  * 42 at 40 MS/s requested */
 static uint8_t slot_buf[NSLOT][STRIDE] ZSDR_PSRAM_NOINIT_ATTR __aligned(64);
 static struct rs_slot slot_meta[NSLOT];
+/* WEBSDR_STAGING: the data slots are cells in internal RAM, the payload never visits PSRAM. Internal RAM is not cached,
+ * so the pack needs no write-back, and the cell is the retransmit copy until the segment is acknowledged. The window
+ * is the cell count; the control slots stay in slot_buf. */
+static uint8_t cell_buf[NCELL][CELL_STRIDE] __aligned(64);
 static struct rs_pool pool;
 static struct rt rt __aligned(64); /* the first two lines are the ACK path's */
 static uint8_t hdr_buf[NHDR][HDR_STRIDE] __aligned(64);
@@ -149,6 +160,9 @@ static bool isr_woke; /* a claimed ACK since the batch's wake (interrupt only) *
 
 static inline uint8_t *seg_of(uint16_t id)
 {
+	if (IS_ENABLED(CONFIG_WEBSDR_STAGING) && id < NCELL) {
+		return &cell_buf[id][TCP_OFF];
+	}
 	return &slot_buf[id][TCP_OFF];
 }
 
@@ -830,7 +844,7 @@ static int find_attachable_connection(int ws_sock)
 
 static void reset_attach_state(void)
 {
-	rs_init(&pool, slot_meta, NSLOT, NCTL);
+	rs_init(&pool, slot_meta, IS_ENABLED(CONFIG_WEBSDR_STAGING) ? NCELL + NCTL : NSLOT, NCTL);
 	rs_set_gen(&pool, radio_gen());
 	hdr_n = 0U;
 	for (unsigned int i = 0; i < NHDR; i++) {
@@ -1108,7 +1122,9 @@ void ring_node(const uint8_t *payload, uint64_t index, bool (*valid)(void *arg),
 			return;
 		}
 		sum[k] = psum + 0x827eU + PKT_BYTES; /* the header's words 0x827e and the length */
-		sys_cache_data_flush_range(seg, SEG_BYTES);
+		if (!IS_ENABLED(CONFIG_WEBSDR_STAGING)) {
+			sys_cache_data_flush_range(seg, SEG_BYTES);
+		}
 	}
 	/* copy first, ask after: a consumer held off long enough has copied what the DMA wrote */
 	if (!valid(arg)) {
