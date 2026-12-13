@@ -492,6 +492,7 @@ static void build_frame(struct dwmac_tx_frame *frame, const struct rt_tx *plan, 
 	uint16_t paylen = 0U;
 	uint8_t flags = TF_ACK;
 	uint32_t win = (uint32_t)atomic_get(&ext.rcv_wnd);
+	bool payload_written_back = true; /* ring_node and the control writer flushed the segment */
 
 	if (plan->kind == RT_TX_NEW || plan->kind == RT_TX_RETX) {
 		struct rs_slot *meta = &slot_meta[plan->slot];
@@ -505,6 +506,7 @@ static void build_frame(struct dwmac_tx_frame *frame, const struct rt_tx *plan, 
 
 			sys_cache_data_invd_range((void *)first, ROUND_UP(end, 64U) - first);
 			(void)tf_mark_loss(seg_of(slot), paylen, &meta->sum);
+			payload_written_back = false; /* the loss bit was set in the cache just now */
 		}
 		sum = meta->sum;
 		flags |= TF_PSH;
@@ -515,6 +517,7 @@ static void build_frame(struct dwmac_tx_frame *frame, const struct rt_tx *plan, 
 	frame->l1 = tmpl.len;
 	frame->b2 = slot == NO_SLOT ? NULL : seg_of(slot);
 	frame->l2 = paylen;
+	frame->b2_flushed = payload_written_back;
 	frame->done = tx_done;
 	frame->arg = (void *)(uintptr_t)(((uint32_t)hid << 16) | slot);
 	frame->stamp = NULL;
