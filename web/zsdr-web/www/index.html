@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>zsdr-web</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="controls">
+  <label>Frequency <input id="freq" type="number" step="0.001" value="2437"> MHz</label>
+  <button id="freq-down" title="step down">-</button>
+  <button id="freq-up" title="step up">+</button>
+  <label>Step <select id="step"><option value="1">1 MHz</option><option value="5">5 MHz</option><option value="20" selected>20 MHz</option></select></label>
+  <label>Preset <select id="preset"></select></label>
+  <label>Rate <select id="rate"></select></label>
+  <label>Gain <select id="gain"></select></label>
+  <button id="startstop">Stop</button>
+  <button id="reconnect" hidden>Reconnect</button>
+  <span id="board"></span>
+</header>
+<header id="display-controls">
+  <label>FFT <select id="fft"><option>256</option><option>512</option><option selected>1024</option><option>2048</option><option>4096</option><option>8192</option></select></label>
+  <label>Window <select id="window"><option value="0">rectangular</option><option value="1" selected>Hann</option><option value="2">Hamming</option><option value="3">Blackman-Harris</option></select></label>
+  <label>Row shows <select id="reduction"><option value="max" selected>max</option><option value="mean">mean</option></select></label>
+  <label>Rows/s <select id="rows-per-s"><option>10</option><option>30</option><option selected>60</option><option>120</option></select></label>
+  <label>dB <input id="db-min" type="number" step="5" value="-110"> to <input id="db-max" type="number" step="5" value="-10"></label>
+  <button id="db-auto">Auto</button>
+  <label>Colors <select id="colormap"></select></label>
+  <button id="pause">Pause</button>
+  <label><input id="band-wifi" type="checkbox" checked>WiFi</label>
+  <label><input id="band-ble" type="checkbox" checked>BLE</label>
+  <label><input id="band-zigbee" type="checkbox" checked>802.15.4</label>
+</header>
+<div id="status"></div>
+<main id="plots">
+  <div id="y-axis"></div>
+  <div id="stage-spectrum" class="stage"><canvas id="spectrum"></canvas><div id="bands"></div></div>
+  <div id="stage-waterfall" class="stage"><canvas id="waterfall"></canvas></div>
+  <div id="x-axis"></div>
+  <div id="readout" hidden></div>
+</main>
+<script type="module" src="main.js"></script>
+</body>
+</html>

@@ -7,20 +7,25 @@
 
 #define INPUT_CAPACITY_BYTES (128u * 1024u)
 
-double stats_values[ZSDR_STAT_COUNT];
+double stats_values[ZSDR_STAT_COUNT] = {[ZSDR_STAT_EPOCH] = -1};
 static uint8_t input_buffer[INPUT_CAPACITY_BYTES] __attribute__((aligned(16)));
 
-static void reset_stats(void)
+/* The counters start over; what the last context said about the radio stays, the next context repeats it. */
+static void reset_counters(void)
 {
 	for (int i = 0; i < ZSDR_STAT_COUNT; i++) {
-		stats_values[i] = 0;
+		int is_radio_state = i == ZSDR_STAT_EPOCH || i == ZSDR_STAT_FREQ_HZ || i == ZSDR_STAT_GAIN_DB ||
+				     i == ZSDR_STAT_FAILED;
+
+		if (!is_radio_state) {
+			stats_values[i] = 0;
+		}
 	}
-	stats_values[ZSDR_STAT_EPOCH] = -1;
 }
 
 int32_t zsdr_configure(uint32_t fft_size, uint32_t window, uint32_t rows_per_s, double sample_rate_hz)
 {
-	reset_stats();
+	reset_counters();
 	vrt_in_reset_stream();
 	stats_values[ZSDR_STAT_RATE_HZ] = sample_rate_hz;
 	return spectrum_configure(fft_size, (enum spectrum_window)window, rows_per_s, sample_rate_hz);

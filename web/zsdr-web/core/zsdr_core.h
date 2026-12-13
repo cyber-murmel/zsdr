@@ -16,7 +16,7 @@
 
 /* fft_size: 256 .. 8192, power of two. window: 0 rectangular, 1 Hann, 2 Hamming, 3 Blackman-Harris.
  * Rows come every rows_per_s at the sample rate (the rate of a context packet replaces it).
- * Returns 0, or a negative error. Resets all counters. */
+ * Returns 0, or a negative error. Resets the counters, not the radio state of the last context. */
 ZSDR_API int32_t zsdr_configure(uint32_t fft_size, uint32_t window, uint32_t rows_per_s, double sample_rate_hz);
 
 ZSDR_API uint8_t *zsdr_input_buffer(void);

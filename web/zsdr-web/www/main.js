@@ -1,0 +1,204 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Wires the worker (socket, wasm core), the two GL views, the axes and the controls together.
+import { fetch_info } from "./info.js";
+import { BoardControl } from "./control.js";
+import { Controls } from "./controls.js";
+import { StatusBar } from "./status.js";
+import { Waterfall } from "./waterfall.js";
+import { SpectrumView } from "./spectrum.js";
+import { ViewAxis } from "./axis.js";
+import { BandOverlay } from "./bands.js";
+
+const AUTO_DB_HEADROOM_DB = 5;
+const AUTO_DB_FLOOR_MARGIN_DB = 10;
+const AUTO_DB_MIN_SPAN_DB = 30;
+const $ = (id) => document.getElementById(id);
+
+// What a browser test can look at; nothing in the page reads it.
+const hook = { ready: false, stats: null, info: null, bins: 0, batches: 0, rows: 0, last_max: null,
+  last_mean: null, row_listeners: [], messages_dropped: 0, busy: 0, msps: 0 };
+window.zsdr = hook;
+
+const status_bar = new StatusBar($("status"));
+const worker = new Worker("dsp_worker.js", { type: "module" });
+const control = new BoardControl((message) => worker.postMessage({ cmd: "send", message }));
+let controls = null;
+let waterfall = null;
+let spectrum = null;
+let axis = null;
+let bands = null;
+let last_epoch = null;
+let connection = "connecting";
+
+function refresh_axes() {
+  axis.refresh();
+  spectrum.set_grid(axis.grid_x, axis.grid_y);
+  bands.layout(axis.low_hz(), axis.high_hz());
+}
+
+function apply_db_range() {
+  const range = controls.db_range();
+  waterfall.db_range = range;
+  spectrum.db_range = range;
+  axis.set_db_range(range);
+  spectrum.set_grid(axis.grid_x, axis.grid_y);
+}
+
+function apply_display_views() {
+  const settings = controls.display_settings();
+  waterfall.set_bins(settings.fft_size);
+  spectrum.set_bins(settings.fft_size);
+  spectrum.row_period_s = 1 / settings.rows_per_s;
+  axis.row_period_s = spectrum.row_period_s;
+  hook.bins = settings.fft_size;   // rows of the old size still in flight are ignored
+}
+
+function configure_worker() {
+  worker.postMessage({ cmd: "configure", settings: controls.display_settings() });
+  apply_display_views();
+}
+
+function report_failure(error) {
+  status_bar.show_message(`board: ${error.message}`);
+}
+
+function send_settings() {
+  control.tune(controls.center_hz())
+    .then(() => control.set_rate(controls.rate_hz()))
+    .then(() => control.set_gain(controls.state.gain === "auto" ? "auto" : Number(controls.state.gain)))
+    .then(() => { if (controls.is_running()) control.start(); })
+    .catch(report_failure);
+}
+
+function handle_rows(message) {
+  if (message.bins !== hook.bins) return;
+  const bins = message.bins;
+  waterfall.push_rows(message.max, message.mean, message.count);
+  const newest = (rows) => rows.subarray((message.count - 1) * bins, message.count * bins);
+  hook.last_max = newest(message.max).slice();
+  hook.last_mean = newest(message.mean).slice();
+  spectrum.push_row(hook.last_max, hook.last_mean, message.count);
+  hook.batches++;
+  hook.rows += message.count;
+  for (const listener of hook.row_listeners) listener(message);
+}
+
+// The board's own context is the truth: a new epoch updates the frequency and rate shown and the axis.
+function handle_stats(message) {
+  const stats = message.stats;
+  hook.stats = stats;
+  hook.messages_dropped = message.messages_dropped;
+  hook.busy = message.busy;
+  hook.msps = message.msps;
+  status_bar.update({ stats, connection, msps: message.msps, busy: message.busy,
+    messages_dropped: message.messages_dropped });
+  if (stats.contexts === 0 || stats.epoch === last_epoch) return;
+  last_epoch = stats.epoch;
+  controls.reflect_context(stats.freq_hz, stats.rate_hz);
+  axis.set_signal(stats.freq_hz, stats.rate_hz);
+  spectrum.reset_hold();
+  refresh_axes();
+}
+
+function handle_worker_message({ data: message }) {
+  switch (message.type) {
+    case "ready": hook.ready = true; worker.postMessage({ cmd: "connect" }); break;
+    case "rows": handle_rows(message); break;
+    case "stats": handle_stats(message); break;
+    case "ctl": control.handle_message(message.message); break;
+    case "open":
+      connection = "open";
+      controls.show_reconnect(false);
+      status_bar.show_message("");
+      send_settings();
+      break;
+    case "closed":
+      connection = message.replaced ? "replaced by another client" : "closed, retrying";
+      last_epoch = null;
+      control.abandon_requests();
+      controls.show_reconnect(message.replaced);
+      break;
+    case "error": status_bar.show_message(message.text); break;
+  }
+}
+
+function auto_db_range() {
+  if (!hook.last_max) return;
+  const sorted_mean = [...hook.last_mean].sort((a, b) => a - b);
+  const floor_db = sorted_mean[sorted_mean.length >> 1] - AUTO_DB_FLOOR_MARGIN_DB;
+  const peak_db = Math.max(...hook.last_max) + AUTO_DB_HEADROOM_DB;
+  const low = Math.floor(floor_db / 10) * 10;
+  const high = Math.max(Math.ceil(peak_db / 10) * 10, low + AUTO_DB_MIN_SPAN_DB);
+  controls.set_db_range(low, high);
+  apply_db_range();
+}
+
+function read_trace_db(fraction) {
+  if (!hook.last_max) return null;
+  return hook.last_max[Math.min(hook.bins - 1, Math.round(fraction * (hook.bins - 1)))];
+}
+
+function draw_frame() {
+  waterfall.view = axis.view;
+  spectrum.view = axis.view;
+  waterfall.draw();
+  spectrum.draw();
+  requestAnimationFrame(draw_frame);
+}
+
+function build_views() {
+  waterfall = new Waterfall($("waterfall"));
+  spectrum = new SpectrumView($("spectrum"));
+  bands = new BandOverlay($("bands"));
+  axis = new ViewAxis(
+    { stage_spectrum: $("stage-spectrum"), stage_waterfall: $("stage-waterfall"), x_axis: $("x-axis"),
+      y_axis: $("y-axis"), readout: $("readout") },
+    { on_view: (view) => { waterfall.view = view; spectrum.view = view; refresh_axes(); },
+      on_tune: (hz) => controls.tune_to(hz / 1e6) });
+  axis.read_db_at = read_trace_db;
+}
+
+function build_controls() {
+  controls = new Controls({
+    on_tune: (hz) => control.tune(hz).catch(report_failure),
+    on_rate: (sps) => control.set_rate(sps).catch(report_failure),
+    on_gain: (db) => control.set_gain(db).catch(report_failure),
+    on_run: (running) => (running ? control.start() : control.stop()),
+    on_display: configure_worker,
+    on_reduction: () => { waterfall.use_mean = controls.uses_mean(); },
+    on_colormap: () => waterfall.set_colormap(controls.state.colormap),
+    on_db_range: apply_db_range,
+    on_auto_db: auto_db_range,
+    on_pause: (paused) => { waterfall.paused = paused; spectrum.paused = paused; },
+    on_bands: (group, enabled) => { bands.set_group_enabled(group, enabled); refresh_axes(); },
+    on_reconnect: () => worker.postMessage({ cmd: "connect" }),
+  });
+}
+
+async function start() {
+  build_views();
+  build_controls();
+  worker.onmessage = handle_worker_message;
+  let info;
+  try {
+    info = await fetch_info();
+  } catch (error) {
+    status_bar.show_message(error.message);
+    return;
+  }
+  hook.info = info;
+  controls.apply_info(info);
+  waterfall.use_mean = controls.uses_mean();
+  waterfall.set_colormap(controls.state.colormap);
+  for (const group of ["wifi", "ble", "zigbee"]) bands.set_group_enabled(group, controls.state[group] === "1");
+  axis.set_signal(controls.center_hz(), controls.rate_hz());
+  apply_db_range();
+  apply_display_views();
+  refresh_axes();
+  const scheme = location.protocol === "https:" ? "wss:" : "ws:";
+  worker.postMessage({ cmd: "init", wasm_url: "zsdr_core.wasm", url: `${scheme}//${location.host}/iq`,
+    settings: controls.display_settings(), rate_hz: controls.rate_hz() });
+  requestAnimationFrame(draw_frame);
+}
+
+start();
