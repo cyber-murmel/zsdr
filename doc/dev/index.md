@@ -37,6 +37,7 @@ Do not mix the two: "measured" on a register page is a confidence level, "measur
 - [Testing](testing.md): the six test tiers (five gates and the bench apps) from unit tests to smoke tests, CI and the git hooks.
 - [Writing the docs](writing.md): the rules for a page: reader levels, what may stand where, result grades, page kinds and the checks.
 - [Code style](code-style.md): the rules for C sources: speaking names, flat control flow, short functions, helpers and hot code, and the check for converted modules.
+- [DSP library](dsp-library.md): lib/dsp: modules, capabilities, backends per chip, the vector unit contract and how to add a module or a backend.
 - [Code placement](code-placement.md): memory regions, usage categories and placement rules, and the tools that check and measure where code and data went.
 
 ### Look-up
@@ -90,6 +91,7 @@ Do not mix the two: "measured" on a register page is a confidence level, "measur
 testing
 writing
 code-style
+dsp-library
 code-placement
 chips
 flash-layout

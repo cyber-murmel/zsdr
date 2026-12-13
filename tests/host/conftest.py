@@ -100,6 +100,7 @@ KIND_TABLE = {
     "doc/dev/txs-board-findings.md": "log",
     "doc/dev/code-style.md": "design",
     "doc/dev/code-placement.md": "design",
+    "doc/dev/dsp-library.md": "design",
     "doc/dev/s31-rx80.md": "design",
     "doc/dev/chips.md": "lookup",
     "doc/dev/flash-layout.md": "lookup",

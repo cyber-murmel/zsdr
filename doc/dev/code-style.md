@@ -1,7 +1,7 @@
 # Code style for C sources
 
 <!-- nav-start -->
-Previous: [Writing the docs](writing.md) · Up: [Reference](index.md) · Next: [Code placement](code-placement.md)
+Previous: [Writing the docs](writing.md) · Up: [Reference](index.md) · Next: [DSP library (lib/dsp)](dsp-library.md)
 <!-- nav-end -->
 
 Status: in use for converted modules; the rest follows module by module. This page holds the rules for C code in `lib/`, `apps/` and `drivers/`. `include/` is checked only for string literals (see "Refactors keep the strings"); the other tests run on the paths of the converted modules. Read it before you write or review C.
@@ -114,13 +114,13 @@ Hot code is a function whose placement category is `PACED_SAMPLE`, `PACED_CHUNK`
 
 ### C7 Chip differences
 
-Choose a chip difference once, at build time, not inside a function body. A difference that is a constant or a register address goes into a table or a helper in a header. A difference in behavior goes behind a function declared in a shared header, with one implementation per chip in its own source file (`zsdr_s31.c`, `zsdr_c6_rom.c`), picked in `sources.cmake` by `CONFIG_SOC_SERIES_*`. Shared code then calls the function on every chip and stays free of `#if`. Where an `#if` is unavoidable, test a capability (a Kconfig symbol of the feature, `DT_HAS_COMPAT_STATUS_OKAY`, `DT_HAS_ALIAS`), not a chip name.
+Choose a chip difference once, at build time, not inside a function body. A difference that is a constant or a register address goes into a table or a helper in a header. A difference in behavior goes behind a function declared in a shared header, with one implementation per chip in its own source file (`zsdr_s31.c`, `zsdr_c6_rom.c`), picked in `sources.cmake` by `CONFIG_SOC_SERIES_*`. Shared code then calls the function on every chip and stays free of `#if`. Where an `#if` is unavoidable, test a capability (a Kconfig symbol of the feature, `DT_HAS_COMPAT_STATUS_OKAY`, `DT_HAS_ALIAS`), not a chip name. Chip dependent signal code goes into `lib/dsp`, where `Kconfig.caps` turns the chip into capability symbols and CMake picks the backend ([DSP library](dsp-library.md)).
 
 `test_code_rules.py` fails an `#if`, `#ifdef` or `#elif` on `CONFIG_SOC_*` (also inside `IS_ENABLED()` or `defined()`) between the braces of a function. A test of a feature or devicetree symbol is not looked at. The functions that still do this are listed as debts in `code_rules_allow.tsv`.
 
 ### C8 Use the hardware for speed
 
-When a signal path is too slow for real time, use what the chip offers before giving up rate or features: both cores under SMP (a pipeline split with pinned threads and a single-producer, single-consumer block queue), the vector unit (PIE on the S3, S31 and P4), wide vector operations, accelerators such as the S31 CORDIC for phase, magnitude, sine and cosine, and DMA (GDMA descriptor chains, peripheral-to-memory and memory-to-memory) so that copies and data moves leave the CPU ([DMA chains](dma-chains.md)). Each vector kernel has a C model that gives the same bits, and the scalar, single-core path stays buildable for the `native_sim` unit tests. Measure before and after on the board (cycles per sample per core, share of real time) and give the figures in the commit message. No test checks this rule: it stays with review.
+When a signal path is too slow for real time, use what the chip offers before giving up rate or features: both cores under SMP (a pipeline split with pinned threads and a single-producer, single-consumer block queue), the vector unit (PIE on the S3, S31 and P4), wide vector operations, accelerators such as the S31 CORDIC for phase, magnitude, sine and cosine, and DMA (GDMA descriptor chains, peripheral-to-memory and memory-to-memory) so that copies and data moves leave the CPU ([DMA chains](dma-chains.md)). Each vector kernel has a C model that gives the same bits (the structure is in the [DSP library](dsp-library.md): a module per folder, one backend per chip, no run-time dispatch), and the scalar, single-core path stays buildable for the `native_sim` unit tests. Measure before and after on the board (cycles per sample per core, share of real time) and give the figures in the commit message. No test checks this rule: it stays with review.
 
 ## Where the checks apply
 
@@ -144,5 +144,5 @@ The base is `$CODE_STYLE_BASE`, else `git merge-base HEAD main`, else `origin/ma
 - [Testing](testing.md): where the host tests run.
 
 <!-- nav-start -->
-Previous: [Writing the docs](writing.md) · Up: [Reference](index.md) · Next: [Code placement](code-placement.md)
+Previous: [Writing the docs](writing.md) · Up: [Reference](index.md) · Next: [DSP library (lib/dsp)](dsp-library.md)
 <!-- nav-end -->
