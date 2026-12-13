@@ -187,7 +187,8 @@ static struct peer peers[NPEERS];
 static unsigned int peer_next;
 static struct k_spinlock peer_lock;
 
-static void peer_learn(const uint8_t *address, bool is_v6, const uint8_t *mac)
+/* flatten: as for isr_ack() below, the spinlock's atomics must not become calls into the flash. */
+WS_ISR_FN(peer_learn) __attribute__((flatten)) static void peer_learn(const uint8_t *address, bool is_v6, const uint8_t *mac)
 {
 	const size_t address_bytes = is_v6 ? 16U : 4U;
 	k_spinlock_key_t key = k_spin_lock(&peer_lock);
