@@ -8,3 +8,5 @@ result*
 # scripts/run-host-tests.sh
 /.coverage
 /host-coverage/
+/web/zsdr-qt/build/
+/web/zsdr-qt/dist/

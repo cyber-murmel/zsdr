@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# zsdr-qt: the Qt Quick front end of zsdr-web for WebAssembly. Built through web/zsdr-qt/Makefile (qt-cmake of
+# nix-shell web/zsdr-qt/shell.nix). The workers and the wasm core are the ones of web/zsdr-web, bridged in by
+# www/loader.js.
+cmake_minimum_required(VERSION 3.21)
+project(zsdr_qt LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+find_package(Qt6 REQUIRED COMPONENTS Quick)
+qt_standard_project_setup(REQUIRES 6.8)
+
+# Size first: the page is served by a board, so the wasm is built for size and linked with LTO.
+set(ZSDR_QT_SIZE_FLAGS -Oz -flto)
+
+qt_add_executable(zsdr_qt src/main.cpp)
+qt_add_qml_module(zsdr_qt
+    URI ZsdrQt
+    VERSION 1.0
+    QML_FILES qml/Main.qml
+    SOURCES src/bridge.cpp src/bridge.h
+)
+target_include_directories(zsdr_qt PRIVATE src)
+target_compile_options(zsdr_qt PRIVATE ${ZSDR_QT_SIZE_FLAGS})
+target_link_options(zsdr_qt PRIVATE ${ZSDR_QT_SIZE_FLAGS} -lembind)
+target_link_libraries(zsdr_qt PRIVATE Qt6::Quick)
+
+# Room for an 8192-bin waterfall history in 32-bit floats (8192 * 4 B * 2 rows kinds * 1024 rows = 64 MiB) next to
+# Qt's own heap; the heap still grows when needed.
+set_target_properties(zsdr_qt PROPERTIES QT_WASM_INITIAL_MEMORY "128MB")
