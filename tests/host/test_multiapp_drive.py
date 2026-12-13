@@ -67,10 +67,18 @@ static inline void *atomic_ptr_get(const atomic_ptr_t *t) { return __atomic_load
  */
 extern int64_t fake_now;
 extern void (*sleep_hook)(void);
+/*
+ * The PC's wait for a read to end must not move the clock: its polls run 50 times faster than the
+ * test's real time, so a loaded host that holds the device's thread for a moment lets the wait
+ * run the 10 s gate out while the read is still on.
+ */
+extern __thread int clock_is_not_mine;
 static inline int64_t k_uptime_get(void) { return __atomic_load_n(&fake_now, __ATOMIC_SEQ_CST); }
 static inline int32_t k_msleep(int32_t ms)
 {
-	__atomic_fetch_add(&fake_now, ms, __ATOMIC_SEQ_CST);
+	if (!clock_is_not_mine) {
+		__atomic_fetch_add(&fake_now, ms, __ATOMIC_SEQ_CST);
+	}
 	if (sleep_hook != NULL) {
 		sleep_hook();
 	}
@@ -142,6 +150,7 @@ HARNESS = r"""
 
 int64_t fake_now;
 void (*sleep_hook)(void);
+__thread int clock_is_not_mine;
 #include "drive_proxy.c"
 #include "profile.h"
 
@@ -624,7 +633,7 @@ static int scenario_a_copy_that_does_not_stop_starves_the_read(void)
 	return 0;
 }
 
-static volatile int stop, inside, device_has, violations, refused;
+static volatile int stop, inside, device_has, violations, refused, pc_waits;
 static long ops;
 
 /*
@@ -640,7 +649,13 @@ static void *pc_thread(void *arg)
 			continue;
 		}
 		for (int i = 0; i < 3; i++) {
-			if (!drive_proxy_io_begin(&px)) {
+			clock_is_not_mine = 1;
+			pc_waits = 1;
+			bool admitted = drive_proxy_io_begin(&px);
+
+			pc_waits = 0;
+			clock_is_not_mine = 0;
+			if (!admitted) {
 				refused++;
 				break;
 			}
@@ -680,6 +695,13 @@ static int race(bool reads_only)
 		CHECK(px.io == 0);
 		device_has = 0;
 		drive_give(&px);
+		/*
+		 * The clock must not jump over a PC that still waits for this round's read: the gate
+		 * (10 s) counts from where it began to wait, and a loaded host may not have run it yet.
+		 */
+		while (pc_waits) {
+			usleep(10);
+		}
 		/* Let the medium come back (a hold is over after 3 s), and the PC run a while. */
 		k_msleep(DRIVE_HIDE_MIN_MS + 1);
 		usleep(200);
