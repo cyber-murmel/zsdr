@@ -285,7 +285,7 @@ def app(monkeypatch, scan_clib, tmp_path):
 
     made = []
     yield make
-    for saved in made:
+    for saved in reversed(made):  # newest first: a later make() saved the modules of an earlier one
         for k in [k for k in sys.modules if k.split(".")[0] in OWN]:
             del sys.modules[k]
         sys.modules.update(saved)

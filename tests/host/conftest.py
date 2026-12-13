@@ -554,6 +554,9 @@ def dist_built():
 WEB_BUILD_GROUP = "web-build"
 
 
+# tryfirst: xdist's worker plugin reads the xdist_group markers in its own pytest_collection_modifyitems,
+# which pytest calls before a conftest's (it registers later), so the markers must be set before that.
+@pytest.hookimpl(tryfirst=True)
 def pytest_collection_modifyitems(config, items):
     if not config.pluginmanager.hasplugin("xdist"):
         return
