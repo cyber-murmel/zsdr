@@ -801,6 +801,17 @@ static inline void normalise_d(int32_t *diff_i, int32_t *diff_q)
  * has the same phase for both, so every pair counts. cfo_apply() falls back to the sum of all pairs
  * when none differs.
  */
+/*
+ * Right shift for both sides of the differing-pair test: 8, or more when mag reaches 2^56, so that
+ * mag >> shift stays below 2^48 and neither side times a Q15 factor overflows 64 bits (|cj_i| <= mag).
+ */
+static inline unsigned int cfo_pair_shift(int64_t mag)
+{
+	unsigned int mag_bits = 64U - (unsigned int)__builtin_clzll((uint64_t)mag | 1U);
+
+	return mag_bits > 56U ? mag_bits - 48U : 8U;
+}
+
 static inline void cfo_accumulate(struct gfsk_d2 *recv, int32_t diff_i, int32_t diff_q)
 {
 	if (recv->have_dp) {
@@ -810,11 +821,13 @@ static inline void cfo_accumulate(struct gfsk_d2 *recv, int32_t diff_i, int32_t 
 		int64_t cj_q = (int64_t)diff_q * recv->dp_i - (int64_t)diff_i * recv->dp_q;
 		int64_t abs_i = cj_i < 0 ? -cj_i : cj_i, abs_q = cj_q < 0 ? -cj_q : cj_q;
 		int64_t mag = abs_i > abs_q ? abs_i + (abs_q * 3 >> 3) : abs_q + (abs_i * 3 >> 3);
+		unsigned int shift = cfo_pair_shift(mag);
 
 		recv->npair++;
 		recv->all_i += prod_i;
 		recv->all_q += prod_q;
-		if (recv->cfg.det == GFSK_D2_DET_HALF || (cj_i >> 8) * 32768 < (int64_t)recv->diff_thr * (mag >> 8)) {
+		if (recv->cfg.det == GFSK_D2_DET_HALF ||
+		    (cj_i >> shift) * 32768 < (int64_t)recv->diff_thr * (mag >> shift)) {
 			recv->sum_i += prod_i;
 			recv->sum_q += prod_q;
 			recv->ndiff++;
