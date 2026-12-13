@@ -55,7 +55,9 @@ function is_chromium() {
 // IPv6 origin would glob in zsh.
 export function build_command_line(gpu, origin) {
   const flags = ["--enable-features=Vulkan"];
-  if (!gpu.secure_context) flags.push(`'--unsafely-treat-insecure-origin-as-secure=${origin.replaceAll("'", "'\\''")}'`);
+  if (!gpu.secure_context) {
+    flags.push(`'--unsafely-treat-insecure-origin-as-secure=${origin.replaceAll("'", "'\\''")}'`);
+  }
   return `chromium ${flags.join(" ")}`;
 }
 
@@ -68,7 +70,8 @@ export function describe_hint(gpu, origin, chromium) {
     return { key: "not-chromium", lines: ["zsdr-web supports Chromium (Chrome, Chromium, Edge). This browser draws " +
       "on the CPU."], command: null };
   }
-  const lines = [`WebGL runs in software (${gpu.webgl_renderer}): drawing runs on the CPU and costs samples at high rates.`,
+  const lines = [
+    `WebGL runs in software (${gpu.webgl_renderer}): drawing runs on the CPU and costs samples at high rates.`,
     "Quit all Chromium windows first (a running instance ignores the flags), or add --user-data-dir=<new directory>."];
   const command = build_command_line(gpu, origin);
   return { key: JSON.stringify([lines, command]), lines, command };

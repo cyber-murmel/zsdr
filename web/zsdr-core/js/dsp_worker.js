@@ -15,8 +15,8 @@ const STAT_NAMES = ["packets", "bytes", "samples", "gaps", "loss", "parse_errors
 
 let core = null;
 let settings = { fft_size: 1024, window: 1, rows_per_s: 30 };
-let rx = { busy: 0, messages: 0, batches: 0, discarded_messages: 0, discarded_bytes: 0, outstanding_bytes: 0, peak_outstanding_bytes: 0,
-  buffered_bytes: 0, open: false };   // the rx worker's last report
+let rx = { busy: 0, messages: 0, batches: 0, discarded_messages: 0, discarded_bytes: 0,
+  outstanding_bytes: 0, peak_outstanding_bytes: 0, buffered_bytes: 0, open: false };   // the rx worker's last report
 let busy_ms = 0;
 let last_stats_ms = performance.now();
 let last_samples = 0;
@@ -147,7 +147,8 @@ function post_stats(now_ms) {
   const stats = read_stats();
   const elapsed_ms = now_ms - last_stats_ms;
   postMessage({ type: "stats", stats, batches_dropped, batches_oversize,
-    lag_ms: lag.lag_ms, busy: Math.min(1, busy_ms / elapsed_ms), msps: (stats.samples - last_samples) / elapsed_ms / 1e3,
+    lag_ms: lag.lag_ms, busy: Math.min(1, busy_ms / elapsed_ms),
+    msps: (stats.samples - last_samples) / elapsed_ms / 1e3,
     messages_handled, messages_refused, rx_busy: rx.busy, rx_messages: rx.messages, rx_batches: rx.batches,
     rx_discarded_messages: rx.discarded_messages, rx_discarded_bytes: rx.discarded_bytes,
     rx_outstanding_bytes: rx.outstanding_bytes, rx_peak_outstanding_bytes: rx.peak_outstanding_bytes,

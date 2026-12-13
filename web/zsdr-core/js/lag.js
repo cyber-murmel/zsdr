@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // How far the worker is behind the board's stream. The board stamps its data packets with sample time from its
 // own crystal, so wall time and stream time drift apart by some ppm even when the worker keeps up. Lag is
-// therefore measured against the smallest (wall minus stream) offset of the last WINDOW_S of stream time (a drift above 3 percent would still show), not
-// against a fixed anchor: the baseline follows the drift, and a real backlog (offset above that minimum) stays
-// visible however long it lasts. The window is in stream time so a stall of the worker does not age the
-// pre-stall minimum out. A new epoch or a stream that went back in time is a new time base.
+// therefore measured against the smallest (wall minus stream) offset of the last WINDOW_S of stream time (a drift above
+// 3 percent would still show), not against a fixed anchor: the baseline follows the drift, and a real backlog (offset
+// above that minimum) stays visible however long it lasts. The window is in stream time so a stall of the worker does
+// not age the pre-stall minimum out. A new epoch or a stream that went back in time is a new time base.
 export const WINDOW_S = 5;
 
 export class LagMeter {

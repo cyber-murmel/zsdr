@@ -100,7 +100,8 @@ f32x4 rt_log2_f32x4(f32x4 value)
 	f32x4 one = {1.f, 1.f, 1.f, 1.f};
 	f32x4 ratio = (mantissa - one) / (mantissa + one);
 	f32x4 ratio_squared = ratio * ratio;
-	f32x4 series = one + ratio_squared * (one / 3.f + ratio_squared * (one / 5.f + ratio_squared * (one / 7.f + ratio_squared * (one / 9.f))));
+	f32x4 series = one + ratio_squared * (one / 3.f + ratio_squared * (one / 5.f
+		+ ratio_squared * (one / 7.f + ratio_squared * (one / 9.f))));
 	f32x4 two_over_ln2 = {(float)(2 / LN2), (float)(2 / LN2), (float)(2 / LN2), (float)(2 / LN2)};
 	f32x4 exponent_f = {(float)exponent[0], (float)exponent[1], (float)exponent[2], (float)exponent[3]};
 

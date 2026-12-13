@@ -289,6 +289,34 @@ def test_zsdr_qt_cpp_follows_the_style():
     assert not found, "code style violations in the C++ of zsdr-qt:\n" + "\n".join(found)
 
 
+# The shared core of the page (C, JS, Python): 120 columns and the SPDX header.
+CORE_ROOT = "web/zsdr-core"
+CORE_TEXT_SUFFIXES = (".c", ".h", ".js", ".py")
+
+
+def core_files():
+    root = REPO / CORE_ROOT
+    return sorted(p for p in root.rglob("*") if p.is_file() and p.suffix in CORE_TEXT_SUFFIXES
+                  and not QT_SKIPPED_DIRS & set(p.relative_to(root).parts[:-1]))
+
+
+def test_zsdr_core_sources_exist():
+    assert len(core_files()) >= 10, "web/zsdr-core holds fewer sources than expected, the path filter is wrong"
+
+
+def test_zsdr_core_lines_fit_120_columns():
+    found = []
+    for path in core_files():
+        found += too_long_lines(path.read_text(), path.relative_to(REPO).as_posix())
+    assert not found, "lines over 120 columns:\n" + "\n".join(found)
+
+
+def test_zsdr_core_files_start_with_the_spdx_header():
+    missing = [p.relative_to(REPO).as_posix() for p in core_files()
+               if "SPDX-License-Identifier: GPL-3.0-or-later" not in "\n".join(p.read_text().split("\n", 2)[:2])]
+    assert not missing, "no SPDX header in the first two lines:\n" + "\n".join(missing)
+
+
 def test_width_check_counts_columns():
     assert too_long_lines("a" * 120 + "\n" + "b" * 121, "x") == ["x:2: 121 columns, at most 120"]
 
