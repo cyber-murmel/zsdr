@@ -17,14 +17,25 @@
 /* Filter outputs are limited so that the products of two of them (and two of those) fit int32. */
 #define Y_LIM        16383
 #define E_LIM        2048  /* limit of the normalised timing error, Q12 */
-#define TED_KD       1.0   /* detector slope, normalised error per symbol of lateness */
+/* The measured slope of the timing detector (normalised error per symbol of lateness): about 2.2 on
+ * the alternating preamble, where every symbol is a transition, and 1.1 on random data. */
+#define TED_KD_ACQ   2.2
+#define TED_KD_TRK   1.1
 #define ZETA         0.707
-#define CFO_SKIP     1U    /* symbols of the timing stage the filter needs after an NCO retune */
 #define QUIET_SYMS   8U
+#define DEFAULT_ACQ_SYMS 10U
+#define CLK_AVG_SHIFT 8 /* the clock estimate averages the loop's frequency term over 2^8 symbols */
+#define TAP_MAX      32767 /* a tap has to fit int16: a receive filter that narrow is refused */
 
 static uint32_t turns_per_sample(const struct gfsk_d2 *recv, int32_t freq_hz)
 {
 	return (uint32_t)(((int64_t)freq_hz * (1LL << 32)) / (int64_t)recv->cfg.in_rate_hz);
+}
+
+/* A position rounded to the grid of the filter's rows: the instant the taps of filt() are for. */
+static inline uint64_t row_pos(uint64_t pos)
+{
+	return ((pos + (1ULL << (31U - GFSK_D2_PHB))) >> (32U - GFSK_D2_PHB)) << (32U - GFSK_D2_PHB);
 }
 
 /* The rotator's phase at @p pos (input samples, Q32): pos * ps, exact over the whole stream. */
@@ -36,19 +47,25 @@ static inline uint32_t phase_at(const struct gfsk_d2 *recv, uint64_t pos)
 	       recv->ph_off;
 }
 
+/* The rotator at @p cfo_hz from the filter output at @p pos on, with the phase continuous there. */
+static void set_cfo_at(struct gfsk_d2 *recv, int32_t cfo_hz, uint64_t pos)
+{
+	uint32_t before = phase_at(recv, row_pos(pos));
+
+	recv->cfo_now = cfo_hz;
+	recv->ps = turns_per_sample(recv, recv->cfg.if_hz + cfo_hz);
+	recv->ph_off += before - phase_at(recv, row_pos(pos));
+}
+
 void gfsk_d2_set_cfo(struct gfsk_d2 *recv, int32_t cfo_hz)
 {
-	uint64_t now = (uint64_t)recv->nin << 32;
-	uint32_t before = phase_at(recv, now);
-
 	recv->cfg.cfo_hz = cfo_hz;
-	recv->ps = turns_per_sample(recv, recv->cfg.if_hz + cfo_hz);
-	recv->ph_off += before - phase_at(recv, now);
+	set_cfo_at(recv, cfo_hz, recv->last_pos);
 }
 
 int32_t gfsk_d2_cfo_hz(const struct gfsk_d2 *recv)
 {
-	return recv->cfg.cfo_hz;
+	return recv->cfo_now;
 }
 
 static void schedule(struct gfsk_d2 *recv, uint64_t pos)
@@ -61,7 +78,14 @@ void gfsk_d2_reset(struct gfsk_d2 *recv)
 	recv->nin = 0;
 	gfsk_fe_reset(&recv->fe);
 	recv->ph_off = 0;
+	recv->cfo_now = recv->cfg.cfo_hz;
+	recv->ps = turns_per_sample(recv, recv->cfg.if_hz + recv->cfg.cfo_hz);
+	recv->last_pos = 0;
 	recv->fr = 0;
+	recv->fr_avg = 0;
+	recv->ppk = 0;
+	recv->nsym = 0;
+	recv->dropped = 0;
 	recv->ym_i = recv->ym_q = recv->yp_i = recv->yp_q = 0;
 	recv->dp_i = recv->dp_q = 0;
 	recv->sum_i = recv->sum_q = 0;
@@ -84,9 +108,13 @@ void gfsk_d2_reset(struct gfsk_d2 *recv)
 
 void gfsk_d2_acquire(struct gfsk_d2 *recv)
 {
-	recv->state = GFSK_D2_ACQ_CFO;
+	/* The carrier offset of a packet before is no knowledge about this one: back to the nominal. */
+	set_cfo_at(recv, recv->cfg.cfo_hz, recv->last_pos);
+	recv->ppk = 0;
+	recv->state = GFSK_D2_ACQ;
 	recv->cnt = 0;
 	recv->fr = 0;
+	recv->fr_avg = 0;
 	recv->sum_i = recv->sum_q = 0;
 	recv->have_dp = 0;
 	recv->pseed = 1;
@@ -95,12 +123,18 @@ void gfsk_d2_acquire(struct gfsk_d2 *recv)
 
 int32_t gfsk_d2_clock_ppm(const struct gfsk_d2 *recv)
 {
-	return (int32_t)(((int64_t)recv->fr * 1000000) / (int64_t)recv->step);
+	return (int32_t)(((int64_t)recv->fr_avg * 1000000) / (int64_t)recv->step);
 }
 
 size_t gfsk_d2_out_cap(const struct gfsk_d2 *recv, size_t n_in)
 {
-	return (size_t)(((uint64_t)n_in << 32) / recv->step) + 2U;
+	/* The loop never steps below half a symbol (the clamp in edge_event()). */
+	return (size_t)(((uint64_t)n_in << 32) / (recv->step >> 1)) + 2U;
+}
+
+uint32_t gfsk_d2_dropped(const struct gfsk_d2 *recv)
+{
+	return recv->dropped;
 }
 
 /* The receive filter's impulse response on a grid of 16 points a symbol, -2 to 2 symbols: a Gaussian
@@ -136,15 +170,16 @@ static float pulse_at(const float *grid, float tsym)
 	return grid[j] * (1.0f - frac) + grid[j + 1] * frac;
 }
 
-static void loop_gains(const struct gfsk_d2 *recv, uint32_t bandwidth_q12, int32_t *gain_p, int32_t *gain_i)
+static void loop_gains(const struct gfsk_d2 *recv, uint32_t bandwidth_q12, double slope,
+		       int32_t *gain_p, int32_t *gain_i)
 {
 	double bandwidth = (double)bandwidth_q12 / 4096.0;
 	double theta = bandwidth / (ZETA + 0.25 / ZETA);
 	double den = 1.0 + 2.0 * ZETA * theta + theta * theta;
 	double sps = (double)recv->step / 4294967296.0;
 	/* Symbols per unit of normalised error, then Q32 samples per Q12 unit. */
-	double gain_p_sym = 4.0 * ZETA * theta / den / TED_KD;
-	double gain_i_sym = 4.0 * theta * theta / den / TED_KD;
+	double gain_p_sym = 4.0 * ZETA * theta / den / slope;
+	double gain_i_sym = 4.0 * theta * theta / den / slope;
 
 	*gain_p = (int32_t)(gain_p_sym * sps * 1048576.0);
 	*gain_i = (int32_t)(gain_i_sym * sps * 1048576.0);
@@ -152,13 +187,13 @@ static void loop_gains(const struct gfsk_d2 *recv, uint32_t bandwidth_q12, int32
 
 /* One row of the polyphase table: the prototype at the row's fractional delay, times the IF rotation,
  * quantised to Q15 with the DC response exactly nulled (IF) or exactly one (baseband). */
-static void build_row(struct gfsk_d2 *recv, const float *grid, uint32_t row_idx)
+static int build_row(struct gfsk_d2 *recv, const float *grid, uint32_t row_idx)
 {
 	const uint32_t ntaps = recv->nt;
 	int16_t *tap_i = &recv->taps_i[row_idx * GFSK_D2_NT_MAX];
 	int16_t *tap_q = &recv->taps_q[row_idx * GFSK_D2_NT_MAX];
 	float proto[GFSK_D2_NT_MAX], cre[GFSK_D2_NT_MAX], cim[GFSK_D2_NT_MAX];
-	float sum = 0.0f, sre = 0.0f, sim = 0.0f;
+	float sum = 0.0f, sre = 0.0f, sim = 0.0f, wsum = 0.0f;
 	int32_t isre = 0, isim = 0, kmax = 0, vmax = -1;
 	float frac = (float)row_idx / (float)GFSK_D2_PH;
 	float omega = 6.2831853f * (float)recv->cfg.if_hz / (float)recv->cfg.in_rate_hz;
@@ -178,19 +213,27 @@ static void build_row(struct gfsk_d2 *recv, const float *grid, uint32_t row_idx)
 		sim += cim[k];
 	}
 	for (uint32_t k = 0; k < ntaps; k++) {
+		wsum += sinf(3.14159265f * ((float)k + 0.5f) / (float)ntaps);
+	}
+	for (uint32_t k = 0; k < ntaps; k++) {
 		float vre = cre[k], vim = cim[k];
 		int32_t qre, qim;
 
 		if (recv->lowif) {
-			/* Zero response at DC: subtract the same constant from every tap. Its
-			 * baseband equivalent is a boxcar, 1/ntaps of the sum high, whose response
-			 * at the signal is small (a Dirichlet kernel off by the IF), where
-			 * subtracting a multiple of the prototype would cost its gain there. */
-			vre -= sre / (float)ntaps;
-			vim -= sim / (float)ntaps;
+			/* Zero response at DC: subtract the same sine window from every row, scaled by
+			 * the row's DC sum. A boxcar leaves -16 dB of row dependent distortion in the
+			 * signal band (its sidelobe at the IF); a sine window -27 dB, with a slightly
+			 * deeper notch; a multiple of the prototype costs 5 dB of gain there. */
+			float wgt = sinf(3.14159265f * ((float)k + 0.5f) / (float)ntaps) / wsum;
+
+			vre -= sre * wgt;
+			vim -= sim * wgt;
 		}
 		qre = (int32_t)lrintf(vre * 32768.0f);
 		qim = (int32_t)lrintf(vim * 32768.0f);
+		if (qre > TAP_MAX || qre < -TAP_MAX || qim > TAP_MAX || qim < -TAP_MAX) {
+			return -EINVAL;
+		}
 		tap_i[k] = (int16_t)qre;
 		tap_q[k] = (int16_t)qim;
 		isre += qre;
@@ -202,12 +245,19 @@ static void build_row(struct gfsk_d2 *recv, const float *grid, uint32_t row_idx)
 	}
 	if (recv->lowif) {
 		/* The rounding error of the sum goes to the largest tap: DC is exactly nulled. */
-		tap_i[kmax] -= (int16_t)isre;
-		tap_q[kmax] -= (int16_t)isim;
+		isre = tap_i[kmax] - isre;
+		isim = tap_q[kmax] - isim;
 	} else {
 		/* Unity DC gain exactly. */
-		tap_i[kmax] += (int16_t)(32768 - isre);
+		isre = tap_i[kmax] + 32768 - isre;
+		isim = tap_q[kmax];
 	}
+	if (isre > TAP_MAX || isre < -TAP_MAX || isim > TAP_MAX || isim < -TAP_MAX) {
+		return -EINVAL;
+	}
+	tap_i[kmax] = (int16_t)isre;
+	tap_q[kmax] = (int16_t)isim;
+	return 0;
 }
 
 static int check_cfg(const struct gfsk_d2_cfg *cfg, uint32_t *ntaps_out)
@@ -231,17 +281,14 @@ static int check_cfg(const struct gfsk_d2_cfg *cfg, uint32_t *ntaps_out)
 
 static void apply_defaults(struct gfsk_d2_cfg *cfg)
 {
-	if (cfg->acq_cfo_syms == 0U) {
-		cfg->acq_cfo_syms = 9U;
-	}
-	if (cfg->acq_time_syms == 0U) {
-		cfg->acq_time_syms = 8U;
+	if (cfg->acq_syms == 0U) {
+		cfg->acq_syms = DEFAULT_ACQ_SYMS;
 	}
 	if (cfg->bl_acq_q12 == 0U) {
-		cfg->bl_acq_q12 = 410U;
+		cfg->bl_acq_q12 = 1230U;
 	}
 	if (cfg->bl_track_q12 == 0U) {
-		cfg->bl_track_q12 = 41U;
+		cfg->bl_track_q12 = 45U;
 	}
 }
 
@@ -260,13 +307,15 @@ int gfsk_d2_init(struct gfsk_d2 *recv, const struct gfsk_d2_cfg *cfg)
 	recv->step = (((uint64_t)cfg->in_rate_hz << 32) + cfg->bit_rate_hz / 2U) / cfg->bit_rate_hz;
 	thr = 4.0 * pow(10.0, (double)cfg->trig_db / 10.0);
 	recv->trig_thr = (uint16_t)(thr > 65535.0 ? 65535.0 : thr);
-	loop_gains(recv, recv->cfg.bl_acq_q12, &recv->kp_acq, &recv->ki_acq);
-	loop_gains(recv, recv->cfg.bl_track_q12, &recv->kp_trk, &recv->ki_trk);
+	loop_gains(recv, recv->cfg.bl_acq_q12, TED_KD_ACQ, &recv->kp_acq, &recv->ki_acq);
+	loop_gains(recv, recv->cfg.bl_track_q12, TED_KD_TRK, &recv->kp_trk, &recv->ki_trk);
 	recv->lowif = cfg->if_hz != 0 ? 1U : 0U;
 	recv->ps = turns_per_sample(recv, cfg->if_hz + cfg->cfo_hz);
 	pulse_grid(grid, (float)cfg->bt_q8 / 256.0f);
 	for (uint32_t row_idx = 0; row_idx <= GFSK_D2_PH; row_idx++) {
-		build_row(recv, grid, row_idx);
+		if (build_row(recv, grid, row_idx) != 0) {
+			return -EINVAL;
+		}
 	}
 	gfsk_d2_reset(recv);
 	return 0;
@@ -282,17 +331,24 @@ static inline void history_put(struct gfsk_d2 *recv, int16_t in_i, int16_t in_q)
 	recv->nin++;
 }
 
-static inline int32_t clampy(int32_t value)
+/* Both components down by the same shift when one is above Y_LIM: the angle is kept. */
+static inline void limit_magnitude(int32_t *out_i, int32_t *out_q)
 {
-	return value > Y_LIM ? Y_LIM : (value < -Y_LIM ? -Y_LIM : value);
+	int32_t peak = abs(*out_i) | abs(*out_q);
+	int32_t shift = (32 - __builtin_clz((uint32_t)peak | 1U)) - 14;
+
+	if (shift > 0) {
+		*out_i >>= shift;
+		*out_q >>= shift;
+	}
 }
 
 /* The filter output at @p pos (input samples, Q32), rotated to baseband. */
 static inline void filt(const struct gfsk_d2 *recv, uint64_t pos, int32_t *out_i, int32_t *out_q)
 {
-	uint32_t row = (uint32_t)(((pos & 0xFFFFFFFFULL) + (1ULL << (31U - GFSK_D2_PHB))) >>
-				  (32U - GFSK_D2_PHB));
-	uint32_t first = (uint32_t)(pos >> 32) - recv->nt / 2U + 1U;
+	uint64_t on_row = row_pos(pos);
+	uint32_t row = (uint32_t)((on_row & 0xFFFFFFFFULL) >> (32U - GFSK_D2_PHB));
+	uint32_t first = (uint32_t)(on_row >> 32) - recv->nt / 2U + 1U;
 	uint32_t start = first & (GFSK_D2_RS - 1U);
 	const int16_t *tap_i = &recv->taps_i[row * GFSK_D2_NT_MAX];
 	const int16_t *tap_q = &recv->taps_q[row * GFSK_D2_NT_MAX];
@@ -315,13 +371,14 @@ static inline void filt(const struct gfsk_d2 *recv, uint64_t pos, int32_t *out_i
 	if (recv->ps != 0U) {
 		int32_t cosv, sinv;
 
-		sdr_cs(recv->fe.cos_tab, phase_at(recv, pos), &cosv, &sinv);
-		*out_i = clampy((raw_i * cosv + raw_q * sinv) >> 15);
-		*out_q = clampy((raw_q * cosv - raw_i * sinv) >> 15);
+		sdr_cs(recv->fe.cos_tab, phase_at(recv, on_row), &cosv, &sinv);
+		*out_i = (raw_i * cosv + raw_q * sinv) >> 15;
+		*out_q = (raw_q * cosv - raw_i * sinv) >> 15;
 	} else {
-		*out_i = clampy(raw_i);
-		*out_q = clampy(raw_q);
+		*out_i = raw_i;
+		*out_q = raw_q;
 	}
+	limit_magnitude(out_i, out_q);
 }
 
 /* Reciprocal of the running power: x / pavg is ((x >> psh) * prec) >> (24 - q) in Qq. */
@@ -378,26 +435,31 @@ static void cfo_apply(struct gfsk_d2 *recv)
 	}
 	angle = atan2_q16(recv->sum_q, recv->sum_i);
 	delta = ((int64_t)angle * (int64_t)recv->cfg.bit_rate_hz) >> 17;
-	gfsk_d2_set_cfo(recv, recv->cfg.cfo_hz + (int32_t)delta);
+	set_cfo_at(recv, recv->cfg.cfo_hz + (int32_t)delta, recv->last_pos);
 }
 
-/* d, normalised to about 12 bits, and its product with the previous one into the sum. */
-static inline void cfo_accumulate(struct gfsk_d2 *recv, int32_t diff_i, int32_t diff_q, bool use)
+/* d, normalised to about 12 bits. */
+static inline void normalise_d(int32_t *diff_i, int32_t *diff_q)
 {
-	int32_t peak = (diff_i < 0 ? -diff_i : diff_i) | (diff_q < 0 ? -diff_q : diff_q);
+	int32_t peak = (*diff_i < 0 ? -*diff_i : *diff_i) | (*diff_q < 0 ? -*diff_q : *diff_q);
 	int32_t shift = peak != 0 ? (31 - __builtin_clz((uint32_t)peak)) - 12 : 0;
 
 	if (shift > 0) {
-		diff_i >>= shift;
-		diff_q >>= shift;
+		*diff_i >>= shift;
+		*diff_q >>= shift;
 	}
-	if (use && recv->have_dp) {
+}
+
+/* Its product with the previous one into the sum. */
+static inline void cfo_accumulate(struct gfsk_d2 *recv, int32_t diff_i, int32_t diff_q)
+{
+	if (recv->have_dp) {
 		recv->sum_i += (int64_t)diff_i * recv->dp_i - (int64_t)diff_q * recv->dp_q;
 		recv->sum_q += (int64_t)diff_i * recv->dp_q + (int64_t)diff_q * recv->dp_i;
 	}
 	recv->dp_i = diff_i;
 	recv->dp_q = diff_q;
-	recv->have_dp = use ? 1U : 0U;
+	recv->have_dp = 1U;
 }
 
 /* Power trigger while idle: the noise floor, and two symbols above the threshold start the acquisition. */
@@ -432,27 +494,22 @@ static int64_t timing_loop(struct gfsk_d2 *recv, int32_t err)
 	norm_err = norm_err > E_LIM ? E_LIM : (norm_err < -E_LIM ? -E_LIM : norm_err);
 	freq = (int64_t)recv->fr - (int64_t)gain_i * norm_err;
 	recv->fr = (int32_t)(freq > freq_max ? freq_max : (freq < -freq_max ? -freq_max : freq));
+	if (!acq) {
+		recv->fr_avg += (recv->fr - recv->fr_avg) >> CLK_AVG_SHIFT;
+	}
 	/* A positive error is a late instant: move it earlier. */
 	return -(int64_t)gain_p * norm_err;
 }
 
-/* The two acquisition stages, one symbol each. */
+/* The acquisition: the wide timing loop runs and the products of the alternating preamble are summed
+ * together (their angle does not depend on where the symbol is sampled). */
 static void acquisition_step(struct gfsk_d2 *recv, int32_t diff_i, int32_t diff_q)
 {
-	if (recv->state == GFSK_D2_ACQ_CFO) {
-		/* The timing loop settles first (the offset estimate is biased by a wrong
-		 * instant: the two products of an alternating preamble differ then). */
-		if (++recv->cnt >= recv->cfg.acq_cfo_syms) {
-			recv->state = GFSK_D2_ACQ_TIME;
-			recv->cnt = 0;
-			recv->sum_i = recv->sum_q = 0;
-			recv->have_dp = 0;
-		}
-		return;
-	}
-	cfo_accumulate(recv, diff_i, diff_q, recv->cnt >= CFO_SKIP);
-	if (++recv->cnt >= recv->cfg.acq_time_syms) {
+	cfo_accumulate(recv, diff_i, diff_q);
+	if (++recv->cnt >= recv->cfg.acq_syms) {
 		cfo_apply(recv);
+		recv->fr = 0; /* ten symbols of the wide loop say nothing of the clock */
+		recv->fr_avg = 0;
 		recv->state = GFSK_D2_TRACK;
 		recv->cnt = 0;
 	}
@@ -470,13 +527,17 @@ static void release_step(struct gfsk_d2 *recv, int32_t power)
 	}
 }
 
-/* Decision and soft value of one symbol, when not idle. */
+/* Decision and soft value of one symbol, when not idle; its d goes to the ring of the refinement. */
 static void emit_symbol(struct gfsk_d2 *recv, struct gfsk_d2_sym *out, size_t cap, size_t *nout,
-			int32_t metric)
+			int32_t metric, int32_t diff_i, int32_t diff_q)
 {
 	int32_t soft;
 
-	if (recv->state == GFSK_D2_IDLE || *nout >= cap) {
+	if (recv->state == GFSK_D2_IDLE) {
+		return;
+	}
+	if (*nout >= cap) {
+		recv->dropped++;
 		return;
 	}
 	soft = norm(recv, metric, 9);
@@ -484,6 +545,10 @@ static void emit_symbol(struct gfsk_d2 *recv, struct gfsk_d2_sym *out, size_t ca
 	out[*nout].soft = (int16_t)(soft > 32767 ? 32767 : (soft < -32767 ? -32767 : soft));
 	out[*nout].bit = metric > 0 ? 1U : 0U;
 	(*nout)++;
+	normalise_d(&diff_i, &diff_q);
+	recv->dh_i[recv->nsym % GFSK_D2_DH] = (int16_t)diff_i;
+	recv->dh_q[recv->nsym % GFSK_D2_DH] = (int16_t)diff_q;
+	recv->nsym++;
 }
 
 /* The detector, the power average and the state machine for the symbol that has a predecessor.
@@ -505,12 +570,16 @@ static int64_t symbol_step(struct gfsk_d2 *recv, struct gfsk_d2_sym *out, size_t
 	if (++recv->npow >= (recv->state == GFSK_D2_TRACK ? 16U : 1U)) {
 		pow_refresh(recv);
 	}
-	emit_symbol(recv, out, cap, nout, metric);
+	emit_symbol(recv, out, cap, nout, metric, diff_i, diff_q);
 	if (recv->state == GFSK_D2_IDLE) {
 		idle_step(recv, power);
 		return 0;
 	}
-	corr = timing_loop(recv, err);
+	/* The clock is not followed once the burst is over (the power fell 12 dB below its peak). */
+	recv->ppk = power > recv->ppk ? power : recv->ppk - (recv->ppk >> 8);
+	if ((int64_t)power * 16 >= (int64_t)recv->ppk) {
+		corr = timing_loop(recv, err);
+	}
 	if (recv->state != GFSK_D2_TRACK) {
 		acquisition_step(recv, diff_i, diff_q);
 	} else if (recv->cfg.trig_db != 0U) {
@@ -527,6 +596,7 @@ static void edge_event(struct gfsk_d2 *recv, struct gfsk_d2_sym *out, size_t cap
 	int64_t inc;
 
 	filt(recv, recv->edge_pos, &cur_i, &cur_q);
+	recv->last_pos = recv->edge_pos;
 	power = cur_i * cur_i + cur_q * cur_q;
 	if (recv->pseed) {
 		recv->pavg = power;
@@ -557,6 +627,7 @@ static void run_events(struct gfsk_d2 *recv, struct gfsk_d2_sym *out, size_t cap
 	while ((int32_t)(recv->nin - recv->due) >= 0) {
 		if (recv->ev == EV_MID) {
 			filt(recv, recv->mid_pos, &recv->ym_i, &recv->ym_q);
+			recv->last_pos = recv->mid_pos;
 			recv->ev = EV_EDGE;
 			schedule(recv, recv->edge_pos);
 		} else {
@@ -586,4 +657,55 @@ size_t gfsk_d2_push(struct gfsk_d2 *recv, const int16_t *in_i, const int16_t *in
 		}
 	}
 	return nout;
+}
+
+/* The pattern's sums of d over its ones and over its zeros, for the symbols ending @p back before
+ * the newest. */
+static int ring_sums(const struct gfsk_d2 *recv, uint32_t back, uint64_t pattern, unsigned int len,
+		     int64_t sum[4])
+{
+	if (len == 0U || back + len > GFSK_D2_DH || back + len > recv->nsym) {
+		return -EINVAL;
+	}
+	memset(sum, 0, 4U * sizeof(sum[0]));
+	for (unsigned int idx = 0; idx < len; idx++) {
+		uint32_t slot = (recv->nsym - 1U - back - (len - 1U - idx)) % GFSK_D2_DH;
+		unsigned int bit = (unsigned int)((pattern >> idx) & 1U);
+
+		sum[2U * bit] += recv->dh_i[slot];
+		sum[2U * bit + 1U] += recv->dh_q[slot];
+	}
+	return 0;
+}
+
+int32_t gfsk_d2_refine_cfo(struct gfsk_d2 *recv, uint32_t back, uint64_t pattern, unsigned int len,
+			   bool apply)
+{
+	int64_t sum[4];
+	int64_t prod_i, prod_q;
+	int32_t angle, delta;
+	int32_t total;
+
+	if (ring_sums(recv, back, pattern, len, sum) != 0) {
+		return INT32_MIN;
+	}
+	/* The ones are d = a exp(j (c + theta)), the zeros a exp(j (c - theta)): the product of the two
+	 * sums has the angle 2 c whatever the modulation index and the filter's share in theta. */
+	if ((sum[0] == 0 && sum[1] == 0) || (sum[2] == 0 && sum[3] == 0)) {
+		return INT32_MIN;
+	}
+	while (llabs(sum[0]) + llabs(sum[1]) + llabs(sum[2]) + llabs(sum[3]) > (1LL << 30)) {
+		for (unsigned int idx = 0; idx < 4U; idx++) {
+			sum[idx] >>= 1;
+		}
+	}
+	prod_i = sum[0] * sum[2] - sum[1] * sum[3];
+	prod_q = sum[0] * sum[3] + sum[1] * sum[2];
+	angle = atan2_q16(prod_q, prod_i);
+	delta = (int32_t)(((int64_t)angle * (int64_t)recv->cfg.bit_rate_hz) >> 17);
+	total = recv->cfo_now + delta;
+	if (apply) {
+		set_cfo_at(recv, total, recv->last_pos);
+	}
+	return total;
 }

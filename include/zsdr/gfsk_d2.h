@@ -25,9 +25,19 @@
  * complex multiply per output applies, from a Q32 phase of the exact position (the timing loop's
  * steered one). The carrier offset (set_cfo(), the estimate) is only in that rotator, so it
  * changes for free between packets; the taps stay at the nominal IF. Each row of taps also has
- * its response at DC forced to exactly zero (the same constant is subtracted from every tap, a
- * boxcar whose response at the IF is small, so the gain at the signal is nearly unchanged), so the ADC offset and the LO leakage vanish whatever
- * their size, and the 1/f noise around them is in the stopband. With if_hz = 0 the same code
+ * its response at DC forced to exactly zero (the row's DC sum times a sine window over the taps
+ * is subtracted from it; a boxcar would leave -16 dB of row dependent distortion in the signal
+ * band, the sine window -27 dB), so a constant ADC offset or LO leakage is removed whatever its
+ * size. That is not an infinitely deep notch: the notch is about -26 dB at 50 kHz, -18 dB at
+ * 100 kHz and -12 dB at +-200 kHz (1.3 Mb/s, 10 taps; much narrower at lower rates, -58 dB at
+ * 200 kHz for 0.26 Mb/s), so the 1/f noise and a drifting offset near DC are attenuated only
+ * that much. The signal's main lobe (+-0.5 Rb around if_hz + cfo_hz) should stay out of it: keep
+ * if_hz + cfo_hz - 0.5 Rb above about 200 kHz at 1.3 Mb/s (IF 1 MHz: a carrier offset down to
+ * -0.1 Rb; the placement rule below only keeps the 99 percent edge from DC), and above a few tens
+ * of kHz at the lower rates. The cost of complex taps: 4 real MACs a tap
+ * instead of 2, about 12 MAC per input sample more at 1.3 Mb/s (10 taps) than a per-sample mixer
+ * (4 MAC), so the benefit of translating inside the filter is the exact DC null, not cycles
+ * (test_op_counts prints the numbers). With if_hz = 0 the same code
  * runs with real taps (and then wants cfg.dc_shift). IF placement rule: the signal's occupied
  * half bandwidth is about 0.6 Rb (99 percent of the power of MSK, 1.2 Rb), and the carrier
  * offset adds to it, so  0.7 Rb + 50 kHz <= |if_hz| <= Fin / 2 - 0.7 Rb;  that holds for
@@ -48,13 +58,15 @@
  *
  * Acquisition (gfsk_d2_acquire(), or the optional power trigger): on the alternating preamble
  * the products d[n] d[n+1] are all exp(j 2 pi 2 cfo / Rb) (the data terms cancel), whatever the
- * timing, once the timing instant has settled. So the first cfg.acq_cfo_syms symbols (9) close the
- * timing loop with a wide bandwidth (the carrier offset not yet removed, the decisions of these
- * symbols are unreliable), the next cfg.acq_time_syms (8) sum the products, one arctangent turns
- * the sum into the offset, which goes to the output rotator; then the loop narrows for the data.
- * The 17 symbols of acquisition use up most of a 21 bit FLRC preamble: search for the sync word
- * with at most the last 4 preamble bits in the pattern. The offset the estimator can take is
- * below Rb / 4.
+ * sampling phase, so one stage of cfg.acq_syms symbols (10) closes the timing loop with a wide
+ * bandwidth and sums the products at once; one arctangent turns the sum into the offset, which
+ * goes to the output rotator; then the loop narrows for the data. The offset the estimator can
+ * take is below Rb / 4. The carrier offset starts from the nominal cfg.cfo_hz at every
+ * acquisition. After the sync word is found, gfsk_d2_refine_cfo() refines it on the 32 known bits.
+ *
+ * The timing loop is frozen when the power falls 12 dB below its peak (end of burst), so the
+ * clock estimate (gfsk_d2_clock_ppm(), an average over about 256 symbols of the loop's frequency
+ * term, which starts at zero when tracking begins) can be read after the packet.
  *
  * Allocation free, int16 / int32 per sample (no per-sample mixer: the rotator runs twice a symbol),
  * float only in gfsk_d2_init(). The state is the
@@ -75,6 +87,7 @@
 #define GFSK_D2_PHB    5U   /* log2 of the phases */
 #define GFSK_D2_PH     (1U << GFSK_D2_PHB)
 #define GFSK_D2_RS     128U /* history ring, per plane (mirrored) */
+#define GFSK_D2_DH     128U /* symbols of d kept for the data aided CFO refinement */
 #define GFSK_D2_RATE_MIN 125000U
 #define GFSK_D2_RATE_MAX 2600000U
 
@@ -100,10 +113,9 @@ struct gfsk_d2_cfg {
 	uint8_t trig_db;      /* 0: always in tracking mode, the caller calls gfsk_d2_acquire();
 			       * else: acquire by itself when two symbols are trig_db dB above the noise
 			       * floor, and fall back to idle when the burst ends */
-	uint8_t acq_cfo_syms; /* symbols of the CFO stage (0: 9) */
-	uint8_t acq_time_syms; /* symbols of the wide timing stage (0: 8) */
-	uint16_t bl_acq_q12;  /* loop noise bandwidth x symbol time while acquiring, Q12 (0: 0.1) */
-	uint16_t bl_track_q12; /* ... while tracking, Q12 (0: 0.01) */
+	uint8_t acq_syms;     /* symbols of the acquisition: wide timing loop and CFO sum (0: 10) */
+	uint16_t bl_acq_q12;  /* loop noise bandwidth x symbol time while acquiring, Q12 (0: 0.3) */
+	uint16_t bl_track_q12; /* ... while tracking, Q12 (0: 0.011) */
 };
 
 /* One symbol: the decision about the symbol that ended at input sample t. */
@@ -115,8 +127,7 @@ struct gfsk_d2_sym {
 
 enum gfsk_d2_state {
 	GFSK_D2_IDLE = 0, /* waiting for the trigger (trig_db != 0 only) */
-	GFSK_D2_ACQ_CFO,
-	GFSK_D2_ACQ_TIME,
+	GFSK_D2_ACQ,      /* wide timing loop and CFO sum on the alternating preamble */
 	GFSK_D2_TRACK,
 };
 
@@ -130,6 +141,13 @@ struct gfsk_d2 {
 	uint32_t nin;         /* input samples consumed */
 	struct gfsk_fe fe;    /* DC remover and NCO (gfsk_rate.h) */
 	int32_t fr;           /* timing loop frequency term, Q32 samples per symbol */
+	int32_t fr_avg;       /* its slow average (the clock estimate), same unit */
+	int32_t cfo_now;      /* the carrier offset the rotator takes out now, Hz (cfg.cfo_hz: nominal) */
+	uint64_t last_pos;    /* position of the last filter output, input samples Q32 */
+	int32_t ppk;          /* peak of the symbol power, decaying (end of burst detection) */
+	uint32_t nsym;        /* symbols emitted */
+	uint32_t dropped;     /* symbols that did not fit the output */
+	int16_t dh_i[GFSK_D2_DH], dh_q[GFSK_D2_DH]; /* d of the last symbols, normalised */
 	int32_t kp_acq, ki_acq, kp_trk, ki_trk; /* loop gains, Q32 samples per unit of Q12 error */
 	int32_t ym_i, ym_q, yp_i, yp_q; /* the midpoint, the previous symbol instant */
 	int32_t dp_i, dp_q;   /* the previous symbol's d, normalised (CFO stages) */
@@ -162,13 +180,15 @@ int gfsk_d2_init(struct gfsk_d2 *recv, const struct gfsk_d2_cfg *cfg);
 /** Forget the stream (history, positions, loop, acquisition); configuration and CFO are kept. */
 void gfsk_d2_reset(struct gfsk_d2 *recv);
 
-/** Change the carrier offset (on top of the IF) the rotator takes out, phase continuous. */
+/** Set the nominal carrier offset (on top of the IF) and take it out now, phase continuous at the
+ * last filter output. */
 void gfsk_d2_set_cfo(struct gfsk_d2 *recv, int32_t cfo_hz);
 
 /** The carrier offset the rotator takes out now (the estimate included), Hz. */
 int32_t gfsk_d2_cfo_hz(const struct gfsk_d2 *recv);
 
-/** A burst begins now: run the acquisition (CFO, then timing) on the alternating preamble. */
+/** A burst begins now: run the acquisition (timing and CFO together) on the alternating preamble.
+ * The carrier offset goes back to the nominal cfg.cfo_hz first: no packet inherits the last one's. */
 void gfsk_d2_acquire(struct gfsk_d2 *recv);
 
 /** Acquired (past both stages and tracking). */
@@ -182,8 +202,25 @@ static inline bool gfsk_d2_tracking(const struct gfsk_d2 *recv)
  */
 int32_t gfsk_d2_clock_ppm(const struct gfsk_d2 *recv);
 
-/** Symbols one gfsk_d2_push() of @p n_in samples emits at most. */
+/** Symbols one gfsk_d2_push() of @p n_in samples emits at most (the timing loop cannot step below
+ * half a symbol, so this is twice the nominal count: no symbol is ever dropped with this size). */
 size_t gfsk_d2_out_cap(const struct gfsk_d2 *recv, size_t n_in);
+
+/** Symbols dropped because the output was full (0 with out_cap sized by gfsk_d2_out_cap()). */
+uint32_t gfsk_d2_dropped(const struct gfsk_d2 *recv);
+
+/**
+ * Data aided refinement of the carrier offset on a known pattern (the sync word) that was just
+ * found: @p pattern (bit 0 sent first, @p len bits, up to GFSK_D2_DH) ended @p back symbols before
+ * the newest emitted one. The ones' d and the zeros' d turn by the same angle with opposite
+ * modulation phases, so the angle of the product of their two sums is twice the offset, for any h
+ * and filter. Returns the refined carrier offset in Hz (the offset on top of the IF), or INT32_MIN
+ * when the pattern is out of the ring or has only ones or only zeros. With @p apply the rotator
+ * takes it over (phase continuous). Use it with the 32 bit word: the 21 bit preamble is too short
+ * for it after the acquisition.
+ */
+int32_t gfsk_d2_refine_cfo(struct gfsk_d2 *recv, uint32_t back, uint64_t pattern, unsigned int len,
+			   bool apply);
 
 /**
  * Run @p n input samples (planar int16) through the chain; the symbols written to @p out (at

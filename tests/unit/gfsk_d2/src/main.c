@@ -65,6 +65,8 @@ struct scen {
 	double if_hz;       /* intermediate frequency of the burst (the receiver's if_hz too) */
 	double amp;         /* signal amplitude, 0: AMP */
 	double dc;          /* DC offset on I and Q */
+	double drift;       /* amplitude of a 2 kHz sine added to I and Q (a drifting offset) */
+	double tone_hz, tone_amp; /* a complex tone (an interferer or LO leakage) */
 	double img_dbc;     /* mirror image level in dBc, 0: none */
 	double ebn0_db;     /* above 90: no noise */
 	unsigned int ndata;
@@ -129,6 +131,18 @@ static void render(const struct scen *s, unsigned int nbits)
 		}
 		vi += s->dc;
 		vq += s->dc;
+		if (s->drift != 0.0) {
+			double dv = s->drift * sin(2.0 * 3.14159265358979 * 2000.0 * (double)m / s->fs);
+
+			vi += dv;
+			vq += dv;
+		}
+		if (s->tone_amp != 0.0) {
+			double ph = 2.0 * 3.14159265358979 * s->tone_hz * (double)m / s->fs;
+
+			vi += s->tone_amp * cos(ph);
+			vq += s->tone_amp * sin(ph);
+		}
 		if (sigma > 0.0) {
 			vi += sigma * test_rng_gauss();
 			vq += sigma * test_rng_gauss();
@@ -143,12 +157,10 @@ static void render(const struct scen *s, unsigned int nbits)
  * Run the receiver over xi/xq in chunks; with @p acquire the acquisition starts at the burst. The
  * symbols go to @p out. Returns their count.
  */
-static size_t run_d2(const struct gfsk_d2_cfg *cfg, size_t chunk, bool acquire,
-		     struct gfsk_d2_sym *out)
+static size_t push_all(size_t chunk, bool acquire, struct gfsk_d2_sym *out)
 {
 	size_t got = 0, at = 0;
 
-	zassert_equal(gfsk_d2_init(&d2, cfg), 0);
 	while (at < total_n) {
 		size_t c = total_n - at < chunk ? total_n - at : chunk;
 
@@ -163,6 +175,13 @@ static size_t run_d2(const struct gfsk_d2_cfg *cfg, size_t chunk, bool acquire,
 		at += c;
 	}
 	return got;
+}
+
+static size_t run_d2(const struct gfsk_d2_cfg *cfg, size_t chunk, bool acquire,
+		     struct gfsk_d2_sym *out)
+{
+	zassert_equal(gfsk_d2_init(&d2, cfg), 0);
+	return push_all(chunk, acquire, out);
 }
 
 static size_t run_rate4(const struct scen *s, struct gfsk_sym *out)
@@ -185,34 +204,65 @@ static size_t run_rate4(const struct scen *s, struct gfsk_sym *out)
 	return got;
 }
 
+static unsigned int err_from = 24U; /* first data bit that counts */
+static unsigned int slip_count;     /* timing slips found by the last errors_of() */
+
+/* Errors of bits[0..ns) against txbits[from..to) shifted by @p shift. */
+static unsigned int block_errors(const uint8_t *bits, size_t ns, unsigned int from, unsigned int to,
+				 int shift)
+{
+	unsigned int e = 0;
+
+	for (unsigned int k = from; k < to; k++) {
+		int idx = (int)k + shift;
+
+		if (idx < 0 || idx >= (int)ns || bits[idx] != txbits[k]) {
+			e++;
+		}
+	}
+	return e;
+}
+
 /*
  * Data bit errors against the best alignment of the decisions (they trail the burst by a constant
- * number of symbols); the data are the bits after the preamble's first 24.
+ * number of symbols). A timing slip (a symbol lost or doubled) moves the alignment by one for the
+ * rest of the burst: it is counted in slip_count and the alignment follows it, so one slip does not
+ * count as half the remaining bits wrong.
  */
 static unsigned int errors_of(const uint8_t *bits, size_t ns, unsigned int nbits, int *shift)
 {
-	unsigned int best = nbits;
-	int best_d = 0;
+	const unsigned int block = 32U, last = nbits - 4U;
+	unsigned int best = last - err_from, total = 0;
+	int cur = 0;
 
 	for (int d = -10; d <= 70; d++) {
-		unsigned int e = 0;
+		unsigned int e = block_errors(bits, ns, err_from, last, d);
 
-		for (unsigned int k = 24; k < nbits - 4U; k++) {
-			int idx = (int)k + d;
-
-			if (idx < 0 || idx >= (int)ns || bits[idx] != txbits[k]) {
-				e++;
-			}
-		}
 		if (e < best) {
 			best = e;
-			best_d = d;
+			cur = d;
 		}
 	}
 	if (shift != NULL) {
-		*shift = best_d;
+		*shift = cur;
 	}
-	return best;
+	slip_count = 0;
+	for (unsigned int k = err_from; k < last; k += block) {
+		unsigned int to = MIN(k + block, last);
+		unsigned int e = block_errors(bits, ns, k, to, cur);
+
+		for (int d = -1; d <= 1 && e > 6U; d += 2) {
+			unsigned int alt = block_errors(bits, ns, k, to, cur + d);
+
+			if (alt + 8U < e) {
+				e = alt;
+				cur += d;
+				slip_count++;
+			}
+		}
+		total += e;
+	}
+	return total;
 }
 
 static unsigned int errors_d2(const struct gfsk_d2_sym *s, size_t ns, unsigned int nbits)
@@ -256,9 +306,9 @@ static unsigned int trip(const struct scen *s, uint8_t det, unsigned int tol)
 	render(s, nbits);
 	ns = run_d2(&cfg, 1000, true, syms);
 	e = errors_d2(syms, ns, nbits);
-	if (e > tol) {
-		printk("FAIL if %d rb %d fs %d h %d bt %d cfo %d ppm %d ebn0 %d det %d: %u errors of %u\n",
-		       (int)s->if_hz, (int)s->rb, (int)s->fs, (int)(s->h * 100), (int)(s->bt * 10), (int)s->cfo,
+	if (e > tol || slip_count != 0U) {
+		printk("FAIL slips %u if %d rb %d fs %d h %d bt %d cfo %d ppm %d ebn0 %d det %d: %u errors of %u\n",
+		       slip_count, (int)s->if_hz, (int)s->rb, (int)s->fs, (int)(s->h * 100), (int)(s->bt * 10), (int)s->cfo,
 		       (int)s->ppm, (int)s->ebn0_db, det, e, nbits - 24U);
 		fails++;
 	}
@@ -341,22 +391,37 @@ ZTEST(gfsk_d2, test_clock_offset)
 	zassert_equal(fails, 0U, "%u failed cases", fails);
 }
 
-/* The loop finds the clock offset itself (a larger one, so the term is well above the noise). */
+/*
+ * The loop finds the clock offset itself (150 ppm, well above the noise), read at the end of the
+ * data: the loop is frozen when the power drops, so the noise behind the burst does not move it.
+ */
 ZTEST(gfsk_d2, test_clock_estimate)
 {
-	struct scen s = {.rb = 1.3e6, .fs = 4e6, .h = 0.5, .bt = 0.5, .ppm = 150.0, .ebn0_db = 99,
-			 .ndata = NDATA};
-	struct gfsk_d2_cfg cfg = cfg_of(&s, GFSK_D2_DET_SYMBOL);
-	unsigned int nbits = make_bits(s.ndata);
-	size_t ns;
-	int32_t est;
+	static const double ppms[] = {150.0, -150.0};
 
-	render(&s, nbits);
-	ns = run_d2(&cfg, 1000, true, syms);
-	zassert_true(ns > nbits - 40U);
-	est = gfsk_d2_clock_ppm(&d2);
-	/* The transmitter's sample clock is fast: its symbols are shorter in input samples. */
-	zassert_true(abs(est) > 50 && abs(est) < 500, "clock estimate %d ppm", est);
+	for (unsigned int p = 0; p < ARRAY_LEN(ppms); p++) {
+		struct scen s = {.rb = 1.3e6, .fs = 4e6, .h = 0.5, .bt = 0.5, .ppm = ppms[p],
+				 .ebn0_db = 99, .ndata = NDATA};
+		struct gfsk_d2_cfg cfg = cfg_of(&s, GFSK_D2_DET_SYMBOL);
+		unsigned int nbits = make_bits(s.ndata);
+		size_t ns;
+		int32_t est;
+
+		render(&s, nbits);
+		total_n -= (size_t)(NTAIL * s.fs / s.rb); /* stop at the end of the data */
+		ns = run_d2(&cfg, 1000, true, syms);
+		zassert_true(ns > nbits - 40U);
+		est = gfsk_d2_clock_ppm(&d2);
+		/* A fast modulator clock makes the symbols longer in input samples: positive. */
+		zassert_true(abs(est - (int)ppms[p]) <= 30, "clock estimate %d ppm, set %d", est,
+			     (int)ppms[p]);
+		/* Left running over the noise behind it, the estimate stays. */
+		render(&s, nbits);
+		(void)run_d2(&cfg, 1000, true, syms);
+		est = gfsk_d2_clock_ppm(&d2);
+		zassert_true(abs(est - (int)ppms[p]) <= 40, "clock estimate %d ppm after the burst, set %d",
+			     est, (int)ppms[p]);
+	}
 }
 
 /* Carrier offsets: the acquisition takes them out. */
@@ -467,6 +532,9 @@ static uint64_t pattern_of(unsigned int from, unsigned int len)
 	return p;
 }
 
+/* Preamble bits the sync pattern covers before the word (0: the defaults of sync_trip). */
+static unsigned int sync_pre;
+
 /* Returns the data bit errors, or -1 for no match. */
 static int sync_trip(double rb, double fs, double cfo, double ebn0, bool trigger, double bt,
 		     double if_hz)
@@ -482,6 +550,10 @@ static int sync_trip(double rb, double fs, double cfo, double ebn0, bool trigger
 	size_t ns;
 	int errs = 0;
 
+	if (sync_pre != 0U) {
+		from = 21U - sync_pre;
+		len = 32U + sync_pre;
+	}
 	make_flrc_bits(ndata);
 	render(&s, 53U + ndata);
 	if (trigger) {
@@ -570,7 +642,12 @@ ZTEST(gfsk_d2, test_lowif_rates)
 	zassert_equal(fails, 0U, "%u failed cases", fails);
 }
 
-/* Low IF with a DC offset 30 dB above the signal and a -25 dBc mirror image: BER unharmed. */
+/*
+ * Low IF with a DC offset 30 dB above the signal and a -25 dBc mirror image, a DC that drifts at
+ * 2 kHz by as much as the signal, and a tone 50 kHz from DC at -10 dBc: the errors stay within a
+ * few bits of the clean burst (14 dB Eb/N0 gives 0 to 3 errors in 1000 bits). The same DC without
+ * IF goes to the DC remover (no image there).
+ */
 ZTEST(gfsk_d2, test_lowif_dc_image)
 {
 	static const double rbs[] = {1.3e6, 0.52e6, 0.26e6};
@@ -579,28 +656,32 @@ ZTEST(gfsk_d2, test_lowif_dc_image)
 		struct scen s = {.rb = rbs[k], .fs = 4e6, .if_hz = 1e6, .h = 0.5, .bt = 0.5,
 				 .cfo = 0.05 * rbs[k], .amp = 800, .ebn0_db = 14.0,
 				 .ndata = NDATA};
-		struct scen b = s, z = s;
-		unsigned int e0, e1, e2;
+		struct scen b = s, z = s, dr = s, tn = s;
+		unsigned int e0, e1, e2, e3, e4;
 
-		e0 = trip(&s, GFSK_D2_DET_SYMBOL, 1000);
+		e0 = trip(&s, GFSK_D2_DET_SYMBOL, 3);
 		/* The same noise (seeded again) with the offset and the image. */
 		test_rng_seed(0x9e3779b97f4a7c15ULL);
 		b.dc = 17000;
 		b.img_dbc = -25.0;
-		e1 = trip(&b, GFSK_D2_DET_SYMBOL, 1000);
+		e1 = trip(&b, GFSK_D2_DET_SYMBOL, 5);
 		/* The same without IF: DC remover instead (no image there). */
 		test_rng_seed(0x9e3779b97f4a7c15ULL);
 		z.if_hz = 0.0;
 		z.dc = 17000;
-		e2 = trip(&z, GFSK_D2_DET_SYMBOL, 1000);
-		printk("lowif rb %d: errors clean %u, DC+image %u, no IF + DC remover %u\n",
-		       (int)rbs[k], e0, e1, e2);
-		/* A few more errors from the leaked image are fine, many are not. */
-		zassert_true(e1 <= e0 + 6U + e0 / 2U, "rb %d: %u errors with DC and image, %u clean",
-			     (int)rbs[k], e1, e0);
-		/* e2 is informational: the slow DC remover leaves a residual at low rates. */
-		(void)e2;
+		e2 = trip(&z, GFSK_D2_DET_SYMBOL, 5);
+		test_rng_seed(0x9e3779b97f4a7c15ULL);
+		dr.dc = 8000;
+		dr.drift = 8000;
+		e3 = trip(&dr, GFSK_D2_DET_SYMBOL, 5);
+		test_rng_seed(0x9e3779b97f4a7c15ULL);
+		tn.tone_hz = 50e3;
+		tn.tone_amp = 250;
+		e4 = trip(&tn, GFSK_D2_DET_SYMBOL, 5);
+		printk("lowif rb %d: errors clean %u, DC+image %u, no IF + DC remover %u, drifting DC %u, tone at 50 kHz %u\n",
+		       (int)rbs[k], e0, e1, e2, e3, e4);
 	}
+	zassert_equal(fails, 0U, "%u failed cases", fails);
 }
 
 ZTEST(gfsk_d2, test_lowif_sync)
@@ -627,6 +708,241 @@ ZTEST(gfsk_d2, test_four_sps_reference)
 	zassert_equal(errors_rate4(rsyms, run_rate4(&s, rsyms), nbits), 0U);
 }
 
+/* One burst through the running receiver (no init); the data bit errors. */
+static unsigned int burst_errors(const struct scen *s)
+{
+	unsigned int nbits = make_bits(s->ndata);
+	size_t ns;
+
+	render(s, nbits);
+	ns = push_all(1000, true, syms);
+	return errors_d2(syms, ns, nbits);
+}
+
+static void noise_only(size_t n, double sigma)
+{
+	lead_n = 0;
+	total_n = n;
+	for (size_t m = 0; m < n; m++) {
+		xi[m] = (int16_t)lrint(sigma * test_rng_gauss());
+		xq[m] = (int16_t)lrint(sigma * test_rng_gauss());
+	}
+}
+
+/* A false trigger or an earlier packet must not bias the next one: each acquisition starts from the nominal offset. */
+ZTEST(gfsk_d2, test_cfo_no_carryover)
+{
+	struct scen s = {.rb = 1.3e6, .fs = 4e6, .h = 0.5, .bt = 0.5, .cfo = 0.15 * 1.3e6,
+			 .ebn0_db = 99, .ndata = 300U};
+	struct gfsk_d2_cfg cfg = cfg_of(&s, GFSK_D2_DET_SYMBOL);
+	static const double frac[] = {0.15, -0.1, 0.2, -0.2};
+
+	zassert_equal(gfsk_d2_init(&d2, &cfg), 0);
+	/* Noise only, acquired as a false trigger would: a random estimate, then a packet. */
+	for (unsigned int k = 0; k < 3U; k++) {
+		noise_only(3000U, 500.0);
+		gfsk_d2_acquire(&d2);
+		(void)gfsk_d2_push(&d2, xi, xq, total_n, syms, gfsk_d2_out_cap(&d2, total_n));
+	}
+	zassert_equal(burst_errors(&s), 0U, "packet after a noise burst");
+	zassert_true(abs(gfsk_d2_cfo_hz(&d2) - (int)s.cfo) < 0.02 * s.rb, "estimate %d, set %d",
+		     gfsk_d2_cfo_hz(&d2), (int)s.cfo);
+	/* Packets in a row with different offsets, the receiver never reset. */
+	for (unsigned int k = 0; k < ARRAY_LEN(frac); k++) {
+		s.cfo = frac[k] * s.rb;
+		zassert_equal(burst_errors(&s), 0U, "packet %u at %d", k, (int)s.cfo);
+		zassert_true(abs(gfsk_d2_cfo_hz(&d2) - (int)s.cfo) < 0.02 * s.rb,
+			     "packet %u: estimate %d, set %d", k, gfsk_d2_cfo_hz(&d2), (int)s.cfo);
+	}
+	/* The nominal offset stays what the caller set. */
+	zassert_equal(d2.cfg.cfo_hz, 0);
+}
+
+/*
+ * set_cfo in the middle of a burst (the caller took the offset from elsewhere): the rotator stays
+ * continuous at the last output, so the very next decisions are right.
+ */
+ZTEST(gfsk_d2, test_set_cfo_continuity)
+{
+	static const double frac[] = {0.2, -0.2, 0.1};
+
+	for (unsigned int k = 0; k < ARRAY_LEN(frac); k++) {
+		struct scen s = {.rb = 1.3e6, .fs = 4e6, .h = 0.5, .bt = 0.5, .cfo = frac[k] * 1.3e6,
+				 .ebn0_db = 99, .ndata = 400U};
+		struct gfsk_d2_cfg cfg = cfg_of(&s, GFSK_D2_DET_SYMBOL);
+		unsigned int nbits = make_bits(s.ndata);
+		size_t split, ns;
+
+		cfg.flags = GFSK_D2_NO_CFO_EST;
+		render(&s, nbits);
+		split = lead_n + (size_t)((NPRE + 100U) * s.fs / s.rb);
+		zassert_equal(gfsk_d2_init(&d2, &cfg), 0);
+		/* Pushed in odd chunks so the split lies between symbols and samples. */
+		ns = 0;
+		for (size_t at = 0; at < total_n;) {
+			size_t c = at < split ? MIN(split - at, 333U) : 333U;
+
+			c = MIN(c, total_n - at);
+			if (at == lead_n) {
+				gfsk_d2_acquire(&d2);
+			}
+			if (at < lead_n && at + c > lead_n) {
+				c = lead_n - at;
+			}
+			if (at == split) {
+				gfsk_d2_set_cfo(&d2, (int32_t)lrint(s.cfo));
+			}
+			ns += gfsk_d2_push(&d2, &xi[at], &xq[at], c, syms + ns,
+					   MAXBITS + 64U - ns);
+			at += c;
+		}
+		zassert_true(gfsk_d2_tracking(&d2));
+		/* Before the call the offset is uncorrected: only what follows counts. */
+		err_from = NPRE + 100U + 4U;
+		zassert_equal(errors_d2(syms, ns, nbits), 0U, "cfo %d: errors after set_cfo",
+			      (int)s.cfo);
+		err_from = 24U;
+	}
+}
+
+/* The refinement on the 32 sync word bits is much better than the preamble estimate. */
+ZTEST(gfsk_d2, test_refine_cfo)
+{
+	static const double ebn0s[] = {99.0, 14.0};
+	static const double frac[] = {0.15, -0.12, 0.05};
+
+	for (unsigned int e = 0; e < ARRAY_LEN(ebn0s); e++) {
+		for (unsigned int c = 0; c < ARRAY_LEN(frac); c++) {
+			struct scen s = {.rb = 1.3e6, .fs = 4e6, .h = 0.5, .bt = 0.5,
+					 .cfo = frac[c] * 1.3e6, .ebn0_db = ebn0s[e]};
+			struct gfsk_d2_cfg cfg = cfg_of(&s, GFSK_D2_DET_SYMBOL);
+			static struct gfsk_sync sync;
+			struct gfsk_sync_match m;
+			size_t ns, found = 0;
+			int32_t est0, ref, applied;
+			uint32_t back;
+
+			make_flrc_bits(60U);
+			render(&s, 53U + 60U);
+			total_n -= (size_t)(NTAIL * s.fs / s.rb);
+			ns = run_d2(&cfg, 1000, true, syms);
+			est0 = gfsk_d2_cfo_hz(&d2);
+			gfsk_sync_init(&sync);
+			zassert_equal(gfsk_sync_set(&sync, 0, pattern_of(21U, 32U), 32U, 2), 0);
+			for (size_t k = 0; k < ns && found == 0U; k++) {
+				(void)gfsk_d2_sync_push(&sync, &syms[k]);
+				if (gfsk_sync_take(&sync, &m)) {
+					found = k + 1U;
+				}
+			}
+			zassert_true(found != 0U, "no sync word");
+			back = (uint32_t)(ns - 1U - (m.bit_pos + 31U));
+			ref = gfsk_d2_refine_cfo(&d2, back, pattern_of(21U, 32U), 32U, false);
+			zassert_not_equal(ref, INT32_MIN);
+			zassert_equal(gfsk_d2_cfo_hz(&d2), est0, "apply = false must not change the CFO");
+			applied = gfsk_d2_refine_cfo(&d2, back, pattern_of(21U, 32U), 32U, true);
+			zassert_equal(applied, ref);
+			zassert_equal(gfsk_d2_cfo_hz(&d2), ref);
+			printk("refine ebn0 %d cfo %d: preamble estimate error %d Hz, refined error %d Hz\n",
+			       (int)ebn0s[e], (int)s.cfo, est0 - (int)s.cfo, ref - (int)s.cfo);
+			zassert_true(abs(ref - (int)s.cfo) <= 10000, "refined %d, set %d", ref, (int)s.cfo);
+			zassert_true(abs(ref - (int)s.cfo) < abs(est0 - (int)s.cfo),
+				     "refinement no better: %d against %d", ref - (int)s.cfo,
+				     est0 - (int)s.cfo);
+		}
+	}
+	/* A pattern the ring does not hold, or without both polarities, is refused. */
+	zassert_equal(gfsk_d2_refine_cfo(&d2, 200U, 0x5555U, 16U, false), INT32_MIN);
+	zassert_equal(gfsk_d2_refine_cfo(&d2, 10U, 0U, 16U, false), INT32_MIN);
+}
+
+/* How many preamble bits the search pattern can reach back over, in front of the 32 bit word. */
+ZTEST(gfsk_d2, test_sync_preamble_reach)
+{
+	static const double rbs[] = {1.3e6, 0.65e6, 0.26e6};
+	unsigned int worst = 21U;
+
+	for (unsigned int k = 0; k < ARRAY_LEN(rbs); k++) {
+		unsigned int best = 0;
+
+		for (unsigned int n = 1; n <= 16U; n++) {
+			int e;
+
+			sync_pre = n;
+			e = sync_trip(rbs[k], 4e6, 0.1 * rbs[k], 20.0, false, 0.5, 0.0);
+			if (e < 0 || e > 1) {
+				break;
+			}
+			best = n;
+		}
+		sync_pre = 0;
+		printk("sync reach rb %d: word plus %u preamble bits\n", (int)rbs[k], best);
+		worst = MIN(worst, best);
+	}
+	zassert_true(worst >= 8U, "only %u preamble bits reached", worst);
+}
+
+/* out_cap is enough for any input; the drop counter counts what a smaller buffer loses. */
+ZTEST(gfsk_d2, test_out_cap_dropped)
+{
+	struct scen s = {.rb = 1.3e6, .fs = 4e6, .h = 0.5, .bt = 0.5, .ppm = 150.0,
+			 .ebn0_db = 99, .ndata = 200U};
+	struct gfsk_d2_cfg cfg = cfg_of(&s, GFSK_D2_DET_SYMBOL);
+	unsigned int nbits = make_bits(s.ndata);
+	size_t ref = 0, got = 0, at;
+
+	render(&s, nbits);
+	zassert_equal(gfsk_d2_init(&d2, &cfg), 0);
+	for (at = 0; at < total_n; at += 1000U) {
+		size_t c = MIN(1000U, total_n - at);
+
+		if (at == lead_n / 1000U * 1000U) {
+			gfsk_d2_acquire(&d2);
+		}
+		ref += gfsk_d2_push(&d2, &xi[at], &xq[at], c, syms,
+				    gfsk_d2_out_cap(&d2, c));
+	}
+	zassert_equal(gfsk_d2_dropped(&d2), 0U);
+	zassert_true(ref > nbits - 40U);
+	zassert_equal(gfsk_d2_init(&d2, &cfg), 0);
+	for (at = 0; at < total_n; at += 1000U) {
+		size_t c = MIN(1000U, total_n - at);
+
+		if (at == lead_n / 1000U * 1000U) {
+			gfsk_d2_acquire(&d2);
+		}
+		got += gfsk_d2_push(&d2, &xi[at], &xq[at], c, syms, 1U);
+	}
+	zassert_true(gfsk_d2_dropped(&d2) > 0U);
+	zassert_equal(got + gfsk_d2_dropped(&d2), ref, "kept %zu, dropped %u, all %zu", got,
+		      gfsk_d2_dropped(&d2), ref);
+}
+
+/* Multiply-accumulates per input sample, in the units of the 4 samples per symbol formula (6 nt + 25) / ratio. */
+ZTEST(gfsk_d2, test_op_counts)
+{
+	static const double rbs[] = {1.3e6, 1.04e6, 0.65e6, 0.52e6, 0.325e6, 0.26e6};
+
+	printk("MAC per input sample, d2 at 4 MS/s: real taps 2 nt, complex taps (IF) 4 nt, plus 25 a"
+	       " symbol output, over input samples per output (half a symbol); 4 sps: (6 nt + 25) / ratio\n");
+	for (unsigned int k = 0; k < ARRAY_LEN(rbs); k++) {
+		struct gfsk_d2_cfg cfg = {.in_rate_hz = 4000000U, .bit_rate_hz = (uint32_t)rbs[k]};
+		double per_out = 4e6 / (2.0 * rbs[k]);
+		double off, on;
+
+		zassert_equal(gfsk_d2_init(&d2, &cfg), 0);
+		off = (2.0 * d2.nt + 25.0) / per_out;
+		cfg.if_hz = 1000000;
+		zassert_equal(gfsk_d2_init(&d2, &cfg), 0);
+		on = (4.0 * d2.nt + 25.0) / per_out;
+		printk("rb %d: nt %u, IF off %d.%02d, IF on %d.%02d MAC per input sample (a mixer: +4)\n",
+		       (int)rbs[k], d2.nt, (int)off, (int)(off * 100) % 100, (int)on,
+		       (int)(on * 100) % 100);
+		zassert_true(on > off);
+	}
+}
+
+
 ZTEST(gfsk_d2, test_init_limits)
 {
 	struct gfsk_d2_cfg cfg = {.in_rate_hz = 4000000U, .bit_rate_hz = 1300000U};
@@ -638,18 +954,29 @@ ZTEST(gfsk_d2, test_init_limits)
 	zassert_equal(gfsk_d2_init(&d2, &cfg), -EINVAL, "filter beyond the taps");
 	cfg.in_rate_hz = 2000000U;
 	zassert_equal(gfsk_d2_init(&d2, &cfg), 0);
+	/* A BT whose taps overflow 16 bits is refused, not wrapped. */
+	cfg.in_rate_hz = 4000000U;
+	cfg.bit_rate_hz = 1300000U;
+	cfg.bt_q8 = 512U;
+	zassert_equal(gfsk_d2_init(&d2, &cfg), -EINVAL);
+	cfg.bt_q8 = 256U;
+	zassert_equal(gfsk_d2_init(&d2, &cfg), 0);
 }
 
 #ifdef CONFIG_GFSK_D2_SWEEP
 
 #define NSW 60000U
 
+static unsigned int sweep_slips; /* timing slips counted over a sweep */
+
 static double ber_d2(const struct scen *s, uint8_t det, unsigned int nbits)
 {
 	struct gfsk_d2_cfg cfg = cfg_of(s, det);
 	size_t ns = run_d2(&cfg, 4000, true, syms);
+	unsigned int e = errors_d2(syms, ns, nbits);
 
-	return (double)errors_d2(syms, ns, nbits) / (double)(nbits - 24U);
+	sweep_slips += slip_count;
+	return (double)e / (double)(nbits - 24U);
 }
 
 /* Eb/N0 at BER 1e-3 by log-linear interpolation of the table, or 99 when never reached. */
@@ -704,9 +1031,53 @@ ZTEST(gfsk_d2, test_sweep)
 				printk("%5d   %10d  %10d  %10d  %10d\n", (int)e, (int)lrint(b1[n] * 1e6),
 				       (int)lrint(b2[n] * 1e6), (int)lrint(b3[n] * 1e6), (int)lrint(b4[n] * 1e6));
 			}
+			printk("timing slips in the d2 columns: %u\n", sweep_slips);
+			sweep_slips = 0;
 			printk("Eb/N0 at BER 1e-3 in centi dB (9900: not reached): d2 symbol %d, d2 half %d, d2 IF %d, 4 sps %d\n",
 			       (int)lrint(ebn0_at(db, b1, n) * 100), (int)lrint(ebn0_at(db, b2, n) * 100),
 			       (int)lrint(ebn0_at(db, b3, n) * 100), (int)lrint(ebn0_at(db, b4, n) * 100));
+		}
+	}
+}
+
+/*
+ * Where the implementation loss goes: Eb/N0 at BER 1e-3 (centi dB) with the receive filter's BT, the
+ * exact carrier offset given instead of estimated, and the timing slips, at 1.3 Mb/s.
+ */
+ZTEST(gfsk_d2, test_loss)
+{
+	static const uint16_t bts_q8[] = {0, 128, 154, 179, 205, 256};
+	static const double cfos[] = {0.0, 0.1};
+
+	for (unsigned int c = 0; c < ARRAY_LEN(cfos); c++) {
+		for (unsigned int v = 0; v < 2U * ARRAY_LEN(bts_q8); v++) {
+			double db[17], ber[17];
+			unsigned int n = 0;
+			bool exact = v >= ARRAY_LEN(bts_q8);
+
+			sweep_slips = 0;
+			for (double e = 8.0; e <= 16.01; e += 0.5, n++) {
+				struct scen s = {.rb = 1.3e6, .fs = 4e6, .h = 0.5, .bt = 0.5,
+						 .cfo = cfos[c] * 1.3e6, .ebn0_db = e,
+						 .ndata = NSW - NPRE};
+				struct gfsk_d2_cfg cfg = cfg_of(&s, GFSK_D2_DET_SYMBOL);
+				unsigned int nbits = make_bits(s.ndata);
+
+				cfg.bt_q8 = bts_q8[v % ARRAY_LEN(bts_q8)];
+				if (exact) {
+					cfg.cfo_hz = (int32_t)lrint(s.cfo);
+					cfg.flags = GFSK_D2_NO_CFO_EST;
+				}
+				render(&s, nbits);
+				db[n] = e;
+				ber[n] = (double)errors_d2(syms, run_d2(&cfg, 4000, true, syms), nbits) /
+					 (double)(nbits - 24U);
+				sweep_slips += slip_count;
+			}
+			printk("loss cfo %d%% rx BT %d/100 %s: Eb/N0 at 1e-3 %d centi dB, slips %u\n",
+			       (int)(cfos[c] * 100), (int)(bts_q8[v % ARRAY_LEN(bts_q8)] * 100 / 256),
+			       exact ? "exact CFO" : "estimated CFO", (int)lrint(ebn0_at(db, ber, n) * 100),
+			       sweep_slips);
 		}
 	}
 }
