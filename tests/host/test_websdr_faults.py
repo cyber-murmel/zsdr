@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Fault injection on a real board (ring design stage 5): reloads, zero window, injected drops. After each case
 the `ring` shell command must show all slots free and nothing in flight. Skipped unless WEBSDR_URL names the
-board (http://host/ or ws://host/iq) and WEBSDR_SSH the board's SSH shell ([user@]host)."""
+board (http://host/ or ws://host/iq) and WEBSDR_CONSOLE=roc selects the board's UART shell on the ROC. The
+console opens once per session (it resets the board; see websdr_board.py)."""
 
 import asyncio
 import json
@@ -29,13 +30,21 @@ PAUSE_S = 5.0
 SETTLE_S = 2.0
 RCVBUF = 4096
 
-pytestmark = pytest.mark.skipif(not (URL and wb.SSH), reason="no board: set WEBSDR_URL=http://<board>/ and WEBSDR_SSH=<host>")
+pytestmark = pytest.mark.skipif(not (URL and wb.ENABLED),
+                                reason="no board: set WEBSDR_URL=http://<board>/ and WEBSDR_CONSOLE=roc")
+
+
+@pytest.fixture(scope="session")
+def console():
+    c = wb.Console(URL)
+    yield c
+    c.close()
 
 
 @pytest.fixture(autouse=True)
-def slots_free_after():
+def slots_free_after(console):
     yield
-    text, idle = wb.wait_idle()
+    text, idle = wb.wait_idle(console)
     assert idle, f"slots not all free ({wb.SLOTS}) or data in flight after the stream stopped:\n{text}"
 
 
@@ -150,13 +159,13 @@ def test_zero_window_then_resume():
 
 
 @pytest.mark.skip(reason="needs ring drop shell command (stage 5 firmware)")
-def test_drop_injection_recovers():
+def test_drop_injection_recovers(console):
     permille = 10  # 1 %
-    wb.shell(f"ring drop {permille}")
+    console.shell(f"ring drop {permille}")
     try:
         r = ws_probe.probe(URL, 30, RATE)
         print(ws_probe.summary(r))
     finally:
-        wb.shell("ring drop 0")
+        console.shell("ring drop 0")
     fails, r = stream_run(RUN_S)
     assert not fails, f"{fails}; lossat {r['loss_at']} gapat {r['gap_at']}"
