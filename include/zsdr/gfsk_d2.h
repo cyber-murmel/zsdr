@@ -59,8 +59,9 @@
  * Acquisition (gfsk_d2_acquire(), or the optional power trigger): on the alternating preamble
  * the products d[n] d[n+1] are all exp(j 2 pi 2 cfo / Rb) (the data terms cancel), whatever the
  * sampling phase, so one stage of cfg.acq_syms symbols (10) closes the timing loop with a wide
- * bandwidth and sums the products at once; one arctangent turns the sum into the offset, which
- * goes to the output rotator; then the loop narrows for the data. The offset the estimator can
+ * bandwidth and sums the products at once (not those of the first 3 symbols: the burst start and
+ * the loop pulling in biased the estimate by -0.015 Rb); one arctangent turns the sum into the
+ * offset, which goes to the output rotator; then the loop narrows for the data. The offset the estimator can
  * take is below Rb / 4. The carrier offset starts from the nominal cfg.cfo_hz at every
  * acquisition. After the sync word is found, gfsk_d2_refine_cfo() refines it on the 32 known bits.
  *

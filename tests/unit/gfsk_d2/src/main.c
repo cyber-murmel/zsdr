@@ -805,7 +805,7 @@ ZTEST(gfsk_d2, test_set_cfo_continuity)
 	}
 }
 
-/* The refinement on the 32 sync word bits is much better than the preamble estimate. */
+/* The refinement on the 32 sync word bits holds where the 7 product preamble estimate scatters. */
 ZTEST(gfsk_d2, test_refine_cfo)
 {
 	static const double ebn0s[] = {99.0, 14.0};
@@ -846,9 +846,11 @@ ZTEST(gfsk_d2, test_refine_cfo)
 			printk("refine ebn0 %d cfo %d: preamble estimate error %d Hz, refined error %d Hz\n",
 			       (int)ebn0s[e], (int)s.cfo, est0 - (int)s.cfo, ref - (int)s.cfo);
 			zassert_true(abs(ref - (int)s.cfo) <= 10000, "refined %d, set %d", ref, (int)s.cfo);
-			zassert_true(abs(ref - (int)s.cfo) < abs(est0 - (int)s.cfo),
-				     "refinement no better: %d against %d", ref - (int)s.cfo,
-				     est0 - (int)s.cfo);
+			/* The preamble estimate is unbiased now (the first symbols stay out of its sum): clean
+			 * both are within 5 kHz (0.025 Rb), at 14 dB the 7 products of the preamble scatter
+			 * by 10 kHz and more while the 32 bit refinement stays within a few kHz. */
+			zassert_true(abs(est0 - (int)s.cfo) <= 20000, "preamble estimate %d, set %d", est0,
+				     (int)s.cfo);
 		}
 	}
 	/* A pattern the ring does not hold, or without both polarities, is refused. */
@@ -963,6 +965,74 @@ ZTEST(gfsk_d2, test_init_limits)
 	zassert_equal(gfsk_d2_init(&d2, &cfg), 0);
 }
 
+/*
+ * The modulator's symbol timing: the frequency pulse of one bit (the phase of a frame with the bit set
+ * against one without) is centred on the bit's centre, burst start + (k + 1.5) symbols, so the
+ * receiver's boundary instants are the integers. Measured at 16 samples a symbol.
+ */
+ZTEST(gfsk_d2, test_modx_pulse_centre)
+{
+	static const float bts[] = {0.0f, 0.5f, 0.7f};
+
+	for (unsigned int b = 0; b < ARRAY_LEN(bts); b++) {
+		struct gfsk_modx_cfg cfg = {.bit_rate_hz = 1000000, .sample_rate_hz = 16000000, .h = 0.25f,
+					    .bt = bts[b], .amp = 20000, .nbits = 16};
+		static struct zsdr_iq16 zero[1024];
+		struct gfsk_modx mod;
+		size_t nfr0, nfr1;
+		double sum = 0, mom = 0;
+		uint8_t pl0[2] = {0x00, 0x00}, pl1[2] = {0x00, 0x08};  /* bit 12 set */
+
+		zassert_true(gfsk_modx_init(&mod, &cfg, pl0, 2) > 0);
+		nfr0 = gfsk_modx_render(&mod, zero, 1024);
+		memcpy(frame, zero, nfr0 * sizeof(zero[0]));
+		zassert_true(gfsk_modx_init(&mod, &cfg, pl1, 2) > 0);
+		nfr1 = gfsk_modx_render(&mod, zero, 1024);
+		zassert_equal(nfr0, nfr1);
+		for (size_t m = 1; m < nfr0; m++) {
+			double a0 = atan2(frame[m].q, frame[m].i) - atan2(frame[m - 1].q, frame[m - 1].i);
+			double a1 = atan2(zero[m].q, zero[m].i) - atan2(zero[m - 1].q, zero[m - 1].i);
+			double df = a1 - a0;
+
+			df -= 2.0 * 3.14159265358979 * floor(df / (2.0 * 3.14159265358979) + 0.5);
+			sum += df;
+			mom += df * ((double)m - 0.5);
+		}
+		/* the frame starts one symbol before bit 0: bit 12 is centred at 12 + 1.5 symbols */
+		printk("modx bt %d/100: frequency pulse centroid %d/1000 symbol (expected 13500), area %d mrad\n",
+		       (int)lrint(bts[b] * 100), (int)lrint(mom / sum / 16.0 * 1000.0), (int)lrint(sum * 1000.0));
+		zassert_within(mom / sum / 16.0, 13.5, 0.01, "centroid");
+	}
+}
+
+/*
+ * The preamble estimate at zero carrier offset has no bias: with the first symbols of the burst in
+ * its sum it sat at -0.015 Rb (the carrier lead and the half formed steps), which cost 0.4 dB.
+ */
+ZTEST(gfsk_d2, test_cfo_estimate_bias)
+{
+	for (unsigned int r = 0; r < 2U; r++) {
+		double rb = r == 0U ? 1.3e6 : 0.26e6;
+		double sum = 0.0, sum2 = 0.0;
+
+		for (unsigned int t = 0; t < 16U; t++) {
+			struct scen s = {.rb = rb, .fs = 4e6, .h = 0.5, .bt = 0.5, .ebn0_db = 13.0, .ndata = 600};
+			struct gfsk_d2_cfg cfg = cfg_of(&s, GFSK_D2_DET_SYMBOL);
+			double est;
+
+			render(&s, make_bits(s.ndata));
+			(void)run_d2(&cfg, 4000, true, syms);
+			est = (double)gfsk_d2_cfo_hz(&d2) / rb;
+			sum += est;
+			sum2 += est * est;
+		}
+		printk("cfo estimate rb %d: mean %d/10000 Rb, rms %d/10000\n", (int)(rb / 1e3),
+		       (int)lrint(sum / 16.0 * 1e4), (int)lrint(sqrt(sum2 / 16.0) * 1e4));
+		zassert_true(fabs(sum / 16.0) < 0.006, "bias %d/10000 Rb", (int)lrint(sum / 16.0 * 1e4));
+		zassert_true(sqrt(sum2 / 16.0) < 0.012, "rms %d/10000 Rb", (int)lrint(sqrt(sum2 / 16.0) * 1e4));
+	}
+}
+
 #ifdef CONFIG_GFSK_D2_SWEEP
 
 #define NSW 60000U
@@ -1040,45 +1110,284 @@ ZTEST(gfsk_d2, test_sweep)
 	}
 }
 
+/* Eb/N0 at BER 1e-3 (centi dB) of d2 at the receive BT, the carrier offset (fraction of Rb) estimated
+ * or given exactly; the timing slips of the sweep go to sweep_slips. */
+static int d2_loss_centi_db(double rb, double cfo, uint16_t bt_q8, bool exact)
+{
+	double db[20], ber[20];
+	unsigned int n = 0;
+
+	sweep_slips = 0;
+	for (double e = 8.0; e <= 16.01; e += 0.5, n++) {
+		struct scen s = {.rb = rb, .fs = 4e6, .h = 0.5, .bt = 0.5, .cfo = cfo * rb, .ebn0_db = e,
+				 .ndata = NSW - NPRE};
+		struct gfsk_d2_cfg cfg = cfg_of(&s, GFSK_D2_DET_SYMBOL);
+		unsigned int nbits = make_bits(s.ndata);
+
+		cfg.bt_q8 = bt_q8;
+		if (exact) {
+			cfg.cfo_hz = (int32_t)lrint(s.cfo);
+			cfg.flags = GFSK_D2_NO_CFO_EST;
+		}
+		render(&s, nbits);
+		db[n] = e;
+		ber[n] = (double)errors_d2(syms, run_d2(&cfg, 4000, true, syms), nbits) / (double)(nbits - 24U);
+		sweep_slips += slip_count;
+	}
+	return (int)lrint(ebn0_at(db, ber, n) * 100);
+}
+
 /*
  * Where the implementation loss goes: Eb/N0 at BER 1e-3 (centi dB) with the receive filter's BT, the
- * exact carrier offset given instead of estimated, and the timing slips, at 1.3 Mb/s.
+ * exact carrier offset given instead of estimated, and the timing slips.
  */
 ZTEST(gfsk_d2, test_loss)
 {
-	static const uint16_t bts_q8[] = {0, 128, 154, 179, 205, 256};
+	static const uint16_t bts_q8[] = {0, 128, 154, 179};
 	static const double cfos[] = {0.0, 0.1};
+	static const double rbs[] = {1.3e6, 0.26e6};
 
-	for (unsigned int c = 0; c < ARRAY_LEN(cfos); c++) {
-		for (unsigned int v = 0; v < 2U * ARRAY_LEN(bts_q8); v++) {
-			double db[17], ber[17];
-			unsigned int n = 0;
-			bool exact = v >= ARRAY_LEN(bts_q8);
+	for (unsigned int c = 0; c < ARRAY_LEN(rbs) * ARRAY_LEN(cfos) * 2U; c++) {
+		double rb = rbs[c / (ARRAY_LEN(cfos) * 2U)];
+		double cfo = cfos[(c / 2U) % ARRAY_LEN(cfos)];
+		bool exact = (c & 1U) != 0U;
 
-			sweep_slips = 0;
-			for (double e = 8.0; e <= 16.01; e += 0.5, n++) {
-				struct scen s = {.rb = 1.3e6, .fs = 4e6, .h = 0.5, .bt = 0.5,
-						 .cfo = cfos[c] * 1.3e6, .ebn0_db = e,
-						 .ndata = NSW - NPRE};
-				struct gfsk_d2_cfg cfg = cfg_of(&s, GFSK_D2_DET_SYMBOL);
-				unsigned int nbits = make_bits(s.ndata);
+		for (unsigned int v = 0; v < ARRAY_LEN(bts_q8); v++) {
+			int centi = d2_loss_centi_db(rb, cfo, bts_q8[v], exact);
 
-				cfg.bt_q8 = bts_q8[v % ARRAY_LEN(bts_q8)];
-				if (exact) {
-					cfg.cfo_hz = (int32_t)lrint(s.cfo);
-					cfg.flags = GFSK_D2_NO_CFO_EST;
-				}
-				render(&s, nbits);
-				db[n] = e;
-				ber[n] = (double)errors_d2(syms, run_d2(&cfg, 4000, true, syms), nbits) /
-					 (double)(nbits - 24U);
-				sweep_slips += slip_count;
-			}
-			printk("loss cfo %d%% rx BT %d/100 %s: Eb/N0 at 1e-3 %d centi dB, slips %u\n",
-			       (int)(cfos[c] * 100), (int)(bts_q8[v % ARRAY_LEN(bts_q8)] * 100 / 256),
-			       exact ? "exact CFO" : "estimated CFO", (int)lrint(ebn0_at(db, ber, n) * 100),
-			       sweep_slips);
+			printk("loss rb %d cfo %d%% rx BT %d/100 %s: Eb/N0 at 1e-3 %d centi dB, slips %u\n",
+			       (int)(rb / 1e3), (int)(cfo * 100), bts_q8[v] * 100 / 256,
+			       exact ? "exact CFO" : "estimated CFO", centi, sweep_slips);
 		}
+	}
+}
+
+/* ---- Diagnosis: a float receiver at the known symbol instants (test only) ---- */
+
+#define FL_QTAP 1U /* Q15 taps */
+#define FL_QPOS 2U /* positions on the 1/32 sample row grid */
+#define FL_YLIM 4U /* the magnitude limit of the integer chain (14 bit peak) */
+
+static void fl_filt(const struct scen *s, double bt, double t, unsigned int flags, double *yi, double *yq)
+{
+	double sps = s->fs / s->rb;
+	unsigned int nt = 2U * (unsigned int)ceil(1.5 * sps);
+	double sigma = 0.13251 / bt;
+	double w[64], sum = 0.0, ai = 0.0, aq = 0.0;
+	long n0;
+	double fr;
+
+	if (flags & FL_QPOS) {
+		t = floor(t * 32.0 + 0.5) / 32.0;
+	}
+	n0 = (long)floor(t) - (long)(nt / 2U) + 1;
+	fr = t - floor(t);
+	for (unsigned int k = 0; k < nt; k++) {
+		double tau = ((double)k - (double)(nt / 2U) + 1.0 - fr) / sps;
+
+		w[k] = fabs(tau) > 1.5 ? 0.0 : exp(-0.5 * tau * tau / (sigma * sigma));
+		sum += w[k];
+	}
+	for (unsigned int k = 0; k < nt; k++) {
+		w[k] /= sum;
+		if (flags & FL_QTAP) {
+			w[k] = floor(w[k] * 32768.0 + 0.5) / 32768.0;
+		}
+		ai += w[k] * xi[n0 + (long)k];
+		aq += w[k] * xq[n0 + (long)k];
+	}
+	if (flags & FL_YLIM) {
+		double pk = fmax(fabs(ai), fabs(aq));
+
+		if (pk > 16383.0) {
+			ai *= 16383.0 / pk;
+			aq *= 16383.0 / pk;
+		}
+	}
+	*yi = ai;
+	*yq = aq;
+}
+
+/* BER of the one symbol detector of the float filter, instants at bit boundary + delta symbols. */
+static double fl_ber(const struct scen *s, double bt, double delta, unsigned int flags,
+		     unsigned int nbits, double *mean, double *sdev)
+{
+	double sps = s->fs / s->rb;
+	unsigned int errs = 0, cnt = 0;
+	double m1 = 0, v1 = 0, m0 = 0, v0 = 0;
+	unsigned int n1 = 0, n0c = 0;
+	double pi_ = 0, pq = 0, pm = 0;
+
+	for (unsigned int k = 8; k < nbits; k++) {
+		double yi, yq, di, dq, mag;
+
+		if (k == 8) {
+			fl_filt(s, bt, (double)lead_n + (1.0 + (double)k + delta) * sps, flags, &pi_, &pq);
+		}
+		fl_filt(s, bt, (double)lead_n + (2.0 + (double)k + delta) * sps, flags, &yi, &yq);
+		di = yi * pi_ + yq * pq;
+		dq = yq * pi_ - yi * pq;
+		mag = sqrt(di * di + dq * dq);
+		pm += mag;
+		if ((dq > 0.0) != (txbits[k] != 0U)) {
+			errs++;
+		}
+		if (txbits[k] != 0U) {
+			m1 += dq; v1 += dq * dq; n1++;
+		} else {
+			m0 += dq; v0 += dq * dq; n0c++;
+		}
+		cnt++;
+		pi_ = yi;
+		pq = yq;
+	}
+	if (mean != NULL) {
+		pm /= (double)cnt;
+		*mean = (m1 / n1 - m0 / n0c) / 2.0 / pm;
+		*sdev = sqrt((v1 / n1 - (m1 / n1) * (m1 / n1) + v0 / n0c - (m0 / n0c) * (m0 / n0c)) / 2.0) / pm;
+	}
+	return (double)errs / (double)cnt;
+}
+
+static double fl_ebn0(double rb, double bt, double delta, unsigned int flags)
+{
+	double db[20], ber[20];
+	unsigned int n = 0;
+
+	for (double e = 6.0; e <= 15.01; e += 0.5, n++) {
+		struct scen s = {.rb = rb, .fs = 4e6, .h = 0.5, .bt = 0.5, .ebn0_db = e,
+				 .ndata = NSW - NPRE};
+		unsigned int nbits = make_bits(s.ndata);
+
+		render(&s, nbits);
+		db[n] = e;
+		ber[n] = fl_ber(&s, bt, delta, flags, nbits, NULL, NULL);
+	}
+	return ebn0_at(db, ber, n);
+}
+
+ZTEST(gfsk_d2, test_ideal)
+{
+	static const double rbs[] = {1.3e6, 0.26e6};
+	static const double dels[] = {-0.25, -0.15, -0.08, 0.0, 0.08, 0.15, 0.25};
+
+	for (unsigned int r = 0; r < ARRAY_LEN(rbs); r++) {
+		for (double bt = 0.5; bt < 0.81; bt += 0.1) {
+			printk("ideal rb %d bt %d/100 delta (sym) -.25 -.15 -.08 0 .08 .15 .25:",
+			       (int)(rbs[r] / 1e3), (int)lrint(bt * 100));
+			for (unsigned int d = 0; d < ARRAY_LEN(dels); d++) {
+				printk(" %d", (int)lrint(fl_ebn0(rbs[r], bt, dels[d], 0) * 100));
+			}
+			printk("\n");
+		}
+	}
+}
+
+/* The statistics of one run of d2 with the truth known: instant offsets and soft values. */
+struct inst_stat {
+	double so, so2, mu[2], sq[2];
+	unsigned int cnt, nn[2];
+};
+
+static void inst_note(struct inst_stat *st, double rel, int bit, double soft)
+{
+	double off = rel - floor(rel + 0.5);
+	unsigned int pol = txbits[bit];
+
+	st->so += off;
+	st->so2 += off * off;
+	st->cnt++;
+	st->mu[pol] += soft;
+	st->sq[pol] += soft * soft;
+	st->nn[pol]++;
+}
+
+static void inst_run(const struct scen *s, unsigned int nbits, struct inst_stat *st)
+{
+	struct gfsk_d2_cfg cfg = cfg_of(s, GFSK_D2_DET_SYMBOL);
+	double sps = s->fs / s->rb;
+	unsigned int got = 0;
+
+	zassert_equal(gfsk_d2_init(&d2, &cfg), 0);
+	for (size_t at = 0; at < total_n; at++) {
+		double rel;
+		int bit;
+
+		if (at == lead_n) {
+			gfsk_d2_acquire(&d2);
+		}
+		if (gfsk_d2_push(&d2, &xi[at], &xq[at], 1, syms + got, 1) == 0U) {
+			continue;
+		}
+		rel = ((double)(d2.last_pos >> 20) / 4096.0 - (double)lead_n) / sps;
+		bit = (int)lrint(rel) - 2;
+		if (got >= 300U && bit >= 0 && (unsigned int)bit < nbits) {
+			inst_note(st, rel, bit, syms[got].soft / 512.0);
+		}
+		got++;
+	}
+}
+
+/* d2 symbol instants against the truth (burst start + (1 + k) symbols), and the soft value statistics. */
+ZTEST(gfsk_d2, test_instants)
+{
+	static const double ebs[] = {13.0, 40.0};
+
+	for (unsigned int c = 0; c < 4U; c++) {
+		struct scen s = {.rb = c < 2U ? 1.3e6 : 0.26e6, .fs = 4e6, .h = 0.5, .bt = 0.5,
+				 .ebn0_db = ebs[c & 1U], .ndata = 20000};
+		struct inst_stat st = {0};
+		unsigned int nbits = make_bits(s.ndata);
+		double fm, m1, m0;
+
+		render(&s, nbits);
+		inst_run(&s, nbits, &st);
+		fm = st.so / st.cnt;
+		m1 = st.mu[1] / st.nn[1];
+		m0 = st.mu[0] / st.nn[0];
+		printk("instants rb %d eb %d: offset mean %d/1000 sigma %d/1000 symbol; soft mean %d / %d, sigma %d / %d (x1/1000, bit 1 / bit 0)\n",
+		       (int)(s.rb / 1e3), (int)s.ebn0_db, (int)lrint(fm * 1000),
+		       (int)lrint(sqrt(st.so2 / st.cnt - fm * fm) * 1000), (int)lrint(m1 * 1000),
+		       (int)lrint(m0 * 1000), (int)lrint(sqrt(st.sq[1] / st.nn[1] - m1 * m1) * 1000),
+		       (int)lrint(sqrt(st.sq[0] / st.nn[0] - m0 * m0) * 1000));
+	}
+}
+
+/* Float receiver at the known instants with soft statistics: the reference of test_instants. */
+ZTEST(gfsk_d2, test_ideal_soft)
+{
+	static const double ebs[] = {13.0, 40.0};
+
+	for (unsigned int c = 0; c < 4U; c++) {
+		struct scen s = {.rb = c < 2U ? 1.3e6 : 0.26e6, .fs = 4e6, .h = 0.5, .bt = 0.5,
+				 .ebn0_db = ebs[c & 1U], .ndata = 20000};
+		unsigned int nbits = make_bits(s.ndata);
+		double m, sd;
+
+		render(&s, nbits);
+		(void)fl_ber(&s, 0.7, 0.0, 0, nbits, &m, &sd);
+		printk("float ideal rb %d eb %d: soft mean %d sigma %d (x1/1000)\n", (int)(s.rb / 1e3),
+		       (int)s.ebn0_db, (int)lrint(m * 1000), (int)lrint(sd * 1000));
+	}
+}
+
+/* Ablation: Eb/N0 at BER 1e-3, centi dB, from the float receiver at the true instants towards d2. */
+ZTEST(gfsk_d2, test_ablation)
+{
+	for (unsigned int r = 0; r < 2U; r++) {
+		double rb = r == 0U ? 1.3e6 : 0.26e6;
+
+		printk("ablation rb %d (centi dB at 1e-3):\n", (int)(rb / 1e3));
+		printk("  float, true instants, rx BT 0.7: %d\n", (int)lrint(fl_ebn0(rb, 0.7, 0.0, 0) * 100));
+		printk("  + Q15 taps: %d\n", (int)lrint(fl_ebn0(rb, 0.7, 0.0, FL_QTAP) * 100));
+		printk("  + row positions: %d\n", (int)lrint(fl_ebn0(rb, 0.7, 0.0, FL_QTAP | FL_QPOS) * 100));
+		printk("  + Y limit: %d\n", (int)lrint(fl_ebn0(rb, 0.7, 0.0, FL_QTAP | FL_QPOS | FL_YLIM) * 100));
+		printk("  float, rx BT 0.5: %d, 0.6: %d\n", (int)lrint(fl_ebn0(rb, 0.5, 0.0, 0) * 100),
+		       (int)lrint(fl_ebn0(rb, 0.6, 0.0, 0) * 100));
+		printk("  d2 rx BT 0.7 exact CFO: %d, estimated CFO: %d\n", d2_loss_centi_db(rb, 0.0, 0, true),
+		       d2_loss_centi_db(rb, 0.0, 0, false));
+		printk("  d2 rx BT 0.5 exact CFO: %d, 0.6: %d\n", d2_loss_centi_db(rb, 0.0, 128, true),
+		       d2_loss_centi_db(rb, 0.0, 154, true));
 	}
 }
 

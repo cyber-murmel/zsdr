@@ -24,6 +24,10 @@
 #define ZETA         0.707
 #define QUIET_SYMS   8U
 #define DEFAULT_ACQ_SYMS 10U
+/* Symbols of the acquisition whose d stays out of the CFO sum: the start of the burst (the carrier
+ * lead, the first half formed phase steps) and the timing loop still pulling in. Summed, they put a
+ * bias of -0.015 Rb into the estimate at zero offset (0.4 dB at 13 dB Eb/N0). */
+#define ACQ_SKIP     3U
 #define CLK_AVG_SHIFT 8 /* the clock estimate averages the loop's frequency term over 2^8 symbols */
 #define TAP_MAX      32767 /* a tap has to fit int16: a receive filter that narrow is refused */
 
@@ -505,10 +509,12 @@ static int64_t timing_loop(struct gfsk_d2 *recv, int32_t err)
  * together (their angle does not depend on where the symbol is sampled). */
 static void acquisition_step(struct gfsk_d2 *recv, int32_t diff_i, int32_t diff_q)
 {
-	cfo_accumulate(recv, diff_i, diff_q);
+	if (recv->cnt >= ACQ_SKIP) {
+		cfo_accumulate(recv, diff_i, diff_q);
+	}
 	if (++recv->cnt >= recv->cfg.acq_syms) {
 		cfo_apply(recv);
-		recv->fr = 0; /* ten symbols of the wide loop say nothing of the clock */
+		recv->fr = 0; /* the symbols of the wide loop say nothing of the clock */
 		recv->fr_avg = 0;
 		recv->state = GFSK_D2_TRACK;
 		recv->cnt = 0;
