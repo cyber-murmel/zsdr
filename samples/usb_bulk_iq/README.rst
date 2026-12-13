@@ -8,7 +8,7 @@ usb_bulk_iq
 
 .. nav-start
 
-Previous: `lora internals <../../doc/apps/lora-internals.md>`__ · Up: `Apps <../../doc/apps/index.md>`__ · Next: `link <../../apps/link/README.rst>`__
+Previous: `flrc internals <../../doc/apps/flrc-internals.md>`__ · Up: `Apps <../../doc/apps/index.md>`__ · Next: `link <../../apps/link/README.rst>`__
 
 .. nav-end
 
@@ -104,6 +104,6 @@ See also
 
 .. nav-start
 
-Previous: `lora internals <../../doc/apps/lora-internals.md>`__ · Up: `Apps <../../doc/apps/index.md>`__ · Next: `link <../../apps/link/README.rst>`__
+Previous: `flrc internals <../../doc/apps/flrc-internals.md>`__ · Up: `Apps <../../doc/apps/index.md>`__ · Next: `link <../../apps/link/README.rst>`__
 
 .. nav-end

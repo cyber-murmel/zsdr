@@ -1,0 +1,12 @@
+{"_note": "Raw captures of the SX1280 (T3-S3, 2475 MHz, -18 dBm) by an ESP32-S3 DevKitC at 16 MS/s, signal at +4 MHz IF, trimmed to the burst plus 50 us, mixed to baseband, boxcar decimated by 4, scaled to int16 interleaved I/Q. Payload: big endian sequence number then 02 03 04 05 (what `sflrc sx sendn` sends); the sequence number differs per capture. Made with apps/flrc/tools/flrc_cap.py pack.",
+ "fs": 4000000, "fif": 0,
+ "files": [
+  {"file": "f260_1.npy", "cfg": "flrc rate=260 cr=1/1 pre=16 bt=off hdr=fixed crc=0 len=6", "rate": 260000, "sync": "8c432e8c", "header": "fixed", "crc": 0, "payload": "005b02030405"},
+  {"file": "s0_0.npy", "cfg": "flrc rate=260 bt=off hdr=fixed crc=0 len=6 sync=00000000", "rate": 260000, "sync": "00000000", "header": "fixed", "crc": 0, "payload": "005b02030405"},
+  {"file": "sA_0.npy", "cfg": "flrc rate=260 bt=off hdr=fixed crc=0 len=6 sync=0f0f0f0f", "rate": 260000, "sync": "0f0f0f0f", "header": "fixed", "crc": 0, "payload": "005b02030405"},
+  {"file": "kv_2.npy", "cfg": "flrc rate=260 bt=off hdr=var crc=1 len=6", "rate": 260000, "sync": "8c432e8c", "header": "var", "crc": 1, "payload": "00f002030405"},
+  {"file": "k1_0.npy", "cfg": "flrc rate=260 bt=off hdr=fixed crc=1 len=6", "rate": 260000, "sync": "8c432e8c", "header": "fixed", "crc": 1, "payload": "003802030405"},
+  {"file": "k2_0.npy", "cfg": "flrc rate=260 bt=off hdr=fixed crc=2 len=6", "rate": 260000, "sync": "8c432e8c", "header": "fixed", "crc": 2, "payload": "003602030405"},
+  {"file": "k3_0.npy", "cfg": "flrc rate=260 bt=off hdr=fixed crc=3 len=6", "rate": 260000, "sync": "8c432e8c", "header": "fixed", "crc": 3, "payload": "003502030405"},
+  {"file": "b5_0.npy", "cfg": "flrc rate=260 bt=0.5 hdr=fixed crc=0 len=6", "rate": 260000, "sync": "8c432e8c", "header": "fixed", "crc": 0, "payload": "005b02030405"}
+ ]}

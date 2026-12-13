@@ -112,6 +112,7 @@ chancap
 chancap/index
 lora
 lora-internals
+flrc-internals
 usb_bulk_iq
 link
 wpan
