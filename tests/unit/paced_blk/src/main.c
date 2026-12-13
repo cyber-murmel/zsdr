@@ -17,6 +17,7 @@
 #include <zephyr/ztest.h>
 
 #include <zsdr/zsdr_dsp.h>
+#include <zdsp/design.h>
 #include <zsdr/zsdr_tx.h>
 
 #include "zsdr_paced_blk.h"
@@ -56,20 +57,9 @@ static bool src_input(void *user, int16_t *i, int16_t *q)
 /* zsdr_paced.c: the Blackman-windowed sinc, the same design. */
 static void fir_design(int16_t coef[][TAPS], uint32_t l)
 {
-	uint32_t n = l * TAPS;
-	double h[PBLK_MAX_L * TAPS], sum = 0.0;
+	double scratch[PBLK_MAX_L * TAPS];
 
-	for (uint32_t k = 0; k < n; k++) {
-		double x = ((double)k - (double)(n - 1U) / 2.0) / (double)l;
-
-		h[k] = zsdr_sinc(x) * (double)zsdr_window(ZSDR_WINDOW_BLACKMAN, k, n - 1U);
-		sum += h[k];
-	}
-	for (uint32_t ph = 0; ph < l; ph++) {
-		for (uint32_t k = 0; k < TAPS; k++) {
-			coef[ph][k] = (int16_t)lround(h[ph + k * l] * (double)l / sum * 32767.0);
-		}
-	}
+	zdsp_design_interp_q15(&coef[0][0], TAPS, l, TAPS, ZDSP_WIN_BLACKMAN, scratch);
 }
 
 /* The per-word path: its state and the body of zsdr_tx_paced_poll() after the store. */

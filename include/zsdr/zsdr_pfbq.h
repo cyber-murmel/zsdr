@@ -96,7 +96,7 @@ struct zsdr_pfbq {
 size_t zsdr_pfbq_mem_size(const struct zsdr_pfbq_cfg *cfg);
 
 /*
- * Designs the prototype (zsdr_pfb_proto()), quantizes it and sets the bank up in @p mem
+ * Designs the prototype (zdsp_design_pfb_proto()), quantizes it and sets the bank up in @p mem
  * (zsdr_pfbq_mem_size() bytes, 4-byte aligned). 0, -EINVAL for an unsupported @p cfg (or a gain
  * the taps do not fit in int16 for), -ENOMEM if @p len is short.
  */

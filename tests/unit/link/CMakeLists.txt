@@ -22,4 +22,6 @@ target_include_directories(app PRIVATE
   ${LINK_SRC_DIR}
   ${CMAKE_CURRENT_LIST_DIR}/../../../include
   ${CMAKE_CURRENT_LIST_DIR}/../../common/include)
+include(${CMAKE_CURRENT_LIST_DIR}/../../../lib/dsp/zdsp.cmake)
+zdsp_add(app MODULES design)
 set_source_files_properties(${LINK_PORTABLE_SOURCES} PROPERTIES COMPILE_OPTIONS "-U__ZEPHYR__")

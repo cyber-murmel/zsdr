@@ -7,7 +7,7 @@
  * and decodes it; or decodes a real capture (link_perf.py dump).
  *
  *   cc -O2 -Wall -Isrc -I../../include src/ofdm.c src/ofdm_frame.c src/qam.c src/rs.c src/bch.c \
- *      src/hamming.c tools/ofdm_sim.c -lm -o /tmp/ofdm_sim
+ *      src/hamming.c ../../lib/dsp/design/design.c tools/ofdm_sim.c -lm -o /tmp/ofdm_sim
  *   BW=16 CH=52 MOD=64qam /tmp/ofdm_sim [capture.bin]
  *
  * Environment: BW (MHz), CH, CPDIV, MOD (bpsk .. 64qam, default all), AMP,
@@ -24,6 +24,7 @@
 #include <time.h>
 
 #include <zsdr/zsdr_dsp.h>
+#include <zdsp/design.h>
 
 #include "ofdm.h"
 #include "ofdm_frame.h"
@@ -120,12 +121,8 @@ static void channel(size_t len, unsigned int off, double snr_db, double cfo_hz, 
 	int ntaps = multipath ? 3 : 1;
 
 	/* Low pass at 0.45 of the receive rate (Hann window), unity gain. */
+	zdsp_design_lowpass_d(lowpass, TAPS, 0.45 / rx_div, ZDSP_WIN_HANN, ZDSP_LOWPASS_DIRECT_SINC);
 	for (int k = 0; k < TAPS; k++) {
-		double offset = k - (TAPS - 1) / 2.0, cutoff = 0.45 / rx_div;
-
-		lowpass[k] = (offset == 0.0 ? 2.0 * cutoff
-				 : sin(ZSDR_TAU * cutoff * offset) / (ZSDR_TAU / 2.0 * offset)) *
-		       (0.5 - 0.5 * cos(ZSDR_TAU * k / (TAPS - 1)));
 		tap_sum += lowpass[k];
 	}
 	for (int k = 0; k < TAPS; k++) {

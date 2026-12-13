@@ -65,6 +65,13 @@ config ZDSP_POW_FORCE_C
 	help
 	  Use the C model in place of the chip's kernel, to compare the two on a board.
 
+config ZDSP_DESIGN
+	bool
+	select ZDSP
+	help
+	  Filter design (include/zdsp/design.h): the tap builders of the receivers, the channelizer's
+	  prototype and the paced transmit's interpolator. Plain C, run once at start.
+
 config ZDSP_GATE
 	bool "Burst gate, span classifier and gate servo"
 	select ZDSP

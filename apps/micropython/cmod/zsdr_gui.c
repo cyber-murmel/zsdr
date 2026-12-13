@@ -16,6 +16,7 @@
 #include <zephyr/kernel.h>
 
 #include <zsdr/zsdr_dsp.h>
+#include <zdsp/design.h>
 #include <zsdr/zsdr_place.h>
 #if defined(CONFIG_SOC_SERIES_ESP32S3)
 #include <zsdr/zsdr.h>
@@ -44,13 +45,13 @@ struct zsdr_mp_fft *zsdr_fft_tables(uint32_t fft_size, int kind)
 		tw_n = fft_size;
 	}
 	if (win_n != fft_size || win_kind != kind) {
-		enum zsdr_window shape = kind >= 0 && kind <= ZSDR_WINDOW_RECT
-						    ? (enum zsdr_window)kind
-						    : ZSDR_WINDOW_BLACKMAN_HARRIS;
+		enum zdsp_window shape = kind >= 0 && kind <= ZDSP_WIN_RECT
+						    ? (enum zdsp_window)kind
+						    : ZDSP_WIN_BLACKMAN_HARRIS;
 
 		fft.win_sum = 0.0f;
 		for (uint32_t k = 0; k < fft_size; k++) {
-			fft.win[k] = zsdr_window(shape, k, fft_size - 1U);
+			fft.win[k] = zdsp_window(shape, k, fft_size - 1U);
 			fft.win_sum += fft.win[k];
 		}
 		win_n = fft_size;

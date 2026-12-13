@@ -8,6 +8,7 @@
 #ifndef ZDSP_RS_H_
 #define ZDSP_RS_H_
 
+#include <zdsp/design.h>
 #include <zdsp/zdsp.h>
 
 #ifdef __cplusplus
@@ -21,7 +22,7 @@ static inline void zdsp_rs_taps_init(int16_t *taps, double samples_per_chip, uin
 				  double half_width_chips, double cutoff, double off)
 {
 	const float beta = 8.0f;
-	const double i0b = (double)zsdr_bessel_i0f(beta);
+	const double i0b = (double)zdsp_bessel_i0f(beta);
 
 	for (uint32_t phase_index = 0; phase_index <= phases; phase_index++) {
 		double fraction = off + (double)phase_index / phases;
@@ -33,9 +34,9 @@ static inline void zdsp_rs_taps_init(int16_t *taps, double samples_per_chip, uin
 			long q;
 
 			if (fabs(tap_offset) < half_width_chips) {
-				window_value = (double)zsdr_bessel_i0f((float)((double)beta * sqrt(kaiser_arg < 0 ? 0 : kaiser_arg))) / i0b;
+				window_value = (double)zdsp_bessel_i0f((float)((double)beta * sqrt(kaiser_arg < 0 ? 0 : kaiser_arg))) / i0b;
 			}
-			tap_value = 2.0 * cutoff * zsdr_sinc(2.0 * cutoff * tap_offset) * window_value / samples_per_chip;
+			tap_value = 2.0 * cutoff * zdsp_sinc(2.0 * cutoff * tap_offset) * window_value / samples_per_chip;
 			q = lrint(tap_value * 32768.0);
 			taps[phase_index * stride_taps + tap_index] = (int16_t)(q > 32767 ? 32767 : (q < -32768 ? -32768 : q));
 		}

@@ -536,7 +536,7 @@ let
     src = lib.fileset.toSource {
       root = ./.;
       fileset = lib.fileset.difference
-        (lib.fileset.unions ([ ./include ./apps/link/src
+        (lib.fileset.unions ([ ./include ./apps/link/src ./lib/dsp/design/design.c
           # The sources the transmit tools share with the board.
           ./apps/vrt_49_2/src/tx_hold.h ./apps/vrt_49_2/src/tx_proto.h
           ./apps/vrt_49_2/src/tx_tone_gen.h ./lib/zsdr/src/txs/txs_wire.c
@@ -553,7 +553,8 @@ let
        cc -O2 -Wall -Isrc -I../../include src/qam.c src/rs.c src/hamming.c tools/qam_sim.c \
          -lm -o ../../qam_sim
        cc -O2 -Wall -Isrc -I../../include src/ofdm.c src/ofdm_frame.c src/qam.c src/rs.c \
-         src/bch.c src/hamming.c tools/ofdm_sim.c -lm -o ../../ofdm_sim)
+         src/bch.c src/hamming.c ../../lib/dsp/design/design.c tools/ofdm_sim.c \
+         -lm -o ../../ofdm_sim)
       ${lib.optionalString (withApp "vrt_49_2") ''
         for tool in vrt_udp vrt_fake; do
           cc -O2 -Wall -pthread -I${libvrt}/include -I${libvrt}/src \

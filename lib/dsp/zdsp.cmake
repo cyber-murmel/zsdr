@@ -16,23 +16,36 @@
 
 set(ZDSP_DIR ${CMAKE_CURRENT_LIST_DIR} CACHE INTERNAL "lib/dsp")
 
-# zdsp_module(<mod> C <src..> [BACKEND <NAME> CAP <KCONFIG_CAP> SOURCES <src..>]... [DEPENDS <mod..>])
-# The sources are relative to the calling file. A backend NAME that ends in "PIE" of a RISC-V chip
-# needs Espressif's assembler (see zdsp_add).
+# zdsp_module(<mod> C <src..> [OPTIONS <src> <compile option..>].. [BACKEND <NAME> CAP <KCONFIG_CAP> SOURCES <src..>]... [DEPENDS <mod..>])
+# The sources are relative to the calling file. Each OPTIONS group gives one C source its own compile
+# options (a file the old code built with other flags than its neighbours, as a bit exact move needs).
+# A backend NAME that ends in "PIE" of a RISC-V chip needs Espressif's assembler (see zdsp_add).
 function(zdsp_module mod)
   set(mode "")
   set(backends "")
   set(c_sources "")
   set(depends "")
   set(name "")
+  set(option_sources "")
+  set(option_flags "")
   foreach(arg IN LISTS ARGN)
-    if(arg STREQUAL "C" OR arg STREQUAL "DEPENDS" OR arg STREQUAL "BACKEND")
+    if(arg STREQUAL "OPTIONS")
+      zdsp_record_options(${mod} "${c_sources}" "${option_flags}" option_sources)
+      set(option_flags "")
+      set(mode OPTIONS_SOURCE)
+    elseif(arg STREQUAL "C" OR arg STREQUAL "DEPENDS" OR arg STREQUAL "BACKEND")
       set(mode ${arg})
     elseif(arg STREQUAL "CAP" OR arg STREQUAL "SOURCES")
       set(mode ${arg})
     elseif(mode STREQUAL "C")
       get_filename_component(abs ${arg} ABSOLUTE BASE_DIR ${CMAKE_CURRENT_LIST_DIR})
       list(APPEND c_sources ${abs})
+    elseif(mode STREQUAL "OPTIONS_SOURCE")
+      get_filename_component(option_source ${arg} ABSOLUTE BASE_DIR ${CMAKE_CURRENT_LIST_DIR})
+      list(APPEND option_sources ${option_source})
+      set(mode OPTIONS)
+    elseif(mode STREQUAL "OPTIONS")
+      list(APPEND option_flags ${arg})
     elseif(mode STREQUAL "DEPENDS")
       list(APPEND depends ${arg})
     elseif(mode STREQUAL "BACKEND")
@@ -45,12 +58,42 @@ function(zdsp_module mod)
       get_filename_component(abs ${arg} ABSOLUTE BASE_DIR ${CMAKE_CURRENT_LIST_DIR})
       set_property(GLOBAL APPEND PROPERTY ZDSP_${mod}_${name}_SOURCES ${abs})
     else()
-      message(FATAL_ERROR "zdsp_module(${mod}): ${arg} outside C, BACKEND or DEPENDS")
+      message(FATAL_ERROR "zdsp_module(${mod}): ${arg} outside C, OPTIONS, BACKEND or DEPENDS")
     endif()
   endforeach()
+  zdsp_record_options(${mod} "${c_sources}" "${option_flags}" option_sources)
   set_property(GLOBAL PROPERTY ZDSP_${mod}_C ${c_sources})
+  set_property(GLOBAL PROPERTY ZDSP_${mod}_OPTION_SOURCES ${option_sources})
   set_property(GLOBAL PROPERTY ZDSP_${mod}_BACKENDS ${backends})
   set_property(GLOBAL PROPERTY ZDSP_${mod}_DEPENDS ${depends})
+endfunction()
+
+# Ends the OPTIONS group of the last source in @p sources_var (the flags of the group so far in
+# @p flags), which must be one of the module's C sources.
+function(zdsp_record_options mod c_sources flags sources_var)
+  list(LENGTH ${sources_var} count)
+  if(count EQUAL 0)
+    return()
+  endif()
+  list(GET ${sources_var} -1 source)
+  if(NOT source IN_LIST c_sources)
+    message(FATAL_ERROR "zdsp_module(${mod}): OPTIONS for ${source}, which is not a C source (list it after C)")
+  endif()
+  set_property(GLOBAL PROPERTY ZDSP_${mod}_OPTION_FLAGS:${source} ${flags})
+endfunction()
+
+# The compile options of the module's OPTIONS groups. Without a @p target they go to the sources of the
+# calling directory (an extension of apps/multiapp compiles them there), else to the target's.
+function(zdsp_apply_options mod)
+  get_property(option_sources GLOBAL PROPERTY ZDSP_${mod}_OPTION_SOURCES)
+  foreach(source IN LISTS option_sources)
+    get_property(flags GLOBAL PROPERTY ZDSP_${mod}_OPTION_FLAGS:${source})
+    if(ARGC GREATER 1)
+      set_source_files_properties(${source} TARGET_DIRECTORY ${ARGV1} PROPERTIES COMPILE_OPTIONS "${flags}")
+    else()
+      set_source_files_properties(${source} PROPERTIES COMPILE_OPTIONS "${flags}")
+    endif()
+  endforeach()
 endfunction()
 
 # The modules DEPENDS names too, each once, dependencies first.
@@ -156,7 +199,25 @@ function(zdsp_attach target mod)
   target_sources(${target} PRIVATE ${sources})
   set_source_files_properties(${c_sources} TARGET_DIRECTORY ${target} PROPERTIES
     COMPILE_DEFINITIONS ZDSP_${MOD}_BACKEND_${backend})
+  zdsp_apply_options(${mod} ${target})
   message(STATUS "zdsp ${mod}: ${backend} (${target})")
+endfunction()
+
+# The C models of the modules named (and their DEPENDS) as a list of sources in @p out, for a build that
+# compiles the library's sources by hand into another module: the extensions of apps/multiapp
+# (CONFIG_ZSDR_AS_EXTENSION, where lib/dsp builds nothing). Their compile options and the backend define
+# are set for the sources of the calling directory. No chip backend: an extension runs the C model.
+function(zdsp_extension_sources out)
+  zdsp_resolve(order ${ARGN})
+  set(sources "")
+  foreach(mod IN LISTS order)
+    string(TOUPPER ${mod} MOD)
+    get_property(c_sources GLOBAL PROPERTY ZDSP_${mod}_C)
+    set_source_files_properties(${c_sources} PROPERTIES COMPILE_DEFINITIONS ZDSP_${MOD}_BACKEND_C)
+    zdsp_apply_options(${mod})
+    list(APPEND sources ${c_sources})
+  endforeach()
+  set(${out} ${sources} PARENT_SCOPE)
 endfunction()
 
 # zdsp_add(<target> MODULES <mod..> [REQUIRE <mod>:<BACKEND>..])

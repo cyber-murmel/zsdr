@@ -16,6 +16,7 @@
 
 #include <zsdr/zsdr.h>
 #include <zsdr/zsdr_dsp.h>
+#include <zdsp/design.h>
 #include <zsdr/zsdr_place.h>
 
 #define SAMPLES   4096U
@@ -192,7 +193,7 @@ int main(void)
 
 	printk("capture %s\n", APP_VERSION_STRING);
 	for (unsigned int k = 0; k < NFFT; k++) {
-		window[k] = zsdr_window(ZSDR_WINDOW_HANN, k, NFFT);
+		window[k] = zdsp_window(ZDSP_WIN_HANN, k, NFFT);
 		window_gain += (float)NFFT * window[k] * window[k];
 	}
 	zsdr_fft_twiddles(tw_cos, tw_sin, NFFT);

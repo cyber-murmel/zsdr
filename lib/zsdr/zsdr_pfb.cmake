@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# The channelizer's definition (zsdr_pfb.h) and its prototype design, for zsdr_pfbq.cmake and
-# the tests' float reference. The design builds with the same flags everywhere (-O2, multiply-adds
-# fused, which -std=c17 alone keeps apart), so that every app and test of a target gets the same
-# taps bit for bit.
+# The channelizer's definition (zsdr_pfb.h) and its prototype design (module design of lib/dsp,
+# zdsp_design_pfb_proto()), for zsdr_pfbq.cmake and the tests' float reference. The design builds with the
+# same flags everywhere (design.cmake: -O2, multiply-adds fused), so that every app and test of a
+# target gets the same taps bit for bit.
 
 include_guard(DIRECTORY)
 
+include(${CMAKE_CURRENT_LIST_DIR}/../dsp/zdsp.cmake)
+
 target_include_directories(app PRIVATE ${CMAKE_CURRENT_LIST_DIR}/../../include)
-target_sources(app PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src/zsdr_pfb.c)
-set_source_files_properties(${CMAKE_CURRENT_LIST_DIR}/src/zsdr_pfb.c PROPERTIES
-  COMPILE_OPTIONS "-O2;-ffp-contract=fast")
+zdsp_add(app MODULES design)

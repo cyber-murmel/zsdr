@@ -90,7 +90,7 @@ The raw OFDM PHY test from the host:
    tools/link_perf.py ofdm --rx <serial> --tx <serial> -n 100 \
            --set txgain=4 --set rxgain=32 --set bw=30 --set ch=96
 
-``tools/ofdm_sim.c`` is the OFDM host simulator. It simulates the PHY, and with ``FRAME=1`` the
+``tools/ofdm_sim.c`` is the OFDM host simulator (its build line also names ``lib/dsp/design/design.c``). It simulates the PHY, and with ``FRAME=1`` the
 link frames, with ``ACK=1`` the ACKs, with ``SPLIT=1`` the two-CPU split. It also decodes a
 capture saved with ``dump``.
 

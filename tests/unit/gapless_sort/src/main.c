@@ -15,6 +15,7 @@
 #include <zephyr/ztest.h>
 
 #include <zsdr/zsdr_dsp.h>
+#include <zdsp/design.h>
 #include <test_rng.h>
 
 #include "zsdr_gapless_sort.h"
@@ -60,12 +61,7 @@ static void band_noise(double width, double offset)
 	static double wi[N + TAPS], wq[N + TAPS], h[TAPS];
 	double fc = width / 2.0 / FS;
 
-	for (int k = 0; k < TAPS; k++) {
-		double x = k - (TAPS - 1) / 2.0;
-
-		h[k] = 2.0 * fc * zsdr_sinc(2.0 * fc * x) *
-		       (0.54 - 0.46 * cos(ZSDR_TAU * k / (TAPS - 1)));
-	}
+	zdsp_design_lowpass_d(h, TAPS, fc, ZDSP_WIN_HAMMING, 0U);
 	for (int k = 0; k < N + TAPS; k++) {
 		wi[k] = test_rng_gauss();
 		wq[k] = test_rng_gauss();

@@ -17,6 +17,7 @@
 #include <zephyr/sys/util.h>
 
 #include <esp_attr.h>
+#include <zdsp/design.h>
 #include <zsdr/zsdr.h>
 #include <zsdr/zsdr_dsp.h>
 #include <zsdr/zsdr_paced.h>
@@ -419,22 +420,10 @@ static void fill_down(void)
 /* Blackman-windowed sinc low-pass at the input Nyquist frequency, split into L phases (Q15). */
 static void fir_design(uint32_t interp)
 {
-	uint32_t total_taps = interp * FIR_TAPS;
-	double impulse[FIR_MAX_L * FIR_TAPS], sum = 0.0;
+	double impulse[FIR_MAX_L * FIR_TAPS];
 
-	for (uint32_t k = 0; k < total_taps; k++) {
-		double sinc_arg = ((double)k - (double)(total_taps - 1U) / 2.0) / (double)interp;
-
-		impulse[k] = zsdr_sinc(sinc_arg) *
-			     (double)zsdr_window(ZSDR_WINDOW_BLACKMAN, k, total_taps - 1U);
-		sum += impulse[k];
-	}
-	for (uint32_t phase = 0; phase < interp; phase++) {
-		for (uint32_t k = 0; k < FIR_TAPS; k++) {
-			txp.coef[phase][k] = (int16_t)lround(impulse[phase + k * interp] *
-							     (double)interp / sum * 32767.0);
-		}
-	}
+	zdsp_design_interp_q15(&txp.coef[0][0], FIR_TAPS, interp, FIR_TAPS, ZDSP_WIN_BLACKMAN,
+			       impulse);
 }
 
 unsigned int zsdr_tx_paced_power_max(void)

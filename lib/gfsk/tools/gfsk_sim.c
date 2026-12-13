@@ -7,7 +7,7 @@
  * ADC, mix by -fs/4, every 4th sample), then the real demodulator. Prints symbol and packet
  * error rates against SNR for variants of the demodulator's parameters.
  *
- *   cc -O2 -Wall -DGFSK_REF_TUNABLE -I../../../apps/ubertooth/src -I../../../include ../gfsk_ref.c ../../../apps/ubertooth/src/ubt_rssi.c gfsk_sim.c \
+ *   cc -O2 -Wall -DGFSK_REF_TUNABLE -I../../../apps/ubertooth/src -I../../../include ../gfsk_ref.c ../../../apps/ubertooth/src/ubt_rssi.c ../../dsp/design/design.c gfsk_sim.c \
  *      -lm -o gfsk_sim
  *   MOD=ble SNRS=8:20:1 ./gfsk_sim                 (BER table, one line per SNR)
  *   MOD=br CFO=100000 PPM=-100 SWEEP=disc:1,2 ./gfsk_sim
@@ -47,6 +47,7 @@
 #include <string.h>
 
 #include <zsdr/zsdr_dsp.h>
+#include <zdsp/design.h>
 
 #include <zsdr/gfsk_ref.h>
 
@@ -548,12 +549,8 @@ static void add_wifi(struct cf *signal, size_t len, const struct params *params,
 	float *noise_i = malloc((len + WT) * sizeof(float)), *noise_q = malloc((len + WT) * sizeof(float));
 	double cutoff = params->wbw / 2.0 * 1e6 / FS16;
 
+	zdsp_design_lowpass_d(taps, WT + 1U, cutoff, ZDSP_WIN_HAMMING, ZDSP_LOWPASS_DIRECT_SINC);
 	for (int j = 0; j <= WT; j++) {
-		double offset = j - WT / 2.0;
-		double tap = offset == 0 ? 2.0 * cutoff
-					 : sin(ZSDR_TAU * cutoff * offset) / (ZSDR_TAU / 2.0 * offset);
-
-		taps[j] = tap * (0.54 - 0.46 * cos(ZSDR_TAU * j / WT));
 		sum += taps[j] * taps[j];
 	}
 	for (size_t index = 0; index < len + WT; index++) {
@@ -1161,13 +1158,8 @@ static void decim_lowpass(struct params *params, const char *name)
 	double cutoff = env_f("DECIMFC", 2.0) * 1e6 / FS16;
 
 	params->decim_n = atoi(name + 2);
-	for (int k = 0; k < params->decim_n; k++) {
-		double offset = k - (params->decim_n - 1) / 2.0;
-		double window = params->decim_n > 1 ? 0.54 - 0.46 * cos(ZSDR_TAU * k / (params->decim_n - 1)) : 1;
-
-		params->decim_h[k] = (offset == 0 ? 2.0 * cutoff
-						  : sin(ZSDR_TAU * cutoff * offset) / (ZSDR_TAU / 2.0 * offset)) * window;
-	}
+	zdsp_design_lowpass_d(params->decim_h, params->decim_n > 0 ? (uint32_t)params->decim_n : 0U, cutoff,
+			      ZDSP_WIN_HAMMING, ZDSP_LOWPASS_DIRECT_SINC);
 }
 
 /* The ring's decimation filter from DECIM, at DC gain 1. */

@@ -10,7 +10,7 @@ shift and DC: a sample is (item << shift) + (2^shift - 1) / 2 - dc, I and Q apar
 raw >> shift (a floor), so an item stands for the middle of its step; that it takes the DC off
 without the floor's bias is checked against a model of the C6's quantizer. Frame m exists when
 pair m D was received; it is complete when its whole window was. The prototype is designed as
-zsdr_pfb.c does (Kaiser-windowed sinc, cutoff fs / (2 M), beta for 60 dB, DC gain 1) and its
+design_pfb.c does (Kaiser-windowed sinc, cutoff fs / (2 M), beta for 60 dB, DC gain 1) and its
 response is checked: -6 dB at fs / (2 M), at least 60 dB down from fs / M on for T = 8.
 
 Writes src/pfb_ref.h next to this directory (or the path given). Needs numpy:

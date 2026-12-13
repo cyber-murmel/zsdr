@@ -15,6 +15,7 @@
 #include <esp_attr.h>
 #include <zsdr/zsdr.h>
 #include <zsdr/zsdr_dsp.h>
+#include <zdsp/design.h>
 #include <zsdr/zsdr_rx.h>
 #include <zsdr/zsdr_place.h>
 
@@ -449,7 +450,7 @@ static unsigned int spectrum(unsigned int frames, double *mean_i, double *mean_q
 			continue;
 		}
 		for (unsigned int k = 0; k < FFT_N; k++) {
-			float window = zsdr_window(ZSDR_WINDOW_HANN, k, FFT_N);
+			float window = zdsp_window(ZDSP_WIN_HANN, k, FFT_N);
 
 			fre[k] = window * (float)blk_i[k];
 			fim[k] = window * (float)blk_q[k];

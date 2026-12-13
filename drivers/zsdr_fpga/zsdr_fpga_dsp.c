@@ -14,6 +14,7 @@
 #include <zsdr/zsdr_fpga.h>
 #include <zsdr/zsdr_fpga_regs.h>
 #include <zsdr/zsdr_dsp.h>
+#include <zdsp/design.h>
 #include <zsdr/util/check.h>
 
 /* dB per L unit: L is 256 log2 of power. */
@@ -51,7 +52,7 @@ int zsdr_fpga_dsp_config(const struct device *dev, const struct zsdr_fpga_dsp *c
 
 	/* The first half of a periodic window (the gateware mirrors it), Q15. */
 	for (uint32_t k = 0; k < fft_size; k++) {
-		float tap = zsdr_window(cfg->window, k, fft_size);
+		float tap = zdsp_window(cfg->window, k, fft_size);
 
 		sum += tap;
 		if (k < fft_size / 2) {

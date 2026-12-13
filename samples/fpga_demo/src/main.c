@@ -17,6 +17,7 @@
 #include <zsdr/zsdr_fpga.h>
 #include <zsdr/zsdr_fpga_regs.h>
 #include <zsdr/zsdr_dsp.h>
+#include <zdsp/design.h>
 #ifdef CONFIG_ZSDR
 #include <zsdr/zsdr.h>
 #include <zsdr/zsdr_rx.h>
@@ -221,7 +222,7 @@ static int cmd_dsp(const struct shell *sh, size_t argc, char **argv)
 	uint32_t repeat = argc > 4 ? MAX(strtoul(argv[4], NULL, 0), 1) : 1;
 	const struct zsdr_fpga_trace trace = {.flags = ZSDR_FPGA_SP_CENTER};
 	const struct zsdr_fpga_dsp dsp = {
-		.log2n = log2n, .window = ZSDR_WINDOW_BLACKMAN_HARRIS, .alpha = 0.5f,
+		.log2n = log2n, .window = ZDSP_WIN_BLACKMAN_HARRIS, .alpha = 0.5f,
 		.frames_per_line = fpl, .cols = GFX_W,
 		.wf_min_db = -90.0f, .wf_max_db = -10.0f,
 		.tr_top_db = 0.0f, .tr_bottom_db = -100.0f, .tr_rows = SP_H,
@@ -373,7 +374,7 @@ static int cmd_radio(const struct shell *sh, size_t argc, char **argv)
 	uint8_t fmt = argc > 4 ? strtoul(argv[4], NULL, 0) : ZSDR_FPGA_FMT_WORD32;
 	const struct zsdr_fpga_trace trace = {.flags = ZSDR_FPGA_SP_CENTER};
 	const struct zsdr_fpga_dsp dsp = {
-		.log2n = 9, .window = ZSDR_WINDOW_BLACKMAN_HARRIS, .alpha = 0.25f,
+		.log2n = 9, .window = ZDSP_WIN_BLACKMAN_HARRIS, .alpha = 0.25f,
 		.frames_per_line = 8, .cols = GFX_W,
 		.wf_min_db = -95.0f, .wf_max_db = -35.0f,
 		.tr_top_db = -10.0f, .tr_bottom_db = -110.0f, .tr_rows = SP_H,

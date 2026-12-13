@@ -17,6 +17,7 @@
 #include <zsdr/zsdr_fpga.h>
 #include <zsdr/zsdr_fpga_regs.h>
 #include <zsdr/zsdr_dsp.h>
+#include <zdsp/design.h>
 
 static const struct device *const fpga = DEVICE_DT_GET(DT_NODELABEL(fpga));
 static const struct device *const disp = DEVICE_DT_GET(DT_CHOSEN(zephyr_display));
@@ -93,7 +94,7 @@ static int16_t levels[320];
 ZTEST(zsdr_fpga, test_dsp_tone)
 {
 	const struct zsdr_fpga_dsp dsp = {
-		.log2n = 9, .window = ZSDR_WINDOW_BLACKMAN_HARRIS, .alpha = 1.0f,
+		.log2n = 9, .window = ZDSP_WIN_BLACKMAN_HARRIS, .alpha = 1.0f,
 		.frames_per_line = 2, .cols = 320,
 		.wf_min_db = -90.0f, .wf_max_db = 0.0f,
 		.tr_top_db = 0.0f, .tr_bottom_db = -100.0f, .tr_rows = 80,

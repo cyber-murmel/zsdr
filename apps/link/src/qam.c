@@ -13,6 +13,7 @@
 #include <string.h>
 
 #include <zsdr/zsdr_dsp.h>
+#include <zdsp/design.h>
 
 #include "hamming.h"
 #include "qam.h"
@@ -310,9 +311,9 @@ static float rc(float symbols)
 	float scaled = 2.0f * beta * symbols;
 
 	if (fabsf(1.0f - scaled * scaled) < 1e-5f) {
-		return ZSDR_TAU_F / 8.0f * zsdr_sincf(1.0f / (2.0f * beta));
+		return ZSDR_TAU_F / 8.0f * zdsp_sincf(1.0f / (2.0f * beta));
 	}
-	return zsdr_sincf(symbols) * cosf(ZSDR_TAU_F / 2.0f * beta * symbols) / (1.0f - scaled * scaled);
+	return zdsp_sincf(symbols) * cosf(ZSDR_TAU_F / 2.0f * beta * symbols) / (1.0f - scaled * scaled);
 }
 
 static inline __attribute__((always_inline)) void pulse_table_add(struct qam_tx *transmitter, int span_index, int phase,

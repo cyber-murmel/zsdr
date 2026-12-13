@@ -117,6 +117,14 @@ if(CONFIG_ZSDR_CHANCAP)
                               "-O3;-ffp-contract=fast")
 endif()
 
+# The design module's builders (lib/dsp/design) are called by the ring, the paced path and the channelizer. lib/dsp
+# builds nothing in an extension (CONFIG_ZSDR_AS_EXTENSION), so apps/multiapp compiles the module with the library.
+if(CONFIG_ZSDR_AS_EXTENSION AND CONFIG_ZDSP_DESIGN)
+  include(${CMAKE_CURRENT_LIST_DIR}/../dsp/zdsp.cmake)
+  zdsp_extension_sources(ZDSP_DESIGN_SOURCES design)
+  list(APPEND ZSDR_SOURCES ${ZDSP_DESIGN_SOURCES})
+endif()
+
 set(ZSDR_INCLUDES ${ESP_SDR_UPSTREAM_DIR}/main/common)
 if(CONFIG_ZSDR_DIAG OR CONFIG_ZSDR_DIAG16)
   # The hal's glue leaves the PARLIO low-level headers out of the include path.

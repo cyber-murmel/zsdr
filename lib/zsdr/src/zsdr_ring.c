@@ -33,6 +33,7 @@
 #include <soc/interrupt_core1_reg.h>
 #include <soc/soc.h>
 
+#include <zdsp/design.h>
 #include <zsdr/zsdr.h>
 #include <zsdr/zsdr_arb.h>
 #include <zsdr/zsdr_dsp.h>
@@ -271,16 +272,8 @@ static const int16_t rot_masks[24] __aligned(16) ZSDR_DATA(TABLE, rot_masks) = {
 };
 
 #if defined(CONFIG_ZSDR_RING_FIR)
-static float kaiser_tap(uint32_t i, uint32_t tap_count, float cutoff)
-{
-	float centered = (float)i - 0.5f * (float)(tap_count - 1U);
-	float sinc_arg = 2.0f * cutoff * centered;
-	float sinc = zsdr_sincf(sinc_arg);
-	float ratio = 2.0f * centered / (float)(tap_count - 1U);
-
-	return 2.0f * cutoff * sinc * zsdr_bessel_i0f(5.65f * sqrtf(fmaxf(0.0f, 1.0f - ratio * ratio))) /
-	       zsdr_bessel_i0f(5.65f);
-}
+/* Kaiser window parameter of both stages (about 60 dB stop band). */
+#define KAISER_BETA 5.65f
 
 static void fstage_init(struct fstage *stage, uint32_t decimation, uint32_t tap_count, uint32_t shift)
 {
@@ -302,7 +295,7 @@ static void fstage_init(struct fstage *stage, uint32_t decimation, uint32_t tap_
 		float kaiser_taps[18];
 
 		for (uint32_t i = 0; i < 18U; i++) {
-			kaiser_taps[i] = kaiser_tap(i, 18U, cutoff);
+			kaiser_taps[i] = zdsp_design_kaiser_tap(i, 18U, cutoff, KAISER_BETA);
 		}
 		for (uint32_t i = 0; i < tap_count; i++) {
 			taps_f[i] = 0.0f;
@@ -316,7 +309,7 @@ static void fstage_init(struct fstage *stage, uint32_t decimation, uint32_t tap_
 		}
 	} else {
 		for (uint32_t i = 0; i < own_taps; i++) {
-			taps_f[i] = kaiser_tap(i, own_taps, cutoff);
+			taps_f[i] = zdsp_design_kaiser_tap(i, own_taps, cutoff, KAISER_BETA);
 		}
 	}
 	for (uint32_t i = 0; i < own_taps; i++) {

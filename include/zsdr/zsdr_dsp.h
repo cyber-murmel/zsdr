@@ -7,8 +7,8 @@
  * @brief Small signal processing helpers shared by the library, the apps, the tests and the
  * host tools.
  *
- * The turn constant, windows, sinc, the Kaiser window's I0 and beta, an in-place radix-2 FFT and
- * whole-cycle tone tables. Header only, plain C and libm without Zephyr, so that host builds
+ * The turn constant, an in-place radix-2 FFT and whole-cycle tone tables (windows, sinc and the
+ * filter design are in <zdsp/design.h>). Header only, plain C and libm without Zephyr, so that host builds
  * (apps/link/tools, apps/osmosdr/tools) and the native_sim unit tests use the same code.
  */
 
@@ -32,119 +32,6 @@ extern "C" {
 #define ZSDR_TAU   6.28318530717958647692
 /** ZSDR_TAU as a float. */
 #define ZSDR_TAU_F 6.28318530717958647692f
-
-/** Window shapes, in the order of gnuradio.fft.window's kinds. */
-enum zsdr_window {
-	/** 0.54 - 0.46 cos. */
-	ZSDR_WINDOW_HAMMING,
-	/** 0.5 - 0.5 cos. */
-	ZSDR_WINDOW_HANN,
-	/** 0.42 - 0.5 cos + 0.08 cos 2. */
-	ZSDR_WINDOW_BLACKMAN,
-	/** All ones. */
-	ZSDR_WINDOW_RECT,
-	/** Four-term Blackman-Harris. */
-	ZSDR_WINDOW_BLACKMAN_HARRIS,
-};
-
-/**
- * @brief One window coefficient.
- *
- * @param kind Window shape.
- * @param k Index, 0 to @p span.
- * @param span The index of the window's far end: n - 1 for a symmetric window of n
- *        coefficients (filter design), n for a periodic one (spectra).
- * @return The coefficient at @p k.
- */
-static inline float zsdr_window(enum zsdr_window kind, uint32_t k, uint32_t span)
-{
-	float x = ZSDR_TAU_F * (float)k / (float)span;
-
-	switch (kind) {
-	case ZSDR_WINDOW_HAMMING:
-		return 0.54f - 0.46f * cosf(x);
-	case ZSDR_WINDOW_HANN:
-		return 0.5f - 0.5f * cosf(x);
-	case ZSDR_WINDOW_BLACKMAN:
-		return 0.42f - 0.5f * cosf(x) + 0.08f * cosf(2.0f * x);
-	case ZSDR_WINDOW_RECT:
-		return 1.0f;
-	default:
-		return 0.35875f - 0.48829f * cosf(x) + 0.14128f * cosf(2.0f * x) -
-		       0.01168f * cosf(3.0f * x);
-	}
-}
-
-/**
- * @brief Normalized sinc.
- *
- * @param x Argument.
- * @return sin(pi x) / (pi x), 1 near 0.
- */
-static inline float zsdr_sincf(float x)
-{
-	float a = ZSDR_TAU_F / 2.0f * x;
-
-	return fabsf(x) < 1e-6f ? 1.0f : sinf(a) / a;
-}
-
-/**
- * @brief Normalized sinc in double precision (host tools, filter design).
- *
- * @param x Argument.
- * @return sin(pi x) / (pi x), 1 near 0.
- */
-static inline double zsdr_sinc(double x)
-{
-	double a = ZSDR_TAU / 2.0 * x;
-
-	return fabs(x) < 1e-9 ? 1.0 : sin(a) / a;
-}
-
-/**
- * @brief Modified Bessel function of the first kind, order 0, for Kaiser windows.
- *
- * The power series, stopped once a term no longer changes a float sum (the window betas in use
- * need some 20 terms).
- *
- * @param x Argument.
- * @return I0(@p x).
- */
-static inline float zsdr_bessel_i0f(float x)
-{
-	float s = 1.0f, t = 1.0f;
-
-	for (int k = 1; k < 50; k++) {
-		float q = x / (2.0f * (float)k);
-
-		t *= q * q;
-		s += t;
-		if (t < 1e-9f * s) {
-			break;
-		}
-	}
-	return s;
-}
-
-/**
- * @brief Kaiser's beta for a stop band attenuation.
- *
- * A Kaiser window coefficient is I0(beta sqrt(1 - r^2)) / I0(beta), r from -1 to 1 over the
- * window (zsdr_bessel_i0f()).
- *
- * @param db Stop band attenuation, dB.
- * @return beta (0 below 21 dB: a rectangular window).
- */
-static inline float zsdr_kaiser_beta(float db)
-{
-	if (db > 50.0f) {
-		return 0.1102f * (db - 8.7f);
-	}
-	if (db >= 21.0f) {
-		return 0.5842f * powf(db - 21.0f, 0.4f) + 0.07886f * (db - 21.0f);
-	}
-	return 0.0f;
-}
 
 /**
  * @brief Twiddle factors for zsdr_fft().

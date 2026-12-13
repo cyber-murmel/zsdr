@@ -15,6 +15,7 @@
 #include <zsdr/zsdr_fpga.h>
 #include <zsdr/zsdr_fpga_regs.h>
 #include <zsdr/zsdr_dsp.h>
+#include <zdsp/design.h>
 #include <zsdr/zsdr_place.h>
 
 #include "py/obj.h"
@@ -97,8 +98,8 @@ static mp_obj_t fpga_dsp(size_t n_args, const mp_obj_t *args)
 	dsp = (struct zsdr_fpga_dsp){
 		.log2n = log2n,
 		/* gnuradio.fft.window kinds: 0..3 as they are, others Blackman-Harris. */
-		.window = kind >= 0 && kind <= ZSDR_WINDOW_RECT ? (enum zsdr_window)kind
-								 : ZSDR_WINDOW_BLACKMAN_HARRIS,
+		.window = kind >= 0 && kind <= ZDSP_WIN_RECT ? (enum zdsp_window)kind
+								 : ZDSP_WIN_BLACKMAN_HARRIS,
 		.alpha = mp_obj_get_float(args[2]),
 		.frames_per_line = CLAMP(mp_obj_get_int(args[3]), 0, 255),
 		.cols = mp_obj_get_int(args[4]),

@@ -101,7 +101,7 @@ int zsdr_fpga_redraw(const struct device *dev, bool waterfall, bool spectrum);
 /** @brief The DSP chain's settings. */
 struct zsdr_fpga_dsp {
 	uint8_t log2n;		/**< FFT size, 4..9 */
-	uint8_t window;		/**< enum zsdr_window */
+	uint8_t window;		/**< enum zdsp_window */
 	bool overlap;		/**< frames overlap by half */
 	float alpha;		/**< exponential average weight of a new frame, 1: none */
 	uint8_t frames_per_line; /**< 0: lines only on demand */

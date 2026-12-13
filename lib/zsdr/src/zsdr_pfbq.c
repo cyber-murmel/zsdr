@@ -32,6 +32,7 @@
 
 #include <zephyr/toolchain.h>
 
+#include <zdsp/design.h>
 #include <zsdr/zsdr_dsp.h>
 
 #include "zsdr_pfb_impl.h"
@@ -600,7 +601,7 @@ int zsdr_pfbq_init(struct zsdr_pfbq *pfb, const struct zsdr_pfbq_cfg *cfg, void 
 
 	/* The prototype, in the history's room (scratch until the first push). */
 	proto = (float *)(void *)(pfb->hist + 2U * (pfb->cap + 4U * pfb->d));
-	zsdr_pfb_proto(proto, pfb->m, taps_per_branch, cfg->stop_db != 0.0f ? cfg->stop_db : 60.0f,
+	zdsp_design_pfb_proto(proto, pfb->m, taps_per_branch, cfg->stop_db != 0.0f ? cfg->stop_db : 60.0f,
 		       cfg->gain != 0.0f ? cfg->gain : 1.0f);
 	tap_shift = taps_scale_shift(proto, pfb->l);
 	if (tap_shift < 0) {

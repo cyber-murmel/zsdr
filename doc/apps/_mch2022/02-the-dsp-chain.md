@@ -2,7 +2,7 @@
 
 Per frame:
 
-1. The window (Q15, from `zsdr_window()`) and a halving. <!-- term-ok -->
+1. The window (Q15, from `zdsp_window()`) and a halving. <!-- term-ok -->
 2. A radix-2 FFT that halves every stage.
 3. `L = 256 log2 |X|^2` plus 512 per halving plus an offset that puts a full-scale tone at 0 dB.
 4. The average `s += F(L - s)`, from a table that makes it the linear exponential average of

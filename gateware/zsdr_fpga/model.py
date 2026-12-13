@@ -164,7 +164,7 @@ def log2_units(p):
 
 
 def window_q15(kind, n):
-    """Window coefficients (Q15, the first half; the second mirrors it), as zsdr_window()
+    """Window coefficients (Q15, the first half; the second mirrors it), as zdsp_window()
     makes them: 0 rectangular, 1 Hann, 5 Blackman-Harris; periodic (span n)."""
     out = []
     for k in range(n // 2):

@@ -25,6 +25,7 @@
 #include <math.h>
 #include <string.h>
 
+#include <zdsp/design.h>
 #include <zsdr/zsdr_dsp.h>
 
 #include "zsdr_pfb_impl.h"
@@ -47,10 +48,10 @@
 
 /* ---- prototype ---- */
 
-/* The prototype (zsdr_pfb_proto()) into p->h branch-major. @p w holds L floats of scratch. */
+/* The prototype (zdsp_design_pfb_proto()) into p->h branch-major. @p w holds L floats of scratch. */
 static void design(struct zsdr_pfb *p, float stop_db, float gain, float *w)
 {
-	zsdr_pfb_proto(w, p->m, p->t, stop_db, gain);
+	zdsp_design_pfb_proto(w, p->m, p->t, stop_db, gain);
 	for (unsigned int r = 0; r < p->m; r++) {
 		for (unsigned int k = 0; k < p->t; k++) {
 			p->h[r * p->t + k] = w[r + k * p->m];

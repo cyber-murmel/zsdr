@@ -49,14 +49,6 @@
 /* The first frame, or frames before it were left out: m does not follow the last frame's. */
 #define ZSDR_PFB_GAP      0x02U
 
-/*
- * The prototype of a bank of @p channels channels and @p taps_per_branch taps a branch (the one
- * the banks design): channels * taps_per_branch taps to @p taps in natural order, DC gain
- * @p gain, for a stop band of @p stop_db.
- */
-void zsdr_pfb_proto(float *taps, unsigned int channels, unsigned int taps_per_branch,
-		    float stop_db, float gain);
-
 /* ---- burst detector ---- */
 
 /* Event flags. */

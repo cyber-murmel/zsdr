@@ -30,6 +30,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include <zdsp/design.h>
 #include <zsdr/zsdr_dsp.h>
 
 #define CHANCAP_M_MAX     16U /* channels of one PFB */
@@ -58,33 +59,9 @@ static inline int16_t chancap_sat16(int64_t value)
 static inline void chancap_design_lowpass(int16_t *taps, unsigned int tap_count, float cutoff,
 					  float beta)
 {
-	float windowed_taps[CHANCAP_L_MAX], sum = 0.0f;
-	float i0b = zsdr_bessel_i0f(beta), mid = ((float)tap_count - 1.0f) / 2.0f;
-	int32_t isum = 0;
+	float windowed_taps[CHANCAP_L_MAX];
 
-	for (unsigned int i = 0; i < tap_count; i++) {
-		float offset = (float)i - mid, position = 2.0f * offset / ((float)tap_count - 1.0f);
-		float sinc = offset == 0.0f ? 2.0f * cutoff
-					    : sinf(ZSDR_TAU_F * cutoff * offset) /
-						      ((ZSDR_TAU_F / 2.0f) * offset);
-		float win = zsdr_bessel_i0f(beta * sqrtf(1.0f - position * position)) / i0b;
-
-		windowed_taps[i] = sinc * win;
-		sum += windowed_taps[i];
-	}
-	for (unsigned int i = 0; i < tap_count; i++) {
-		taps[i] = (int16_t)lroundf(windowed_taps[i] / sum * (float)CHANCAP_H_ONE);
-		isum += taps[i];
-	}
-	/* The rounding remainder on the centre tap(s), keeping the taps symmetric within 1. */
-	if ((tap_count & 1U) != 0U) {
-		taps[tap_count / 2] = (int16_t)(taps[tap_count / 2] + (CHANCAP_H_ONE - isum));
-	} else {
-		int32_t remainder = CHANCAP_H_ONE - isum, half = remainder / 2;
-
-		taps[tap_count / 2 - 1] = (int16_t)(taps[tap_count / 2 - 1] + half);
-		taps[tap_count / 2] = (int16_t)(taps[tap_count / 2] + (remainder - half));
-	}
+	zdsp_design_kaiser_lowpass_q(taps, windowed_taps, tap_count, cutoff, beta, CHANCAP_H_SHIFT);
 }
 
 /* ---- polyphase filter bank ---- */
@@ -141,7 +118,7 @@ static inline bool chancap_pfb_init(struct chancap_pfb *bank, unsigned int chann
 	bank->k = k;
 	bank->l = k * channel_count;
 	bank->odd = odd;
-	chancap_design_lowpass(prototype, bank->l, cutoff, zsdr_kaiser_beta(atten_db));
+	chancap_design_lowpass(prototype, bank->l, cutoff, zdsp_kaiser_beta(atten_db));
 	for (unsigned int tap = 0; tap < k; tap++) {
 		for (unsigned int i = 0; i < channel_count; i++) {
 			int16_t tap_value =
@@ -556,7 +533,7 @@ static inline bool chancap_ddc_init(struct chancap_ddc *ddc, int num, unsigned i
 		ddc->cr[i] = (int16_t)lround(cos(angle_rad) * CHANCAP_TW_ONE);
 		ddc->ci[i] = (int16_t)lround(sin(angle_rad) * CHANCAP_TW_ONE);
 	}
-	chancap_design_lowpass(prototype, CHANCAP_DDC_L, cutoff, zsdr_kaiser_beta(atten_db));
+	chancap_design_lowpass(prototype, CHANCAP_DDC_L, cutoff, zdsp_kaiser_beta(atten_db));
 	/* h is symmetric; kept in window order for the dot product with the input. */
 	for (unsigned int i = 0; i < CHANCAP_DDC_L; i++) {
 		ddc->h[i] = prototype[CHANCAP_DDC_L - 1U - i];

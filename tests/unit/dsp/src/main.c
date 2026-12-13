@@ -1,15 +1,17 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * Unit test of include/zsdr/zsdr_dsp.h: the turn constant, the windows' defining values,
- * sinc, the Kaiser window's I0 and beta, the radix-2 FFT against a direct DFT (whole tables and a
- * stride through larger ones), and the whole-cycle tone period and phase. Runs on native_sim.
+ * Unit test of include/zsdr/zsdr_dsp.h and the primitives of include/zdsp/design.h: the turn constant,
+ * the windows' defining values, sinc, the Kaiser window's I0 and beta, the radix-2 FFT against a
+ * direct DFT (whole tables and a stride through larger ones), and the whole-cycle tone period and
+ * phase. Runs on native_sim.
  */
 #include <math.h>
 
 #include <zephyr/ztest.h>
 
 #include <zsdr/zsdr_dsp.h>
+#include <zdsp/design.h>
 #include <test_rng.h>
 
 #define RNG_SEED 0x853c49e6748fea9bULL
@@ -40,21 +42,21 @@ ZTEST(dsp, test_window_values)
 	const uint32_t span = 100;
 
 	/* Ends, middle and symmetry of each shape. */
-	zassert_within(zsdr_window(ZSDR_WINDOW_HANN, 0, span), 0.0f, 1e-7f);
-	zassert_within(zsdr_window(ZSDR_WINDOW_HANN, span / 2U, span), 1.0f, 1e-7f);
-	zassert_within(zsdr_window(ZSDR_WINDOW_HAMMING, 0, span), 0.08f, 1e-6f);
-	zassert_within(zsdr_window(ZSDR_WINDOW_HAMMING, span / 2U, span), 1.0f, 1e-6f);
-	zassert_within(zsdr_window(ZSDR_WINDOW_BLACKMAN, 0, span), 0.0f, 1e-6f);
-	zassert_within(zsdr_window(ZSDR_WINDOW_BLACKMAN, span / 2U, span), 1.0f, 1e-6f);
-	zassert_within(zsdr_window(ZSDR_WINDOW_BLACKMAN_HARRIS, 0, span), 6e-5f, 1e-5f);
-	zassert_within(zsdr_window(ZSDR_WINDOW_BLACKMAN_HARRIS, span / 2U, span), 1.0f,
+	zassert_within(zdsp_window(ZDSP_WIN_HANN, 0, span), 0.0f, 1e-7f);
+	zassert_within(zdsp_window(ZDSP_WIN_HANN, span / 2U, span), 1.0f, 1e-7f);
+	zassert_within(zdsp_window(ZDSP_WIN_HAMMING, 0, span), 0.08f, 1e-6f);
+	zassert_within(zdsp_window(ZDSP_WIN_HAMMING, span / 2U, span), 1.0f, 1e-6f);
+	zassert_within(zdsp_window(ZDSP_WIN_BLACKMAN, 0, span), 0.0f, 1e-6f);
+	zassert_within(zdsp_window(ZDSP_WIN_BLACKMAN, span / 2U, span), 1.0f, 1e-6f);
+	zassert_within(zdsp_window(ZDSP_WIN_BLACKMAN_HARRIS, 0, span), 6e-5f, 1e-5f);
+	zassert_within(zdsp_window(ZDSP_WIN_BLACKMAN_HARRIS, span / 2U, span), 1.0f,
 		       1e-6f);
 	for (uint32_t k = 0; k <= span; k++) {
-		zassert_equal(zsdr_window(ZSDR_WINDOW_RECT, k, span), 1.0f);
-		for (int kind = ZSDR_WINDOW_HAMMING; kind <= ZSDR_WINDOW_BLACKMAN_HARRIS;
+		zassert_equal(zdsp_window(ZDSP_WIN_RECT, k, span), 1.0f);
+		for (int kind = ZDSP_WIN_HAMMING; kind <= ZDSP_WIN_BLACKMAN_HARRIS;
 		     kind++) {
-			float a = zsdr_window((enum zsdr_window)kind, k, span);
-			float b = zsdr_window((enum zsdr_window)kind, span - k, span);
+			float a = zdsp_window((enum zdsp_window)kind, k, span);
+			float b = zdsp_window((enum zdsp_window)kind, span - k, span);
 
 			zassert_within(a, b, 1e-6f, "kind %d k %u: %f vs %f", kind, k,
 				       (double)a, (double)b);
@@ -70,25 +72,25 @@ ZTEST(dsp, test_window_periodic_hann_sum)
 	double sum = 0.0;
 
 	for (uint32_t k = 0; k < 64U; k++) {
-		sum += (double)zsdr_window(ZSDR_WINDOW_HANN, k, 64U);
+		sum += (double)zdsp_window(ZDSP_WIN_HANN, k, 64U);
 	}
 	zassert_within(sum, 32.0, 1e-5);
 }
 
 ZTEST(dsp, test_sinc)
 {
-	zassert_equal(zsdr_sincf(0.0f), 1.0f);
-	zassert_equal(zsdr_sinc(0.0), 1.0);
-	zassert_within(zsdr_sincf(0.5f), (float)(4.0 / ZSDR_TAU), 1e-6f);
-	zassert_within(zsdr_sinc(0.5), 4.0 / ZSDR_TAU, 1e-15);
-	zassert_within(zsdr_sinc(-0.5), zsdr_sinc(0.5), 1e-15);
+	zassert_equal(zdsp_sincf(0.0f), 1.0f);
+	zassert_equal(zdsp_sinc(0.0), 1.0);
+	zassert_within(zdsp_sincf(0.5f), (float)(4.0 / ZSDR_TAU), 1e-6f);
+	zassert_within(zdsp_sinc(0.5), 4.0 / ZSDR_TAU, 1e-15);
+	zassert_within(zdsp_sinc(-0.5), zdsp_sinc(0.5), 1e-15);
 	for (int k = 1; k <= 5; k++) {
-		zassert_within(zsdr_sinc((double)k), 0.0, 1e-15, "sinc(%d)", k);
-		zassert_within(zsdr_sincf((float)k), 0.0f, 1e-6f, "sincf(%d)", k);
+		zassert_within(zdsp_sinc((double)k), 0.0, 1e-15, "sinc(%d)", k);
+		zassert_within(zdsp_sincf((float)k), 0.0f, 1e-6f, "sincf(%d)", k);
 	}
 	/* Just off zero, on the other branch: still continuous. */
-	zassert_within(zsdr_sinc(1e-6), 1.0, 1e-11);
-	zassert_within(zsdr_sincf(1e-5f), 1.0f, 1e-6f);
+	zassert_within(zdsp_sinc(1e-6), 1.0, 1e-11);
+	zassert_within(zdsp_sincf(1e-5f), 1.0f, 1e-6f);
 }
 
 ZTEST(dsp, test_kaiser)
@@ -101,15 +103,15 @@ ZTEST(dsp, test_kaiser)
 			t *= (x / (2.0 * k)) * (x / (2.0 * k));
 			s += t;
 		}
-		zassert_within((double)zsdr_bessel_i0f((float)x), s, 1e-6 * s, "I0(%g)", x);
+		zassert_within((double)zdsp_bessel_i0f((float)x), s, 1e-6 * s, "I0(%g)", x);
 	}
-	zassert_equal(zsdr_bessel_i0f(0.0f), 1.0f);
-	zassert_within(zsdr_bessel_i0f(1.0f), 1.2660659f, 1e-6f);
+	zassert_equal(zdsp_bessel_i0f(0.0f), 1.0f);
+	zassert_within(zdsp_bessel_i0f(1.0f), 1.2660659f, 1e-6f);
 	/* Kaiser's formula on both branches, and the rectangular window below 21 dB. */
-	zassert_within(zsdr_kaiser_beta(60.0f), 5.65326f, 1e-5f);
-	zassert_within(zsdr_kaiser_beta(40.0f), 3.39532f, 1e-5f);
-	zassert_equal(zsdr_kaiser_beta(21.0f), 0.0f);
-	zassert_equal(zsdr_kaiser_beta(10.0f), 0.0f);
+	zassert_within(zdsp_kaiser_beta(60.0f), 5.65326f, 1e-5f);
+	zassert_within(zdsp_kaiser_beta(40.0f), 3.39532f, 1e-5f);
+	zassert_equal(zdsp_kaiser_beta(21.0f), 0.0f);
+	zassert_equal(zdsp_kaiser_beta(10.0f), 0.0f);
 }
 
 static void dft(uint32_t n)

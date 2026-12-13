@@ -19,7 +19,8 @@ Each table lists the main ztest suites of one area and what they check. The dire
 | `iq_pack` | the `vrt_49_2` S3 app's I/Q packing |
 | `vrt_49_2_s3` | the `vrt_49_2` S3 build (`src/s3/`): the replies and zsdr calls for command packets of the receive and transmit stream, the ignored input, and the receive stream's context and data packets, against golden bytes (`golden.h`) |
 | `diag_dsp` | the diagnostic-bus ring's box16 and CIC decimator, bit-exact against naive references |
-| `dsp` | the shared signal processing helpers of `zsdr_dsp.h`: windows, sinc, the Kaiser window's I0 and beta, the FFT against a direct DFT, whole-cycle tones | <!-- term-ok -->
+| `dsp` | the shared signal processing helpers: the windows, sinc, the Kaiser window's I0 and beta of `zdsp/design.h` and the FFT against a direct DFT and whole-cycle tones of `zsdr_dsp.h` | <!-- term-ok -->
+| `zdsp_design` | the filter design of `lib/dsp/design` (`zdsp/design.h`): every window, sinc, Kaiser and tap builder against the outputs the callers' own code gave before it moved there (CRC-32 and first and last value, floats as bit patterns), `zdsp_rs_taps_init`, and that the module reproduces the fixed 802.15.4 receive taps | <!-- term-ok -->
 | `lte` | the LTE crystal calibration's estimator and temperature model (below) |
 | `chancap_dsp` | the channelized + burst-gated capture's filter bank, decimator bank and detector, against a direct floating point model: tones per channel, rejection, the decimator, the detector |
 | `gapless_sort` | the C6 gapless receiver's width sorting on synthetic 80 MS/s dump words: Wi-Fi-wide noise wide; Bluetooth LE, 802.15.4 and two tones at any spacing narrow; the DC taken out; the mean frequency |

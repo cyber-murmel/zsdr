@@ -267,6 +267,7 @@ config ZSDR_PACED
 	default y
 	depends on (SOC_SERIES_ESP32C6 || SOC_SERIES_ESP32C5 || SOC_SERIES_ESP32S31) && \
 		   ZSDR_RFTEST
+	select ZDSP_DESIGN
 	help
 	  zsdr_rx_paced_*() and zsdr_tx_paced_*(): continuous receive
 	  through the modem's IQ estimator and continuous transmit through the
@@ -584,6 +585,7 @@ config ZSDR_RING_FIR
 	bool "Ring decimation by 32 to 1024 (the two-stage FIR)"
 	depends on ZSDR_RING
 	default y
+	select ZDSP_DESIGN
 	help
 	  ZSDR_RING_DECIM_MIN to ZSDR_RING_DECIM_MAX. An image that
 	  runs the ring only raw or by 4 can leave the filter out: about
@@ -652,6 +654,7 @@ config ZSDR_CHANCAP
 	bool "Channelized burst capture"
 	depends on ZSDR_RING && ESP_SPIRAM && SMP && SCHED_CPU_MASK
 	select ZSDR_RING_RAW
+	select ZDSP_DESIGN
 	help
 	  zsdr_chancap_start(): the ring without decimation into a
 	  hand-over ring in SRAM bank 2, a channelizer (filter bank or
