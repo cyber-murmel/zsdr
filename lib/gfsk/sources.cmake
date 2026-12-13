@@ -23,3 +23,12 @@ set_source_files_properties(${CMAKE_CURRENT_LIST_DIR}/gfsk_mod.c
   PROPERTIES COMPILE_OPTIONS "-O3;-fno-tree-loop-distribute-patterns")
 set_source_files_properties(${CMAKE_CURRENT_LIST_DIR}/gfsk_demod.c
   PROPERTIES COMPILE_OPTIONS "-O3;-fno-tree-loop-distribute-patterns")
+
+# The generalised modem (any bit rate, modulation index and pulse shape), which the FLRC, SX1280
+# GFSK and BLE framers use and the Ubertooth app does not: GFSK_RATE_SOURCES are the receive side
+# (rate front end to 4 samples per symbol, sync word search), GFSK_MODX_SOURCES the modulator.
+set(GFSK_RATE_SOURCES
+  ${CMAKE_CURRENT_LIST_DIR}/gfsk_rate.c
+  ${CMAKE_CURRENT_LIST_DIR}/gfsk_sync.c
+)
+set(GFSK_MODX_SOURCES ${CMAKE_CURRENT_LIST_DIR}/gfsk_modx.c)
