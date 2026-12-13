@@ -45,6 +45,7 @@ def console():
 def slots_free_after(console):
     yield
     text, idle = wb.wait_idle(console)
+    print("RING:", next((ln for ln in text.splitlines() if ln.startswith("ring ")), text))
     assert idle, f"slots not all free ({wb.SLOTS}) or data in flight after the stream stopped:\n{text}"
 
 
@@ -108,6 +109,27 @@ async def read_for(ws, secs, meter=None):
             meter.feed(m)
 
 
+RETRIES = 6
+
+
+async def connect_retry():
+    """The board serves one client: a connection that arrives before it has noticed the reset of the previous one is
+    closed at once (stream.c busy). A browser reload behaves like this; allow a few tries and count them."""
+    for tries in range(RETRIES):
+        ws = await connect()
+        await start(ws)
+        try:
+            await asyncio.wait_for(ws.recv(), 1.0)
+            RETRY_LOG.append(tries)
+            return ws
+        except Exception:
+            await asyncio.sleep(0.3)
+    raise AssertionError(f"no stream after {RETRIES} connection tries")
+
+
+RETRY_LOG = []
+
+
 def abort_tcp(ws):
     """Drop the connection without a WebSocket or TCP close handshake (RST)."""
     sock = ws.transport.get_extra_info("socket")
@@ -123,8 +145,7 @@ def stream_run(secs):
 
 def test_reloads_then_stream_within_margins():
     async def reload(i):
-        ws = await connect()
-        await start(ws)
+        ws = await connect_retry()
         await read_for(ws, 1.0)
         if i % 2:
             abort_tcp(ws)
@@ -132,7 +153,12 @@ def test_reloads_then_stream_within_margins():
             await ws.close()
 
     for i in range(RELOADS):
-        asyncio.run(reload(i))
+        try:
+            asyncio.run(reload(i))
+        except Exception as e:
+            raise AssertionError(f"reload {i} ({'abort' if i % 2 else 'close'}): {e!r}") from e
+    time.sleep(SETTLE_S)  # the board serves one client: it may still be tearing down the last reset connection
+    print("connection tries needed per reload (0 = first try):", RETRY_LOG)
     fails, r = stream_run(RUN_S)
     assert not fails, f"{fails}; lossat {r['loss_at']} gapat {r['gap_at']}"
 

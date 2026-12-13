@@ -110,7 +110,7 @@ struct stats {
 	uint32_t node_drops, node_stale, desc_waits, short_sends, ctl_full, ctxs, frames;
 };
 static struct stats st;
-static struct rt_drop drop_inj; /* `ring drop <permille>`, the sender thread's; the shell writes the rate */
+static struct rt_drop drop_inj = {.state = 0x2545f491U}; /* `ring drop <permille>`: the shell writes the rate */
 static uint32_t dropped_frames;
 
 /*
@@ -834,8 +834,7 @@ int ring_attach(int ws_sock)
 	tf_tmpl_init(&tmpl, peer_mac, lladdr->addr, v6, src_ip, dst_ip, sport, dport);
 	ip_id = (uint16_t)(k_cycle_get_32() & 0xffffU);
 	memset(&st, 0, sizeof(st));
-	rt_drop_set(&drop_inj, 0U);
-	dropped_frames = 0U;
+	dropped_frames = 0U; /* the drop rate stays: `ring drop` is set before a client connects */
 	{
 		k_spinlock_key_t key = k_spin_lock(&lock);
 
@@ -924,6 +923,10 @@ void ring_detach(void)
 		atomic_clear(&isr_armed);
 		rt_ready = false;
 		k_spin_unlock(&lock, key);
+	}
+	/* a peer that did not acknowledge everything (reset): its segments count as acknowledged, the slots go back */
+	if (rt_inited) {
+		rt_flush(&rt);
 	}
 	print_stats();
 	atomic_set(&is_active, 0);
