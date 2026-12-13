@@ -39,6 +39,7 @@ static inline void cand_clear(struct flrc_phy *rx)
 {
 	rx->ncand = 0;
 	rx->rec = false;
+	rx->rec_lost = false;
 }
 
 /* ------------------------------------------------------------------ framing primitives */
@@ -768,10 +769,36 @@ static void deliver_live(struct flrc_phy *rx, uint32_t t)
 	deliver(rx, t, gfsk_d2_cfo_hz(&rx->d2), gfsk_d2_clock_ppm(&rx->d2));
 }
 
-/* The frame that ended with record bit @p end - 1: the stamp is that of the last recorded bit less the rest. */
+/* The frame under way is given up: counted as aborted, back to the search. */
+static void drop_frame(struct flrc_phy *rx)
+{
+	rx->stats.aborted++;
+	rx->state = FLRC_PHY_ST_SEARCH;
+	cand_clear(rx);
+	gfsk_sync_reset(&rx->sync);
+}
+
+/*
+ * With bits or candidates lost the true frame may be among them (a prefix plus frame larger than
+ * the record is a design limit): a frame whose CRC fails is then a false one.
+ */
+static bool frame_is_false(const struct flrc_phy *rx)
+{
+	return rx->rec_lost && rx->crc_rx != rx->crc_reg;
+}
+
+/*
+ * The frame that ended with bit @p end - 1 (counted from the record's start, also past its end):
+ * the stamp is that of the last bit less the bits after it.
+ */
 static void deliver_rec(struct flrc_phy *rx, uint32_t end)
 {
-	deliver(rx, rx->snap_t - bits_samples(rx, rx->raw_n - end), rx->snap_cfo, rx->snap_ppm);
+	if (frame_is_false(rx)) {
+		drop_frame(rx);
+		return;
+	}
+	deliver(rx, rx->snap_t - bits_samples(rx, rx->raw_n + rx->raw_over - end), rx->snap_cfo,
+		rx->snap_ppm);
 }
 
 /* The estimates a late report needs: what the receiver says now (it is reset at the next burst). */
@@ -832,6 +859,9 @@ FLRC_PLACE(raw_put) static void raw_put(struct flrc_phy *rx, unsigned int bit)
 		}
 		rx->raw[n >> 3] |= (uint8_t)(bit << (7U - (n & 7U)));
 		rx->raw_n = (uint16_t)(n + 1U);
+	} else {
+		rx->rec_lost = true;
+		rx->raw_over += rx->raw_over != UINT16_MAX ? 1U : 0U;
 	}
 }
 
@@ -901,6 +931,10 @@ FLRC_PLACE(resolve) static enum resolved resolve(struct flrc_phy *rx, bool final
 FLRC_PLACE(frame_done) static void frame_done(struct flrc_phy *rx, uint32_t t, unsigned int end)
 {
 	if (!rx->rec) {
+		if (frame_is_false(rx)) { /* one candidate left of a list that lost some */
+			drop_frame(rx);
+			return;
+		}
 		deliver_live(rx, t);
 		return;
 	}
@@ -911,8 +945,9 @@ FLRC_PLACE(frame_done) static void frame_done(struct flrc_phy *rx, uint32_t t, u
 		case RES_OK:
 			end = rx->end;
 			break;
-		default:
-			break;
+		default: /* the record overflowed: replaying the first candidate left a partial frame */
+			drop_frame(rx);
+			return;
 		}
 	}
 	deliver_rec(rx, end);
@@ -925,10 +960,7 @@ FLRC_PLACE(abort_frame) static void abort_frame(struct flrc_phy *rx)
 		deliver_rec(rx, rx->end);
 		return;
 	}
-	rx->stats.aborted++;
-	rx->state = FLRC_PHY_ST_SEARCH;
-	cand_clear(rx);
-	gfsk_sync_reset(&rx->sync);
+	drop_frame(rx);
 }
 
 /*
@@ -975,7 +1007,8 @@ FLRC_PLACE(start_frame) static void start_frame(struct flrc_phy *rx, const struc
 			}
 		}
 		if (rx_bit(rx, bit)) {
-			frame_done(rx, t, rx->raw_n - (i - 1U));
+			/* t is that of the newest symbol; the frame ended i - 1 bits before it */
+			frame_done(rx, t - bits_samples(rx, i - 1U), rx->raw_n - (i - 1U));
 			if (rx->state == FLRC_PHY_ST_SEARCH) {
 				return;
 			}
@@ -1064,6 +1097,8 @@ FLRC_PLACE(cand_add) static void cand_add(struct flrc_phy *rx, const struct gfsk
 		gfsk_d2_hold(&rx->d2);
 		rx->raw_end = end;
 		rx->raw_n = 0;
+		rx->raw_over = 0;
+		rx->rec_lost = false;
 		rx->rec = true;
 		for (uint32_t i = lag; i > 0U; i--) {
 			raw_put(rx, (unsigned int)(rx->sync.reg >> (63U - (i - 1U))) & 1U);
@@ -1072,6 +1107,7 @@ FLRC_PLACE(cand_add) static void cand_add(struct flrc_phy *rx, const struct gfsk
 		return; /* another slot's, from before the record */
 	}
 	if (at == FLRC_PHY_CANDS) { /* the newest one makes room for a newer one (the earlier ones stay) */
+		rx->rec_lost = true; /* a candidate is lost: the true one may be it */
 		at = 0;
 		for (unsigned int i = 1; i < FLRC_PHY_CANDS; i++) {
 			if (cand_end(rx, &rx->cand[i].m) > cand_end(rx, &rx->cand[at].m)) {
@@ -1200,6 +1236,23 @@ FLRC_PLACE(search_step) static void search_step(struct flrc_phy *rx, uint32_t t,
 	}
 }
 
+/* A symbol while the other candidates' frames are waited for (the bit is in the record). */
+FLRC_HOT(alt_symbol) static void alt_symbol(struct flrc_phy *rx)
+{
+	if (rx->raw_n >= rx->alt_at) {
+		enum resolved r = resolve(rx, false);
+
+		if (r == RES_OK) {
+			deliver_rec(rx, rx->end);
+		} else if (r == RES_NONE) {
+			abort_frame(rx);
+		}
+	}
+	if (rx->state == FLRC_PHY_ST_ALT && rx->raw_n >= FLRC_PHY_RAW_BITS) {
+		abort_frame(rx);
+	}
+}
+
 FLRC_HOT(on_symbol) static void on_symbol(struct flrc_phy *rx, const struct gfsk_d2_sym *s)
 {
 	unsigned int bit = s->bit ^ (rx->cfg.invert ? 1U : 0U);
@@ -1219,18 +1272,7 @@ FLRC_HOT(on_symbol) static void on_symbol(struct flrc_phy *rx, const struct gfsk
 			raw_put(rx, bit);
 			rx->snap_t = s->t;
 			if (rx->state == FLRC_PHY_ST_ALT) {
-				if (rx->raw_n >= rx->alt_at) {
-					enum resolved r = resolve(rx, false);
-
-					if (r == RES_OK) {
-						deliver_rec(rx, rx->end);
-					} else if (r == RES_NONE) {
-						abort_frame(rx);
-					}
-				}
-				if (rx->state == FLRC_PHY_ST_ALT && rx->raw_n >= FLRC_PHY_RAW_BITS) {
-					abort_frame(rx);
-				}
+				alt_symbol(rx);
 				FLRC_PROF_END(t_sym, FLRC_PROF_ON_SYMBOL);
 				return;
 			}
@@ -1240,7 +1282,7 @@ FLRC_HOT(on_symbol) static void on_symbol(struct flrc_phy *rx, const struct gfsk
 
 		FLRC_PROF_END(t_bit, FLRC_PROF_RX_BIT);
 		if (done) {
-			frame_done(rx, s->t, rx->raw_n);
+			frame_done(rx, s->t, (unsigned int)rx->raw_n + rx->raw_over);
 		}
 		FLRC_PROF_END(t_sym, FLRC_PROF_ON_SYMBOL);
 		return;
@@ -1251,7 +1293,7 @@ FLRC_HOT(on_symbol) static void on_symbol(struct flrc_phy *rx, const struct gfsk
 	if (rx->sync.nready != 0U || rx->ncand != 0U) {
 		if (rx->rec) { /* the candidates wait for later ones: keep the bits behind them */
 			raw_put(rx, bit);
-			if (rx->raw_n >= FLRC_PHY_RAW_BITS) { /* an alternation as long as the record: no frame */
+			if (rx->raw_n >= FLRC_PHY_RAW_BITS) { /* an alternation as long as the record */
 				rx->stats.aborted++;
 				cand_clear(rx);
 				gfsk_sync_reset(&rx->sync);

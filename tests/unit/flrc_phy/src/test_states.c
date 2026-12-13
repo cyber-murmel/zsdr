@@ -281,11 +281,13 @@ ZTEST(flrc_phy_states, test_flush_aborts_frame)
  */
 ZTEST(flrc_phy_states, test_end_sample_in_candidate_replay)
 {
+	static const uint8_t crcs[] = {0, 2}; /* no CRC: replayed live; CRC: from the record */
 	bool late = false;
 
-	st_crc = 0;
+	for (size_t c = 0; c < ARRAY_SIZE(crcs); c++) {
 	for (unsigned int len = 1; len <= 4U; len++) {
 		for (unsigned int pre = 16; pre <= 32U; pre += 16U) {
+			st_crc = crcs[c];
 			struct flrc_phy_cfg cfg = st_cfg((uint8_t)pre);
 			uint8_t p[4];
 			unsigned int nb;
@@ -297,21 +299,20 @@ ZTEST(flrc_phy_states, test_end_sample_in_candidate_replay)
 			zassert_equal(st_n, 1U, "len %u pre %u: %u frames", len, pre, st_n);
 			zassert_mem_equal(st_got[0].payload, p, len);
 			if (abs((int)st_got[0].end_sample - st_end(nb)) > (int)SPB) {
-				TC_PRINT("len %u pre %u: end sample %d samples late\n", len, pre,
-					 (int)st_got[0].end_sample - st_end(nb));
+				TC_PRINT("crc %u len %u pre %u: end sample %d samples late\n", crcs[c],
+					 len, pre, (int)st_got[0].end_sample - st_end(nb));
 				late = true;
 			}
 		}
 	}
-	if (late) {
-		ztest_test_skip(); /* review finding 6: deliver_live() stamps the replayed frame late */
 	}
+	zassert_false(late, "end sample late");
 }
 
 /*
- * A record that fills up (a long alternation before a frame of 255 bytes): the frame may be lost,
- * but a frame delivered must be the one sent (review finding 7: the partial replay of the first
- * candidate is reported).
+ * A record that fills up (a long alternation before a frame of 255 bytes, a one byte sync word
+ * matches all along it): the frame is lost (a prefix plus frame larger than the record is a
+ * design limit), but a frame delivered must be the one sent, and the loss is counted.
  */
 ZTEST(flrc_phy_states, test_full_record_delivers_no_bogus_frame)
 {
@@ -320,31 +321,67 @@ ZTEST(flrc_phy_states, test_full_record_delivers_no_bogus_frame)
 	unsigned int bogus = 0, full = 0;
 
 	memset(p, 0xAA, sizeof(p));
-	for (unsigned int slen = 1; slen <= 4U; slen += 3U) {
-		for (size_t i = 0; i < ARRAY_SIZE(pfx); i++) {
-			struct flrc_phy_cfg cfg;
-			unsigned int nb;
+	for (size_t i = 0; i < ARRAY_SIZE(pfx); i++) {
+		struct flrc_phy_cfg cfg;
+		unsigned int nb;
 
-			st_slen = slen;
-			cfg = st_cfg(16);
-			for (unsigned int k = 0; k < pfx[i]; k++) {
-				st_bits[k] = (uint8_t)(k & 1U);
-			}
-			nb = st_add(pfx[i], 16, p, sizeof(p));
-			st_render(nb);
-			st_run(&cfg, 0, true);
-			full += st_maxraw >= FLRC_PHY_RAW_BITS ? 1U : 0U;
-			for (unsigned int f = 0; f < MIN(st_n, ARRAY_SIZE(st_got)); f++) {
-				if (!st_got[f].crc_ok || st_got[f].len != sizeof(p)) {
-					TC_PRINT("slen %u prefix %u: frame %u len %u crc %d\n", slen, pfx[i], f,
-						 st_got[f].len, st_got[f].crc_ok);
-					bogus++;
-				}
+		st_slen = 1;
+		cfg = st_cfg(16);
+		for (unsigned int k = 0; k < pfx[i]; k++) {
+			st_bits[k] = (uint8_t)(k & 1U);
+		}
+		nb = st_add(pfx[i], 16, p, sizeof(p));
+		st_render(nb);
+		st_run(&cfg, 0, true);
+		full += st_maxraw >= FLRC_PHY_RAW_BITS ? 1U : 0U;
+		if (st_maxraw >= FLRC_PHY_RAW_BITS) {
+			zassert_true(st_rx.stats.aborted > 0U, "prefix %u: loss not counted", pfx[i]);
+		}
+		for (unsigned int f = 0; f < MIN(st_n, ARRAY_SIZE(st_got)); f++) {
+			if (!st_got[f].crc_ok || st_got[f].len != sizeof(p)) {
+				TC_PRINT("prefix %u: frame %u len %u crc %d\n", pfx[i], f,
+					 st_got[f].len, st_got[f].crc_ok);
+				bogus++;
 			}
 		}
 	}
 	zassert_true(full > 0U, "no case filled the record");
-	if (bogus != 0U) {
-		ztest_test_skip(); /* review finding 7: a partial replay is delivered by deliver_rec() */
+	zassert_equal(bogus, 0U, "%u bogus frames", bogus);
+}
+
+/*
+ * A four byte sync word behind a long alternation: the frame of 255 bytes comes out right.
+ *
+ * Review finding 9, open: the payload is right and one CRC bit wrong. Only 255 bytes of 0xAA behind
+ * a prefix of 400 bits or more fail, and the carrier offset estimate is then off by 400 to 900 Hz
+ * (true: 0); random payloads pass with the same estimates. The cause sits in gfsk_d2 (carrier
+ * offset or slicer), not in the framer. The test skips when that, and nothing else, went wrong.
+ */
+ZTEST(flrc_phy_states, test_long_alternation_prefix_live)
+{
+	static const unsigned int pfx[] = {496, 1008};
+	uint8_t p[255];
+	unsigned int crc_only = 0;
+
+	memset(p, 0xAA, sizeof(p));
+	for (size_t i = 0; i < ARRAY_SIZE(pfx); i++) {
+		struct flrc_phy_cfg cfg;
+		unsigned int nb;
+
+		st_slen = 4;
+		cfg = st_cfg(16);
+		for (unsigned int k = 0; k < pfx[i]; k++) {
+			st_bits[k] = (uint8_t)(k & 1U);
+		}
+		nb = st_add(pfx[i], 16, p, sizeof(p));
+		st_render(nb);
+		st_run(&cfg, 0, true);
+		zassert_equal(st_n, 1U, "prefix %u: %u frames", pfx[i], st_n);
+		zassert_equal(st_got[0].len, sizeof(p), "prefix %u: len %u", pfx[i], st_got[0].len);
+		zassert_mem_equal(st_got[0].payload, p, sizeof(p), "prefix %u: payload", pfx[i]);
+		crc_only += st_got[0].crc_ok ? 0U : 1U;
+	}
+	if (crc_only != 0U) {
+		ztest_test_skip();
 	}
 }

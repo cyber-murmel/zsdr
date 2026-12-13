@@ -240,6 +240,8 @@ struct flrc_phy {
 	uint8_t ncand;
 	bool rec;                           /* the bits since the earliest candidate are recorded (raw) */
 	uint16_t raw_n;
+	uint16_t raw_over;                  /* bits that came after the record was full */
+	bool rec_lost;                      /* record or candidate list overflowed */
 	uint16_t end;                       /* the record bit behind the frame resolve() found */
 	uint16_t alt_at;                    /* record bits the waiting (ST_ALT) frames need at least */
 	uint64_t raw_end;                   /* stream index of the earliest candidate's end: record bit 0 follows */
