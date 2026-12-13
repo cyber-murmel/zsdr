@@ -47,7 +47,7 @@ def slots_free_after(console):
     yield
     text, idle = wb.wait_idle(console)
     print("RING:", next((ln for ln in text.splitlines() if ln.startswith("ring ")), text))
-    assert idle, f"slots not all free ({wb.SLOTS}) or data in flight after the stream stopped:\n{text}"
+    assert idle, f"ring not idle ({wb.idle_state()}) after the stream stopped:\n{text}"
 
 
 class Meter:

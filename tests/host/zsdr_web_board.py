@@ -15,8 +15,11 @@ from urllib.parse import urlparse
 ENABLED = os.environ.get("ZSDR_WEB_CONSOLE") == "roc"
 ROC = os.environ.get("ZSDR_WEB_ROC", "nixos@roc-rk3328-cc.local")
 REMOTE_SCRIPT = "/tmp/zsdr_web_uart_console.py"
-SLOTS = 256  # NSLOT in apps/zsdr-web/src/ring.c
-RING_LINE = re.compile(r"ring (on|off), free slots (\d+), inflight (\d+) B")
+APP = Path(__file__).resolve().parents[2] / "apps/zsdr-web"
+# The line of cmd_ring() in apps/zsdr-web/src/ring.c (since 0a3fa2c4, which split "free slots" in cells and spill
+# slots).
+RING_LINE = re.compile(r"ring (on|off), free cells (\d+), free spill slots (\d+), inflight (\d+) B, "
+                       r"headers free (\d+), MAC frames (-?\d+)")
 READY_S = 90.0
 NET_S = 90.0
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5"]
@@ -74,21 +77,50 @@ class Console:
         self.proc.wait(timeout=10)
 
 
+def kconfig_default(symbol):
+    """The default of an int symbol in apps/zsdr-web/Kconfig, which no board configuration overrides."""
+    m = re.search(rf"^config {symbol}\n(?:\t.*\n)*?\tdefault (\d+)", (APP / "Kconfig").read_text(), re.M)
+    return int(m.group(1))
+
+
+# What idle_state() takes as given: nothing in apps/zsdr-web sets them, so the Kconfig defaults are the build's values.
+IDLE_ASSUMES = ("ZSDR_WEB_STAGING", "ZSDR_WEB_STAGING_CELLS", "ZSDR_WEB_SPILL", "ZSDR_WEB_SPILL_SLOTS")
+
+
+def config_overrides():
+    """(file, symbol) of every place under apps/zsdr-web that sets a symbol of IDLE_ASSUMES."""
+    found = []
+    for path in sorted(APP.rglob("*")):
+        if path.is_file() and path.suffix in (".conf", ".overlay", ".yaml", ".cmake", ".txt", ".defconfig"):
+            text = path.read_text(errors="replace")
+            found += [(path.relative_to(APP), sym) for sym in IDLE_ASSUMES if re.search(rf"\b{sym}\b", text)]
+    return found
+
+
+def idle_state():
+    """What an idle `ring` shows: (free cells, free spill slots, inflight bytes, free headers, MAC frames), taken from
+    the firmware's own constants: the Kconfig defaults of the cells and the spill slots, NHDR of ring.c."""
+    nhdr = int(re.search(r"^#define NHDR\s+(\d+)U", (APP / "src/ring.c").read_text(), re.M).group(1))
+    return kconfig_default("ZSDR_WEB_STAGING_CELLS"), kconfig_default("ZSDR_WEB_SPILL_SLOTS"), 0, nhdr, 0
+
+
 def ring_state(text):
-    """(free slots, inflight bytes) of a `ring` output, None while the ring is not attached."""
+    """(free cells, free spill slots, inflight bytes, free headers, MAC frames) of a `ring` output, None while the
+    ring is not attached."""
     m = RING_LINE.search(text)
-    return (int(m.group(2)), int(m.group(3))) if m else None
+    return tuple(int(g) for g in m.groups()[1:]) if m else None
 
 
 def wait_idle(console, settle_s=5.0):
-    """Poll `ring` until all slots are free and nothing is in flight; return the last output and whether it got so."""
+    """Poll `ring` until all cells, spill slots and headers are free and nothing is in flight or held by the MAC; return
+    the last output and whether it got so."""
     deadline = time.time() + settle_s
     while True:
         text = console.shell("ring")
         state = ring_state(text)
         if state is None and "ring not attached" in text:
             return text, True
-        if state == (SLOTS, 0):
+        if state == idle_state():
             return text, True
         if time.time() > deadline:
             return text, False
