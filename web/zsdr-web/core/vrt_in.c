@@ -69,6 +69,9 @@ static void route_samples(const uint8_t *payload, uint32_t sample_count, enum vr
 		stats_add(ZSDR_STAT_SAMPLES_GATED, sample_count);
 		return;
 	}
+	if (!spectrum_is_configured()) {
+		return;
+	}
 	stats_add(ZSDR_STAT_SAMPLES, sample_count);
 	if (mode == VRT_IN_DROP) {
 		spectrum_drop_samples(sample_count);

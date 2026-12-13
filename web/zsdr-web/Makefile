@@ -5,7 +5,11 @@
 # make clean
 #
 # libvrt (MIT) is compiled from its checkout, not copied and not edited.
-LIBVRT ?= /home/marble/repos/esp-sdr-ws/modules/lib/libvrt
+# libvrt sits in the west workspace at modules/lib/libvrt: three levels up from zsdr/web/zsdr-web, five from a
+# worktree wt/<stream>/zsdr/web/zsdr-web. Override with LIBVRT=... for any other layout.
+HERE := $(dir $(lastword $(MAKEFILE_LIST)))
+LIBVRT_CANDIDATES := $(abspath $(HERE)../../../modules/lib/libvrt $(HERE)../../../../../modules/lib/libvrt)
+LIBVRT ?= $(firstword $(wildcard $(LIBVRT_CANDIDATES)) $(firstword $(LIBVRT_CANDIDATES)))
 
 CLANG ?= clang
 CC ?= cc

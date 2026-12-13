@@ -5,8 +5,6 @@
 
 #include "rt.h"
 
-#define PI_RAD 3.14159265358979323846
-#define SIMD_LANES 4u
 
 static uint32_t reverse_bits(uint32_t value, uint32_t bits)
 {
@@ -40,10 +38,20 @@ static void fill_twiddles(struct fft_plan *plan)
 	}
 }
 
-int fft_init_plan(struct fft_plan *plan, uint32_t size)
+int fft_check_size(uint32_t size)
 {
 	if (size < FFT_SIZE_MIN || size > FFT_SIZE_MAX || (size & (size - 1)) != 0) {
 		return RT_ERR_INVALID;
+	}
+	return 0;
+}
+
+int fft_init_plan(struct fft_plan *plan, uint32_t size)
+{
+	int error = fft_check_size(size);
+
+	if (error) {
+		return error;
 	}
 	plan->size = size;
 	plan->twiddle_re = rt_alloc_bytes(size * sizeof(float));

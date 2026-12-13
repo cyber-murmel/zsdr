@@ -25,10 +25,15 @@ static void reset_counters(void)
 
 int32_t zsdr_configure(uint32_t fft_size, uint32_t window, uint32_t rows_per_s, double sample_rate_hz)
 {
+	int error = spectrum_configure(fft_size, (enum spectrum_window)window, rows_per_s, sample_rate_hz);
+
+	if (error) {
+		return error;
+	}
 	reset_counters();
 	vrt_in_reset_stream();
 	stats_values[ZSDR_STAT_RATE_HZ] = sample_rate_hz;
-	return spectrum_configure(fft_size, (enum spectrum_window)window, rows_per_s, sample_rate_hz);
+	return 0;
 }
 
 uint8_t *zsdr_input_buffer(void)

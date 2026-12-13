@@ -31,17 +31,12 @@ FREQ_HZ = 2_437_000_000
 WINDOW_HANN = 1
 STAT = {name: i for i, name in enumerate(
     "packets bytes samples gaps loss parse_errors frames_analysed frames_dropped rows rows_lost samples_gated "
-    "epoch freq_hz rate_hz gain_db failed contexts".split())}
+    "epoch freq_hz rate_hz gain_db failed contexts samples_discarded".split())}
 MAX_PACKET_SAMPLES = 340   # keeps a packet inside the 8 word prefix handling and below one MTU
 
 
-@pytest.fixture(scope="module")
-def lib():
-    if not shutil.which("make") or not shutil.which("cc"):
-        pytest.skip("no make or cc")
-    done = subprocess.run(["make", "-C", str(WEB), "native"], capture_output=True, text=True)
-    assert done.returncode == 0, done.stdout + done.stderr
-    core = ctypes.CDLL(str(WEB / "build/libzsdr_core.so"))
+def load_core(path):
+    core = ctypes.CDLL(str(path))
     core.zsdr_configure.argtypes = [ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_double]
     core.zsdr_configure.restype = ctypes.c_int32
     core.zsdr_input_buffer.restype = ctypes.c_void_p
@@ -55,6 +50,15 @@ def lib():
     return core
 
 
+@pytest.fixture(scope="module")
+def lib():
+    if not shutil.which("make") or not shutil.which("cc"):
+        pytest.skip("no make or cc")
+    done = subprocess.run(["make", "-C", str(WEB), "native"], capture_output=True, text=True)
+    assert done.returncode == 0, done.stdout + done.stderr
+    return load_core(WEB / "build/libzsdr_core.so")
+
+
 class Core:
     """One configured core: feeds VRT messages, reads rows and counters."""
 
@@ -63,6 +67,11 @@ class Core:
         assert lib.zsdr_configure(size, window, rows_per_s, rate) == 0
         self.data_count = self.context_count = 0
         self.address = lib.zsdr_input_buffer()
+
+    def books(self):
+        """Samples that are in no frame yet: the open partial frame. Must be 0 to size - 1."""
+        frames = self.stat("frames_analysed") + self.stat("frames_dropped")
+        return self.stat("samples") - frames * self.size - self.stat("samples_discarded")
 
     def stat(self, name):
         return self.lib.zsdr_stats()[STAT[name]]
@@ -152,8 +161,7 @@ def test_every_sample_is_analysed(lib):
         fed += chunk
     assert core.stat("samples") == fed
     assert core.stat("frames_analysed") == fed // size
-    leftover_samples = fed - core.stat("frames_analysed") * size
-    assert 0 <= leftover_samples < size
+    assert 0 <= core.books() < size
 
 
 def test_burst_of_one_frame_shows_in_max_row(lib):
@@ -224,6 +232,43 @@ def test_context_sets_rate_epoch_and_gates_samples(lib):
     assert core.stat("epoch") == 5
 
 
+def test_drop_with_a_remainder_then_analyse_keeps_the_books(lib):
+    size = 256
+    core = Core(lib, size, rate=size * 1000)
+    core.send(core.data(random_iq(300)), drop=True)
+    assert core.stat("frames_dropped") == 1 and core.books() == 44
+    core.send(core.data(random_iq(300)))              # 212 complete the dropped frame, 88 start an analysed one
+    assert core.stat("frames_dropped") == 2 and core.stat("frames_analysed") == 0 and core.books() == 88
+    core.send(core.data(random_iq(168)))
+    assert core.stat("frames_analysed") == 1 and core.books() == 0
+    core.send(core.data(random_iq(100)), drop=True)   # analysed partial frame then a drop: all dropped
+    assert core.books() == 100 and core.stat("samples") == 868
+
+
+def test_books_balance_across_an_epoch_change(lib):
+    size = 256
+    core = Core(lib, size, rows_per_s=1000, rate=size * 1000)
+    core.send(core.context(epoch=1, rate=size * 1000))
+    rows = core.send(core.data(random_iq(size * 3 + 100)))
+    assert core.stat("frames_analysed") == 3 and core.books() == 100
+    lib.zsdr_expect_epoch(2)
+    core.send(core.data(random_iq(50)))               # gated: in no counter of the books
+    rows = core.send(core.context(epoch=2, rate=size * 1000))
+    assert core.stat("samples_discarded") == 100 and core.books() == 0
+    core.send(core.data(random_iq(size + 10)))
+    assert core.stat("frames_analysed") == 4 and core.books() == 10
+    assert core.stat("samples_gated") == 50
+
+
+def test_a_settings_change_publishes_the_partial_row(lib):
+    size = 256
+    core = Core(lib, size, rows_per_s=1, rate=size * 1000)   # 1000 frames per row: never full by itself
+    core.send(core.context(epoch=1, rate=size * 1000))
+    assert core.send(core.data(random_iq(size * 3))) == []
+    rows = core.send(core.context(epoch=2, rate=size * 1000))
+    assert len(rows) == 1 and core.stat("rows") == 1
+
+
 def test_failed_context_ends_the_wait(lib):
     core = Core(lib, 256)
     lib.zsdr_expect_epoch(9)
@@ -239,6 +284,28 @@ def test_rejects_bad_configuration(lib):
     assert lib.zsdr_configure(16384, 0, 30, RATE_HZ) < 0
     assert lib.zsdr_configure(1024, 9, 30, RATE_HZ) < 0
     assert lib.zsdr_configure(1024, 0, 0, RATE_HZ) < 0
+    assert lib.zsdr_configure(0, 0, 30, RATE_HZ) < 0
+    assert lib.zsdr_configure(1024, 0, 30, 0) < 0
+
+
+def test_refused_configure_keeps_the_last_good_one(lib):
+    core = Core(lib, 512, rate=512 * 1000)
+    assert lib.zsdr_configure(0, 1, 30, RATE_HZ) < 0
+    rows = core.send(core.data(random_iq(512)))
+    assert len(rows) == 1 and core.stat("frames_analysed") == 1
+
+
+def test_push_without_any_good_configuration_returns(lib, tmp_path):
+    fresh = tmp_path / "fresh.so"
+    shutil.copy(WEB / "build/libzsdr_core.so", fresh)
+    unconfigured = load_core(fresh)                  # a second copy of the library: no configure has run
+    core = Core.__new__(Core)
+    core.lib, core.size, core.data_count, core.context_count = unconfigured, 1024, 0, 0
+    core.address = unconfigured.zsdr_input_buffer()
+    assert unconfigured.zsdr_configure(0, 0, 0, 0) < 0
+    for drop in (False, True):
+        assert core.send(core.data(random_iq(1000)), drop=drop) == []
+    assert core.stat("samples") == 0 and core.stat("frames_analysed") == 0
 
 
 # The wasm build: needs clang with the wasm32 target and wasm-ld (web/zsdr-web/shell.nix).

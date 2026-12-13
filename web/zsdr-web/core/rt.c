@@ -4,7 +4,6 @@
 #include <stddef.h>
 
 #define ARENA_BYTES (2u * 1024u * 1024u)
-#define PI_RAD 3.14159265358979323846
 #define LN2 0.69314718055994530942
 
 static uint8_t arena[ARENA_BYTES] __attribute__((aligned(16)));
@@ -38,8 +37,8 @@ static double sin_series(double x)
 	double term = x;
 	double sum = x;
 
-	for (int n = 1; n <= 9; n++) {
-		term *= -square / ((2 * n) * (2 * n + 1));
+	for (int order = 1; order <= 9; order++) {
+		term *= -square / ((2 * order) * (2 * order + 1));
 		sum += term;
 	}
 	return sum;
@@ -51,8 +50,8 @@ static double cos_series(double x)
 	double term = 1.0;
 	double sum = 1.0;
 
-	for (int n = 1; n <= 9; n++) {
-		term *= -square / ((2 * n - 1) * (2 * n));
+	for (int order = 1; order <= 9; order++) {
+		term *= -square / ((2 * order - 1) * (2 * order));
 		sum += term;
 	}
 	return sum;
@@ -99,13 +98,13 @@ f32x4 rt_log2_f32x4(f32x4 value)
 	i32x4 mantissa_bits = (bits & 0x007fffff) | 0x3f800000;
 	f32x4 mantissa = (f32x4)mantissa_bits;
 	f32x4 one = {1.f, 1.f, 1.f, 1.f};
-	f32x4 t = (mantissa - one) / (mantissa + one);
-	f32x4 t2 = t * t;
-	f32x4 series = one + t2 * (one / 3.f + t2 * (one / 5.f + t2 * (one / 7.f + t2 * (one / 9.f))));
+	f32x4 ratio = (mantissa - one) / (mantissa + one);
+	f32x4 ratio_squared = ratio * ratio;
+	f32x4 series = one + ratio_squared * (one / 3.f + ratio_squared * (one / 5.f + ratio_squared * (one / 7.f + ratio_squared * (one / 9.f))));
 	f32x4 two_over_ln2 = {(float)(2 / LN2), (float)(2 / LN2), (float)(2 / LN2), (float)(2 / LN2)};
 	f32x4 exponent_f = {(float)exponent[0], (float)exponent[1], (float)exponent[2], (float)exponent[3]};
 
-	return exponent_f + two_over_ln2 * t * series;
+	return exponent_f + two_over_ln2 * ratio * series;
 }
 
 #ifdef __wasm__

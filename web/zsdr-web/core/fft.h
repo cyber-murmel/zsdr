@@ -17,6 +17,9 @@ struct fft_plan {
 	uint16_t *bin_of_position;
 };
 
+/* 0 when size is a power of two within the limits, else RT_ERR_INVALID. */
+int fft_check_size(uint32_t size);
+
 /* Allocates from the arena. size must be a power of two within the limits. Returns 0 or an rt_error. */
 int fft_init_plan(struct fft_plan *plan, uint32_t size);
 

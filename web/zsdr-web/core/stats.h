@@ -6,7 +6,8 @@
 enum zsdr_stat {
 	ZSDR_STAT_PACKETS,
 	ZSDR_STAT_BYTES,
-	ZSDR_STAT_SAMPLES,         /* samples fed to the spectrum or dropped, gated ones not included */
+	ZSDR_STAT_SAMPLES,         /* samples fed to the spectrum or dropped, gated ones not included. Books:
+			    * samples = (frames analysed + frames dropped) * fft_size + the open partial frame + discarded */
 	ZSDR_STAT_GAPS,            /* VRT data packet counter jumps (lost packets) */
 	ZSDR_STAT_LOSS,            /* data packets whose trailer flags sample loss */
 	ZSDR_STAT_PARSE_ERRORS,
@@ -21,6 +22,7 @@ enum zsdr_stat {
 	ZSDR_STAT_GAIN_DB,         /* negative: auto */
 	ZSDR_STAT_FAILED,          /* the last context reported a failed start */
 	ZSDR_STAT_CONTEXTS,
+	ZSDR_STAT_SAMPLES_DISCARDED, /* samples of a partial frame thrown away by a change of settings or a reconnect */
 	ZSDR_STAT_COUNT
 };
 

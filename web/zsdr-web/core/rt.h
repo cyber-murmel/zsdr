@@ -6,6 +6,10 @@
 
 #include <stdint.h>
 
+#define PI_RAD 3.14159265358979323846
+/* Floats per vector register: the FFT and the row conversion work four bins at a time. */
+#define SIMD_LANES 4u
+
 enum rt_error { RT_ERR_NO_MEMORY = -12, RT_ERR_INVALID = -22 };
 
 /* GCC and clang vector extensions: wasm SIMD128 on wasm, SSE or NEON natively, from one source. */
