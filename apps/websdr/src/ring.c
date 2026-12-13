@@ -526,9 +526,11 @@ static void build_frame(struct dwmac_tx_frame *frame, const struct rt_tx *plan, 
 			/* this core never read the slot's last line since its producer wrote it, but be sure */
 			const uintptr_t end = (uintptr_t)seg_of(slot) + paylen;
 			const uintptr_t first = ROUND_DOWN(end - 1U, 64U) - 64U;
+			uint64_t wide = meta->sum;
 
 			sys_cache_data_invd_range((void *)first, ROUND_UP(end, 64U) - first);
-			if (tf_mark_loss(seg_of(slot), paylen, &meta->sum)) {
+			if (tf_mark_loss(seg_of(slot), paylen, &wide)) {
+				meta->sum = (uint32_t)wide; /* folded to 16 bits by cs_sum_replace32() */
 				/* the loss bit was set in the cache just now: write the trailer back here, the driver's
 				 * second write back is skipped (b2_flushed), and this frame may be dropped and sent again
 				 * without passing the driver's flush
@@ -1135,7 +1137,7 @@ void ring_node(const uint8_t *payload, uint64_t index, bool (*valid)(void *arg),
 {
 	const uint64_t step = PKT_SAMPLE / vrt_bytes_per_sample(pack.rate);
 	uint16_t id[PER_NODE];
-	uint64_t sum[PER_NODE];
+	uint32_t sum[PER_NODE];
 	struct ws_pack save;
 	k_spinlock_key_t key;
 	unsigned int k;
@@ -1182,7 +1184,7 @@ void ring_node(const uint8_t *payload, uint64_t index, bool (*valid)(void *arg),
 			k_spin_unlock(&lock, key);
 			return;
 		}
-		sum[k] = psum + (((uint32_t)wsh[0] << 8) | wsh[1]) + PKT_BYTES; /* the header's words */
+		sum[k] = (uint32_t)psum + (((uint32_t)wsh[0] << 8) | wsh[1]) + PKT_BYTES; /* the header's words; 700 words fit 32 bits */
 		if (!IS_ENABLED(CONFIG_WEBSDR_STAGING)) {
 			sys_cache_data_flush_range(seg, SEG_BYTES);
 		}

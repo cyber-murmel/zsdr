@@ -9,9 +9,14 @@
 
 /* ---- the slot pool ---- */
 
-static uint16_t *free_stack(struct rs_pool *pool, unsigned int kind)
+static uint8_t *free_stack(struct rs_pool *pool, unsigned int kind)
 {
-	return kind == RS_SPILL ? pool->free_spill : pool->free_[kind];
+	return kind == RS_SPILL ? pool->free_spill : kind == RS_CTL ? pool->free_ctl : pool->free_data;
+}
+
+static unsigned int free_cap(unsigned int kind)
+{
+	return kind == RS_SPILL ? RS_MAX_SPILL : kind == RS_CTL ? RS_MAX_CTL : RS_MAX_DATA;
 }
 
 static void rs_free(struct rs_pool *pool, uint16_t id)
@@ -20,10 +25,10 @@ static void rs_free(struct rs_pool *pool, uint16_t id)
 	const unsigned int kind = slot->kind;
 
 	assert(slot->state != RS_FREE); /* a double free */
-	assert(pool->free_n[kind] < (kind == RS_SPILL ? RS_MAX_SPILL : RS_MAX_SLOTS));
+	assert(pool->free_n[kind] < free_cap(kind));
 	slot->state = RS_FREE;
 	slot->tx_pending = 0;
-	free_stack(pool, kind)[pool->free_n[kind]++] = id;
+	free_stack(pool, kind)[pool->free_n[kind]++] = (uint8_t)id;
 }
 
 void rs_init(struct rs_pool *pool, struct rs_slot *slots, uint16_t slot_count, uint16_t nctl)
@@ -41,7 +46,7 @@ static uint8_t kind_of_slot(uint16_t id, uint16_t slot_count, uint16_t nspill, u
 
 void rs_init_spill(struct rs_pool *pool, struct rs_slot *slots, uint16_t slot_count, uint16_t nspill, uint16_t nctl)
 {
-	assert(slot_count <= RS_MAX_SLOTS && nspill <= RS_MAX_SPILL && nctl + nspill <= slot_count);
+	assert(slot_count <= RS_MAX_SLOTS && nctl <= RS_MAX_CTL && slot_count - nctl - nspill <= RS_MAX_DATA && nspill <= RS_MAX_SPILL && nctl + nspill <= slot_count);
 	memset(pool, 0, sizeof(*pool));
 	pool->s = slots;
 	pool->n = slot_count;
@@ -68,10 +73,10 @@ int rs_take(struct rs_pool *pool)
 	uint16_t id;
 
 	if (pool->free_n[RS_DATA] != 0U) {
-		id = pool->free_[RS_DATA][--pool->free_n[RS_DATA]];
+		id = pool->free_data[--pool->free_n[RS_DATA]];
 	} else if (pool->rd_n != 0U) {
 		id = pool->rd[pool->rd_head];
-		pool->rd_head = (uint16_t)((pool->rd_head + 1U) % RS_MAX_SLOTS);
+		pool->rd_head = (uint16_t)((pool->rd_head + 1U) % RS_MAX_DATA);
 		pool->rd_n--;
 		pool->dropped_oldest++;
 	} else {
@@ -81,12 +86,12 @@ int rs_take(struct rs_pool *pool)
 	return id;
 }
 
-void rs_ready(struct rs_pool *pool, uint16_t id, uint16_t len, uint64_t sum, uint32_t gen, uint32_t prod_seq)
+void rs_ready(struct rs_pool *pool, uint16_t id, uint16_t len, uint32_t sum, uint32_t gen, uint32_t prod_seq)
 {
 	rs_ready_node(pool, id, len, sum, gen, prod_seq, false);
 }
 
-void rs_ready_node(struct rs_pool *pool, uint16_t id, uint16_t len, uint64_t sum, uint32_t gen, uint32_t prod_seq,
+void rs_ready_node(struct rs_pool *pool, uint16_t id, uint16_t len, uint32_t sum, uint32_t gen, uint32_t prod_seq,
 		   bool more)
 {
 	struct rs_slot *slot = &pool->s[id];
@@ -97,7 +102,7 @@ void rs_ready_node(struct rs_pool *pool, uint16_t id, uint16_t len, uint64_t sum
 	slot->gen = gen;
 	slot->prod_seq = prod_seq;
 	slot->state = RS_READY;
-	pool->rd[(pool->rd_head + pool->rd_n) % RS_MAX_SLOTS] = id;
+	pool->rd[(pool->rd_head + pool->rd_n) % RS_MAX_DATA] = (uint8_t)id;
 	pool->rd_n++;
 }
 
@@ -108,19 +113,19 @@ int rs_ctl_take(struct rs_pool *pool)
 	if (pool->free_n[RS_CTL] == 0U) {
 		return -1;
 	}
-	id = pool->free_[RS_CTL][--pool->free_n[RS_CTL]];
+	id = pool->free_ctl[--pool->free_n[RS_CTL]];
 	pool->s[id].state = RS_TAKEN;
 	return id;
 }
 
-void rs_ctl_ready(struct rs_pool *pool, uint16_t id, uint16_t len, uint64_t sum)
+void rs_ctl_ready(struct rs_pool *pool, uint16_t id, uint16_t len, uint32_t sum)
 {
 	struct rs_slot *slot = &pool->s[id];
 
 	slot->len = len;
 	slot->sum = sum;
 	slot->state = RS_READY;
-	pool->ctl[(pool->ctl_head + pool->ctl_n) % RS_MAX_SLOTS] = id;
+	pool->ctl[(pool->ctl_head + pool->ctl_n) % RS_MAX_CTL] = (uint8_t)id;
 	pool->ctl_n++;
 }
 
@@ -150,7 +155,7 @@ bool rs_peek(struct rs_pool *pool, struct rs_item *item)
 		const struct rs_slot *slot = &pool->s[id];
 
 		if (slot->gen != pool->gen && !pool->node_open) {
-			pool->rd_head = (uint16_t)((pool->rd_head + 1U) % RS_MAX_SLOTS);
+			pool->rd_head = (uint16_t)((pool->rd_head + 1U) % RS_MAX_DATA);
 			pool->rd_n--;
 			pool->stale++;
 			rs_free(pool, id);
@@ -170,7 +175,7 @@ void rs_pop(struct rs_pool *pool)
 
 	if (pool->ctl_n != 0U && !pool->node_open) {
 		id = pool->ctl[pool->ctl_head];
-		pool->ctl_head = (uint16_t)((pool->ctl_head + 1U) % RS_MAX_SLOTS);
+		pool->ctl_head = (uint16_t)((pool->ctl_head + 1U) % RS_MAX_CTL);
 		pool->ctl_n--;
 	} else if (pool->rd_n != 0U) {
 		struct rs_slot *slot;
@@ -183,7 +188,7 @@ void rs_pop(struct rs_pool *pool)
 		pool->have_prod = true;
 		pool->last_prod = slot->prod_seq;
 		pool->node_open = slot->more;
-		pool->rd_head = (uint16_t)((pool->rd_head + 1U) % RS_MAX_SLOTS);
+		pool->rd_head = (uint16_t)((pool->rd_head + 1U) % RS_MAX_DATA);
 		pool->rd_n--;
 	} else {
 		return;
@@ -227,12 +232,12 @@ void rs_drop_unsent(struct rs_pool *pool)
 	pool->node_open = false;
 	while (pool->ctl_n != 0U) {
 		rs_free(pool, pool->ctl[pool->ctl_head]);
-		pool->ctl_head = (uint16_t)((pool->ctl_head + 1U) % RS_MAX_SLOTS);
+		pool->ctl_head = (uint16_t)((pool->ctl_head + 1U) % RS_MAX_CTL);
 		pool->ctl_n--;
 	}
 	while (pool->rd_n != 0U) {
 		rs_free(pool, pool->rd[pool->rd_head]);
-		pool->rd_head = (uint16_t)((pool->rd_head + 1U) % RS_MAX_SLOTS);
+		pool->rd_head = (uint16_t)((pool->rd_head + 1U) % RS_MAX_DATA);
 		pool->rd_n--;
 	}
 }
@@ -480,7 +485,7 @@ bool rt_retarget(struct rt *sender, uint16_t from, uint16_t to)
 		struct rt_seg *seg = seg_at(sender, i);
 
 		if (seg->slot == from) {
-			seg->slot = to;
+			seg->slot = (uint8_t)to;
 			return true;
 		}
 	}
@@ -662,7 +667,7 @@ static ALWAYS_INLINE void poll_send_new(struct rt *sender, const struct rs_item 
 
 	seg->seq = sender->nxt;
 	seg->len = item->len;
-	seg->slot = item->slot;
+	seg->slot = (uint8_t)item->slot;
 	seg->flags = 0;
 	if (sender->cnt == 0U) {
 		sender->stall_start = now_ms;

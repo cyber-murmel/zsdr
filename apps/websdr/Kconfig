@@ -28,8 +28,8 @@ config WEBSDR_STAGING_CELLS
 	range 8 44
 	depends on WEBSDR_STAGING
 	help
-	  1408 bytes of internal RAM each; 36 cells leave 6016 bytes of what the 64 KB diag ring leaves of the libc
-	  heap area (14464 bytes before the cells, with spill slots' metadata and the shrunk pool).
+	  1408 bytes of internal RAM each. With 36 cells, 156 spill slots (16 bytes of metadata each) and 192 segments
+	  in flight, 640 bytes are left of the libc heap area (_heap_sentry - _end of the link map).
 
 config WEBSDR_SPILL
 	bool "Spill sent, unacknowledged cells to PSRAM when the cells run out"
@@ -43,11 +43,12 @@ config WEBSDR_SPILL
 
 config WEBSDR_SPILL_SLOTS
 	int "PSRAM slots for spilled segments"
-	default 64
-	range 8 64
+	default 156
+	range 8 192
 	depends on WEBSDR_SPILL
 	help
-	  The sender keeps at most RT_MAX_INFLIGHT (64) segments in flight, so more than that is unused.
+	  The sender keeps at most RT_MAX_INFLIGHT (192) segments in flight, so cells + slots beyond that are unused.
+	  The default fills the window with the default 36 cells. Only the slots' metadata (16 bytes) is in internal RAM.
 
 config WEBSDR_RING_ISR_ACK
 	bool "Claim the peer's pure ACKs in the MAC interrupt"
