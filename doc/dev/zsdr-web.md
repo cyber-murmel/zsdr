@@ -1,7 +1,7 @@
 # Browser SDR (zsdr-web)
 
 <!-- nav-start -->
-Previous: [Code placement](code-placement.md) · Up: [Reference](index.md) · Next: [Chip notes](chips.md)
+Previous: [Code placement](code-placement.md) · Up: [Reference](index.md) · Next: [Repository layout](repository-layout.md)
 <!-- nav-end -->
 
 Status: in development, measured on one CoreBoard on 2026-12-10. The app is not yet in a release.
@@ -192,5 +192,5 @@ A TCP ring sender is being designed (2026-12-10). It keeps the frames in a ring 
 - [Testing](testing.md): the five test tiers.
 
 <!-- nav-start -->
-Previous: [Code placement](code-placement.md) · Up: [Reference](index.md) · Next: [Chip notes](chips.md)
+Previous: [Code placement](code-placement.md) · Up: [Reference](index.md) · Next: [Repository layout](repository-layout.md)
 <!-- nav-end -->

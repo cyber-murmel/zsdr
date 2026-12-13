@@ -1,7 +1,7 @@
 # Code placement
 
 <!-- nav-start -->
-Previous: [DSP library (lib/dsp)](dsp-library.md) · Up: [Reference](index.md) · Next: [Repository layout](repository-layout.md)
+Previous: [DSP library (lib/dsp)](dsp-library.md) · Up: [Reference](index.md) · Next: [Browser SDR (zsdr-web)](zsdr-web.md)
 <!-- nav-end -->
 
 Status: in use. The rules and tools below describe the current build.
@@ -27,5 +27,5 @@ that check and measure a placement.
 ```
 
 <!-- nav-start -->
-Previous: [DSP library (lib/dsp)](dsp-library.md) · Up: [Reference](index.md) · Next: [Repository layout](repository-layout.md)
+Previous: [DSP library (lib/dsp)](dsp-library.md) · Up: [Reference](index.md) · Next: [Browser SDR (zsdr-web)](zsdr-web.md)
 <!-- nav-end -->

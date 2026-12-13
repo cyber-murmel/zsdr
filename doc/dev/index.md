@@ -96,6 +96,7 @@ writing
 code-style
 dsp-library
 code-placement
+zsdr-web
 repository-layout
 chips
 flash-layout

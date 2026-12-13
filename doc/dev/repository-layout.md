@@ -1,7 +1,7 @@
 # Repository layout
 
 <!-- nav-start -->
-Previous: [Code placement](code-placement.md) · Up: [Reference](index.md) · Next: [Chip notes](chips.md)
+Previous: [Browser SDR (zsdr-web)](zsdr-web.md) · Up: [Reference](index.md) · Next: [Chip notes](chips.md)
 <!-- nav-end -->
 
 This page lists what each top-level directory of the repository holds: the libraries, their API headers, the apps, the test tiers and the boards.
@@ -77,5 +77,5 @@ Three boards live in `boards/`; the others are Zephyr boards from the fork in `m
 | `viewe/ues31s043h800v480c_u` | ESP32-S31 | Zephyr fork |
 
 <!-- nav-start -->
-Previous: [Code placement](code-placement.md) · Up: [Reference](index.md) · Next: [Chip notes](chips.md)
+Previous: [Browser SDR (zsdr-web)](zsdr-web.md) · Up: [Reference](index.md) · Next: [Chip notes](chips.md)
 <!-- nav-end -->
