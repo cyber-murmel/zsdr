@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Soak test of zsdr-web and zsdr-qt against a real board: static files, page loads, reloads, control churn,
-several tabs, abrupt client death and a long run per rate. Skipped unless ZSDR_WEB_URL names the board (http://host/).
+"""Soak test of the zsdr-qt page against a real board (the page comes from a board_proxy.py serving the fresh
+dist; the static file tests check what the board has installed, the files of zsdr-web): static files, page loads,
+reloads, control churn, several tabs, abrupt client death and a long run per rate. Skipped unless ZSDR_WEB_URL names
+the board (http://host/); the page tests also need qt-cmake (nix-shell web/zsdr-qt/shell.nix).
 Each test records a compact summary in the results JSON (ZSDR_SOAK_RESULTS, default the system temp dir); the
 hard assertions are about stability (no error, no hang, recovery), loss numbers are data.
 
@@ -12,8 +14,6 @@ Environment (seconds unless noted; every duration and count is multiplied by ZSD
   ZSDR_RATE_SECS      browser run per rate (20)                  ZSDR_PROBE_SECS    plain websocket run per rate (5)
   ZSDR_ROW_WAIT_S     time allowed until rows advance (15)       ZSDR_RECOVER_S     time allowed for recovery (30)
   ZSDR_RATES          comma list of rates in MS/s (2,10,20,40)   ZSDR_BOARD_HOST    ping target (host of the URL)
-  ZSDR_PAGE_URL      load the zsdr-web page from here (board_proxy.py serving the local dist) instead of the board;
-                     the zsdr-qt page always comes from a board_proxy.py of its own in front of the board
 
 Working command (NixOS, from the repository root; the dist is built when clang and wasm-ld are present):
   PW=$(nix-build '<nixpkgs>' -A playwright-driver.browsers --no-out-link)
@@ -53,12 +53,13 @@ sys.path.insert(0, str(REPO / "apps/zsdr-web/tools"))
 import install_www  # noqa: E402
 # the helpers that both pages share with the other browser tests: the Qt page is driven through window.zsdr
 from test_zsdr_web_board_e2e import start_proxy, stop  # noqa: E402
-from test_zsdr_web_browser import APPS, LOAD_TIMEOUT_MS, VIEWPORTS, select_rate, tune_mhz  # noqa: E402
+from test_zsdr_web_browser import (LOAD_TIMEOUT_MS, VIEWPORTS, board_lists, select_rate,  # noqa: E402
+                                   status_fields, tune_mhz)
 from test_zsdr_web_stability import select_fft, select_gain  # noqa: E402
 
 BOARD_URL = os.environ.get("ZSDR_WEB_URL", "")
-PAGE_URL = os.environ.get("ZSDR_PAGE_URL", BOARD_URL)
-# ^ where the page is loaded from (apps/zsdr-web/tools/board_proxy.py)
+APP = "zsdr-qt"
+VIEWPORT = VIEWPORTS[APP]
 pytestmark = [pytest.mark.skipif(not BOARD_URL, reason="no board: set ZSDR_WEB_URL=http://<board>/"),
               pytest.mark.usefixtures("dist_built")]
 
@@ -82,7 +83,6 @@ CHURN_PAUSE_S = 1.5
 PAGE_HASH = "#rate=2000000&fft=1024&rps=60&window=1&running=1"
 ROWS_RUN_CHECK_S = 3
 PAGE_CALL_TIMEOUT_S = 20
-QT_LOAD_SLACK_S = 15          # the Qt app loads about 30 MB of wasm: its first rows come this much later
 
 
 # ---- results -------------------------------------------------------------------------------------------------
@@ -252,12 +252,11 @@ def test_static_files_exact_with_parallel_clients(expected_files):
 class Tab:
     """A page with everything that went wrong collected: page errors, console errors, failed requests."""
 
-    def __init__(self, context, app, url):
+    def __init__(self, context, url):
         self.page = context.new_page()
-        self.page.app = app   # the helpers shared with the other browser tests read it
-        self.app = app
+        self.page.app = APP   # the helpers shared with the other browser tests read it
         self.url = url
-        self.first_rows_wait_s = ROW_WAIT_S + tab_first_rows_slack(app)
+        self.first_rows_wait_s = ROW_WAIT_S
         self.page.set_default_timeout(PAGE_CALL_TIMEOUT_S * 1000)   # a hung page must fail the call, not the run
         self.problems = []
         self.page.on("pageerror", lambda error: self.problems.append(f"pageerror: {error}"))
@@ -278,15 +277,21 @@ class Tab:
         self.page.goto(self.url + hash_, wait_until="load", timeout=int(self.first_rows_wait_s * 1000))
 
     def wait_first_rows(self, timeout_s=None):
-        """Seconds until rows flow after a load; the Qt page has more to load first."""
+        """Seconds until rows flow after a load (about 0.7 s on the mock: the proxy serves the Qt dist from disk)."""
         return self.wait_rows_advance(timeout_s or self.first_rows_wait_s)
 
     def stats(self):
-        return self.page.evaluate("window.zsdr && window.zsdr.stats ? JSON.parse(JSON.stringify(window.zsdr.stats)) : null")
+        return self.page.evaluate(
+            "window.zsdr && window.zsdr.stats ? JSON.parse(JSON.stringify(window.zsdr.stats)) : null")
+
+    def rows_expression(self):
+        """Rows the bridge has taken: the loader counts them before it hands them to Qt (and counts those it
+        queues or drops), so only the bridge's own counter shows that Qt got them."""
+        return "window.zsdr.qt_rows"
 
     def rows(self):
         try:
-            return self.page.evaluate("window.zsdr ? window.zsdr.rows : -1")
+            return self.page.evaluate(f"window.zsdr ? {self.rows_expression()} : -1")
         except PlaywrightError:  # a refused load can still be navigating to its error page
             return -1
 
@@ -313,53 +318,25 @@ class Tab:
         keys = ("packets", "samples", "gaps", "loss", "parse_errors", "frames_analysed", "frames_dropped",
                 "rows_lost", "epoch", "rate_hz", "contexts", "failed")
         data = {k: s.get(k) for k in keys}
-        data.update(self.page.evaluate("""window.zsdr ? ({rows: window.zsdr.rows, busy: window.zsdr.busy,
-            msps: window.zsdr.msps, dropped: window.zsdr.batches_dropped, oversize: window.zsdr.batches_oversize,
-            status: %s}) : ({page: 'no window.zsdr'})""" % STATUS_TEXT[self.app]))
+        data.update(self.page.evaluate(f"""window.zsdr ? ({{rows: {self.rows_expression()}, busy: window.zsdr.busy,
+            msps: window.zsdr.msps, dropped: window.zsdr.batches_dropped, oversize: window.zsdr.batches_oversize}})
+            : ({{page: 'no window.zsdr'}})"""))
+        if "rows" in data:
+            data["status"] = " ".join(status_fields(self.page))[:200]
         return data
 
     def close(self):
         self.page.close()
 
 
-def tab_first_rows_slack(app):
-    return QT_LOAD_SLACK_S if app == "zsdr-qt" else 0
-
-
-# What the page says in its status bar, and what its controls offer, as a JS expression in the page.
-STATUS_TEXT = {"zsdr-web": "document.getElementById('status').innerText.replace(/\\s+/g, ' ').slice(0, 200)",
-               "zsdr-qt": "[window.zsdr.qt_status_fields, window.zsdr.qt_status].join(' ').slice(0, 200)"}
-CONTROLS_OFFERED = {
-    "zsdr-web": """({rates: document.querySelectorAll('#rate option').length,
-        gains: document.querySelectorAll('#gain option').length, board: document.getElementById('board').innerText})""",
-    "zsdr-qt": """({rates: window.zsdr.qt_rates.length, gains: window.zsdr.qt_gains.length,
-        board: window.zsdr.qt_board_name})"""}
-
-
-@pytest.fixture(params=APPS)
-def app(request):
-    if request.param == "zsdr-qt" and shutil.which("qt-cmake") is None:
-        pytest.skip("qt-cmake of Qt for wasm is not on PATH: run inside nix-shell web/zsdr-qt/shell.nix")
-    return request.param
-
-
 @pytest.fixture(scope="module")
-def proxies():
-    """app -> the board_proxy.py that serves the Qt dist in front of the board, started on first use."""
-    running = {}
-    yield running
-    for proc, _ in running.values():
-        stop(proc)
-
-
-@pytest.fixture
-def page_url(app, proxies):
-    """Where the page of `app` loads from: as before for zsdr-web, a proxy of the Qt dist for zsdr-qt."""
-    if app == "zsdr-web":
-        return PAGE_URL
-    if app not in proxies:
-        proxies[app] = start_proxy(urlparse(BOARD_URL).hostname, build_dist(app))
-    return proxies[app][1]
+def page_url():
+    """The Qt page, from a board_proxy.py serving the freshly built dist in front of the board."""
+    if shutil.which("qt-cmake") is None:
+        pytest.skip("qt-cmake of Qt for wasm is not on PATH: run inside nix-shell web/zsdr-qt/shell.nix")
+    proc, url = start_proxy(urlparse(BOARD_URL).hostname, build_dist(APP))
+    yield url
+    stop(proc)
 
 
 @pytest.fixture
@@ -382,28 +359,31 @@ def browser(playwright_session):
 
 
 @pytest.fixture
-def tab(browser, app, page_url):
-    context = browser.new_context(viewport=VIEWPORTS[app])
-    opened = Tab(context, app, page_url)
+def tab(browser, page_url):
+    context = browser.new_context(viewport=VIEWPORT)
+    opened = Tab(context, page_url)
     yield opened
     context.close()
 
 
 # ---- scenario 2: cold loads ------------------------------------------------------------------------------
 
-def test_page_cold_load_fills_controls_and_streams(browser, info, app, page_url):
+def test_page_cold_load_fills_controls_and_streams(browser, info, page_url):
     loads = []
     for _ in range(COLD_LOADS):
-        context = browser.new_context(viewport=VIEWPORTS[app])
-        cold = Tab(context, app, page_url)
+        context = browser.new_context(viewport=VIEWPORT)
+        cold = Tab(context, page_url)
         start = time.time()
         cold.open()
         first_rows_s = cold.wait_first_rows()
-        controls = cold.page.evaluate(CONTROLS_OFFERED[app])
-        loads.append({"load_to_rows_s": first_rows_s and round(time.time() - start, 2), "controls": controls,
+        # /info is applied in C++ once the Qt module is up, which can be after the first rows
+        cold.page.wait_for_function("window.zsdr.qt_rates.length > 0", timeout=LOAD_TIMEOUT_MS)
+        rates, gains, board = board_lists(cold.page)
+        loads.append({"load_to_rows_s": first_rows_s and round(time.time() - start, 2),
+                      "controls": {"rates": rates, "gains": gains, "board": board},
                       "problems": cold.problems[:], "snapshot": cold.stream_snapshot()})
         context.close()
-    record(f"cold_load_{app}", loads)
+    record("cold_load", loads)
     for load in loads:
         assert not load["problems"], load["problems"]
         assert load["load_to_rows_s"] is not None, f"no rows after the load: {load}"
@@ -421,7 +401,7 @@ def test_reload_loop_while_streaming(tab):
         tab.page.reload(wait_until="load", timeout=int(tab.first_rows_wait_s * 1000))
         reloads.append({"rows_after_s": tab.wait_first_rows(), "snapshot": tab.stream_snapshot()})
     alive_s = wait_board_alive()
-    record(f"reload_loop_{app}", {"reloads": reloads, "problems": tab.problems, "board_alive_after_s": alive_s})
+    record("reload_loop", {"reloads": reloads, "problems": tab.problems, "board_alive_after_s": alive_s})
     assert not tab.problems, tab.problems[:10]
     assert all(r["rows_after_s"] is not None for r in reloads), reloads
     assert alive_s is not None
@@ -437,24 +417,19 @@ BACK_TO_BACK_CHANGES = 6
 ALL_KINDS = ["rate", "tune", "gain", "fft", "window", "rows-per-s", "reduction"]
 
 
-# The Qt page offers its control values as window.zsdr.qt_* fields; the JS page keeps them in its form controls.
 QT_CONTROL_FIELD = {"rate": "qt_rate", "gain": "qt_gain", "fft": "qt_fft_size", "window": "qt_window",
                     "rows-per-s": "qt_rows_per_s", "reduction": "qt_reduction"}
 
 
 def control_value(page, kind):
     """What the control of `kind` shows now, as the text of its option."""
-    if page.app == "zsdr-qt":
-        return str(page.evaluate(f"window.zsdr.{QT_CONTROL_FIELD[kind]}"))
-    return page.input_value("#" + kind)
+    return str(page.evaluate(f"window.zsdr.{QT_CONTROL_FIELD[kind]}"))
 
 
 def select_local(page, kind, value):
     """A display setting: the FFT size, window, rows per second or reduction."""
     if kind == "fft":
         select_fft(page, value)
-    elif page.app != "zsdr-qt":
-        page.select_option("#" + kind, value)
     elif kind == "reduction":
         page.evaluate(f"window.zsdr.set_reduction('{value}')")
     else:
@@ -463,10 +438,7 @@ def select_local(page, kind, value):
 
 
 def toggle_running(page):
-    if page.app == "zsdr-qt":
-        page.evaluate("window.zsdr.configure({ running: !window.zsdr.qt_running })")
-    else:
-        page.click("#startstop")
+    page.evaluate("window.zsdr.configure({ running: !window.zsdr.qt_running })")
 
 
 class Churn:
@@ -482,7 +454,7 @@ class Churn:
 
     def counters(self):
         s = self.tab.stats() or {}
-        extra = self.tab.page.evaluate("({rows: window.zsdr.rows, busy: window.zsdr.busy, "
+        extra = self.tab.page.evaluate(f"({{rows: {self.tab.rows_expression()}, busy: window.zsdr.busy, "
                                        "batches_dropped: window.zsdr.batches_dropped})")
         return {**{k: s.get(k) for k in STATS_KEYS}, **extra}
 
@@ -575,11 +547,12 @@ def started_churn(tab, info):
 
 
 def assert_churn_clean(name, churn, tab):
-    """The summary is recorded as name_<app>; a stalled step, a page error or a parse error fails."""
-    drops = {"frames": sum(e["dropped_frames"] for e in churn.log), "batches": sum(e["dropped_batches"] for e in churn.log),
+    """The summary is recorded as `name`; a stalled step, a page error or a parse error fails."""
+    drops = {"frames": sum(e["dropped_frames"] for e in churn.log),
+             "batches": sum(e["dropped_batches"] for e in churn.log),
              "steps_with_drops": sum(1 for e in churn.log if e["dropped_frames"] or e["dropped_batches"])}
-    record(f"{name}_{tab.app}", {"steps": churn.log, "drops": drops, "problems": tab.problems,
-                                 "snapshot": tab.stream_snapshot()})
+    record(name, {"steps": churn.log, "drops": drops, "problems": tab.problems,
+                  "snapshot": tab.stream_snapshot()})
     assert not tab.problems, tab.problems[:10]
     failures = churn.failures()
     assert not failures, failures[:3]
@@ -624,12 +597,12 @@ def observe_tabs(tabs, seconds):
             for t, b in zip(tabs, before)]
 
 
-def run_tab_count(browser, count, app, url):
-    contexts = [browser.new_context(viewport=VIEWPORTS[app]) for _ in range(count)]
+def run_tab_count(browser, count, url):
+    contexts = [browser.new_context(viewport=VIEWPORT) for _ in range(count)]
     tabs = []
     first_rows_s = []
     for context in contexts:
-        opened = Tab(context, app, url)
+        opened = Tab(context, url)
         try:
             opened.open()
         except Exception as error:   # a tab that does not even load is data too
@@ -640,18 +613,19 @@ def run_tab_count(browser, count, app, url):
     answers_while_open = board_alive()
     for context in contexts:
         context.close()
-    return {"tabs": count, "first_rows_s": first_rows_s, "observed": observed, "board_answers_while_open": answers_while_open}
+    return {"tabs": count, "first_rows_s": first_rows_s, "observed": observed,
+            "board_answers_while_open": answers_while_open}
 
 
-def test_two_and_four_tabs_at_once(browser, app, page_url):
-    runs = [run_tab_count(browser, 2, app, page_url), run_tab_count(browser, 4, app, page_url)]
+def test_two_and_four_tabs_at_once(browser, page_url):
+    runs = [run_tab_count(browser, 2, page_url), run_tab_count(browser, 4, page_url)]
     recovery_s = wait_board_alive()
-    follow_up_context = browser.new_context(viewport=VIEWPORTS[app])
-    follow_up = Tab(follow_up_context, app, page_url)
+    follow_up_context = browser.new_context(viewport=VIEWPORT)
+    follow_up = Tab(follow_up_context, page_url)
     follow_up.open()
-    follow_up_rows_s = follow_up.wait_first_rows(RECOVER_S + tab_first_rows_slack(app))
+    follow_up_rows_s = follow_up.wait_first_rows(RECOVER_S)
     follow_up_context.close()
-    record(f"tabs_{app}", {"runs": runs, "board_alive_after_s": recovery_s, "new_tab_rows_s": follow_up_rows_s})
+    record("tabs", {"runs": runs, "board_alive_after_s": recovery_s, "new_tab_rows_s": follow_up_rows_s})
     assert recovery_s is not None
     assert follow_up_rows_s is not None, "the board does not stream to a new tab after the extra tabs closed"
     assert all(run["board_answers_while_open"] for run in runs), runs
@@ -659,10 +633,10 @@ def test_two_and_four_tabs_at_once(browser, app, page_url):
 
 # ---- scenario 6: abrupt client death ---------------------------------------------------------------------
 
-def test_killed_browser_then_new_client_streams(playwright_session, app, page_url):
+def test_killed_browser_then_new_client_streams(playwright_session, page_url):
     victim = CdpBrowser(playwright_session.chromium.executable_path, GL_ARGS)
     try:
-        victim_tab = Tab(victim.new_context(VIEWPORTS[app]), app, page_url)
+        victim_tab = Tab(victim.new_context(VIEWPORT), page_url)
         victim_tab.open()
         assert victim_tab.wait_first_rows() is not None, "the victim never streamed"
         victim_rows = victim_tab.stream_snapshot()
@@ -671,11 +645,12 @@ def test_killed_browser_then_new_client_streams(playwright_session, app, page_ur
     killed_at = time.time()
     fresh = playwright_session.chromium.launch(args=GL_ARGS)
     try:
-        survivor = Tab(fresh.new_context(viewport=VIEWPORTS[app]), app, page_url)
+        survivor = Tab(fresh.new_context(viewport=VIEWPORT), page_url)
         survivor.open()
-        rows_s = survivor.wait_first_rows(RECOVER_S + tab_first_rows_slack(app))
-        record(f"killed_client_{app}", {"new_client_rows_s": rows_s and round(time.time() - killed_at, 1),
-                                 "victim": victim_rows, "snapshot": survivor.stream_snapshot(), "problems": survivor.problems})
+        rows_s = survivor.wait_first_rows(RECOVER_S)
+        record("killed_client", {"new_client_rows_s": rows_s and round(time.time() - killed_at, 1),
+                                 "victim": victim_rows, "snapshot": survivor.stream_snapshot(),
+                                 "problems": survivor.problems})
         assert rows_s is not None, f"no rows for a new client {RECOVER_S} s after the old one died"
         assert not survivor.problems, survivor.problems[:10]
     finally:
@@ -720,14 +695,14 @@ def sample_stream(tab, seconds):
 
 
 @pytest.mark.parametrize("msps", RATES_MSPS)
-def test_long_run_at_rate(playwright_session, msps, app, page_url):
+def test_long_run_at_rate(playwright_session, msps, page_url):
     rate_sps = round(msps * 1e6)
-    result_name = f"rate_{msps:g}_msps_{app}"
+    result_name = f"rate_{msps:g}_msps"
     probe = probe_rate(rate_sps)
     time.sleep(2)   # the board closes the probe's connection before the next client
     browser = CdpBrowser(playwright_session.chromium.executable_path, GL_ARGS)
-    context = browser.new_context(VIEWPORTS[app])
-    run_tab = Tab(context, app, page_url)
+    context = browser.new_context(VIEWPORT)
+    run_tab = Tab(context, page_url)
     windows = []
     first_rows_s = start = end = None
     started_s = time.time()
@@ -742,11 +717,12 @@ def test_long_run_at_rate(playwright_session, msps, app, page_url):
         end = run_tab.stream_snapshot()
     except (OSError, RuntimeError, TimeoutError) as error:   # the page died or hangs
         record(result_name, {"probe_no_browser": probe, "first_rows_s": first_rows_s, "windows": windows,
-                                  "start": start, "page_error": str(error)[:300], "problems": run_tab.problems[:10]})
-        browser.close()
+                             "start": start, "page_error": str(error)[:300], "problems": run_tab.problems[:10]})
         pytest.fail(f"browser died or hangs after {time.time() - started_s:.0f} s: {str(error)[:150]}")
-    browser.close()
-    delta = {k: (end[k] or 0) - (start[k] or 0) for k in ("samples", "gaps", "loss", "frames_dropped", "rows_lost", "parse_errors")}
+    finally:
+        browser.close()
+    counted = ("samples", "gaps", "loss", "frames_dropped", "rows_lost", "parse_errors")
+    delta = {k: (end[k] or 0) - (start[k] or 0) for k in counted}
     delta["delivered_msps"] = round(delta["samples"] / elapsed_s / 1e6, 3)
     record(result_name, {"probe_no_browser": probe, "first_rows_s": first_rows_s, "delta": delta,
                          "host_cpu_percent": host.busy_percent, "windows": windows, "end": end,
