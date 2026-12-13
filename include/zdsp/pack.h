@@ -1,8 +1,8 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * int16 samples to int8 and back (module pack): the block pack of the ring sink with its S3 vector kernel
- * (lib/dsp/pack/pack_s3pie.S, C model pack.c), the widening of int8 samples and the per sample saturation.
+ * int16 samples to int8 and back (module pack): the block pack of the ring sink with its vector kernels
+ * (lib/dsp/pack/pack_s3pie.S and pack_p4pie.S, C model pack.c), the widening of int8 samples and the per sample saturation.
  * The saturations and the widening are inline: a loop calling them has them in its body, and no
  * kernel would do better than the instruction they are. Every variant keeps the bits of the caller it
  * came from; none is another's with a parameter changed.

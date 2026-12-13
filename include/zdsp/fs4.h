@@ -3,12 +3,12 @@
  *
  * The -fs/4 mixer, z[n] * j^n (module fs4): a rotation of the stream by a quarter of the sample rate,
  * which is a swap of I and Q and a sign on lanes. The block kernel runs in place on two int16 planes on the
- * S3 vector unit (lib/dsp/fs4/fs4_s3pie.S, C model fs4.c); the per sample step is inline for the heads and
+ * vector unit (lib/dsp/fs4/fs4_s3pie.S and fs4_p4pie.S, C model fs4.c); the per sample step is inline for the heads and
  * tails that the blocks do not cover.
  *
  * The sequence of j^n is 1, j, -1, -j: (re, im) becomes (re, im), (-im, re), (-re, -im), (im, -re) for n mod 4
- * = 0, 1, 2, 3. A negation wraps (-(-32768) is -32768, the multiply of the kernel truncates its product
- * and the add that follows saturates a sum in which one term is zero), so no output saturates.
+ * = 0, 1, 2, 3. A negation wraps (-(-32768) is -32768), so no output saturates. The S3 kernel gets this from
+ * a truncating multiply, the P4 kernel from sums in the wide accumulator taken without saturation.
  */
 
 #ifndef ZDSP_FS4_H_

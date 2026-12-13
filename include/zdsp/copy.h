@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * Plane copy (module copy), kernel lib/dsp/copy/copy_s3pie.S (S3 vector unit), C model copy.c.
+ * Plane copy (module copy), kernels lib/dsp/copy/copy_s3pie.S (S3) and copy_p4pie.S (P4), C model copy.c.
  */
 
 #ifndef ZDSP_COPY_H_

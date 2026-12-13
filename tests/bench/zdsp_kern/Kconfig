@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+mainmenu "zdsp_kern: the lib/dsp kernels against their C models"
+
+# The bench uses every module with a kernel: selecting them makes each module's FORCE_C option visible, so
+# that a run can take the C model in place of the kernel (twister -x=CONFIG_ZDSP_<MOD>_FORCE_C=y) for the
+# cycles of the "before". Not ZDSP_CORE_FORCE_C: alone it leaves the unit off while the kernels run PIE.
+config ZDSP_KERN_MODULES
+	bool
+	default y
+	select ZDSP
+	select ZDSP_RS
+	select ZDSP_FE
+	select ZDSP_COPY
+	select ZDSP_POW
+	select ZDSP_FFT16
+	select ZDSP_PACK
+	select ZDSP_FS4
+
+source "Kconfig.zephyr"

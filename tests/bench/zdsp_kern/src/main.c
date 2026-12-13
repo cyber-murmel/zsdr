@@ -4,8 +4,8 @@
  * The lib/dsp kernels that have a backend besides C (core, rs, fe, copy, pow, fft16, pack, fs4): the public function
  * and its C model (<name>_c) on the same fixed-seed random data, 16 byte aligned buffers, the
  * results equal to the last bit. Prints the cycles per sample of both. On the host the public names
- * are the models (the test then checks the aliases and the data layout), on the ESP32-S3 they are
- * the PIE kernels. The cases follow the pietest of apps/lora.
+ * are the models (the test then checks the aliases and the data layout), on a chip with a vector unit they are
+ * its PIE kernels. The cases follow the pietest of apps/lora.
  */
 
 #include <math.h>
@@ -489,6 +489,8 @@ ZTEST(zdsp_kern, test_pack_planes_shr6)
 		fill(pack_src[1], PACK_SAMPLES, range, round == 0U);
 		pack_src[0][5] = 8191;
 		pack_src[1][6] = -8192;
+		pack_src[0][7] = INT16_MIN;
+		pack_src[1][8] = INT16_MAX;
 		for (uint32_t k = 0; k < ARRAY_SIZE(lengths); k++) {
 			for (uint32_t src_offset = 0; src_offset < 4U; src_offset++) {
 				for (uint32_t dst_offset = 0; dst_offset < 18U; dst_offset += 5U) {
@@ -528,7 +530,7 @@ static ZDSP_ALIGN int16_t fs4_plane[2][2][8 * FS4_GROUPS_MAX];
  * (the minimum wraps when negated, the vector multiply truncates), every input at 16 byte alignment. */
 ZTEST(zdsp_kern, test_fs4_rotate_planes)
 {
-	static const uint32_t groups_list[] = {1, 2, 3, 4, 5, 7, 8, 16, 33, FS4_GROUPS_MAX};
+	static const uint32_t groups_list[] = {0, 1, 2, 3, 4, 5, 7, 8, 16, 33, FS4_GROUPS_MAX};
 	struct cost cost = {0};
 
 	for (uint32_t round = 0; round < 3U; round++) {
@@ -541,6 +543,11 @@ ZTEST(zdsp_kern, test_fs4_rotate_planes)
 
 			fill(fs4_plane[0][0], 8U * FS4_GROUPS_MAX, range, round == 0U);
 			fill(fs4_plane[0][1], 8U * FS4_GROUPS_MAX, range, round == 0U);
+			/* the minimum in every lane phase of both planes: its negation wraps */
+			for (uint32_t lane = 0; lane < 4U; lane++) {
+				fs4_plane[0][0][lane] = INT16_MIN;
+				fs4_plane[0][1][lane + 2U] = INT16_MIN;
+			}
 			memcpy(fs4_plane[1], fs4_plane[0], sizeof(fs4_plane[0]));
 			key = zdsp_vec_begin();
 			start = zsdr_cycles();
