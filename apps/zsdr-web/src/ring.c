@@ -232,7 +232,7 @@ static bool peer_find(const uint8_t *address, bool is_v6, uint8_t *mac)
 /* A pure in sequence ACK of the attached connection: into the sender, the frame is ours. Interrupt context, CPU0.
  * flatten: the atomic and spinlock helpers of the headers are not always inlined, and an out of line one is a call
  * into the flash (an instruction cache miss in the interrupt). */
-WS_ISR_FN __attribute__((flatten)) static bool isr_ack(const struct dwmac_rx_frame *frame)
+WS_ISR_FN(isr_ack) __attribute__((flatten)) static bool isr_ack(const struct dwmac_rx_frame *frame)
 {
 	struct rt_ack peer_ack;
 	k_spinlock_key_t key;
@@ -291,7 +291,7 @@ WS_ISR_FN __attribute__((flatten)) static bool isr_ack(const struct dwmac_rx_fra
 }
 
 /* once per interrupt that claimed ACKs: one wake of the sender */
-WS_ISR_FN static void rx_batch(const struct device *dev, unsigned int claimed, void *user)
+WS_ISR_FN(rx_batch) static void rx_batch(const struct device *dev, unsigned int claimed, void *user)
 {
 	ARG_UNUSED(dev);
 	ARG_UNUSED(claimed);
@@ -308,7 +308,7 @@ WS_ISR_FN static void rx_batch(const struct device *dev, unsigned int claimed, v
 
 /* The frames to port 80 (the page and the stream): the source MAC of the peer or of the router in front of it. Claims
  * the pure ACKs of the attached connection (isr_ack()), nothing else. */
-WS_ISR_FN static bool rx_hook(const struct device *dev, const struct dwmac_rx_frame *frame, void *user)
+WS_ISR_FN(rx_hook) static bool rx_hook(const struct device *dev, const struct dwmac_rx_frame *frame, void *user)
 {
 	const uint8_t *bytes = frame->data;
 	const uint8_t *ip_header, *tcp;

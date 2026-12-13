@@ -330,12 +330,12 @@ const struct rt_ops rs_rt_ops = {
 
 /* ---- the sender ---- */
 
-WS_ISR_FN static inline int32_t sdiff(uint32_t newer, uint32_t older)
+WS_ISR_FN(sdiff) static inline int32_t sdiff(uint32_t newer, uint32_t older)
 {
 	return (int32_t)(newer - older);
 }
 
-WS_ISR_FN static struct rt_seg *seg_at(struct rt *sender, unsigned int i)
+WS_ISR_FN(seg_at) static struct rt_seg *seg_at(struct rt *sender, unsigned int i)
 {
 	return &sender->seg[(sender->head + i) % RT_MAX_INFLIGHT];
 }
@@ -364,14 +364,14 @@ void rt_set_rcv(struct rt *sender, uint32_t rcv_nxt, uint16_t rcv_wnd)
 }
 
 /* ms from start to now; the interrupt's clock can be 1 ms behind the thread's, so a negative span is 0 */
-WS_ISR_FN static uint32_t elapsed_ms(uint32_t now_ms, uint32_t start_ms)
+WS_ISR_FN(elapsed_ms) static uint32_t elapsed_ms(uint32_t now_ms, uint32_t start_ms)
 {
 	const int32_t span_ms = (int32_t)(now_ms - start_ms);
 
 	return span_ms > 0 ? (uint32_t)span_ms : 0U;
 }
 
-WS_ISR_FN static void rtt_sample(struct rt *sender, uint32_t rtt_ms)
+WS_ISR_FN(rtt_sample) static void rtt_sample(struct rt *sender, uint32_t rtt_ms)
 {
 	uint32_t variation_ms;
 
@@ -396,7 +396,7 @@ WS_ISR_FN static void rtt_sample(struct rt *sender, uint32_t rtt_ms)
 }
 
 /* the first segment not SACKed and not retransmitted yet (-1: none) */
-WS_ISR_FN static int first_hole(struct rt *sender)
+WS_ISR_FN(first_hole) static int first_hole(struct rt *sender)
 {
 	for (unsigned int i = 0; i < sender->cnt; i++) {
 		if ((seg_at(sender, i)->flags & (RTS_SACKED | RTS_RETX)) == 0U) {
@@ -406,7 +406,7 @@ WS_ISR_FN static int first_hole(struct rt *sender)
 	return -1;
 }
 
-WS_ISR_FN static void enter_recovery(struct rt *sender)
+WS_ISR_FN(enter_recovery) static void enter_recovery(struct rt *sender)
 {
 	if (!sender->in_recovery) {
 		sender->in_recovery = true;
@@ -414,7 +414,7 @@ WS_ISR_FN static void enter_recovery(struct rt *sender)
 	}
 }
 
-WS_ISR_FN static void sack_in(struct rt *sender, const struct rt_ack *peer_ack)
+WS_ISR_FN(sack_in) static void sack_in(struct rt *sender, const struct rt_ack *peer_ack)
 {
 	for (unsigned int block = 0; block < peer_ack->nsack && block < 4U; block++) {
 		const uint32_t left = peer_ack->sack[block][0], end = peer_ack->sack[block][1];
@@ -436,7 +436,7 @@ WS_ISR_FN static void sack_in(struct rt *sender, const struct rt_ack *peer_ack)
 }
 
 /* RFC 6675 IsLost: three SACKed segments above an unSACKed one */
-WS_ISR_FN static void sack_lost(struct rt *sender)
+WS_ISR_FN(sack_lost) static void sack_lost(struct rt *sender)
 {
 	unsigned int above = 0;
 
@@ -453,7 +453,7 @@ WS_ISR_FN static void sack_lost(struct rt *sender)
 	}
 }
 
-WS_ISR_FN static void mark_hole(struct rt *sender, uint32_t *counter)
+WS_ISR_FN(mark_hole) static void mark_hole(struct rt *sender, uint32_t *counter)
 {
 	const int hole = first_hole(sender);
 
@@ -465,7 +465,8 @@ WS_ISR_FN static void mark_hole(struct rt *sender, uint32_t *counter)
 
 /* The segments the ACK covers leave the window. Their slots go back to the pool later, in rt_reap(): the pool and the
  * slot table live in PSRAM, and a cache miss per slot is most of the time of an ACK in the interrupt. */
-WS_ISR_FN static ALWAYS_INLINE void release_acked_segments(struct rt *sender, uint32_t acked_seq)
+WS_ISR_FN(release_acked_segments)
+static ALWAYS_INLINE void release_acked_segments(struct rt *sender, uint32_t acked_seq)
 {
 	while (sender->cnt != 0U &&
 	       sdiff(seg_at(sender, 0)->seq + seg_at(sender, 0)->len, acked_seq) <= 0) {
@@ -499,7 +500,7 @@ void rt_reap(struct rt *sender)
 }
 
 /* leaves recovery at the recover point; before it a NewReno sender marks the next hole, the head */
-WS_ISR_FN static ALWAYS_INLINE void advance_recovery(struct rt *sender, uint32_t acked_seq)
+WS_ISR_FN(advance_recovery) static ALWAYS_INLINE void advance_recovery(struct rt *sender, uint32_t acked_seq)
 {
 	struct rt_seg *head;
 
@@ -521,7 +522,7 @@ WS_ISR_FN static ALWAYS_INLINE void advance_recovery(struct rt *sender, uint32_t
 }
 
 /* the ACK moves una: the covered segments are released, the RTT sampled, the timers restarted */
-WS_ISR_FN static ALWAYS_INLINE void advance_una(struct rt *sender, const struct rt_ack *peer_ack,
+WS_ISR_FN(advance_una) static ALWAYS_INLINE void advance_una(struct rt *sender, const struct rt_ack *peer_ack,
 									uint32_t now_ms)
 {
 	release_acked_segments(sender, peer_ack->ack);
@@ -539,7 +540,7 @@ WS_ISR_FN static ALWAYS_INLINE void advance_una(struct rt *sender, const struct 
 	advance_recovery(sender, peer_ack->ack);
 }
 
-WS_ISR_FN enum rt_ack_res rt_ack_in(struct rt *sender, const struct rt_ack *peer_ack, uint32_t now_ms)
+WS_ISR_FN(rt_ack_in) enum rt_ack_res rt_ack_in(struct rt *sender, const struct rt_ack *peer_ack, uint32_t now_ms)
 {
 	bool dup, window_changed = false;
 	enum rt_ack_res res = RT_ACK_NONE;

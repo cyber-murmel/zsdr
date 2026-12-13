@@ -7,18 +7,19 @@
 #include "tcpframe.h"
 #include "ws_isr.h"
 
-WS_ISR_FN static ALWAYS_INLINE uint16_t be16(const uint8_t *bytes)
+WS_ISR_FN(be16) static ALWAYS_INLINE uint16_t be16(const uint8_t *bytes)
 {
 	return (uint16_t)(((uint16_t)bytes[0] << 8) | bytes[1]);
 }
 
-WS_ISR_FN static ALWAYS_INLINE uint32_t be32(const uint8_t *bytes)
+WS_ISR_FN(be32) static ALWAYS_INLINE uint32_t be32(const uint8_t *bytes)
 {
 	return ((uint32_t)bytes[0] << 24) | ((uint32_t)bytes[1] << 16) | ((uint32_t)bytes[2] << 8) | bytes[3];
 }
 
 /* the options: false if anything but NOP, EOL and a well formed SACK is there */
-WS_ISR_FN static bool parse_options(const uint8_t *option_bytes, unsigned int option_len_bytes, struct rt_ack *out)
+WS_ISR_FN(parse_options)
+static bool parse_options(const uint8_t *option_bytes, unsigned int option_len_bytes, struct rt_ack *out)
 {
 	unsigned int i = 0;
 
@@ -62,7 +63,7 @@ void ap_conn_seal(struct ap_conn *conn)
 	conn->pseudo_set = true;
 }
 
-WS_ISR_FN enum ap_res ap_parse(const uint8_t *frame, uint16_t frame_bytes, const struct ap_conn *conn,
+WS_ISR_FN(ap_parse) enum ap_res ap_parse(const uint8_t *frame, uint16_t frame_bytes, const struct ap_conn *conn,
 			       struct rt_ack *out)
 {
 	const uint8_t *ip_header, *tcp;

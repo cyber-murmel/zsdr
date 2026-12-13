@@ -9,6 +9,8 @@
  * Per 16 byte block: the raw load (stored to the copy), the widening load of the same bytes, two adds, max, min.
  */
 
+#include <zsdr/zsdr_place.h>
+
 /* void ws_pie_copy_sum(uint8_t *dst, const uint8_t *src, uint32_t blocks16, uint32_t out[16])  a0, a1, a2, a3
  * dst, src, out 16 byte aligned. out: bytes 0..31 eight u32 sum lanes, 32..47 signed byte max, 48..63 signed byte min.
  */
@@ -22,7 +24,7 @@
 	esp.vmin.s8	q7, q7, q2
 	.endm
 
-	.section .text.ws_pie_copy_sum, "ax", @progbits
+	ZSDR_ASM_SECTION(CHUNK, ws_pie_copy_sum)
 	.align	2
 	.global	ws_pie_copy_sum
 	.type	ws_pie_copy_sum, @function

@@ -23,7 +23,7 @@ static uint32_t get32(const uint8_t *bytes)
 
 typedef uint16_t __attribute__((may_alias)) word_t;
 
-WS_ISR_FN uint64_t cs_sum(const void *buf, size_t length_bytes)
+WS_ISR_FN(cs_sum) uint64_t cs_sum(const void *buf, size_t length_bytes)
 {
 	const uint8_t *cursor = buf;
 	uint64_t sum = 0;
@@ -56,7 +56,7 @@ WS_ISR_FN uint64_t cs_sum(const void *buf, size_t length_bytes)
 	return sum;
 }
 
-WS_ISR_FN uint16_t cs_fold(uint64_t sum)
+WS_ISR_FN(cs_fold) uint16_t cs_fold(uint64_t sum)
 {
 	while ((sum >> 16) != 0U) {
 		sum = (sum & 0xffffU) + (sum >> 16);
@@ -64,7 +64,7 @@ WS_ISR_FN uint16_t cs_fold(uint64_t sum)
 	return (uint16_t)sum;
 }
 
-WS_ISR_FN uint16_t cs_finish(uint64_t sum)
+WS_ISR_FN(cs_finish) uint16_t cs_finish(uint64_t sum)
 {
 	return (uint16_t)~cs_fold(sum);
 }
@@ -97,7 +97,8 @@ uint64_t tf_pseudo_sum(const uint8_t *src, const uint8_t *dst, bool is_ipv6)
 	return cs_sum(src, address_bytes) + cs_sum(dst, address_bytes) + 6U;
 }
 
-WS_ISR_FN uint16_t tf_tcp_checksum_pseudo(uint64_t pseudo_sum, const uint8_t *tcp, size_t tcp_len_bytes)
+WS_ISR_FN(tf_tcp_checksum_pseudo)
+uint16_t tf_tcp_checksum_pseudo(uint64_t pseudo_sum, const uint8_t *tcp, size_t tcp_len_bytes)
 {
 	return cs_finish(pseudo_sum + tcp_len_bytes + cs_sum(tcp, tcp_len_bytes));
 }

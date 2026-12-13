@@ -30,6 +30,8 @@ target_compile_options(app PRIVATE -falign-functions=16)
 # The receive ring's DMA and the Ethernet MAC stop before every software reset, MCUboot being loaded over their
 # groups (lib/app_common/reboot_s31.cmake).
 include(${ZEPHYR_ZSDR_MODULE_DIR}/lib/app_common/reboot_s31.cmake)
+# the placement rules of place.h apply to this app's sources
+target_compile_definitions(app PRIVATE ZSDR_PLACE_SCOPE=zsdr_web)
 target_include_directories(app PRIVATE src ${vrt_dir} ${CMAKE_CURRENT_LIST_DIR}/../../include)
 
 # the service's resources (HTTP_RESOURCE_DEFINE) are an iterable section of their own
@@ -49,10 +51,15 @@ if(CONFIG_ZSDR_WEB_PIE)
   if(NOT ESP_AS)
     message(FATAL_ERROR "CONFIG_ZSDR_WEB_PIE needs riscv32-esp-elf-as (the dev shell has it)")
   endif()
+  set(pie_s ${CMAKE_CURRENT_BINARY_DIR}/pack_pie.s)
   set(pie_o ${CMAKE_CURRENT_BINARY_DIR}/pack_pie.o)
+  # preprocessed first: the .section line comes from zsdr_place.h (ZSDR_ASM_SECTION)
   add_custom_command(OUTPUT ${pie_o}
-    COMMAND ${ESP_AS} -march=rv32imafc_zicsr_zifencei_xespv2p2 -mabi=ilp32f -o ${pie_o} ${CMAKE_CURRENT_LIST_DIR}/src/pack_pie.S
-    DEPENDS ${CMAKE_CURRENT_LIST_DIR}/src/pack_pie.S
+    COMMAND ${CMAKE_C_COMPILER} -E -P -x assembler-with-cpp -imacros ${AUTOCONF_H} -DZSDR_PLACE_SCOPE=zsdr_web
+            -I${ZEPHYR_BINARY_DIR}/include/generated -I${CMAKE_CURRENT_LIST_DIR}/../../include
+            -o ${pie_s} ${CMAKE_CURRENT_LIST_DIR}/src/pack_pie.S
+    COMMAND ${ESP_AS} -march=rv32imafc_zicsr_zifencei_xespv2p2 -mabi=ilp32f -o ${pie_o} ${pie_s}
+    DEPENDS ${CMAKE_CURRENT_LIST_DIR}/src/pack_pie.S ${ZEPHYR_BINARY_DIR}/include/generated/zsdr_place_rules.h
     VERBATIM)
   target_sources(app PRIVATE ${pie_o})
   set_source_files_properties(${pie_o} PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
