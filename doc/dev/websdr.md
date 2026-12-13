@@ -128,6 +128,19 @@ Numbers are measured (M) on one CoreBoard on 2026-12-10 against a Linux host ove
 
 The ceiling is the TCP send path, not the radio. The CPU is not saturated (cpu0 83 % idle, cpu1 36 % busy at 2.5 MS/s requested). The Zephyr TCP connection lock serializes about 400 us per segment (M): the sender takes about 307 us (copy into the send queue 51, copy for the segment 30, software checksum 43, Ethernet send 92, other about 74) and each ACK about 95 us. The receive thread waits about 416 us per ACK on that lock, so the MAC misses ACKs.
 
+### Acceptance margins
+
+The stream checks (`tests/host/test_websdr_browser.py`, `tests/host/test_websdr_stream.py`, constants in `tests/host/websdr_margins.py`) pass a run when the delivered rate is within `max(rel * requested, abs)` and loss flags and counter gaps (counted separately) each stay within `abs + rel * packets`.
+
+| Check | Mock | Board | Reason |
+|---|---|---|---|
+| Rate, relative | 5 % | 1 % | Mock and browser measure a 5 s window with timer jitter; the board test runs 60 s. |
+| Rate, absolute floor | 0 | 10000 S/s | At low rates 1 % is only a few kS/s. |
+| Loss flags and gaps, absolute | 0 | 2 | One event per run is a stream startup effect; the second is headroom. |
+| Loss flags and gaps, per packet | 0 | 1e-5 | About 2 events per 184k packets, a 60 s run at 2 MS/s. |
+
+The mock is deterministic, so any loss or gap there is a bug. The browser page counts no packets, so only the absolute allowance applies to it. The board test runs with `WEBSDR_URL=http://<board>/ [WEBSDR_SECS=60] pytest -q tests/host/test_websdr_stream.py` at 1.25, 2.0 and 2.5 MS/s; `apps/websdr/tools/ws_probe.py ws://<board>/iq SECS RATE` prints the same numbers and the packet index and time of the first 10 loss flags and gaps.
+
 ### Network tuning
 
 `apps/websdr/net_override.conf` and `CMakeLists.txt` hold the settings, each measured by A/B on 2026-12-10:

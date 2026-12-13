@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The websdr page in headless Chromium (Playwright) against the mock server, or against a real board
 (WEBSDR_URL=http://esdr<MAC>.local/; then the tone check is skipped unless WEBSDR_TONE_HZ is set).
-Reads window.websdrStats after about 5 s: MS/s within 5 % of the rate, no gaps, the peak at the tone bin.
+Reads window.websdrStats after about 5 s: MS/s and loss within the margins of websdr_margins.py (strict on the mock), the peak at the tone bin.
 Skipped when playwright is not importable.
 
 Working command (NixOS, from the repository root):
@@ -20,6 +20,7 @@ import time
 import pytest
 
 from conftest import REPO
+import websdr_margins as wm
 
 pytest.importorskip("playwright")
 from playwright.sync_api import sync_playwright  # noqa: E402
@@ -65,8 +66,9 @@ def test_page_receives(target):
     assert s["error"] is None
     rate = s["ctx"]["rateHz"]
     assert rate > 0
-    assert abs(s["msps"] * 1e6 - rate) <= 0.05 * rate, s
-    assert s["gaps"] == 0 and s["lost"] == 0, s
+    margins = wm.BROWSER_BOARD if os.environ.get("WEBSDR_URL") else wm.MOCK
+    fails = wm.check_stream(s, rate, 0, margins)  # the page counts no packets: only the absolute allowance applies
+    assert not fails, (fails, s)
     assert s["rows"] > 20
     if tone is not None:
         n = s["fftN"]
