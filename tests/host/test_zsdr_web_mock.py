@@ -19,8 +19,6 @@ pytest.importorskip("websockets")
 pytest.importorskip("numpy")
 from websockets.sync.client import connect  # noqa: E402
 
-pytestmark = pytest.mark.usefixtures("dist_built")
-
 TOOLS = REPO / "apps/zsdr-web/tools"
 RATE = 1000000
 TONE_AMPLITUDE = 64
@@ -29,6 +27,7 @@ BURST_THRESHOLD = 32          # |sample minus tone| over this is a burst (amplit
 
 @pytest.fixture(scope="module")
 def www():
+    """The fresh Qt dist; the tests that need no dist (install_www refusing an empty one) do not take it."""
     return build_dist()
 
 

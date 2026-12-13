@@ -4,6 +4,8 @@ import functools
 import shutil
 import subprocess
 
+import pytest
+
 from conftest import REPO
 
 HINT = "run the tests inside `nix-shell web/zsdr-qt/shell.nix` (it provides qt-cmake of Qt for wasm)"
@@ -12,11 +14,12 @@ HINT = "run the tests inside `nix-shell web/zsdr-qt/shell.nix` (it provides qt-c
 @functools.cache
 def build_dist():
     """web/zsdr-qt/dist, rebuilt by `make -C web/zsdr-qt` (once per session; the make of web/zsdr-core builds the
-    workers and the core it copies). Fails, never uses stale files, when make cannot run."""
+    workers and the core it copies). Skips the test when make or qt-cmake is missing (the dist cannot be
+    refreshed, and stale files are never served); fails when make runs and fails."""
     if not shutil.which("make"):
-        raise RuntimeError(f"make is not on PATH, so web/zsdr-qt/dist cannot be refreshed: {HINT}")
+        pytest.skip(f"make is not on PATH, so web/zsdr-qt/dist cannot be refreshed: {HINT}")
     if not shutil.which("qt-cmake"):
-        raise RuntimeError(f"qt-cmake is not on PATH, so web/zsdr-qt/dist cannot be refreshed: {HINT}")
+        pytest.skip(f"qt-cmake is not on PATH, so web/zsdr-qt/dist cannot be refreshed: {HINT}")
     web = REPO / "web" / "zsdr-qt"
     result = subprocess.run(["make", "-C", str(web), "all"], capture_output=True, text=True)
     if result.returncode != 0:
