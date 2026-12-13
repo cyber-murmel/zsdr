@@ -115,6 +115,7 @@ The suites of the generalised GFSK modem in `lib/gfsk` and of the FLRC and GFSK 
 | `gfsk_modx` | the generalised modulator: the phase error against the ideal over rates and indexes up to 4, bit order, a frame length without drift, chunk split invariance, constant envelope and ramps, an IF offset |
 | `flrc_phy` | the FLRC and GFSK framers: CRC, whitening and MSK precoding, frame bits, the FLRC rates and the GFSK grid, impairments, two frames in a ring, noise only, the recordings of `apps/flrc/tools`, live against fed input, and in `test_states.c` the candidate second chance (`ST_ALT`), the choice among simultaneous matches, a flush that aborts a frame, and (skipped, review findings 6 and 7) a late end stamp and a full record |
 | `flrc_tx` | the FLRC and GFSK transmitter (`unit.zsdr.flrc_tx`): the bits on air against `flrc_ref.py`, the I/Q against the model of `flrc_tx_vectors.py`, chunk split invariance, refused settings, and round trips through the C receiver over rates, BT, an IF, a ramp, a carrier offset and noise |
+| `flrc_s3tx_band` | the band edge check of the S3 transmitter (`unit.zsdr.flrc_s3tx_band`, `s3tx_band_ok`): inside, exactly at and one Hz or kHz over each edge, positive and negative carrier offset, the FLRC rates and a GFSK bandwidth |
 | `sx128x_modes` | the SX1280 driver's FLRC, GFSK and BLE modes against an emulator: registers, frames, CRC codes, sync tolerance, preamble rules and a return to LoRa |
 
 The frozen Ubertooth path (`gfsk_demod`, `gfsk_mod`, `gfsk_ref`) stays in the `ubertooth_*` suites above.

@@ -609,3 +609,4 @@
 25f7c167bd8878c2453559e6fe7dffbefbfb4339	lib/gfsk	#include <zsdr/flrc_prof.h>	Cycle profile of the soft receiver (ZSDR_FLRC_PROF): the profile header and the cycle counter include; not a refactor
 25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	"<gain> <cfo_hz> <amp 1..511>: the knobs outside the packet"	Phase 6 review fixes: new help text of `sflrc tx opt` and the optional first_ms of `sx rxn`; not a refactor
 25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	"<n> <idle_ms> <len> [first_ms]: count the counting frames of n"	Phase 6 review fixes: new help text of `sflrc tx opt` and the optional first_ms of `sx rxn`; not a refactor
+25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	#include "s3tx_band.h"	The band edge check moved into a header so a host test can run it; not a refactor

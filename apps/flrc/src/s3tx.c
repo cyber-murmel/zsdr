@@ -36,6 +36,7 @@
 #include "modecfg.h"
 #include "rx.h"
 #include "s3tx.h"
+#include "s3tx_band.h"
 
 #define U(x) ((unsigned int)(x))
 
@@ -48,8 +49,7 @@
 #define PAYLOAD_MAX        255U
 #define PAYLOAD_DEFAULT    64U
 #define CHECK_PAYLOAD      16U
-#define BAND_MIN_KHZ       2400000U
-#define BAND_MAX_KHZ       2483500U
+#define BAND_MIN_KHZ       S3TX_BAND_MIN_KHZ
 #define CFO_MAX_HZ         1000000
 #define SYNC_BYTES_MAX     5U
 
@@ -161,16 +161,13 @@ static int s3tx_make_plan(const struct shell *sh, const struct s3tx_settings *se
 {
 	struct flrc_tx_cfg cfg;
 	uint32_t half_khz;
-	int64_t centre_hz;
 
 	plan->lo_mhz = set->channel_khz / 1000U - 1U;
 	plan->if_hz = (int32_t)(set->channel_khz * 1000U - plan->lo_mhz * 1000000U);
 	s3tx_fill_cfg(set, plan, &cfg);
 	half_khz = DIV_ROUND_UP(flrc_tx_half_bw_hz(&cfg), 1000U);
 	/* The whole signal, shifted by the cfo, inside the 2400 to 2483.5 MHz ISM band. */
-	centre_hz = (int64_t)set->channel_khz * 1000 + set->cfo_hz;
-	if (centre_hz < (int64_t)(BAND_MIN_KHZ + half_khz) * 1000 ||
-	    centre_hz > (int64_t)(BAND_MAX_KHZ - half_khz) * 1000) {
+	if (!s3tx_band_ok(set->channel_khz, set->cfo_hz, half_khz)) {
 		shell_error(sh,
 			    "channel %u kHz, cfo %d Hz with its %u kHz half bandwidth is outside 2400 to "
 			    "2483.5 MHz", U(set->channel_khz), (int)set->cfo_hz, U(half_khz));
