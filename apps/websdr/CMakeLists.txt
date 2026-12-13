@@ -23,6 +23,10 @@ target_sources(app PRIVATE
   ${vrt_dir}/vrt_cmd.c)
 # the packer's per-sample loops (the image is -Os)
 set_source_files_properties(src/pack_hot.c PROPERTIES COMPILE_OPTIONS -O3)
+# Functions on 16 byte boundaries. The delivered rate at 40 MS/s requested depended on where the linker put the
+# functions: a build that differed only in 8 bytes of code before ring_node gave 25 MB/s, an aligned one 42 to 45
+# MB/s (rawsink, 15 s, IPv4, cb1). Without this the rate flips with every change that moves code.
+target_compile_options(app PRIVATE -falign-functions=16)
 target_include_directories(app PRIVATE src ${vrt_dir} ${CMAKE_CURRENT_LIST_DIR}/../../include)
 
 # the service's resources (HTTP_RESOURCE_DEFINE) are an iterable section of their own
