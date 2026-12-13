@@ -236,7 +236,11 @@ def test_every_sample_lands_in_a_frame_and_the_stream_is_clean(page):
     before = stats(page)
     time.sleep(WINDOW_S)
     after = stats(page)
-    measured = {"msps": (after["samples"] - before["samples"]) / WINDOW_S / 1e6, "lost": after["loss"],
+    # Count against the stream's own clock, not the wall time of two evaluate calls: after a stall of the host the
+    # backlog lands inside the window, and the two snapshots are not taken at the instants the test slept between.
+    stream_s = after["stream_time_s"] - before["stream_time_s"]
+    assert stream_s > WINDOW_S / 2, (before, after)
+    measured = {"msps": (after["samples"] - before["samples"]) / stream_s / 1e6, "lost": after["loss"],
                 "gaps": after["gaps"]}
     fails = wm.check_stream(measured, RATE_SPS, 0, wm.MOCK)
     assert not fails, (fails, before, after)
