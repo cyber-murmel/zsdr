@@ -135,12 +135,17 @@ struct flrc_phy_frame {
 	/** The slot that matched and its bit errors. */
 	uint8_t sync_slot;
 	uint8_t sync_err;
-	/** Signal power at the filter output when the sync word was found, 1/100 dB re 1 LSB^2. */
+	/** Signal power at the filter output when the sync word was found, 1/100 dB re 1 LSB^2 (INT32_MIN
+	 * when the receiver had none to report). */
 	int32_t power_cdb;
 	/** Carrier offset on top of the IF at the end of the frame, Hz (sign: the signal sits at if + cfo). */
 	int32_t cfo_hz;
 	/** The timing loop's clock offset (positive: the transmitter's bits are longer) in ppm, and the
-	 * bit rate that follows from it, Hz. */
+	 * bit rate that follows from it, Hz. The estimate is the mean of the loop's frequency term over
+	 * the frame (then a running average of 256 symbols), so it is good to 20% from about 700 symbols
+	 * (a 60 byte frame at the least) and coarse on shorter ones (within 1000 ppm at 20 to 40 bytes). The term is
+	 * limited to +-1465 ppm: a clock further off than that is tracked by the loop's proportional part
+	 * only and reads 1465 at most. The SX1280's own is 30 ppm at most per side. */
 	int32_t clock_ppm;
 	uint32_t rate_hz;
 	/** Input sample index of the sync word's end and of the last bit decided (since reset). */
@@ -160,9 +165,14 @@ struct flrc_phy_stats {
 	uint32_t syncs;
 	/** Frames cut off because the burst ended (or the sync was too late to reach the bits). */
 	uint32_t aborted;
-	/** Samples ingest could not take because the ring was full, and symbols the receiver dropped. */
+	/** Samples ingest could not take because the ring was full, and symbols the receiver dropped (the
+	 * latter adds up across flrc_phy_flush(), it restarts at flrc_phy_reset()). */
 	uint32_t overrun;
 	uint32_t dropped_syms;
+	/** Sync matches whose data aided carrier offset fit was not possible (the pattern was not in the
+	 * receiver's symbol ring or has only ones or zeros); the frame is then decoded on the
+	 * acquisition's estimate. */
+	uint32_t refine_skipped;
 };
 
 /* receive state, see flrc_phy.c */
@@ -206,6 +216,11 @@ struct flrc_phy {
 	uint8_t pat_len[FLRC_PHY_SYNC_SLOTS];
 	uint8_t marker_len[FLRC_PHY_SYNC_SLOTS];
 	uint8_t marker_last[FLRC_PHY_SYNC_SLOTS];
+	uint8_t tol[FLRC_PHY_SYNC_SLOTS];   /* effective sync tolerance, see flrc_phy_sync_tol() */
+	bool ambig[FLRC_PHY_SYNC_SLOTS];    /* the pattern also occurs in the preamble: take the run's last match */
+	struct gfsk_sync_match cand;        /* a match of an ambiguous slot, kept until no later one follows */
+	bool cand_valid;
+	uint32_t drop_syms_acc;             /* symbols dropped before the last flush */
 	/* the frame being received */
 	uint8_t nstage;
 	uint8_t state;
@@ -270,13 +285,27 @@ int flrc_phy_air_bits(const struct flrc_phy_cfg *cfg, const uint8_t *payload, si
 
 /* ------------------------------------------------------------------ receiver */
 
+/**
+ * The sync tolerance a slot really searches with (after flrc_phy_init()). cfg.sync_tol is lowered when
+ * the pattern (sync word with the 0101 tail of the preamble, or for FLRC the 21 bit marker with it) lies
+ * within that many bit errors of a window of the AGC preamble, or of the preamble running into the
+ * word: the search would take the preamble for the sync word and miss the true one. The SX1280 accepts
+ * such words (0xD3, 0x55 ...), so this is no error: a word at distance d from the preamble searches with
+ * tolerance d - 1 at most. A word the preamble reproduces exactly (0x55, 0x5555: distance 0) searches
+ * with 0 and starts the frame at the last match of the alternation, so a payload that starts with
+ * the alternation's continuation (01 after a 1 bit) shifts the frame by two bits: keep such a word
+ * only where the header or payload cannot begin that way.
+ */
+uint8_t flrc_phy_sync_tol(const struct flrc_phy *rx, unsigned int slot);
+
 /** Bytes of memory flrc_phy_init() needs for @p cfg, 0 if the configuration is invalid. */
 size_t flrc_phy_mem_size(const struct flrc_phy_cfg *cfg);
 
 /**
  * The memory as two regions, like lora_phy_mem_split(): @p hot holds what every sample touches (the
  * symbol buffer), @p ring the ingest ring (4 bytes a sample, a power of two of them), which is
- * written once and read once a sample and may sit in PSRAM. flrc_phy_mem_size() is hot + ring + 16.
+ * written once and read once a sample and may sit in PSRAM. Each includes 16 bytes of alignment slack and
+ * flrc_phy_mem_size() is hot + ring.
  * @return 0 and the two sizes, or -EINVAL.
  */
 int flrc_phy_mem_split(const struct flrc_phy_cfg *cfg, size_t *hot, size_t *ring);
@@ -326,17 +355,21 @@ bool flrc_phy_work(struct flrc_phy *rx);
 void flrc_phy_set_yield(struct flrc_phy *rx, void (*fn)(void *ctx), void *ctx);
 
 /**
- * Use a ring of the caller's, @p cap samples (a power of two) at @p iq, in place of the receiver's
- * own, for a producer that is set up elsewhere. The ring is empty after the call.
+ * Use a ring of the caller's, @p cap samples (a power of two, 2 to 2^28) at @p iq, in place of the
+ * receiver's own, for a producer that is set up elsewhere. The ring is empty after the call and the
+ * receiver is reset. Call it, and flrc_phy_fe_detach(), before the producer starts and after it has
+ * stopped: they change the ring the producer writes.
+ * @return 0, or -EINVAL for a @p cap that is not a power of two (or 0), or a NULL @p iq.
  */
-void flrc_phy_fe_attach(struct flrc_phy *rx, struct flrc_phy_ring *ring, int16_t *iq, uint32_t cap);
+int flrc_phy_fe_attach(struct flrc_phy *rx, struct flrc_phy_ring *ring, int16_t *iq, uint32_t cap);
 void flrc_phy_fe_detach(struct flrc_phy *rx);
 
 /** Samples the ring can still take (the caller works when this is low). */
 int32_t flrc_phy_slack(const struct flrc_phy *rx);
 
-/** End of the stream: silence long enough to push the last bits out of the filter, then an
- * unfinished frame is counted as aborted. The silence also lowers the power trigger's noise floor to
+/** End of the stream: the samples the ring holds when it is called go through the receiver (not those
+ * a producer puts in meanwhile, which a later work or pump takes), then silence long enough to push the
+ * last bits out of the filter, then an unfinished frame is counted as aborted. The silence also lowers the power trigger's noise floor to
  * nothing, so the receiver then starts over (sample 0, the floor learned again; the statistics stay). */
 void flrc_phy_flush(struct flrc_phy *rx);
 

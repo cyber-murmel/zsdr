@@ -359,8 +359,8 @@ ZTEST(flrc_phy, test_impairments)
 			s.ebn0_db = 17.0;
 			snprintf(what, sizeof(what), "case %zu cfo %.0f ppm %.0f", i, s.cfo, s.ppm);
 			expect_one(&s, receive(&s, p, 0), p, what);
-			/* clock_ppm is the estimate of the transmitter's clock offset, within a margin. */
-			/* clock_ppm is coarse on these short frames; test_clock holds it to a bound on a long one */
+			/* The estimate of a 20 to 40 byte frame is a mean over a few hundred noisy symbols: it is held
+			 * to 1500 ppm of the offset (the loop's cap is 1465 ppm), test_clock holds a long frame to 20%. */
 			zassert_within(got[0].clock_ppm, (int32_t)s.ppm, 1500, "%s: clock %d", what, got[0].clock_ppm);
 			zassert_within(got[0].cfo_hz, (int32_t)s.cfo, (int32_t)(s.rate / 50U), "%s: cfo %d", what, got[0].cfo_hz);
 		}
@@ -410,8 +410,8 @@ ZTEST(flrc_phy, test_two_frames_and_ring)
 	render(&s, pay);
 	one = n_samples;
 	/* the same burst twice, back to back (noise free: the second follows the first's tail) */
-	memcpy(&iq[2U * one], iq, 2U * one * sizeof(int16_t));
 	zassert_true(2U * one <= MAXN, "buffer");
+	memcpy(&iq[2U * one], iq, 2U * one * sizeof(int16_t));
 	n_samples = 2U * one;
 	{
 		struct flrc_phy_cfg cfg = rx_cfg(&s);
@@ -573,7 +573,17 @@ ZTEST(flrc_phy, test_gfsk_sync_pre)
 {
 	static const struct scen v[] = {
 		{.mode = FLRC_PHY_MODE_GFSK, .rate = 500000, .fs = 4000000, .h = 0.5, .bt = 0.5, .header = true, .crc = 2,
-		 .len = 20, .ebn0_db = 17, .slen = 1, .sw = {0xB3}},
+		 .len = 20, .ebn0_db = 17, .slen = 1, .sw = {0xD3}},
+		/* words the preamble's alternation (with the 0101 tail) comes within the default tolerance 3 of, or
+		 * reproduces: the tolerance is lowered (0xD3, 0xAA, 0x5557) or the last match of the run taken (0x55) */
+		{.mode = FLRC_PHY_MODE_GFSK, .rate = 500000, .fs = 4000000, .h = 0.5, .bt = 0.5, .header = true, .crc = 2,
+		 .len = 20, .ebn0_db = 17, .slen = 1, .sw = {0x55}},
+		{.mode = FLRC_PHY_MODE_GFSK, .rate = 500000, .fs = 4000000, .h = 0.5, .bt = 0.5, .header = true, .crc = 2,
+		 .len = 20, .ebn0_db = 17, .slen = 1, .sw = {0xAA}},
+		{.mode = FLRC_PHY_MODE_GFSK, .rate = 500000, .fs = 4000000, .h = 0.5, .bt = 0.5, .header = true, .crc = 2,
+		 .len = 20, .ebn0_db = 17, .slen = 2, .sw = {0x55, 0x57}},
+		{.mode = FLRC_PHY_MODE_GFSK, .rate = 1000000, .fs = 4000000, .h = 0.5, .bt = 0.5, .header = true, .crc = 1,
+		 .len = 20, .ebn0_db = 17, .slen = 2, .sw = {0x55, 0x55}, .pre = 16},
 		{.mode = FLRC_PHY_MODE_GFSK, .rate = 500000, .fs = 4000000, .h = 0.5, .bt = 0.5, .header = true, .crc = 2,
 		 .len = 20, .ebn0_db = 17, .slen = 2, .sw = {0xD3, 0x91}, .pre = 8},
 		{.mode = FLRC_PHY_MODE_GFSK, .rate = 1000000, .fs = 4000000, .h = 0.5, .bt = 0.5, .header = true,
@@ -598,7 +608,7 @@ ZTEST(flrc_phy, test_flrc_sync_pre)
 		{.mode = FLRC_PHY_MODE_FLRC, .rate = 1300000, .fs = 4000000, .bt = 0.5, .crc = 3, .len = 20,
 		 .ebn0_db = 17, .slen = SYNC_OFF, .pre = 32},
 		{.mode = FLRC_PHY_MODE_FLRC, .rate = 650000, .fs = 4000000, .bt = 0.5, .header = true, .crc = 1,
-		 .len = 20, .ebn0_db = 17, .slen = SYNC_OFF, .pre = 8, .cfo = 10000},
+		 .len = 20, .ebn0_db = 17, .slen = SYNC_OFF, .pre = 8, .cfo = 60000},
 		{.mode = FLRC_PHY_MODE_FLRC, .rate = 650000, .fs = 4000000, .bt = 0.5, .header = true, .crc = 2,
 		 .len = 20, .ebn0_db = 17, .pre = 8, .cfo = 60000},
 		{.mode = FLRC_PHY_MODE_FLRC, .rate = 650000, .fs = 4000000, .bt = 0.5, .header = true, .crc = 2,
@@ -610,12 +620,13 @@ ZTEST(flrc_phy, test_flrc_sync_pre)
 	run_variants(v, ARRAY_LEN(v), "flrc sync/pre");
 }
 
-/* The timing loop's clock estimate (gfsk_d2_clock_ppm(): an average of the loop's frequency over
- * about 256 symbols, so it lags and reads a third of a step on a 127 byte frame): the sign and
- * between 20% and 130% of the offset, and near zero for none. */
+/* The timing loop's clock estimate (gfsk_d2_clock_ppm(): the mean of the loop's frequency term over the
+ * frame, then a running average of 256 symbols) on a 127 byte frame: within 20% of the transmit clock
+ * offset at 300 and 1000 ppm, near zero for none. The loop's frequency term is limited to 1465 ppm, which
+ * is also the most the estimate can report. */
 ZTEST(flrc_phy, test_clock)
 {
-	static const double ppm[] = {-1000.0, 0.0, 1000.0};
+	static const double ppm[] = {-1000.0, -300.0, 0.0, 300.0, 1000.0};
 
 	for (size_t m = 0; m < 2U; m++) {
 		for (size_t k = 0; k < ARRAY_LEN(ppm); k++) {
@@ -627,12 +638,13 @@ ZTEST(flrc_phy, test_clock)
 
 			expect_one(&s, receive(&s, p, 0), p, "clock");
 			c = got[0].clock_ppm;
-			if (ppm[k] == 0.0) {
-				zassert_within(c, 0, 150, "mode %zu: %d ppm for none", m, c);
-			} else {
-				zassert_true(c * (int32_t)ppm[k] > 0, "mode %zu set %.0f: sign of %d", m, ppm[k], c);
-				zassert_true(abs(c) >= 200 && abs(c) <= 1300, "mode %zu set %.0f: %d", m, ppm[k], c);
-			}
+			/* the bit rate follows: the nominal one stretched by the clock offset */
+			zassert_within((int32_t)got[0].rate_hz, (int32_t)lrint(500000.0 / (1.0 + c * 1e-6)), 1,
+				       "mode %zu set %.0f: rate %u", m, ppm[k], got[0].rate_hz);
+			zassert_within((int32_t)got[0].rate_hz, (int32_t)lrint(500000.0 / (1.0 + ppm[k] * 1e-6)),
+				       (int32_t)(500000.0 * (fabs(ppm[k]) * 0.2 + 120.0) * 1e-6) + 1, "mode %zu rate", m);
+			zassert_within(c, (int32_t)ppm[k], ppm[k] == 0.0 ? 120 : (int32_t)(fabs(ppm[k]) * 0.2),
+				       "mode %zu set %.0f: %d", m, ppm[k], c);
 		}
 	}
 }
@@ -713,8 +725,8 @@ ZTEST(flrc_phy, test_live_equals_feed)
 	render(&s, p);
 	one = n_samples;
 	/* a second burst, with a different carrier offset and noise, after the first */
-	memcpy(&iq[2U * one], iq, 2U * one * sizeof(int16_t)); /* same burst again */
 	zassert_true(2U * one <= MAXN);
+	memcpy(&iq[2U * one], iq, 2U * one * sizeof(int16_t)); /* same burst again */
 	n_samples = 2U * one;
 	cfg.ring_samples = 1024; /* smaller than one burst: the ring wraps many times */
 

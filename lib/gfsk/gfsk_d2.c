@@ -42,8 +42,111 @@
  * lead, the first half formed phase steps) and the timing loop still pulling in. Summed, they put a
  * bias of -0.015 Rb into the estimate at zero offset (0.4 dB at 13 dB Eb/N0). */
 #define ACQ_SKIP     3U
-#define CLK_AVG_SHIFT 8 /* the clock estimate averages the loop's frequency term over 2^8 symbols */
+/* The clock estimate is the mean of the loop's frequency term over the symbols since the acquisition, then a
+ * running average over this many. (Averaging by a fixed 2^-8 from zero read only a third of the offset on a
+ * 1000 symbol frame.) */
+#define CLK_AVG_LEN  256
+/* The frequency term is limited to 3 * 2^-11 of the symbol step, 1465 ppm (2^-9, 1953 ppm, cost the BER guard a few errors). At 2^-11 (488 ppm) the integrator
+ * saturated on a transmitter clock further off than that, and the proportional term carried the rest. */
+#define FR_LIM_SHIFT 11
 #define TAP_MAX      32767 /* a tap has to fit int16: a receive filter that narrow is refused */
+
+/* ------------------------------------------------------------------ front end (see gfsk_rate.h) */
+
+#define NCO_FRAC     32U
+
+static uint32_t nco_step(const struct gfsk_fe *front, int32_t cfo_hz)
+{
+	/* The carrier sits at +cfo: multiply by exp(-j 2 pi cfo t), conjugating the table's turn. */
+	int64_t turns = ((int64_t)cfo_hz * ((int64_t)1 << NCO_FRAC)) / (int64_t)front->in_rate_hz;
+
+	return (uint32_t)turns;
+}
+
+void gfsk_fe_set_cfo(struct gfsk_fe *front, int32_t cfo_hz)
+{
+	front->cfo_hz = cfo_hz;
+	front->ph_step = nco_step(front, cfo_hz);
+	front->mix = cfo_hz != 0 ? 1U : 0U;
+}
+
+void gfsk_fe_reset(struct gfsk_fe *front)
+{
+	front->ph = 0;
+	front->dc_i = 0;
+	front->dc_q = 0;
+	front->dc_seed_n = 0;
+	front->sum_i = 0;
+	front->sum_q = 0;
+}
+
+int gfsk_fe_init(struct gfsk_fe *front, uint32_t in_rate_hz, uint8_t dc_shift, int32_t cfo_hz)
+{
+	if (in_rate_hz == 0U || (dc_shift != 0U && (dc_shift < GFSK_FE_DC_MIN || dc_shift > GFSK_FE_DC_MAX))) {
+		return -EINVAL;
+	}
+	front->in_rate_hz = in_rate_hz;
+	front->dc_shift = dc_shift;
+	sdr_cos_init(front->cos_tab);
+	gfsk_fe_set_cfo(front, cfo_hz);
+	gfsk_fe_reset(front);
+	return 0;
+}
+
+/* One plane through the single pole: acc holds the estimate times 2^shift, rounded when read. */
+static inline int32_t dc_remove(int64_t *acc, int32_t value, uint32_t shift)
+{
+	int32_t est = (int32_t)((*acc + ((int64_t)1 << (shift - 1U))) >> shift);
+
+	*acc += value - est;
+	return value - est;
+}
+
+/* One plane while the mean of the first GFSK_FE_DC_SEED samples is built: it becomes the estimate. */
+static inline int32_t seed_remove(const struct gfsk_fe *front, int32_t *sum, int64_t *acc, int32_t value,
+				  uint32_t shift)
+{
+	int32_t est;
+
+	*sum += value;
+	*acc = ((int64_t)*sum * ((int64_t)1 << shift)) / (int64_t)(front->dc_seed_n + 1U);
+	est = (int32_t)((*acc + ((int64_t)1 << (shift - 1U))) >> shift);
+	return value - est;
+}
+
+D2_HOT(gfsk_fe_run) void gfsk_fe_run(struct gfsk_fe *front, const int16_t *in_i, const int16_t *in_q, size_t count,
+		 int16_t *out_i, int16_t *out_q)
+{
+	const uint32_t dc_sh = front->dc_shift;
+
+	for (size_t idx = 0; idx < count; idx++) {
+		int32_t val_i = in_i[idx], val_q = in_q[idx];
+
+		if (dc_sh != 0U) {
+			if (front->dc_seed_n < GFSK_FE_DC_SEED) {
+				/* The first samples: the estimate is their running mean, not yet the pole. */
+				val_i = sdr_sat16(seed_remove(front, &front->sum_i, &front->dc_i, val_i, dc_sh));
+				val_q = sdr_sat16(seed_remove(front, &front->sum_q, &front->dc_q, val_q, dc_sh));
+				front->dc_seed_n++;
+			} else {
+				val_i = sdr_sat16(dc_remove(&front->dc_i, val_i, dc_sh));
+				val_q = sdr_sat16(dc_remove(&front->dc_q, val_q, dc_sh));
+			}
+		}
+		if (front->mix) {
+			int32_t cosv, sinv;
+
+			sdr_cs(front->cos_tab, front->ph, &cosv, &sinv);
+			front->ph += front->ph_step;
+			/* |val| <= 2^15 and cos^2 + sin^2 = 1 (Q15): the sums stay below 2^31. */
+			out_i[idx] = sdr_sat16((val_i * cosv + val_q * sinv + 16384) >> 15);
+			out_q[idx] = sdr_sat16((val_q * cosv - val_i * sinv + 16384) >> 15);
+		} else {
+			out_i[idx] = (int16_t)val_i;
+			out_q[idx] = (int16_t)val_q;
+		}
+	}
+}
 
 static uint32_t turns_per_sample(const struct gfsk_d2 *recv, int32_t freq_hz)
 {
@@ -614,13 +717,16 @@ D2_HOT(timing_loop) static int64_t timing_loop(struct gfsk_d2 *recv, int32_t err
 	int32_t gain_p = acq ? recv->kp_acq : (settle ? recv->kp_mid : recv->kp_trk);
 	int32_t gain_i = acq ? recv->ki_acq : (settle ? recv->ki_mid : recv->ki_trk);
 	int64_t freq;
-	int64_t freq_max = (int64_t)(recv->step >> 11);
+	int64_t freq_max = (int64_t)((recv->step * 3) >> FR_LIM_SHIFT);
 
 	norm_err = norm_err > E_LIM ? E_LIM : (norm_err < -E_LIM ? -E_LIM : norm_err);
 	freq = (int64_t)recv->fr - (int64_t)gain_i * norm_err;
 	recv->fr = (int32_t)(freq > freq_max ? freq_max : (freq < -freq_max ? -freq_max : freq));
 	if (!acq) {
-		recv->fr_avg += (recv->fr - recv->fr_avg) >> CLK_AVG_SHIFT;
+		/* the mean of the first symbols, then the running average */
+		int32_t span = (int32_t)recv->cnt + 1;
+
+		recv->fr_avg += (recv->fr - recv->fr_avg) / (span < CLK_AVG_LEN ? span : CLK_AVG_LEN);
 	}
 	/* A positive error is a late instant: move it earlier. */
 	return -(int64_t)gain_p * norm_err;
@@ -633,10 +739,10 @@ D2_HOT(acquisition_step) static void acquisition_step(struct gfsk_d2 *recv, int3
 	if (recv->cnt >= ACQ_SKIP) {
 		cfo_accumulate(recv, diff_i, diff_q);
 	}
-	/* Without differing pairs yet (decisions all alike: the preamble is shorter than the window, or the
-	 * offset hides them) the window is extended up to twice its length for the marker's data. */
+	/* With fewer than three differing pairs (decisions mostly alike: the preamble is shorter than the window,
+	 * or the offset hides them) two of them can mislead the sum: the window is extended up to twice its length. */
 	if (++recv->cnt >= recv->cfg.acq_syms &&
-	    ((recv->cfg.flags & GFSK_D2_ACQ_MIXED) == 0U || recv->ndiff >= 2U || recv->cnt >= 2U * recv->cfg.acq_syms)) {
+	    ((recv->cfg.flags & GFSK_D2_ACQ_MIXED) == 0U || recv->ndiff >= 3U || recv->cnt >= 2U * recv->cfg.acq_syms)) {
 		cfo_apply(recv);
 		recv->fr = 0; /* the symbols of the wide loop say nothing of the clock */
 		recv->fr_avg = 0;
@@ -816,12 +922,12 @@ static inline int32_t wrap_q16(int32_t angle)
 int32_t gfsk_d2_refine_cfo(struct gfsk_d2 *recv, uint32_t back, uint64_t pattern, unsigned int len,
 			   bool apply)
 {
-	int32_t phi[GFSK_D2_DH], err[GFSK_D2_DH];
-	int8_t sgn[GFSK_D2_DH], nbr[GFSK_D2_DH];
+	int32_t phi[GFSK_D2_RF_LEN], err[GFSK_D2_RF_LEN];
+	int8_t sgn[GFSK_D2_RF_LEN], nbr[GFSK_D2_RF_LEN];
 	int32_t cmn = 0, th0, th1 = 0, prior, nused = 0, nbr_sq = 0;
 	unsigned int ones = 0;
 
-	if (len < 3U || len > GFSK_D2_DH || back + len > GFSK_D2_DH || back + len > recv->nsym - recv->nsym0) {
+	if (len < 3U || len > GFSK_D2_RF_LEN || back + len > GFSK_D2_DH || back + len > recv->nsym - recv->nsym0) {
 		return INT32_MIN;
 	}
 	for (unsigned int idx = 0; idx < len; idx++) {

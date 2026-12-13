@@ -85,8 +85,9 @@
  * acquisition's estimate reaches into the non alternating part when the preamble is short).
  *
  * The timing loop is frozen when the power falls 12 dB below its peak (end of burst), so the
- * clock estimate (gfsk_d2_clock_ppm(), an average over about 256 symbols of the loop's frequency
- * term, which starts at zero when tracking begins) can be read after the packet.
+ * clock estimate (gfsk_d2_clock_ppm(): the mean of the loop's frequency term since tracking began, then a
+ * running average over 256 symbols; the term is limited to 3 * 2^-11 of the symbol step, so at most 1465 ppm
+ * is reported) can be read after the packet.
  *
  * Allocation free, int16 / int32 per sample (no per-sample mixer: the rotator runs twice a symbol),
  * float only in gfsk_d2_init(). The state is the
@@ -107,7 +108,11 @@
 #define GFSK_D2_PHB    5U   /* log2 of the phases */
 #define GFSK_D2_PH     (1U << GFSK_D2_PHB)
 #define GFSK_D2_RS     128U /* history ring, per plane (mirrored) */
-#define GFSK_D2_DH     128U /* symbols of d kept for the data aided CFO refinement */
+/* Symbols of d kept for the data aided CFO refinement, and the longest pattern it fits. A sync match is
+ * found up to a block (66 symbols) and a run of the search (64) after its end, so the window has to hold
+ * the 52 bit FLRC marker on top of that. */
+#define GFSK_D2_DH     256U
+#define GFSK_D2_RF_LEN 64U
 #define GFSK_D2_RATE_MIN 125000U
 #define GFSK_D2_RATE_MAX 2600000U
 
@@ -275,7 +280,7 @@ uint32_t gfsk_d2_dropped(const struct gfsk_d2 *recv);
 /**
  * Data aided refinement of the carrier offset on a known pattern (the sync word, or the marker in
  * front of it) that was just found: @p pattern (bit 0 sent first, in the bit domain of the emitted
- * symbols, @p len bits, 3 to GFSK_D2_DH) ended @p back symbols before the newest emitted one (of this
+ * symbols, @p len bits, 3 to GFSK_D2_RF_LEN) ended @p back symbols before the newest emitted one (of this
  * burst). The phase steps d of its interior symbols are fitted to c + s th0 + (s_prev + s_next) th1
  * (s = +-1 the symbol's bit): c is the offset left, th0 the symbol's own step, th1 the leakage of the
  * neighbours (the filters' ISI). The fit makes no assumption on the data and is unbiased by the ISI,

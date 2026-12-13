@@ -11,6 +11,9 @@ config ZSDR_GFSK
 
 	  sources.cmake also lists the generalised modem for those framers, in two groups the app adds
 	  to its target as it needs them: GFSK_RATE_SOURCES, the receive side (gfsk_rate.c, the rate
-	  front end to 4 samples per symbol; gfsk_d2.c, the 2 samples per symbol receiver with its
-	  trigger, timing and CFO tracking; gfsk_sync.c, the sync word search), and GFSK_MODX_SOURCES
-	  (gfsk_modx.c, the modulator for any bit rate, modulation index and Gaussian BT).
+	  front end to 4 samples per symbol, on gfsk_demod.c; gfsk_d2.c, the 2 samples per symbol
+	  receiver with its power trigger, timing loop and data aided carrier offset estimate, and the
+	  DC remover and mixer stage it shares with gfsk_rate.c; gfsk_sync.c, the sync word search),
+	  and GFSK_MODX_SOURCES (gfsk_modx.c, the modulator for any bit rate, modulation index and
+	  Gaussian BT). lib/flrc builds gfsk_d2.c, gfsk_sync.c and gfsk_modx.c only: it needs neither
+	  gfsk_demod.c nor the Ubertooth kernels, so it adds nothing to an app that compiles those.

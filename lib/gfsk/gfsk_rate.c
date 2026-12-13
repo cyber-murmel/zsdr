@@ -19,105 +19,14 @@
 #define ROW_ROUND    (1ULL << (STEP_FRAC - GFSK_RATE_PHB - 1U))
 #define RATIO_MAX    8U  /* decimation refused above: 8 output samples of span in 64 taps */
 #define SPAN_OUT     8U  /* output samples the filter spans */
-#define NCO_FRAC     32U
 #define FE_SLICE     64U /* input samples through the front end per call */
 
 _Static_assert(GFSK_RATE_BLK % 16U == 0U, "the demodulator's vector unit takes aligned blocks");
 _Static_assert((GFSK_IN_HIST % 16U) == 0U, "the history keeps the block aligned");
 _Static_assert(GFSK_RATE_NT_MAX < 256U, "the tap count fits its byte");
 
-static uint32_t nco_step(const struct gfsk_fe *front, int32_t cfo_hz)
-{
-	/* The carrier sits at +cfo: multiply by exp(-j 2 pi cfo t), conjugating the table's turn. */
-	int64_t turns = ((int64_t)cfo_hz * ((int64_t)1 << NCO_FRAC)) / (int64_t)front->in_rate_hz;
-
-	return (uint32_t)turns;
-}
-
-void gfsk_fe_set_cfo(struct gfsk_fe *front, int32_t cfo_hz)
-{
-	front->cfo_hz = cfo_hz;
-	front->ph_step = nco_step(front, cfo_hz);
-	front->mix = cfo_hz != 0 ? 1U : 0U;
-}
-
-void gfsk_fe_reset(struct gfsk_fe *front)
-{
-	front->ph = 0;
-	front->dc_i = 0;
-	front->dc_q = 0;
-	front->dc_seed_n = 0;
-	front->sum_i = 0;
-	front->sum_q = 0;
-}
-
-int gfsk_fe_init(struct gfsk_fe *front, uint32_t in_rate_hz, uint8_t dc_shift, int32_t cfo_hz)
-{
-	if (in_rate_hz == 0U || (dc_shift != 0U && (dc_shift < GFSK_FE_DC_MIN || dc_shift > GFSK_FE_DC_MAX))) {
-		return -EINVAL;
-	}
-	front->in_rate_hz = in_rate_hz;
-	front->dc_shift = dc_shift;
-	sdr_cos_init(front->cos_tab);
-	gfsk_fe_set_cfo(front, cfo_hz);
-	gfsk_fe_reset(front);
-	return 0;
-}
-
-/* One plane through the single pole: acc holds the estimate times 2^shift, rounded when read. */
-static inline int32_t dc_remove(int64_t *acc, int32_t value, uint32_t shift)
-{
-	int32_t est = (int32_t)((*acc + ((int64_t)1 << (shift - 1U))) >> shift);
-
-	*acc += value - est;
-	return value - est;
-}
-
-/* One plane while the mean of the first GFSK_FE_DC_SEED samples is built: it becomes the estimate. */
-static inline int32_t seed_remove(const struct gfsk_fe *front, int32_t *sum, int64_t *acc, int32_t value,
-				  uint32_t shift)
-{
-	int32_t est;
-
-	*sum += value;
-	*acc = ((int64_t)*sum * ((int64_t)1 << shift)) / (int64_t)(front->dc_seed_n + 1U);
-	est = (int32_t)((*acc + ((int64_t)1 << (shift - 1U))) >> shift);
-	return value - est;
-}
-
-void gfsk_fe_run(struct gfsk_fe *front, const int16_t *in_i, const int16_t *in_q, size_t count,
-		 int16_t *out_i, int16_t *out_q)
-{
-	const uint32_t dc_sh = front->dc_shift;
-
-	for (size_t idx = 0; idx < count; idx++) {
-		int32_t val_i = in_i[idx], val_q = in_q[idx];
-
-		if (dc_sh != 0U) {
-			if (front->dc_seed_n < GFSK_FE_DC_SEED) {
-				/* The first samples: the estimate is their running mean, not yet the pole. */
-				val_i = sdr_sat16(seed_remove(front, &front->sum_i, &front->dc_i, val_i, dc_sh));
-				val_q = sdr_sat16(seed_remove(front, &front->sum_q, &front->dc_q, val_q, dc_sh));
-				front->dc_seed_n++;
-			} else {
-				val_i = sdr_sat16(dc_remove(&front->dc_i, val_i, dc_sh));
-				val_q = sdr_sat16(dc_remove(&front->dc_q, val_q, dc_sh));
-			}
-		}
-		if (front->mix) {
-			int32_t cosv, sinv;
-
-			sdr_cs(front->cos_tab, front->ph, &cosv, &sinv);
-			front->ph += front->ph_step;
-			/* |val| <= 2^15 and cos^2 + sin^2 = 1 (Q15): the sums stay below 2^31. */
-			out_i[idx] = sdr_sat16((val_i * cosv + val_q * sinv + 16384) >> 15);
-			out_q[idx] = sdr_sat16((val_q * cosv - val_i * sinv + 16384) >> 15);
-		} else {
-			out_i[idx] = (int16_t)val_i;
-			out_q[idx] = (int16_t)val_q;
-		}
-	}
-}
+/* The front end's (gfsk_fe_*) code lives in gfsk_d2.c: the 2 sps receiver needs it alone, without this file
+ * and the demodulator core behind it. */
 
 void gfsk_rate_set_cfo(struct gfsk_rate *rate, int32_t cfo_hz)
 {

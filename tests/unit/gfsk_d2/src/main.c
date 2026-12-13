@@ -884,7 +884,7 @@ ZTEST(gfsk_d2, test_refine_cfo)
 		}
 	}
 	/* A pattern the ring does not hold, or without both polarities, is refused. */
-	zassert_equal(gfsk_d2_refine_cfo(&d2, 200U, 0x5555U, 16U, false), INT32_MIN);
+	zassert_equal(gfsk_d2_refine_cfo(&d2, 400U, 0x5555U, 16U, false), INT32_MIN);
 	zassert_equal(gfsk_d2_refine_cfo(&d2, 10U, 0U, 16U, false), INT32_MIN);
 }
 

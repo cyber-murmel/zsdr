@@ -12,7 +12,8 @@ find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(gfsk_rate_unit)
 
 set(GFSK_LIB ${CMAKE_CURRENT_LIST_DIR}/../../../lib/gfsk)
-set(GFSK_RATE_SRC ${GFSK_LIB}/gfsk_demod.c ${GFSK_LIB}/gfsk_rate.c ${GFSK_LIB}/gfsk_sync.c
+set(GFSK_RATE_SRC ${GFSK_LIB}/gfsk_demod.c ${GFSK_LIB}/gfsk_rate.c ${GFSK_LIB}/gfsk_d2.c
+  ${GFSK_LIB}/gfsk_sync.c
   ${GFSK_LIB}/gfsk_modx.c)
 
 target_sources(app PRIVATE src/main.c ${GFSK_RATE_SRC})
