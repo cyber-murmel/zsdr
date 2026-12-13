@@ -969,3 +969,5 @@ cd75f756	apps/ubertooth	#include "../../../tests/unit/ubertooth/src/txref.h"	The
 73c4c5180342	apps/vrt_49_2	"the control thread did not end"	Log text of the web build's stop (net_stop_input, mode_stop, net_stop_output), new with the stop hook; extension-only code
 73c4c5180342	apps/vrt_49_2	"the mode owner did not end"	Log text of the web build's stop (net_stop_input, mode_stop, net_stop_output), new with the stop hook; extension-only code
 73c4c5180342	apps/vrt_49_2	"the receive mode did not stop"	Log text of the web build's stop (net_stop_input, mode_stop, net_stop_output), new with the stop hook; extension-only code
+73c4c5180342	apps/vrt_49_2	#include <multiapp/main_gate.h>	The web build shares the stop gate (wait for main()) with zsdr_web instead of a copy; extension-only code
+73c4c5180342	apps/zsdr-web	#include <multiapp/main_gate.h>	The extension main of zsdr_web waits for its own main() in the stop hook with the shared gate; extension-only code

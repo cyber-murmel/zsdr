@@ -11,6 +11,7 @@
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 
+#include <multiapp/main_gate.h>
 #include <multiapp/web.h>
 
 #include "app.h"
@@ -24,7 +25,10 @@ static const struct multiapp_web_app web_app = {
 	.in_use = zsdr_web_in_use,
 };
 
-int main(void)
+/* main() has run to its end: a stop that came earlier would find nothing set up yet, and main() would then set it up */
+static atomic_t main_finished;
+
+static int bring_up(void)
 {
 	int ret;
 
@@ -38,13 +42,26 @@ int main(void)
 	return 0;
 }
 
+int main(void)
+{
+	int ret = bring_up();
+
+	multiapp_main_done(&main_finished);
+	return ret;
+}
+
 /*
  * The host has removed the callbacks before this call and waited for the running ones, so unregistering returns 0 at
  * once; it stays for a host that does not (then it removes them and waits itself).
  */
 int multiapp_app_stop(void)
 {
-	int ret = multiapp_web_unregister(&web_app);
+	int ret = multiapp_main_wait(&main_finished);
+
+	if (ret != 0) {
+		return ret;
+	}
+	ret = multiapp_web_unregister(&web_app);
 
 	if (ret != 0) {
 		return ret;

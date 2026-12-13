@@ -21,6 +21,9 @@
 #include "mode.h"
 #include "net.h"
 #include "vrt_app.h"
+#if defined(CONFIG_MULTIAPP_WEB)
+#include <multiapp/main_gate.h>
+#endif
 #if defined(CONFIG_APP_VRT_TX)
 #include "tx_boot.h"
 #include "tx_shell.h"
@@ -70,7 +73,7 @@ int main(void)
 {
 	int ret = bring_up();
 
-	atomic_set(&main_finished, 1);
+	multiapp_main_done(&main_finished);
 	return ret;
 }
 
@@ -134,22 +137,6 @@ int main(void)
 #if defined(CONFIG_MULTIAPP_WEB)
 /* Time for a callback that the stack or the MAC started just before its counter reached zero to run out */
 #define STOP_SETTLE_MS 10
-/* The longest main() takes to bring the app up (the control port and the owner's first steps), with room to spare */
-#define MAIN_WAIT_MS   5000
-#define MAIN_POLL_MS   10
-
-/* A stop right after the start waits for main() to finish; -EBUSY if it does not. */
-static int wait_for_main(void)
-{
-	for (int waited_ms = 0; !atomic_get(&main_finished); waited_ms += MAIN_POLL_MS) {
-		if (waited_ms >= MAIN_WAIT_MS) {
-			return -EBUSY;
-		}
-		k_msleep(MAIN_POLL_MS);
-	}
-	return 0;
-}
-
 /*
  * The web build's stop (multiapp_app_stop() in apps/multiapp/ext/vrt_ext.c). The order: the control ports and thread
  * (nothing asks for a subscription any more), the subscription, the receive mode and the owner (the radio off, the
@@ -159,7 +146,7 @@ static int wait_for_main(void)
  */
 int vrt_app_stop(void)
 {
-	int ret = wait_for_main();
+	int ret = multiapp_main_wait(&main_finished);
 
 	if (ret != 0) {
 		return ret;

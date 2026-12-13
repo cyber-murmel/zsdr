@@ -18,6 +18,7 @@ pytestmark = pytest.mark.skipif(shutil.which("gcc") is None, reason="needs gcc")
 
 VRT = REPO / "apps/vrt_49_2/src"
 EXT = REPO / "apps/multiapp/ext/vrt_ext.c"
+GATE = REPO / "apps/multiapp/include/multiapp/main_gate.h"
 
 COMMON = textwrap.dedent("""\
     #include <errno.h>
@@ -176,6 +177,7 @@ APP = COMMON + textwrap.dedent("""\
     static bool addr_cb_added;
     static int step, order[8], fail_step, removed;
     static atomic_t main_finished;
+    @GATE@
     static int step_result(int id) { order[step++] = id; return fail_step == id ? -16 : 0; }
     static int net_stop_input(void) { return step_result(1); }
     static void rxs_unsubscribe(void) { order[step++] = 2; }
@@ -313,7 +315,8 @@ def loops(tmp_path_factory):
 @pytest.fixture(scope="module")
 def app(tmp_path_factory):
     part = cut((VRT / "main.c").read_text(), "#define STOP_SETTLE_MS", "\n#endif")
-    return build_and_run(tmp_path_factory.mktemp("app"), APP, part)
+    gate = re.sub(r"^#include.*\n", "", GATE.read_text(), flags=re.M)
+    return build_and_run(tmp_path_factory.mktemp("app"), APP.replace("@GATE@", gate), part)
 
 
 def test_the_bounds_are_the_sources_own(mode, net):
