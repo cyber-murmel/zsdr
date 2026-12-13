@@ -483,7 +483,7 @@ void Bridge::judgePendingProbe()
         QTimer::singleShot(DISPLAY_PROBE_RETRY_MS, this, [] { zsdr_probe_display_now(); });
 }
 
-// window.zsdr.load.main of the JS page: timer lateness, frame interval and draw time, one report per stats message.
+// window.zsdr.load.main: timer lateness, frame interval and draw time, one report per stats message.
 void Bridge::publishMainLoad()
 {
     val load = hook()["load"];

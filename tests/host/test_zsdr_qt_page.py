@@ -745,16 +745,16 @@ PARSE_VECTORS = [
     ("#unknown=1&freq=2450&freq=2460", {"freq": "2450"}),
     ("#freq=2437.5&gain=0&gain=auto", {"freq": "2437.5", "gain": "0"}),
     ("", {}),
-    # The rate. The JS page accepted any positive number in the hash and then keeps it only when /info offers it
-    # (offer_only_what_the_board_has); the Qt page accepts a whole number the board offers and takes the default of
-    # /info otherwise. The two agree on these cases, they differ on a spelling like rate=1e6 that is not tested.
+    # The rate. The retired JS page accepted any positive number in the hash and kept it only when /info offered it;
+    # the Qt page accepts a whole number the board offers and takes the default of /info otherwise. The two agreed on
+    # these cases and differed on a spelling like rate=1e6 that is not tested.
     ("#rate=0", {}),
     ("#rate=-1", {}),
     ("#rate=abc", {}),
     ("#rate=", {}),
     ("#rate=7", {}),   # a number, but the mock board does not offer it
     ("#rate=2500000", {"rate": "2500000"}),   # offered, not the default
-    # The pair dbmin, dbmax is checked after the single values (as in the JS page): a minimum that is not below
+    # The pair dbmin, dbmax is checked after the single values (after the single values): a minimum that is not below
     # the maximum resets both, also when only one of them is in the hash and the other one is a default.
     ("#dbmin=-50&dbmax=-50", {}),
     ("#dbmin=-5", {}),   # above the default maximum -10
@@ -1518,7 +1518,7 @@ def test_double_click_tunes_to_the_frequency_under_the_cursor(mock_url, open_pag
                            timeout=10000)
     tuned_hz = round(page.evaluate("window.zsdr.qt_freq_mhz") * 1e6)
     page.wait_for_function(f"window.zsdr.stats && window.zsdr.stats.freq_hz === {tuned_hz}", timeout=10000)
-    assert qt_view(page) == (0.25, 0.75), "the view stays as on the JS page"
+    assert qt_view(page) == (0.25, 0.75), "the view stays when the rate changes"
     assert errors == []
 
 
@@ -1534,7 +1534,7 @@ def test_double_click_on_the_waterfall_tunes_too(mock_url, open_page):
 
 
 def test_the_view_is_not_part_of_the_hash_and_a_rate_change_keeps_it(mock_url, open_page):
-    """As on the JS page: the hash has no view, and set_signal leaves the view alone."""
+    """The hash has no view, and set_signal leaves the view alone."""
     page, errors = open_running(open_page, mock_url)
     page.evaluate("window.zsdr.set_view(0.25, 0.5)")
     wait_for_view(page, 0.25, 0.5)

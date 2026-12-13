@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The step of a number box (ArrowUp, ArrowDown, wheel) as the type=number input of the JS page does it: from the value
+// The step of a number box (ArrowUp, ArrowDown, wheel), as a type=number input steps: from the value
 // shown (nothing shown counts as 0) one step up or down, snapped to the grid of the step, held within [low, high].
 // No Quick here: unit tested.
 #pragma once

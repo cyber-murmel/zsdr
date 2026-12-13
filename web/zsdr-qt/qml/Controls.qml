@@ -132,7 +132,7 @@ Column {
 
     // Material pads a TextField by 16 px on both sides: too wide for a 104 px field of a frequency or a 74 px
     // field of a dB limit, so 8 px.
-    // A number box as the type=number input of the JS page: ArrowUp, ArrowDown and the wheel over the focused box
+    // A number box as a type=number input steps: ArrowUp, ArrowDown and the wheel over the focused box
     // step it (the C++ side knows the step and the limits).
     component RowField: TextField {
         signal stepped(int direction)   // positive: up

@@ -1,7 +1,7 @@
 #version 440
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Each screen pixel covers view_span * bins / width bins: take the max of up to MAX_BINS_PER_PIXEL of them, so a
-// one bin burst cannot vanish between pixels when the display is narrower than the FFT (as waterfall.js does).
+// one bin burst cannot vanish between pixels when the display is narrower than the FFT.
 layout(location = 0) in vec2 v_position;
 layout(location = 0) out vec4 out_color;
 

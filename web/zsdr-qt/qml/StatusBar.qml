@@ -2,7 +2,7 @@
 import QtQuick
 import ZsdrQt
 
-// The status line of the JS page: one field per figure (red when it signals loss), then the message of the page.
+// The status line: one field per figure (red when it signals loss), then the message of the page.
 Item {
     id: root
     // Room for three lines, as the plots start where the page tests expect them; more lines push the plots down.

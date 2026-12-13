@@ -13,7 +13,7 @@ namespace {
 constexpr double DEFAULT_FREQ_MHZ = 2437;   // Wi-Fi channel 6
 constexpr int DEFAULT_RATE_SPS = 1250000;
 constexpr double HZ_PER_MHZ = 1e6;
-// The dB boxes have no limit on the JS page; the clamp only keeps a step from an absurd typed value finite.
+// The dB boxes have no limit of their own; the clamp only keeps a step from an absurd typed value finite.
 constexpr double DB_LIMIT_DB = 1e6;
 constexpr double AUTO_DB_HEADROOM_DB = 5;
 constexpr double AUTO_DB_FLOOR_MARGIN_DB = 10;
