@@ -799,7 +799,7 @@ def wait_for_settings(page, state):
 
 
 def apply_settings(page, state):
-    """Set the state through the hooks of the page, as the controls do."""
+    """Set the state, except running, through the hooks of the page, as the controls do."""
     options = {"freq_mhz": float(state["freq"]), "rate": int(state["rate"]), "gain": state["gain"],
                "fft_size": int(state["fft"]), "window": int(state["window"]), "rows_per_s": int(state["rps"])}
     page.evaluate(f"window.zsdr.configure({json.dumps(options)})")
@@ -808,7 +808,13 @@ def apply_settings(page, state):
     page.evaluate(f"window.zsdr.set_db({state['dbmin']}, {state['dbmax']})")
     for group in ("wifi", "ble", "zigbee"):
         page.evaluate(f"window.zsdr.set_band('{group}', {str(state[group] == '1').lower()})")
-    page.evaluate(f"window.zsdr.configure({{ running: {str(state['running'] == '1').lower()} }})")
+
+
+def stop_when_the_state_is_off(page, state):
+    """The stop goes last: a board that is stopped before it has applied the tune and the rate never shows them."""
+    if state["running"] == "0":
+        page.evaluate("window.zsdr.configure({ running: false })")
+        page.wait_for_function("window.zsdr.qt_running === false", timeout=5000)
 
 
 def test_the_hash_the_qt_page_writes_is_the_golden_hash_in_its_key_order(mock_url, open_page):
@@ -827,6 +833,10 @@ def test_the_qt_page_writes_the_golden_hash_for_its_settings(mock_url, open_page
     wait_for_stream(page)
     apply_settings(page, state)
     wait_for_settings(page, state)
+    assert page.evaluate("[window.zsdr.stats.freq_hz, window.zsdr.stats.rate_hz]") == [
+        float(state["freq"]) * 1e6, int(state["rate"])], "the board has not applied the settings"
+    stop_when_the_state_is_off(page, state)
+    page.wait_for_timeout(500)
     assert page.evaluate(QT_STATE_FIELDS) == state
     assert page.evaluate("location.hash") == golden
     assert errors == []
