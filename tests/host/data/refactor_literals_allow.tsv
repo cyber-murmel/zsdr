@@ -271,3 +271,5 @@
 25f7c167	include	#include <zsdr/gfsk_rate.h>	New header gfsk_d2.h (2 sps receiver) includes the shared gfsk_fe stage from gfsk_rate.h
 25f7c167	include	#include <zsdr/gfsk_sync.h>	New header gfsk_d2.h (2 sps receiver) includes gfsk_sync.h for its sync push helper
 25f7c167	lib/gfsk	#include <zsdr/gfsk_d2.h>	New file lib/gfsk/gfsk_d2.c includes its own header
+25f7c167	drivers/lora	#include <zsdr/sx128x_modes.h>	The SX1280 driver implements the new FLRC, GFSK and BLE API of sx128x_modes.h
+25f7c167	include	#include <zephyr/device.h>	New header sx128x_modes.h takes const struct device * in its API
