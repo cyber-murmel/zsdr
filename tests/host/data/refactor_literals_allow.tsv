@@ -779,3 +779,4 @@ dc88fe7e	lib/dsp	#include <zephyr/drivers/dma.h>	new module lib/dsp/dmacopy (zds
 dc88fe7e	lib/dsp	#include <esp_memory_utils.h>	new module lib/dsp/dmacopy (zdsp/dmacopy.h, the GDMA backend on Zephyr's DMA driver): its own includes, no refactor
 5a555493	lib/dsp	#include <zsdr/zsdr_place.h>	the C models of pow, rs, fe and copy are placed in IRAM like pack and fs4 (ZSDR_CODE): no refactor
 fe81f7df	apps/zsdr-web	#include <esp_attr.h>	ws_isr.h includes zsdr/zsdr_place.h (ZSDR_CODE) instead of esp_attr.h (IRAM_ATTR); zsdr_place.h includes esp_attr.h itself: no placement change, the symbols of the placed functions are the same in the ELF
+b1023983	apps/zsdr-web	#include <zephyr/sys/slist.h>	ring.c keeps the receive buffers the interrupt claimed on a sys_slist until the sender thread frees them (no net_buf_unref in the interrupt); a system header, no output text

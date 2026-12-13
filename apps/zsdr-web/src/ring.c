@@ -27,6 +27,7 @@
 #include <zephyr/shell/shell.h>
 #include <zephyr/sys/atomic.h>
 #include <zephyr/sys/fdtable.h>
+#include <zephyr/sys/slist.h>
 #include <zephyr/sys/util.h>
 
 #include <zsdr/zsdr_diag16.h>
@@ -166,6 +167,9 @@ static bool isr_on = IS_ENABLED(CONFIG_ZSDR_WEB_RING_ISR_ACK);
  * 1 us, k_uptime_get_32() 1.6 us). The sender's loop sets the pair (under lock) at least every POLL_MS. */
 static uint32_t clk_cyc, clk_ms;
 static bool isr_woke; /* a claimed ACK since the batch's wake (interrupt only) */
+/* the receive buffers of the claimed ACKs, linked by net_buf.node (under lock): the sender thread returns them, the
+ * interrupt makes no call into the flash (net_buf is linked there) */
+static sys_slist_t rx_spent = SYS_SLIST_STATIC_INIT(&rx_spent);
 
 static inline uint8_t *seg_of(uint16_t id)
 {
@@ -188,7 +192,8 @@ static unsigned int peer_next;
 static struct k_spinlock peer_lock;
 
 /* flatten: as for isr_ack() below, the spinlock's atomics must not become calls into the flash. */
-WS_ISR_FN(peer_learn) __attribute__((flatten)) static void peer_learn(const uint8_t *address, bool is_v6, const uint8_t *mac)
+WS_ISR_FN(peer_learn) __attribute__((flatten))
+static void peer_learn(const uint8_t *address, bool is_v6, const uint8_t *mac)
 {
 	const size_t address_bytes = is_v6 ? 16U : 4U;
 	k_spinlock_key_t key = k_spin_lock(&peer_lock);
@@ -274,9 +279,9 @@ WS_ISR_FN(isr_ack) __attribute__((flatten)) static bool isr_ack(const struct dwm
 		return false;
 	}
 	atomic_set(&ext.snd_una, (atomic_val_t)rt.una);
+	sys_slist_append(&rx_spent, &frame->buf->node);
 	k_spin_unlock(&lock, key);
 	isr_woke = true;
-	net_buf_unref(frame->buf);
 	isr_st.claimed++;
 	/* only one ACK in ISR_TIME_EVERY is timed: a read of the timer costs 1 us, a sixth of an ACK */
 	if ((isr_st.claimed & (ISR_TIME_EVERY - 1U)) == 0U) {
@@ -291,8 +296,10 @@ WS_ISR_FN(isr_ack) __attribute__((flatten)) static bool isr_ack(const struct dwm
 	return true;
 }
 
-/* once per interrupt that claimed ACKs: one wake of the sender */
-WS_ISR_FN(rx_batch) static void rx_batch(const struct device *dev, unsigned int claimed, void *user)
+/* once per interrupt that claimed ACKs: one wake of the sender. flatten: the semaphore wrapper of the headers is
+ * cloned out of line into the flash, an instruction cache miss in the interrupt. */
+WS_ISR_FN(rx_batch) __attribute__((flatten))
+static void rx_batch(const struct device *dev, unsigned int claimed, void *user)
 {
 	ARG_UNUSED(dev);
 	ARG_UNUSED(claimed);
@@ -764,6 +771,24 @@ static ALWAYS_INLINE uint32_t close_round(unsigned int frame_count, bool *idle)
 	return wait_ms;
 }
 
+/* returns the receive buffers the interrupt claimed with the ACKs (any thread; the list is the interrupt's, so under
+ * the lock) */
+static void rx_spent_release(void)
+{
+	sys_slist_t mine;
+	sys_snode_t *node;
+	k_spinlock_key_t key = k_spin_lock(&lock);
+
+	mine = rx_spent;
+	sys_slist_init(&rx_spent);
+	k_spin_unlock(&lock, key);
+	while ((node = sys_slist_get(&mine)) != NULL) {
+		struct net_buf *buf = CONTAINER_OF(node, struct net_buf, node);
+
+		net_buf_unref(buf);
+	}
+}
+
 static void ring_entry(void *p1, void *p2, void *p3)
 {
 	static struct dwmac_tx_frame frames[BATCH];
@@ -782,6 +807,7 @@ static void ring_entry(void *p1, void *p2, void *p3)
 		if (draining && k_uptime_get() >= drain_until) {
 			break;
 		}
+		rx_spent_release();
 		refresh_settings(&ctx, &draining);
 		release_frames_if_detached(frames, &frame_count);
 		if (frame_count != 0U) {
@@ -860,6 +886,7 @@ static int find_attachable_connection(int ws_sock)
 
 static void reset_attach_state(void)
 {
+	rx_spent_release();
 	rs_init_spill(&pool, slot_meta, NPOOL, NSPILL, NCTL);
 	rs_set_gen(&pool, radio_gen());
 	hdr_n = 0U;
@@ -1059,6 +1086,7 @@ void ring_detach(void)
 		wnd = (uint16_t)MIN(rt.wnd, 65535U);
 		k_spin_unlock(&lock, key);
 	}
+	rx_spent_release(); /* the interrupt claims no more from here on (rt_ready is off): the last ones */
 	if (!by_stack) {
 		/*
 		 * una == nxt: the stack goes on at snd_nxt (the FIN of the close); else the peer is not keeping up:
@@ -1255,6 +1283,7 @@ static int cmd_ring(const struct shell *sh, size_t argc, char **argv)
 	if (argc >= 2 && strcmp(argv[1], "israck") == 0) {
 		if (argc >= 3) {
 			isr_on = strcmp(argv[2], "on") == 0;
+			rx_spent_release();
 		}
 		print_isr(sh);
 		return 0;
