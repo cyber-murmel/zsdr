@@ -4,13 +4,20 @@
 synthetic complex tone in noise as VRT 49.2 packets, paced in real time (needs `websockets`).
 
   mock_server.py [--port 8080] [--www DIR] [--rate 1250000] [--tone 125000] [--burst -200000]
-                [--pkt-bytes 1360] [--pkts-per-msg 1]
+                [--pkt-bytes 1360] [--pkts-per-msg 1] [--restart-ms 0] [--loss-percent 0] [--freeze-after-s S]
 
 Control (text JSON): tune, rate, gain, start, stop. Each setting change bumps the settings epoch, answers
 {"op":"ack","epoch":N} and sends a context packet carrying it. A context also goes out at connect and
 every second. Besides the tone the signal has short FSK bursts (100 to 400 us, mean gap 0.25 s) around
 the burst offset, scheduled by sample index. /info carries the extra "tone_hz" and "burst_hz" so a test
-knows where the peaks belong."""
+knows where the peaks belong.
+
+Faults for the stability tests: --restart-ms N pauses the stream for N ms after every ack and its context, like
+the radio restarting behind a change (no samples, no packets). --loss-percent P skips P percent of the messages
+the way a loaded board does: the sample clock, the time stamp and the packet counter advance, nothing is sent,
+and the next packet carries the trailer loss bit. --freeze-after-s S makes the first connection go silent S
+seconds after it opened (TCP stays open, nothing is sent or answered), like a board that lost power; later
+connections are fine."""
 import argparse
 import asyncio
 import json
@@ -57,8 +64,12 @@ def info(a):
 
 
 class Session:
-    def __init__(self, ws, a):
+    def __init__(self, ws, a, freeze_after_s=None):
         self.ws, self.a = ws, a
+        self.freeze_at = None if freeze_after_s is None else time.monotonic() + freeze_after_s
+        self.paused_until = 0.0           # the radio restart after a change: no samples before this time
+        self.loss_pending = False         # the next packet carries the loss bit
+        self.loss_rng = np.random.default_rng(2)
         self.freq, self.rate, self.gain = 2437000000, a.rate, -1
         self.epoch, self.running = 0, False
         self.dcount = self.ccount = 0
@@ -120,12 +131,28 @@ class Session:
         out = []
         for k in range(npk):
             sec, ps = self.ts(k * spp)
-            out.append(vrt_build.data_packet(self.dcount, sec, ps, pay[k * spp * 2:(k + 1) * spp * 2]))
+            out.append(vrt_build.data_packet(self.dcount, sec, ps, pay[k * spp * 2:(k + 1) * spp * 2],
+                                             self.loss_pending))
+            self.loss_pending = False
             self.dcount = (self.dcount + 1) & 15
         self.n0 += spp * npk
         return b"".join(out)
 
+    def skip_message(self):
+        """A message the board shed: its samples, time and packet counter pass, the next packet says so."""
+        self.n0 += self.a.pkt_bytes // 2 * self.a.pkts_per_msg
+        self.dcount = (self.dcount + self.a.pkts_per_msg) & 15
+        self.loss_pending = True
+
+    def is_shedding(self):
+        return self.a.loss_percent > 0 and self.loss_rng.random() * 100 < self.a.loss_percent
+
+    def is_frozen(self):
+        return self.freeze_at is not None and time.monotonic() >= self.freeze_at
+
     async def control(self, text):
+        if self.is_frozen():
+            return
         try:
             m = json.loads(text)
             op = m["op"]
@@ -158,6 +185,7 @@ class Session:
         self.epoch = (self.epoch + 1) & 0xFF
         await self.ws.send(json.dumps({"op": "ack", "epoch": self.epoch}))
         await self.ws.send(self.context(True))
+        self.paused_until = time.monotonic() + self.a.restart_ms / 1e3
 
     async def err(self, msg):
         await self.ws.send(json.dumps({"op": "err", "msg": msg}))
@@ -170,15 +198,26 @@ class Session:
     async def writer(self):
         spp_msg = self.a.pkt_bytes // 2 * self.a.pkts_per_msg
         last_ctx = 0.0
+        was_paused = False
         while True:
             now = time.monotonic()
+            if self.is_frozen():
+                await asyncio.sleep(0.05)
+                continue
             if now - last_ctx >= 1.0:
                 last_ctx = now
                 await self.ws.send(self.context(False))
-            if self.running and self.n0 <= (now - self.t0) * self.rate:
+            is_paused = now < self.paused_until
+            if was_paused and not is_paused:
+                self.restart()   # the stream starts again in real time, with no catch up
+            was_paused = is_paused
+            if self.running and not is_paused and self.n0 <= (now - self.t0) * self.rate:
                 if (now - self.t0) * self.rate - self.n0 > self.rate:   # fell behind by a second: resync, no catch up burst
                     self.restart()
-                await self.ws.send(self.message())
+                if self.is_shedding():
+                    self.skip_message()
+                else:
+                    await self.ws.send(self.message())
                 await asyncio.sleep(0)
             else:
                 await asyncio.sleep(min(0.01, spp_msg / self.rate / 4))
@@ -210,6 +249,7 @@ def make_handlers(a):
         return Response(200, "OK", Headers({"Content-Type": ctype, "Cache-Control": "no-store"}), f.read_bytes())
 
     current = []   # the live session: the newest client wins, as on the board
+    freezes_left = [a.freeze_after_s is not None]
 
     async def iq(ws):
         olds = list(current)
@@ -217,7 +257,9 @@ def make_handlers(a):
         for old in olds:
             await old.close(4001, "replaced")
         try:
-            await Session(ws, a).run()
+            freeze_after_s = a.freeze_after_s if freezes_left[0] else None
+            freezes_left[0] = False
+            await Session(ws, a, freeze_after_s).run()
         finally:
             if ws in current:
                 current.remove(ws)
@@ -245,6 +287,9 @@ def parser():
     p.add_argument("--burst", type=float, default=-200000.0, help="centre of the FSK bursts, Hz from the tuned frequency")
     p.add_argument("--pkt-bytes", type=int, default=PKT_BYTES, help="payload bytes of a data packet (multiple of 4)")
     p.add_argument("--pkts-per-msg", type=int, default=PKTS_PER_MSG, help="data packets per WebSocket message")
+    p.add_argument("--restart-ms", type=int, default=0, help="pause the stream this long after every ack, like the radio restart")
+    p.add_argument("--loss-percent", type=float, default=0.0, help="share of messages shed with the loss bit set on the next packet")
+    p.add_argument("--freeze-after-s", type=float, default=None, help="the first connection goes silent after this long, TCP stays open")
     return p
 
 
