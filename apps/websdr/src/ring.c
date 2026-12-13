@@ -80,6 +80,9 @@ static struct net_tcp_ext ext;
 static struct net_context *conn;
 static const struct device *eth;
 static bool rt_ready; /* under lock */
+static bool rt_inited; /* rt and pool were set up by an attach at least once */
+static struct rt_ack pend_ack; /* the latest ack before rt_ready (under lock) */
+static bool pend_valid;
 static bool detached; /* the stack took the transmit side back (peer FIN, close): never advance snd_nxt (under lock) */
 static bool ctl_blocked; /* ops->queue answered -EAGAIN (under lock) */
 static atomic_t is_active, closed, stop, drain, outstanding;
@@ -281,6 +284,10 @@ static void ops_ack(void *user, const struct net_tcp_ext_ack *a)
 	if (rt_ready && !detached) {
 		(void)rt_ack_in(&rt, &ra, k_uptime_get_32());
 		atomic_set(&ext.snd_una, (atomic_val_t)rt.una);
+	} else if (!rt_ready) {
+		/* between the attach and rt_init: the latest one is applied when rt is ready */
+		pend_ack = ra;
+		pend_valid = true;
 	}
 	k_spin_unlock(&lock, key);
 	k_sem_give(&wake);
@@ -397,6 +404,7 @@ static void context_tick(struct radio_state *rs, bool *ctx_valid, uint8_t *epoch
 {
 	static uint32_t words[STREAM_CTX_WORDS];
 	static uint8_t frame[4 + STREAM_CTX_WORDS * 4U];
+	size_t hl;
 	const int64_t now = k_uptime_get();
 	bool changed;
 	int n;
@@ -416,12 +424,19 @@ static void context_tick(struct radio_state *rs, bool *ctx_valid, uint8_t *epoch
 	if (n < 0) {
 		return;
 	}
+	/* RFC 6455: the shortest length encoding */
 	frame[0] = 0x82U;
-	frame[1] = 126U;
-	frame[2] = (uint8_t)((n * 4) >> 8);
-	frame[3] = (uint8_t)(n * 4);
-	memcpy(frame + 4, words, (size_t)n * 4U);
-	if (ctl_put(frame, 4U + (size_t)n * 4U, NULL, 0) < 0) {
+	if (n * 4 < 126) {
+		frame[1] = (uint8_t)(n * 4);
+		hl = 2U;
+	} else {
+		frame[1] = 126U;
+		frame[2] = (uint8_t)((n * 4) >> 8);
+		frame[3] = (uint8_t)(n * 4);
+		hl = 4U;
+	}
+	memcpy(frame + hl, words, (size_t)n * 4U);
+	if (ctl_put(frame, hl + (size_t)n * 4U, NULL, 0) < 0) {
 		return;
 	}
 	(void)atomic_set(&stream_ctx_req, 0);
@@ -444,7 +459,7 @@ static void ring_entry(void *p1, void *p2, void *p3)
 	ARG_UNUSED(p2);
 	ARG_UNUSED(p3);
 	while (atomic_get(&stop) == 0 && atomic_get(&closed) == 0) {
-		const bool draining = atomic_get(&drain) != 0;
+		bool draining = atomic_get(&drain) != 0;
 		bool did = false;
 		k_spinlock_key_t key;
 		uint32_t wait;
@@ -453,20 +468,42 @@ static void ring_entry(void *p1, void *p2, void *p3)
 		if (draining && k_uptime_get() >= drain_until) {
 			break;
 		}
-		/* the settings and the context under the lock that the control path's replies take */
-		k_mutex_lock(&stream_tx_lock, K_FOREVER);
-		radio_get(&rs);
-		if (!draining) {
+		/*
+		 * The settings and the context under the lock that the control path's replies take. Never waited for: control()
+		 * holds it across a reply whose send may block on this thread (the control slots are freed here). Busy means a
+		 * change and its ack are under way: the generation of the pool and the context wait for the next round, the data
+		 * of the old generation goes on, so no data of new settings overtakes the ack.
+		 */
+		if (k_mutex_lock(&stream_tx_lock, K_NO_WAIT) == 0) {
+			radio_get(&rs);
 			key = k_spin_lock(&lock);
-			if (pool.gen != rs.gen) {
+			/* checked again under the lock: ring_detach() sets drain before it changes the generation */
+			draining = atomic_get(&drain) != 0;
+			if (!draining && pool.gen != rs.gen) {
 				rs_set_gen(&pool, rs.gen);
 			}
 			k_spin_unlock(&lock, key);
-			context_tick(&rs, &ctx_valid, &epoch, &last_ctx, &count);
+			if (!draining) {
+				context_tick(&rs, &ctx_valid, &epoch, &last_ctx, &count);
+			}
+			k_mutex_unlock(&stream_tx_lock);
 		}
-		k_mutex_unlock(&stream_tx_lock);
 
 		/* the frames the MAC had no descriptor for */
+		if (nfr != 0U) {
+			key = k_spin_lock(&lock);
+			const bool gone = detached;
+
+			k_spin_unlock(&lock, key);
+			if (gone) {
+				/* the stack has the transmit side back: these never go out; release them as a sent frame is */
+				atomic_add(&outstanding, (atomic_val_t)nfr);
+				for (unsigned int i = 0; i < nfr; i++) {
+					tx_done(fr[i].arg);
+				}
+				nfr = 0U;
+			}
+		}
 		if (nfr != 0U) {
 			atomic_add(&outstanding, (atomic_val_t)nfr);
 			const int n = dwmac_send_frames(eth, fr, nfr);
@@ -554,7 +591,10 @@ static void ring_entry(void *p1, void *p2, void *p3)
 			break;
 		}
 		if (!did) {
-			(void)k_sem_take(&wake, K_MSEC(nfr != 0U ? 1U : MIN(wait, POLL_MS)));
+			/* at least 1 ms: wait is 0 while something is due that this round could not send (no descriptor or header) */
+			const uint32_t ms = nfr != 0U ? 1U : MIN(wait, POLL_MS);
+
+			(void)k_sem_take(&wake, K_MSEC(MAX(ms, 1U)));
 		}
 	}
 }
@@ -615,6 +655,7 @@ int ring_attach(int ws_sock)
 		hdr_put((uint8_t)i);
 	}
 	rt_ready = false;
+	pend_valid = false;
 	detached = false;
 	ctl_blocked = false;
 	atomic_clear(&closed);
@@ -675,6 +716,14 @@ int ring_attach(int ws_sock)
 		rt_init(&rt, &rs_rt_ops, &pool, (uint32_t)atomic_get(&ext.snd_nxt), info.peer_win,
 			(uint32_t)atomic_get(&ext.rcv_nxt), info.sack_perm, k_uptime_get_32());
 		rt_ready = true;
+		rt_inited = true;
+		if (pend_valid) {
+			pend_valid = false;
+			if (!detached) {
+				(void)rt_ack_in(&rt, &pend_ack, k_uptime_get_32());
+				atomic_set(&ext.snd_una, (atomic_val_t)rt.una);
+			}
+		}
 		k_spin_unlock(&lock, key);
 	}
 	atomic_set(&is_active, 1);
@@ -707,13 +756,14 @@ void ring_detach(void)
 	}
 	/* what was queued (the close reply) goes out and is acknowledged, unsent samples are dropped */
 	{
-		k_spinlock_key_t key = k_spin_lock(&lock);
+		k_spinlock_key_t key;
 
+		drain_until = k_uptime_get() + DRAIN_MS;
+		atomic_set(&drain, 1); /* before the generation: the thread rechecks it under the lock */
+		key = k_spin_lock(&lock);
 		rs_set_gen(&pool, 0xdeadbeefU);
 		k_spin_unlock(&lock, key);
 	}
-	drain_until = k_uptime_get() + DRAIN_MS;
-	atomic_set(&drain, 1);
 	k_sem_give(&wake);
 	if (k_thread_join(&thread, K_MSEC(DRAIN_MS + 2000U)) != 0) {
 		atomic_set(&stop, 1);
@@ -839,6 +889,10 @@ static int cmd_ring(const struct shell *sh, size_t argc, char **argv)
 {
 	ARG_UNUSED(argc);
 	ARG_UNUSED(argv);
+	if (!rt_inited) {
+		shell_print(sh, "ring not attached");
+		return 0;
+	}
 	shell_print(sh, "ring %s, free slots %u, inflight %u B, headers free %u, MAC frames %d", ring_active() ? "on" : "off",
 		    rs_free_count(&pool), (unsigned int)rt_inflight_bytes(&rt), hdr_n, (int)atomic_get(&outstanding));
 	if (ring_active()) {

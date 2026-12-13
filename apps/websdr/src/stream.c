@@ -377,7 +377,8 @@ static void conn_entry(void *p1, void *p2, void *p3)
 	sock = s;
 	atomic_set(&stop_req, 0);
 	atomic_set(&stream_ctx_req, 1);
-	if (ring_attach(s) == 0) {
+	/* the pool is reset by an attach: not while the producer is inside a run */
+	if (atomic_get(&in_run) == 0 && ring_attach(s) == 0) {
 		sender_gone = true; /* the ring's thread sends */
 		ringed = true;
 		LOG_INF("client connected, ring sender");
