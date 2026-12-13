@@ -45,6 +45,9 @@ void rx_burst_attach(const struct flrc_phy_cfg *cfg, struct zsdr_stage_reader *r
  */
 bool rx_burst_poll(uint64_t stage_pos);
 
+/** The receiver stops: the spans still queued are discarded and counted in the statistics. */
+void rx_burst_stop(void);
+
 bool rx_burst_active(void);
 
 /** The stage position of the next sample the scan reads. */

@@ -51,8 +51,9 @@ struct sdrdsp_gate_cfg {
 	/** An open span longer than this (from the opening block to the last block at or above the
 	 * close level) is reported once as overlong. 0: never. */
 	uint32_t max_burst_samples;
-	/** A span open this long (blocks, measured from the opening block) sets the floor to the
-	 * current power, so that a constant carrier cannot hold the gate. 0: never. */
+	/** Every this many samples of an open span the floor is set to the span's mean power since
+	 * the last time (or since the opening block), so that a carrier cannot hold the gate.
+	 * 0: never. */
 	uint32_t rebaseline_samples;
 };
 
@@ -100,7 +101,9 @@ struct sdrdsp_gate {
 	uint32_t quiet_samples; /* samples below the close level since the last block above it */
 	uint64_t block_p, block_p2;
 	bool open;
-	bool long_sent, rebased;
+	bool long_sent;
+	uint64_t window_p, next_rebase; /* power sum since the last re-baseline and its due time */
+	uint32_t window_blocks;
 	uint64_t burst_start, active_end;
 	struct sdrdsp_span span;
 };
@@ -113,6 +116,13 @@ int sdrdsp_gate_init(struct sdrdsp_gate *gate, const struct sdrdsp_gate_cfg *cfg
 
 /** Start of a new stream (position 0, floor learned again, open span dropped); statistics stay. */
 void sdrdsp_gate_reset(struct sdrdsp_gate *gate);
+
+/**
+ * Start over behind a hole in the stream: position 0, the open span (if any) dropped without an
+ * event, but the learned floor kept (a hole is no reason to learn the noise again).
+ * @return true when a span was open.
+ */
+bool sdrdsp_gate_resync(struct sdrdsp_gate *gate);
 
 /** New levels, effective from the next block. */
 void sdrdsp_gate_set_levels(struct sdrdsp_gate *gate, uint32_t open_q8, uint32_t close_q8);

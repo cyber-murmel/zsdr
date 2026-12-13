@@ -7,9 +7,9 @@
  * halved to 2 MS/s for the slow FLRC rates, the band mixed to 0 Hz (the LO sits 4 MHz below the
  * centre), written into SRAM bank 2 by zsdr_stage_sink(). That stage holds 16240 samples (8 ms at
  * 2 MS/s): CPU 0 (thread flrc_phy, below the shell) feeds what it holds straight to the framer,
- * flrc_phy_feed(), at every turn, with no copy through a ring of its own. The framer's cost a sample
- * is below the sample period on average, and its longest call (a burst's sync search) is far
- * below 8 ms. A hole in the stage's stream ends the frame in progress (flrc_phy_flush()). Frames go
+ * flrc_phy_feed(), at every turn, with no copy through a ring of its own. The framer's cost a
+ * sample is below the sample period on average, and its longest call (a burst's sync search) is
+ * far below 8 ms. A hole in the stage's stream ends the frame in progress (flrc_phy_flush()). Frames go
  * through a queue to `frames`; the carrier offset of every frame
  * with a good CRC goes to the crystal calibration (app_cal_feed()).
  *
@@ -483,6 +483,7 @@ static void phy_run(void)
 		rx_state = RX_RUNNING;
 		k_sem_give(&phy_ready);
 		rx_loop();
+		rx_burst_stop();
 	}
 	ring_stop_wait();
 	if (ret != 0) {
@@ -666,7 +667,7 @@ static int cmd_start(const struct shell *sh, size_t argc, char **argv)
 		return ret;
 	}
 	cfg.fs_hz = (uint32_t)fs_msps * 1000000U;
-	cfg.ring_samples = 0; /* the framer reads the stage's samples as they come: no ring of its own */
+	cfg.ring_samples = 0; /* the framer reads the stage's samples as they come: no own ring */
 	ret = flrc_phy_cfg_check(&cfg);
 	if (ret != 0 || flrc_phy_mem_split(&cfg, &hot, &ring) != 0) {
 		shell_error(sh, "configuration refused (%d): rate/fs/h/sync/crc/len out of range", ret);

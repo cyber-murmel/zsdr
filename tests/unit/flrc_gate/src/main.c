@@ -25,7 +25,7 @@
 #define NOISE_P   (2.0 * SIGMA * SIGMA)
 #define HANG      400U
 #define PREROLL   128U
-#define MAX_N     200000U
+#define MAX_N     300000U
 #define MAX_EVENTS 64U
 
 enum shape {
@@ -378,6 +378,139 @@ ZTEST(flrc_gate, test_overlong_span_is_reported_once_and_the_floor_rebaselined)
 	zassert_true(nth(&log, SDRDSP_GATE_CLOSE, 0)->span.overlong);
 	zassert_true(nth(&log, SDRDSP_GATE_CLOSE, 0)->span.end <= 4000U + 20000U + HANG + 4U * BLOCK);
 	zassert_equal(count_kind(&log, SDRDSP_GATE_OPEN), 1U, "the carrier does not reopen it");
+}
+
+static void fill_noise_sigma(size_t first, size_t count, double sigma)
+{
+	for (size_t k = first; k < first + count; k++) {
+		samples[2U * k] = clip16(sigma * test_rng_gauss());
+		samples[2U * k + 1U] = clip16(sigma * test_rng_gauss());
+	}
+}
+
+ZTEST(flrc_gate, test_rebaseline_closes_a_fluctuating_loud_signal)
+{
+	const size_t burst_start = 4000, burst_len = 100000, segment = 64;
+	struct sdrdsp_gate gate;
+	struct event_log log = {0};
+	const struct sdrdsp_gate_event *close;
+
+	gate_setup(&gate, 0, 10000);
+	fill_noise(0, 120000);
+	for (size_t off = 0; off < burst_len; off += segment) {
+		add_burst(burst_start + off, segment, test_rng_uniform() < 0.5 ? 30.0 : 120.0,
+			  SHAPE_CARRIER);
+	}
+	run_gate(&gate, &log, 120000, 4096);
+
+	close = nth(&log, SDRDSP_GATE_CLOSE, 0);
+	zassert_not_null(close, "the fluctuating signal held the gate open");
+	zassert_true(close->span.end <= burst_start + 10000U + 2U * HANG + 4U * BLOCK,
+		     "closed at %llu", (unsigned long long)close->span.end);
+	zassert_true(gate.stats.rebaselines >= 1U);
+}
+
+ZTEST(flrc_gate, test_full_scale_power_and_a_saturating_envelope_sum)
+{
+	const size_t burst_start = 1024, burst_len = 270016; /* whole blocks */
+	struct sdrdsp_gate gate;
+	struct event_log log = {0};
+	const struct sdrdsp_gate_event *close;
+
+	gate_setup(&gate, 0, 0);
+	fill_noise(0, burst_start + burst_len + 3000U);
+	for (size_t k = burst_start; k < burst_start + burst_len; k++) {
+		samples[2U * k] = INT16_MIN;
+		samples[2U * k + 1U] = INT16_MIN;
+	}
+	run_gate(&gate, &log, burst_start + burst_len + 3000U, 4096);
+
+	close = nth(&log, SDRDSP_GATE_CLOSE, 0);
+	zassert_not_null(close);
+	zassert_equal(close->span.sum_p, (uint64_t)close->span.env_samples << 31,
+		      "power sum %llu", (unsigned long long)close->span.sum_p);
+	zassert_equal(close->span.sum_p2, UINT64_MAX, "the envelope sum wrapped");
+}
+
+ZTEST(flrc_gate, test_noise_at_a_low_level_does_not_look_constant)
+{
+	const double sigmas[] = {10.0, 20.0, 30.0};
+
+	for (size_t idx = 0; idx < ARRAY_SIZE(sigmas); idx++) {
+		struct sdrdsp_gate gate;
+		struct event_log log = {0};
+		const struct sdrdsp_gate_event *close;
+
+		gate_setup(&gate, 0, 0);
+		fill_noise_sigma(0, 20000, 1.0);
+		fill_noise_sigma(4000, 8000, sigmas[idx]);
+		run_gate(&gate, &log, 20000, 4096);
+
+		close = nth(&log, SDRDSP_GATE_CLOSE, 0);
+		zassert_not_null(close, "sigma %d: no span", (int)sigmas[idx]);
+		zassert_true(sdrdsp_span_env_q8(&close->span) >= 154U, "sigma %d: metric %u",
+			     (int)sigmas[idx], sdrdsp_span_env_q8(&close->span));
+	}
+}
+
+ZTEST(flrc_gate, test_resync_keeps_the_floor_and_drops_the_open_span)
+{
+	struct sdrdsp_gate gate;
+	struct event_log log = {0};
+	uint32_t floor_before;
+
+	gate_setup(&gate, 0, 0);
+	fill_noise(0, 8000);
+	run_gate(&gate, &log, 4000, 4096);
+	floor_before = sdrdsp_gate_floor(&gate);
+	zassert_true(floor_before > 0U);
+	zassert_false(sdrdsp_gate_resync(&gate), "no span was open");
+
+	add_burst(0, 4000, 50.0, SHAPE_CARRIER);
+	run_gate(&gate, &log, 2000, 4096);
+	zassert_equal(count_kind(&log, SDRDSP_GATE_OPEN), 1U);
+	zassert_true(sdrdsp_gate_resync(&gate), "the span was open");
+	zassert_equal(sdrdsp_gate_pos(&gate), 0U);
+	zassert_equal(sdrdsp_gate_floor(&gate), floor_before);
+	zassert_equal(count_kind(&log, SDRDSP_GATE_CLOSE), 0U);
+}
+
+/*
+ * The burst path's copy reader starts as a clone of a reader that trails the scan by
+ * lag = pre-roll + 2 blocks, taken after the previous chunk: every span must start at or after
+ * that position (so that the clone has not passed it), and a span that follows another closely
+ * keeps its whole pre-roll even though it starts before the first span's end.
+ */
+ZTEST(flrc_gate, test_span_starts_stay_within_the_trailing_readers_lag)
+{
+	const size_t chunk = 1000, frame = 800, gap = HANG + 100U; /* gap: past the hang */
+	const uint64_t lag = PREROLL + 2U * BLOCK;
+	struct sdrdsp_gate gate;
+	struct event_log log = {0};
+
+	gate_setup(&gate, 0, 0);
+	fill_noise(0, 20000);
+	for (size_t first = 4000; first + frame < 16000; first += frame + gap) {
+		add_burst(first, frame, 60.0, SHAPE_FM);
+	}
+	for (size_t off = 0; off < 20000; off += chunk) {
+		const uint64_t before = sdrdsp_gate_pos(&gate);
+		const size_t seen = log.count;
+
+		sdrdsp_gate_feed(&gate, &samples[2U * off], (uint32_t)chunk, on_event, &log);
+		for (size_t k = seen; k < log.count; k++) {
+			if (log.event[k].kind != SDRDSP_GATE_OPEN) {
+				continue;
+			}
+			zassert_true(log.event[k].span.start + lag >= before,
+				     "span at %llu, trailing reader at %llu",
+				     (unsigned long long)log.event[k].span.start,
+				     (unsigned long long)(before - lag));
+		}
+	}
+	zassert_true(count_kind(&log, SDRDSP_GATE_CLOSE) >= 3U);
+	zassert_true(nth(&log, SDRDSP_GATE_OPEN, 1)->span.start <
+		     nth(&log, SDRDSP_GATE_CLOSE, 0)->span.end, "the pre-roll was cut");
 }
 
 /* ------------------------------------------------------------------ servo */

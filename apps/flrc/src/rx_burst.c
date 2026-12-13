@@ -17,12 +17,14 @@
 #include <string.h>
 
 #include <zephyr/kernel.h>
+#include <zephyr/spinlock.h>
 #include <zephyr/sys/atomic.h>
 #include <zephyr/sys/util.h>
 
 #include <zsdr/sdrdsp_class.h>
 #include <zsdr/sdrdsp_gate.h>
 #include <zsdr/zsdr_place.h>
+#include <zsdr/zsdr_ring_stage.h>
 #include <zsdr/zsdr_xtensa.h>
 
 #include "app_shell.h"
@@ -37,8 +39,15 @@
 #define COPY_CHUNK 4096U
 #define BITS_CAP   2560U
 #define US_PER_S   1000000U
-#define PREAMBLE_SYMS 24U /* the framer's warm-up (16) and its floor, plus slack */
-#define PREROLL_BLOCKS 3U /* the gate's own latency is at most two blocks */
+/* The pre-roll covers the longest AGC preamble (32 bits), the FLRC preamble and sync word
+ * (21 + 32), and the framer's warm-up (16 bits); the gate's own latency is at most two blocks. */
+#define PREROLL_BITS   (32U + 21U + 32U + 16U)
+#define PREROLL_BLOCKS 3U
+#define MAX_LAG_SAMPLES (ZSDR_STAGE_WORDS / 2U) /* the trailing reader must not be lapped */
+#define FLRC_PRE_BITS  21U
+#define FLRC_SYNC_BITS 32U
+#define CODE_TAIL_BITS 6U /* the convolutional code's termination, FLRC CR 3/4 and 1/2 */
+#define MIN_PAYLOAD_FLRC 6U
 #define MAX_PAYLOAD_FLRC 127U
 #define MAX_PAYLOAD_GFSK 255U
 #define PREAMBLE_MIN_FLRC 8U
@@ -62,6 +71,12 @@ struct user_cfg {
 	uint32_t open_mdb, close_mdb, hang_us, preroll_us;
 };
 
+/* A reader of the stage and the gate position it is at. */
+struct follower {
+	struct zsdr_stage_reader reader;
+	uint64_t pos;
+};
+
 struct span_desc {
 	uint64_t base;
 	uint32_t words;
@@ -82,7 +97,25 @@ static struct user_cfg user = {
 	.close_mdb = 3000,
 	.hang_us = 200,
 };
+static struct k_spinlock user_lock; /* the shell writes user, the PHY thread snapshots it */
 static atomic_t restart_req;
+
+static struct user_cfg user_load(void)
+{
+	const k_spinlock_key_t key = k_spin_lock(&user_lock);
+	const struct user_cfg copy = user;
+
+	k_spin_unlock(&user_lock, key);
+	return copy;
+}
+
+static void user_store(const struct user_cfg *next)
+{
+	const k_spinlock_key_t key = k_spin_lock(&user_lock);
+
+	user = *next;
+	k_spin_unlock(&user_lock, key);
+}
 
 /* Per sample or per chunk, so it stays in DRAM: the gate and the FIFO's indexes. */
 static struct {
@@ -99,9 +132,10 @@ static struct {
 	uint64_t expect_index;
 	bool expect_valid;
 
-	struct zsdr_stage_reader copy_reader;
-	uint64_t copy_pos; /* gate position of the copy reader */
+	struct follower trail; /* always the lag behind the scan: a span's copy starts as its clone */
+	struct follower copy; /* the open span's copy reader */
 	bool copying, span_bad, fault;
+	int error; /* the last start_path result */
 	uint64_t span_base; /* gate position of the span's first word */
 	uint32_t span_words;
 
@@ -112,9 +146,10 @@ static struct {
 struct burst_cold {
 	struct sdrdsp_class_cfg class_cfg;
 	struct sdrdsp_servo servo;
+	struct user_cfg live; /* the shell's settings as the path started with them */
 	struct span_desc queue[SPAN_Q];
 	uint32_t q_wr, q_rd, done_words;
-	uint32_t fill_max, overruns, spans_taken;
+	uint32_t fill_max, overruns, spans_taken, hole_drops, stop_drops;
 	uint32_t verdicts[SDRDSP_CLASS_N];
 	uint64_t scan_cyc, scan_samples;
 	uint32_t log_n;
@@ -142,60 +177,104 @@ static int count_air_bits(const struct flrc_phy_cfg *cfg, uint8_t pre_bits, uint
 	return flrc_phy_data_bits(&probe, zero_payload, len, probe_bits, BITS_CAP);
 }
 
-/* The window of the time on air: shortest frame (shortest preamble, one payload byte) to longest
- * (longest preamble, longest payload). A coded FLRC rate has more bits on air than data bits:
- * no window then. */
+/* Bits on air of a frame: the uncoded start (AGC preamble, FLRC preamble, sync word) plus the
+ * rest at the coding rate (FLRC CR 3/4 sends 4 bits for 3, CR 1/2 two for one, plus the tail). */
+static int count_air_bits_coded(const struct flrc_phy_cfg *cfg, uint8_t pre_bits, uint8_t len)
+{
+	const int data_bits = count_air_bits(cfg, pre_bits, len);
+	const uint32_t start_bits = pre_bits + FLRC_PRE_BITS +
+				    (cfg->sync[0].len == 4U ? FLRC_SYNC_BITS : 0U);
+	uint32_t coded;
+
+	if (data_bits <= 0 || cfg->mode != FLRC_PHY_MODE_FLRC || cfg->cr == FLRC_PHY_CR_1) {
+		return data_bits;
+	}
+	coded = (uint32_t)data_bits - start_bits;
+	coded = cfg->cr == FLRC_PHY_CR_3_4 ? (coded * 4U + 2U) / 3U : coded * 2U;
+	return (int)(start_bits + coded + CODE_TAIL_BITS);
+}
+
+/* The window of the time on air: shortest frame (shortest preamble, shortest payload) to longest
+ * (longest preamble, longest payload). */
 static void derive_window(struct sdrdsp_class_cfg *cls, const struct flrc_phy_cfg *cfg,
 			  uint32_t block_samples)
 {
 	const bool flrc = cfg->mode == FLRC_PHY_MODE_FLRC;
-	const uint8_t len_min = cfg->header ? 1U : cfg->length;
+	const uint8_t len_min = cfg->header ? (flrc ? MIN_PAYLOAD_FLRC : 1U) : cfg->length;
 	const uint8_t len_max = cfg->header ? (flrc ? MAX_PAYLOAD_FLRC : MAX_PAYLOAD_GFSK) :
 					      cfg->length;
 	const int bits_min =
-		count_air_bits(cfg, flrc ? PREAMBLE_MIN_FLRC : PREAMBLE_MIN_GFSK, len_min);
-	const int bits_max = count_air_bits(cfg, PREAMBLE_MAX, len_min);
+		count_air_bits_coded(cfg, flrc ? PREAMBLE_MIN_FLRC : PREAMBLE_MIN_GFSK, len_min);
+	const int bits_max = count_air_bits_coded(cfg, PREAMBLE_MAX, len_max);
 
-	bs.class_window = bits_min > 0 && bits_max > 0 && (!flrc || cfg->cr == FLRC_PHY_CR_1);
+	bs.class_window = bits_min > 0 && bits_max > 0;
 	cls->min_samples = 0;
 	cls->max_samples = UINT32_MAX;
 	if (bs.class_window) {
 		sdrdsp_class_window(cls, cfg->fs_hz, cfg->rate_hz, (uint32_t)bits_min,
-				    (uint32_t)bits_max + 8U * (len_max - len_min), WINDOW_TOL_PCT,
+				    (uint32_t)bits_max, WINDOW_TOL_PCT,
 				    2U * block_samples + us_to_samples(cfg->fs_hz, RAMP_US));
 	}
 	cls->env_max_q8 = ENV_MAX_Q8;
 	cls->env_min_samples = ENV_MIN_SAMPLES;
 }
 
-static void derive_gate(struct sdrdsp_gate_cfg *gcfg, const struct flrc_phy_cfg *cfg)
+/* The pre-roll in samples: the user's, or the auto value. */
+static uint32_t derive_preroll(const struct flrc_phy_cfg *cfg, uint32_t block_samples)
+{
+	if (bx->live.preroll_us != 0U) {
+		return us_to_samples(cfg->fs_hz, bx->live.preroll_us);
+	}
+	return (uint32_t)(((uint64_t)PREROLL_BITS * cfg->fs_hz + cfg->rate_hz - 1U) / cfg->rate_hz) +
+	       PREROLL_BLOCKS * block_samples;
+}
+
+/* The trailing reader's lag must stay below half the stage. */
+static bool lag_fits(uint32_t preroll_samples, uint32_t block_samples)
+{
+	return preroll_samples <= MAX_LAG_SAMPLES - 2U * block_samples;
+}
+
+static int derive_gate(struct sdrdsp_gate_cfg *gcfg, const struct flrc_phy_cfg *cfg)
 {
 	sdrdsp_gate_cfg_default(gcfg, cfg->fs_hz);
-	gcfg->open_q8 = sdrdsp_ratio_q8_from_mdb(user.open_mdb);
-	gcfg->close_q8 = sdrdsp_ratio_q8_from_mdb(user.close_mdb);
-	gcfg->hang_samples = us_to_samples(cfg->fs_hz, user.hang_us);
-	gcfg->preroll_samples =
-		user.preroll_us != 0U ?
-			us_to_samples(cfg->fs_hz, user.preroll_us) :
-			(uint32_t)((uint64_t)PREAMBLE_SYMS * cfg->fs_hz / cfg->rate_hz) +
-				PREROLL_BLOCKS * gcfg->block_samples;
+	gcfg->open_q8 = sdrdsp_ratio_q8_from_mdb(bx->live.open_mdb);
+	gcfg->close_q8 = sdrdsp_ratio_q8_from_mdb(bx->live.close_mdb);
+	gcfg->hang_samples = us_to_samples(cfg->fs_hz, bx->live.hang_us);
+	gcfg->preroll_samples = derive_preroll(cfg, gcfg->block_samples);
+	if (!lag_fits(gcfg->preroll_samples, gcfg->block_samples)) {
+		return -EINVAL;
+	}
 	gcfg->rebaseline_samples = us_to_samples(cfg->fs_hz, REBASELINE_US);
 	/* a span the classifier would reject as too long stops being copied at once */
 	gcfg->max_burst_samples =
-		user.class_mode == CLASS_ON && bs.class_window ? bx->class_cfg.max_samples : 0U;
+		bx->live.class_mode == CLASS_ON && bs.class_window ? bx->class_cfg.max_samples : 0U;
+	return 0;
 }
 
-static void reset_stream(uint64_t origin)
+static void reset_follower(struct follower *flw)
+{
+	flw->reader = *bs.reader;
+	flw->pos = 0;
+}
+
+/* Starts the stream over at stage position @p origin. After a hole @p keep_floor keeps what the
+ * gate learned of the noise; a span the gate had open is lost then, and counted. */
+static void reset_stream(uint64_t origin, bool keep_floor)
 {
 	bs.origin = origin;
 	bs.expect_valid = false;
-	bs.copy_reader = *bs.reader;
-	bs.copy_pos = 0;
+	reset_follower(&bs.trail);
+	reset_follower(&bs.copy);
 	bs.copying = false;
 	bs.span_bad = false;
 	bs.fault = false;
 	bs.span_words = 0;
-	sdrdsp_gate_reset(&bs.gate);
+	if (keep_floor) {
+		bx->hole_drops += sdrdsp_gate_resync(&bs.gate) ? 1U : 0U;
+	} else {
+		sdrdsp_gate_reset(&bs.gate);
+	}
 }
 
 static void reset_fifo(void)
@@ -218,20 +297,22 @@ static int start_path(uint64_t origin)
 
 	sdrdsp_gate_cfg_default(&gcfg, bs.phy_cfg->fs_hz);
 	derive_window(&bx->class_cfg, bs.phy_cfg, gcfg.block_samples);
-	derive_gate(&gcfg, bs.phy_cfg);
-	ret = sdrdsp_gate_init(&bs.gate, &gcfg);
+	ret = derive_gate(&gcfg, bs.phy_cfg);
+	if (ret == 0) {
+		ret = sdrdsp_gate_init(&bs.gate, &gcfg);
+	}
 	if (ret != 0) {
 		return ret;
 	}
 	bs.lag_samples = gcfg.preroll_samples + 2U * gcfg.block_samples;
-	bs.servo_on = user.servo;
+	bs.servo_on = bx->live.servo;
 	if (bs.servo_on) {
 		sdrdsp_servo_cfg_default(&scfg);
 		sdrdsp_servo_init(&bx->servo, &scfg, k_uptime_get_32());
 		apply_servo_levels();
 	}
 	reset_fifo();
-	reset_stream(origin);
+	reset_stream(origin, false);
 	return 0;
 }
 
@@ -259,8 +340,18 @@ bool rx_burst_poll(uint64_t stage_pos)
 	if (!atomic_cas(&restart_req, 1, 0)) {
 		return false;
 	}
-	bs.active = user.on && start_path(stage_pos) == 0;
+	bx->live = user_load();
+	bs.error = bx->live.on ? start_path(stage_pos) : 0;
+	bs.active = bx->live.on && bs.error == 0;
 	return true;
+}
+
+void rx_burst_stop(void)
+{
+	/* the spans still queued, and the one being copied, are discarded: count them */
+	bx->stop_drops += (bx->q_wr - bx->q_rd) + (bs.copying ? 1U : 0U);
+	bx->q_rd = bx->q_wr;
+	bs.copying = false;
 }
 
 /* ------------------------------------------------------------------ FIFO */
@@ -289,25 +380,25 @@ static void fifo_roll_back(void)
 	bs.span_words = 0;
 }
 
-/* The copy reader to gate position @p target: copying what it passes, or skipping it. */
-static void copy_to(uint64_t target)
+/* Reader @p flw to gate position @p target: what it passes goes to the FIFO, or is skipped. */
+static void follow_to(struct follower *flw, uint64_t target, bool store)
 {
-	while (bs.copy_pos < target && !bs.fault) {
-		const uint32_t lapped = bs.copy_reader.lapped;
+	while (flw->pos < target && !bs.fault) {
+		const uint32_t lapped = flw->reader.lapped;
 		const uint32_t *words;
 		uint64_t index;
-		uint32_t got = zsdr_stage_peek(&bs.copy_reader, &words, &index,
-					       (uint32_t)MIN(target - bs.copy_pos, COPY_CHUNK));
+		uint32_t got = zsdr_stage_peek(&flw->reader, &words, &index,
+					       (uint32_t)MIN(target - flw->pos, COPY_CHUNK));
 
-		if (got == 0U || bs.copy_reader.lapped != lapped) {
+		if (got == 0U || flw->reader.lapped != lapped) {
 			bs.fault = true;
 			return;
 		}
-		if (bs.copying) {
+		if (store) {
 			fifo_put(words, got);
 		}
-		bs.fault = !zsdr_stage_advance(&bs.copy_reader, got);
-		bs.copy_pos += got;
+		bs.fault = !zsdr_stage_advance(&flw->reader, got);
+		flw->pos += got;
 	}
 }
 
@@ -315,10 +406,11 @@ static void copy_to(uint64_t target)
 
 static void begin_span(uint64_t start)
 {
-	copy_to(start);
+	bs.copy = bs.trail; /* a clone, so that the next span can start before this one ends */
+	follow_to(&bs.copy, start, false);
 	bs.copying = true;
 	bs.span_bad = false;
-	bs.span_base = bs.copy_pos;
+	bs.span_base = bs.copy.pos;
 	bs.span_words = 0;
 }
 
@@ -364,7 +456,7 @@ static enum sdrdsp_class_verdict judge_span(const struct sdrdsp_span *span)
 	enum sdrdsp_class_verdict verdict = SDRDSP_CLASS_OK;
 	uint32_t env_q8 = 0;
 
-	if (user.class_mode != CLASS_OFF || bs.servo_on) {
+	if (bx->live.class_mode != CLASS_OFF || bs.servo_on) {
 		verdict = sdrdsp_class_judge(&bx->class_cfg, span, &env_q8);
 		bx->verdicts[verdict]++;
 		log_span(span, env_q8, verdict);
@@ -379,9 +471,9 @@ static void close_span(const struct sdrdsp_span *span)
 {
 	enum sdrdsp_class_verdict verdict;
 
-	copy_to(span->end);
+	follow_to(&bs.copy, span->end, true);
 	verdict = judge_span(span);
-	if (user.class_mode == CLASS_ON && verdict != SDRDSP_CLASS_OK) {
+	if (bx->live.class_mode == CLASS_ON && verdict != SDRDSP_CLASS_OK) {
 		drop_span();
 	} else if (bs.span_bad || bx->q_wr - bx->q_rd >= SPAN_Q) {
 		note_overrun();
@@ -400,7 +492,7 @@ static void drop_overlong_span(const struct sdrdsp_span *span)
 static void handle_event(const struct sdrdsp_gate_event *event)
 {
 	if (event->kind == SDRDSP_GATE_OPEN) {
-		begin_span(MAX(event->span.start, bs.copy_pos));
+		begin_span(MAX(event->span.start, bs.trail.pos));
 		return;
 	}
 	if (!bs.copying) {
@@ -420,15 +512,17 @@ static void on_event(void *ctx, const struct sdrdsp_gate_event *event)
 	handle_event(event);
 }
 
-/* Copies the open span up to the scan, or lets an idle copy reader trail the scan by the lag. */
+/* The copy reader follows the scan while a span is open; the trailing reader always keeps the
+ * lag behind it, so that a span that follows another closely still gets its pre-roll. */
 static void follow_scan(void)
 {
 	const uint64_t pos = sdrdsp_gate_pos(&bs.gate);
 
 	if (bs.copying) {
-		copy_to(pos);
-	} else if (pos > bs.lag_samples) {
-		copy_to(pos - bs.lag_samples);
+		follow_to(&bs.copy, pos, true);
+	}
+	if (pos > bs.lag_samples) {
+		follow_to(&bs.trail, pos - bs.lag_samples, false);
 	}
 }
 
@@ -438,7 +532,7 @@ static void restart_after_gap(struct rx_burst_gap *gap, uint32_t lost, bool lapp
 	if (bs.copying) {
 		drop_span();
 	}
-	reset_stream(rx_burst_stage_pos());
+	reset_stream(rx_burst_stage_pos(), true);
 	gap->hit = true;
 	gap->lost = lost;
 	gap->lapped = lapped;
@@ -533,6 +627,26 @@ static void request_restart(void)
 	atomic_set(&restart_req, 1);
 }
 
+/* hang_us at least 1, and a pre-roll whose lag fits the stage (once the rate is known). */
+static int check_timing(const struct shell *sh, const struct user_cfg *cfg)
+{
+	const uint32_t fs_hz = bs.phy_cfg != NULL ? bs.phy_cfg->fs_hz : 0U;
+	struct sdrdsp_gate_cfg defaults;
+
+	sdrdsp_gate_cfg_default(&defaults, fs_hz);
+	if (cfg->hang_us == 0U) {
+		shell_error(sh, "hang_us: at least 1");
+		return -EINVAL;
+	}
+	if (fs_hz != 0U && cfg->preroll_us != 0U &&
+	    !lag_fits(us_to_samples(fs_hz, cfg->preroll_us), defaults.block_samples)) {
+		shell_error(sh, "preroll_us: the stage holds half of it at most (%u samples)",
+			    U(MAX_LAG_SAMPLES));
+		return -EINVAL;
+	}
+	return 0;
+}
+
 /* argv[first..]: open_db close_db hang_us preroll_us into @p cfg; "-" keeps a value. */
 static int parse_levels(const struct shell *sh, size_t argc, char **argv, size_t first,
 			struct user_cfg *cfg)
@@ -559,19 +673,20 @@ static int parse_levels(const struct shell *sh, size_t argc, char **argv, size_t
 			return -EINVAL;
 		}
 	}
-	return 0;
+	return check_timing(sh, cfg);
 }
 
 static void print_gate(const struct shell *sh)
 {
 	const struct sdrdsp_class_cfg *cls = &bx->class_cfg;
 	const uint32_t shown = MIN(bx->log_n, SPAN_LOG);
+	const struct user_cfg set = user_load();
 
-	shell_print(sh, "gate: on=%u active=%u class=%s servo=%u open_mdb=%u close_mdb=%u "
+	shell_print(sh, "gate: on=%u active=%u err=%d class=%s servo=%u open_mdb=%u close_mdb=%u "
 			"hang_us=%u preroll_us=%u lag_samples=%u floor=%u",
-		    user.on, bs.active, class_name[user.class_mode], user.servo, U(user.open_mdb),
-		    U(user.close_mdb), U(user.hang_us), U(user.preroll_us), U(bs.lag_samples),
-		    U(sdrdsp_gate_floor(&bs.gate)));
+		    set.on, bs.active, bs.error, class_name[set.class_mode], set.servo,
+		    U(set.open_mdb), U(set.close_mdb), U(set.hang_us), U(set.preroll_us),
+		    U(bs.lag_samples), U(sdrdsp_gate_floor(&bs.gate)));
 	shell_print(sh, "gate: window=%u min_samples=%u max_samples=%u env_max_q8=%u fifo_words=%u",
 		    bs.class_window, U(cls->min_samples), U(cls->max_samples), U(cls->env_max_q8),
 		    U(FIFO_WORDS));
@@ -585,7 +700,7 @@ static void print_gate(const struct shell *sh)
 
 static int cmd_gate_set(const struct shell *sh, size_t argc, char **argv)
 {
-	struct user_cfg next = user;
+	struct user_cfg next = user_load();
 	const bool show = strcmp(argv[1], "show") == 0;
 
 	if (parse_levels(sh, argc, argv, 2, &next) != 0) {
@@ -594,7 +709,7 @@ static int cmd_gate_set(const struct shell *sh, size_t argc, char **argv)
 	if (!show) {
 		next.on = strcmp(argv[1], "on") == 0;
 	}
-	user = next;
+	user_store(&next);
 	if (!show || argc > 2) {
 		request_restart();
 	}
@@ -606,7 +721,10 @@ static int cmd_gate_class(const struct shell *sh, size_t argc, char **argv)
 {
 	for (uint8_t mode = CLASS_OFF; argc > 2 && mode <= CLASS_LOG; mode++) {
 		if (strcmp(argv[2], class_name[mode]) == 0) {
-			user.class_mode = mode;
+			struct user_cfg next = user_load();
+
+			next.class_mode = mode;
+			user_store(&next);
 			request_restart();
 			print_gate(sh);
 			return 0;
@@ -622,7 +740,7 @@ static void print_servo(const struct shell *sh)
 
 	shell_print(sh, "servo: on=%u active=%u open_mdb=%u close_mdb=%u rate_x10=%u ok=%u "
 			"short=%u long=%u envelope=%u overruns=%u",
-		    user.servo, bs.servo_on, U(servo->open_mdb),
+		    user_load().servo, bs.servo_on, U(servo->open_mdb),
 		    U(servo->open_mdb - servo->cfg.offset_mdb), U(servo->last_rate_x10),
 		    U(servo->counts[SDRDSP_CLASS_OK]), U(servo->counts[SDRDSP_CLASS_SHORT]),
 		    U(servo->counts[SDRDSP_CLASS_LONG]), U(servo->counts[SDRDSP_CLASS_ENVELOPE]),
@@ -637,7 +755,10 @@ static int cmd_gate_servo(const struct shell *sh, size_t argc, char **argv)
 		return -EINVAL;
 	}
 	if (strcmp(argv[2], "show") != 0) {
-		user.servo = strcmp(argv[2], "on") == 0;
+		struct user_cfg next = user_load();
+
+		next.servo = strcmp(argv[2], "on") == 0;
+		user_store(&next);
 		request_restart();
 	}
 	print_servo(sh);
@@ -665,10 +786,11 @@ void rx_burst_print_stats(const struct shell *sh)
 	const uint64_t scanned = bx->scan_samples;
 
 	shell_print(sh, "stats: gate=%u class=%s opens=%u open_samples=%llu fifo_fill_max=%u "
-			"fifo_overruns=%u spans=%u rebaselines=%u",
-		    bs.active, class_name[user.class_mode], U(bs.gate.stats.opens),
+			"fifo_overruns=%u spans=%u rebaselines=%u hole_drops=%u stop_drops=%u",
+		    bs.active, class_name[bx->live.class_mode], U(bs.gate.stats.opens),
 		    (unsigned long long)bs.gate.stats.open_samples, U(bx->fill_max), U(bx->overruns),
-		    U(bx->spans_taken), U(bs.gate.stats.rebaselines));
+		    U(bx->spans_taken), U(bs.gate.stats.rebaselines), U(bx->hole_drops),
+		    U(bx->stop_drops));
 	shell_print(sh, "stats: rej_short=%u rej_long=%u rej_envelope=%u rej_fifo_full=%u "
 			"class_ok=%u env_max_q8=%u scan_cyc_per_sample_x100=%u",
 		    U(bx->verdicts[SDRDSP_CLASS_SHORT]), U(bx->verdicts[SDRDSP_CLASS_LONG]),

@@ -90,6 +90,22 @@ void sdrdsp_gate_reset(struct sdrdsp_gate *gate)
 	gate->stats = stats;
 }
 
+bool sdrdsp_gate_resync(struct sdrdsp_gate *gate)
+{
+	const struct sdrdsp_gate_cfg cfg = gate->cfg;
+	const struct sdrdsp_gate_stats stats = gate->stats;
+	const uint64_t floor_q8 = gate->floor_q8;
+	const uint32_t blocks_seen = gate->blocks_seen;
+	const bool was_open = gate->open;
+
+	memset(gate, 0, sizeof(*gate));
+	gate->cfg = cfg;
+	gate->stats = stats;
+	gate->floor_q8 = floor_q8;
+	gate->blocks_seen = blocks_seen;
+	return was_open;
+}
+
 void sdrdsp_gate_set_levels(struct sdrdsp_gate *gate, uint32_t open_q8, uint32_t close_q8)
 {
 	gate->cfg.open_q8 = open_q8;
@@ -153,7 +169,9 @@ static void open_span(struct sdrdsp_gate *gate, uint64_t blk_start, uint64_t blk
 
 	gate->open = true;
 	gate->long_sent = false;
-	gate->rebased = false;
+	gate->window_p = 0;
+	gate->window_blocks = 0;
+	gate->next_rebase = blk_start + gate->cfg.rebaseline_samples;
 	gate->quiet_samples = 0;
 	gate->burst_start = blk_start;
 	gate->active_end = blk_end;
@@ -171,6 +189,33 @@ static void close_span(struct sdrdsp_gate *gate, uint64_t blk_end, sdrdsp_gate_c
 	emit(gate, SDRDSP_GATE_CLOSE, blk_end, cb, ctx);
 }
 
+/* Saturating add: a long full-scale span must not wrap the envelope sum. */
+static uint64_t add_saturated(uint64_t sum, uint64_t term)
+{
+	return term > UINT64_MAX - sum ? UINT64_MAX : sum + term;
+}
+
+/*
+ * Every rebaseline_samples of an open span the floor becomes the mean power of those samples, so
+ * that a carrier, or a loud signal that fluctuates, cannot hold the gate open for good: the
+ * blocks are then measured against their own mean and fall below the close level.
+ */
+static void rebaseline_block(struct sdrdsp_gate *gate, uint64_t blk_end)
+{
+	const struct sdrdsp_gate_cfg *cfg = &gate->cfg;
+
+	gate->window_p += gate->block_p;
+	gate->window_blocks++;
+	if (cfg->rebaseline_samples == 0U || blk_end < gate->next_rebase) {
+		return;
+	}
+	gate->floor_q8 = (gate->window_p << 8) / gate->window_blocks;
+	gate->window_p = 0;
+	gate->window_blocks = 0;
+	gate->next_rebase = blk_end + cfg->rebaseline_samples;
+	gate->stats.rebaselines++;
+}
+
 /* A block of an open span: the envelope sums, the hang, the length limits. */
 static void open_block(struct sdrdsp_gate *gate, uint64_t blk_end, sdrdsp_gate_cb_t cb, void *ctx)
 {
@@ -182,7 +227,8 @@ static void open_block(struct sdrdsp_gate *gate, uint64_t blk_end, sdrdsp_gate_c
 		gate->active_end = blk_end;
 		gate->span.env_samples += cfg->block_samples;
 		gate->span.sum_p += gate->block_p;
-		gate->span.sum_p2 += gate->block_p2 >> ENV_BLOCK_SHIFT;
+		gate->span.sum_p2 = add_saturated(gate->span.sum_p2,
+						  gate->block_p2 >> ENV_BLOCK_SHIFT);
 	} else {
 		gate->quiet_samples += cfg->block_samples;
 	}
@@ -196,12 +242,7 @@ static void open_block(struct sdrdsp_gate *gate, uint64_t blk_end, sdrdsp_gate_c
 		close_span(gate, blk_end, cb, ctx);
 		return;
 	}
-	if (cfg->rebaseline_samples != 0U && !gate->rebased &&
-	    blk_end - gate->burst_start >= cfg->rebaseline_samples) {
-		gate->rebased = true;
-		gate->floor_q8 = gate->block_p << 8;
-		gate->stats.rebaselines++;
-	}
+	rebaseline_block(gate, blk_end);
 }
 
 static void block_done(struct sdrdsp_gate *gate, sdrdsp_gate_cb_t cb, void *ctx)
@@ -231,12 +272,12 @@ static void accumulate(struct sdrdsp_gate *gate, const int16_t *iq, uint32_t cou
 		for (uint32_t k = 0; k < count; k++) {
 			const int32_t i_val = iq[2U * k], q_val = iq[2U * k + 1U];
 
-			sum_p += (uint32_t)(i_val * i_val + q_val * q_val);
+			sum_p += (uint32_t)(i_val * i_val) + (uint32_t)(q_val * q_val);
 		}
 	} else {
 		for (uint32_t k = 0; k < count; k++) {
 			const int32_t i_val = iq[2U * k], q_val = iq[2U * k + 1U];
-			const uint32_t power = (uint32_t)(i_val * i_val + q_val * q_val);
+			const uint32_t power = (uint32_t)(i_val * i_val) + (uint32_t)(q_val * q_val);
 			const uint64_t power_q = power >> ENV_Q_SHIFT;
 
 			sum_p += power;

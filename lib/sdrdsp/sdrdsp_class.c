@@ -6,7 +6,8 @@
 
 #include <zsdr/sdrdsp_class.h>
 
-#define ENV_MEAN_MIN    16U /* mean power below this: the shifted sums have no resolution */
+/* Mean power below this: the shifted sums truncate to 0 and noise would look constant. */
+#define ENV_MEAN_MIN    256U
 #define ENV_UNKNOWN_Q8  0xFFFFFFU
 #define ENV_SQ_SHIFT    16U /* sum_p2 holds p^2 / 2^16 (see struct sdrdsp_span) */
 
