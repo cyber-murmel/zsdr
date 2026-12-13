@@ -1,8 +1,8 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * Burst gate with hysteresis on int16 I, Q samples (lib/sdrdsp/sdrdsp_gate.c). The span
- * classifier behind it is sdrdsp_class.h.
+ * Burst gate with hysteresis on int16 I, Q samples (lib/dsp/gate/gate.c). The span
+ * classifier behind it is zdsp_class.h.
  *
  * The gate cuts a stream into spans: a power estimate per block of samples (sum of I^2 + Q^2)
  * is compared with a noise floor that is tracked while the gate is closed. The gate opens when
@@ -12,12 +12,12 @@
  * start) and ends where the hang ends. While a span is open the gate adds up the power and its
  * square per block, from the block after the opening one, over the blocks at or above the close
  * level: the constant envelope metric of the classifier. The gate is reentrant: all state is in
- * struct sdrdsp_gate, and the events do not depend on how the samples are split into calls.
+ * struct zdsp_gate, and the events do not depend on how the samples are split into calls.
  * No Zephyr dependency.
  */
 
-#ifndef ZSDR_SDRDSP_GATE_H_
-#define ZSDR_SDRDSP_GATE_H_
+#ifndef ZDSP_GATE_H_
+#define ZDSP_GATE_H_
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -27,15 +27,15 @@ extern "C" {
 #endif
 
 /** Ratio of 1.0 in the gate's Q8 ratios. */
-#define SDRDSP_RATIO_ONE 256U
+#define ZDSP_RATIO_ONE 256U
 
 /** Q8 power ratio of @p mdb thousandths of a dB (0 to 40000). Linear between whole dB. */
-uint32_t sdrdsp_ratio_q8_from_mdb(uint32_t mdb);
+uint32_t zdsp_ratio_q8_from_mdb(uint32_t mdb);
 
-/** Inverse of sdrdsp_ratio_q8_from_mdb(), thousandths of a dB (rounded to the table's step). */
-uint32_t sdrdsp_mdb_from_ratio_q8(uint32_t ratio_q8);
+/** Inverse of zdsp_ratio_q8_from_mdb(), thousandths of a dB (rounded to the table's step). */
+uint32_t zdsp_mdb_from_ratio_q8(uint32_t ratio_q8);
 
-struct sdrdsp_gate_cfg {
+struct zdsp_gate_cfg {
 	/** Samples per power block (at most 256). */
 	uint16_t block_samples;
 	/** Open and close levels over the noise floor, Q8 ratios (open at least close). */
@@ -58,7 +58,7 @@ struct sdrdsp_gate_cfg {
 };
 
 /** Measurements of a closed span. Positions count samples from the start of the stream. */
-struct sdrdsp_span {
+struct zdsp_span {
 	/** First sample (the pre-roll included) and one past the last (the hang included). */
 	uint64_t start, end;
 	/** From the opening block's start to the end of the last block at or above the close level. */
@@ -71,29 +71,29 @@ struct sdrdsp_span {
 	bool overlong;
 };
 
-enum sdrdsp_gate_event_kind {
-	SDRDSP_GATE_OPEN,     /**< pos: the end of the opening block; span.start is the span's start */
-	SDRDSP_GATE_OVERLONG, /**< pos: the end of the block that passed max_burst_samples */
-	SDRDSP_GATE_CLOSE,    /**< pos: the span's end; span has the measurements */
+enum zdsp_gate_event_kind {
+	ZDSP_GATE_OPEN,     /**< pos: the end of the opening block; span.start is the span's start */
+	ZDSP_GATE_OVERLONG, /**< pos: the end of the block that passed max_burst_samples */
+	ZDSP_GATE_CLOSE,    /**< pos: the span's end; span has the measurements */
 };
 
-struct sdrdsp_gate_event {
-	enum sdrdsp_gate_event_kind kind;
+struct zdsp_gate_event {
+	enum zdsp_gate_event_kind kind;
 	uint64_t pos;
-	struct sdrdsp_span span;
+	struct zdsp_span span;
 };
 
-typedef void (*sdrdsp_gate_cb_t)(void *ctx, const struct sdrdsp_gate_event *event);
+typedef void (*zdsp_gate_cb_t)(void *ctx, const struct zdsp_gate_event *event);
 
-struct sdrdsp_gate_stats {
+struct zdsp_gate_stats {
 	uint32_t opens;
 	uint64_t open_samples; /**< samples of the spans that closed, pre-roll and hang included */
 	uint32_t rebaselines;
 };
 
-struct sdrdsp_gate {
-	struct sdrdsp_gate_cfg cfg;
-	struct sdrdsp_gate_stats stats;
+struct zdsp_gate {
+	struct zdsp_gate_cfg cfg;
+	struct zdsp_gate_stats stats;
 	uint64_t pos; /* samples fed */
 	uint64_t floor_q8; /* mean block power, Q8 */
 	uint32_t blocks_seen;
@@ -105,43 +105,43 @@ struct sdrdsp_gate {
 	uint64_t window_p, next_rebase; /* power sum since the last re-baseline and its due time */
 	uint32_t window_blocks;
 	uint64_t burst_start, active_end;
-	struct sdrdsp_span span;
+	struct zdsp_span span;
 };
 
 /** Default for @p fs_hz: 32 sample blocks, open 6 dB, close 3 dB, hang 200 us, no pre-roll. */
-void sdrdsp_gate_cfg_default(struct sdrdsp_gate_cfg *cfg, uint32_t fs_hz);
+void zdsp_gate_cfg_default(struct zdsp_gate_cfg *cfg, uint32_t fs_hz);
 
 /** @return 0, or -EINVAL for a block of 0 or over 256 samples, close above open, hang 0. */
-int sdrdsp_gate_init(struct sdrdsp_gate *gate, const struct sdrdsp_gate_cfg *cfg);
+int zdsp_gate_init(struct zdsp_gate *gate, const struct zdsp_gate_cfg *cfg);
 
 /** Start of a new stream (position 0, floor learned again, open span dropped); statistics stay. */
-void sdrdsp_gate_reset(struct sdrdsp_gate *gate);
+void zdsp_gate_reset(struct zdsp_gate *gate);
 
 /**
  * Start over behind a hole in the stream: position 0, the open span (if any) dropped without an
  * event, but the learned floor kept (a hole is no reason to learn the noise again).
  * @return true when a span was open.
  */
-bool sdrdsp_gate_resync(struct sdrdsp_gate *gate);
+bool zdsp_gate_resync(struct zdsp_gate *gate);
 
 /** New levels, effective from the next block. */
-void sdrdsp_gate_set_levels(struct sdrdsp_gate *gate, uint32_t open_q8, uint32_t close_q8);
+void zdsp_gate_set_levels(struct zdsp_gate *gate, uint32_t open_q8, uint32_t close_q8);
 
 /** Samples fed since init or reset: the position of the next sample. */
-static inline uint64_t sdrdsp_gate_pos(const struct sdrdsp_gate *gate)
+static inline uint64_t zdsp_gate_pos(const struct zdsp_gate *gate)
 {
 	return gate->pos;
 }
 
 /** Noise floor, mean power a sample. */
-uint32_t sdrdsp_gate_floor(const struct sdrdsp_gate *gate);
+uint32_t zdsp_gate_floor(const struct zdsp_gate *gate);
 
 /** Feed @p count interleaved I, Q samples; @p cb is called from inside, once per event. */
-void sdrdsp_gate_feed(struct sdrdsp_gate *gate, const int16_t *iq, uint32_t count,
-		      sdrdsp_gate_cb_t cb, void *ctx);
+void zdsp_gate_feed(struct zdsp_gate *gate, const int16_t *iq, uint32_t count,
+		      zdsp_gate_cb_t cb, void *ctx);
 
 #ifdef __cplusplus
 }
 #endif
 
-#endif /* ZSDR_SDRDSP_GATE_H_ */
+#endif /* ZDSP_GATE_H_ */

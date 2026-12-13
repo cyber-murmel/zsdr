@@ -2,7 +2,7 @@
 #
 # Unit test of the live receiver's burst path (apps/flrc/src/rx_burst.c) on native_sim: the real
 # stage (lib/zsdr/src/zsdr_ring_stage.c in its host build, in a buffer of the test), the real gate,
-# classifier and servo of lib/sdrdsp, and synthetic streams. It drives the ring trailing a full
+# classifier and servo of lib/dsp, and synthetic streams. It drives the ring trailing a full
 # lap, the holes in the stream, a reader overwritten while it reads, a span the copy reader lost,
 # the FIFO and the span queue running full, and the stop, and checks the counters and that the
 # next burst is still caught.
@@ -13,12 +13,12 @@ find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(flrc_rx_burst_unit)
 
 set(ZSDR_ROOT ${CMAKE_CURRENT_LIST_DIR}/../../..)
-set(SDRDSP_LIB ${ZSDR_ROOT}/lib/sdrdsp)
+include(${ZSDR_ROOT}/lib/dsp/zdsp.cmake)
 set(BURST_SRC ${ZSDR_ROOT}/apps/flrc/src/rx_burst.c)
 set(STAGE_SRC ${ZSDR_ROOT}/lib/zsdr/src/zsdr_ring_stage.c)
 
-target_sources(app PRIVATE src/main.c ${BURST_SRC} ${STAGE_SRC} ${SDRDSP_LIB}/sdrdsp_gate.c
-  ${SDRDSP_LIB}/sdrdsp_class.c ${SDRDSP_LIB}/sdrdsp_servo.c)
+target_sources(app PRIVATE src/main.c ${BURST_SRC} ${STAGE_SRC})
+zdsp_add(app MODULES gate)
 target_include_directories(app PRIVATE ${ZSDR_ROOT}/include ${ZSDR_ROOT}/lib/app_common/include
   ${ZSDR_ROOT}/apps/flrc/src ${CMAKE_CURRENT_LIST_DIR}/../../common/include)
 # The cycle counter of the S3 is not there: the scan time reads 0. The FIFO has its default size.

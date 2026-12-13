@@ -44,7 +44,7 @@ The modem lives in `lib/gfsk`, and its public headers are `include/zsdr/gfsk_*.h
 - `gfsk_sync` (`gfsk_sync.c`): the search for sync words of 8 to 64 bits in up to three slots, with a tolerance of bit errors and a queue of matches.
 - `gfsk_modx` (`gfsk_modx.c`): the generalized modulator, a counterpart of `gfsk_mod` for any bit rate and output rate. The modulation index goes up to 4, and the Gaussian BT is off, 0.5 or higher. Its output is Q15 I/Q with optional IF, carrier offset and burst ramps.
 - The receive sources are `GFSK_RATE_SOURCES` in `sources.cmake`, the modulator's `GFSK_MODX_SOURCES`.
-- The filter taps come from `lib/sdrdsp`, the generic DSP that moved out of `lib/lora`.
+- The filter taps come from `lib/dsp`, the generic DSP that moved out of `lib/lora`.
 
 **Users.**
 
@@ -65,7 +65,7 @@ The modem lives in `lib/gfsk`, and its public headers are `include/zsdr/gfsk_*.h
 
 The frame error rates and cycles of the FLRC receiver are in [flrc internals](../apps/flrc-internals.md#results).
 
-Kconfig: `CONFIG_ZSDR_GFSK` selects the library, `CONFIG_ZSDR_SDRDSP` the generic DSP and `CONFIG_ZSDR_FLRC` the framers. `CONFIG_APP_UBERTOOTH_GFSK_REF` keeps the frozen reference in the Ubertooth image (default on). The tests are in [Testing: unit tests](../dev/testing-unit.md#gfsk-modem-and-flrc).
+Kconfig: `CONFIG_ZSDR_GFSK` selects the library, `CONFIG_ZDSP` the generic DSP and `CONFIG_ZSDR_FLRC` the framers. `CONFIG_APP_UBERTOOTH_GFSK_REF` keeps the frozen reference in the Ubertooth image (default on). The tests are in [Testing: unit tests](../dev/testing-unit.md#gfsk-modem-and-flrc).
 
 ```{include} _gfsk/02-burst-edge-in-an-open-squelch.md
 ```

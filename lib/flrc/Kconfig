@@ -30,13 +30,13 @@ config ZSDR_FLRC_SPEED
 
 config ZSDR_FLRC_PIE
 	bool "Soft FLRC: the receiver's filter on the S3's vector unit"
-	depends on ZSDR_FLRC && SOC_SERIES_ESP32S3
+	depends on ZSDR_FLRC && ZDSP_CAP_PIE_S3
 	default y
-	select ZSDR_SDRDSP
-	select ZSDR_SDRDSP_PIE_KERN
+	select ZDSP_RS
+	select ZDSP_POW
 	help
-	  The 2 samples per symbol receiver's matched filter sum (real taps) runs as lib/sdrdsp's
-	  sdr_pie_rs, bit for bit the scalar sum, with interrupts off for the few cycles of a call. It
+	  The 2 samples per symbol receiver's matched filter sum (real taps) runs as lib/dsp's
+	  zdsp_rs_vec, bit for bit the scalar sum, with interrupts off for the few cycles of a call. It
 	  also enables the Viterbi trellis kernel of the coding rates 1/2 and 3/4 (flrc_fec_pie.S).
 
 config ZSDR_FLRC_PROF

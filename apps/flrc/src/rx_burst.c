@@ -21,8 +21,8 @@
 #include <zephyr/sys/atomic.h>
 #include <zephyr/sys/util.h>
 
-#include <zsdr/sdrdsp_class.h>
-#include <zsdr/sdrdsp_gate.h>
+#include <zdsp/class.h>
+#include <zdsp/gate.h>
 #include <zsdr/zsdr_place.h>
 #include <zsdr/zsdr_ring_stage.h>
 #include <zsdr/zsdr_xtensa.h>
@@ -118,7 +118,7 @@ static struct {
 	struct zsdr_stage_reader *reader;
 	bool active;
 
-	struct sdrdsp_gate gate;
+	struct zdsp_gate gate;
 	uint32_t lag_samples; /* the copy reader's distance behind the scan */
 	bool servo_on;
 	bool class_window;
@@ -139,13 +139,13 @@ static struct {
 
 /* A span at a time: the descriptor queue, the classifier, the servo and the statistics. */
 struct burst_cold {
-	struct sdrdsp_class_cfg class_cfg;
-	struct sdrdsp_servo servo;
+	struct zdsp_class_cfg class_cfg;
+	struct zdsp_servo servo;
 	struct user_cfg live; /* the shell's settings as the path started with them */
 	struct span_desc queue[SPAN_Q];
 	uint32_t q_wr, q_rd, done_words;
 	uint32_t fill_max, overruns, spans_taken, hole_drops, stop_drops, trail_skips;
-	uint32_t verdicts[SDRDSP_CLASS_N];
+	uint32_t verdicts[ZDSP_CLASS_N];
 	uint64_t scan_cyc, scan_samples;
 	uint32_t log_n;
 	struct span_rec log[SPAN_LOG];
@@ -180,7 +180,7 @@ static uint8_t agc_bits(const struct flrc_phy_cfg *cfg)
 
 /* The window of the time on air: shortest frame (shortest payload) to longest (longest payload),
  * both with the configured preamble. */
-static void derive_window(struct sdrdsp_class_cfg *cls, const struct flrc_phy_cfg *cfg,
+static void derive_window(struct zdsp_class_cfg *cls, const struct flrc_phy_cfg *cfg,
 			  uint32_t block_samples)
 {
 	const bool flrc = cfg->mode == FLRC_PHY_MODE_FLRC;
@@ -194,7 +194,7 @@ static void derive_window(struct sdrdsp_class_cfg *cls, const struct flrc_phy_cf
 	cls->min_samples = 0;
 	cls->max_samples = UINT32_MAX;
 	if (bs.class_window) {
-		sdrdsp_class_window(cls, cfg->fs_hz, cfg->rate_hz, (uint32_t)bits_min,
+		zdsp_class_window(cls, cfg->fs_hz, cfg->rate_hz, (uint32_t)bits_min,
 				    (uint32_t)bits_max, WINDOW_TOL_PCT,
 				    2U * block_samples + us_to_samples(cfg->fs_hz, RAMP_US));
 	}
@@ -208,7 +208,7 @@ static uint32_t derive_preroll(const struct flrc_phy_cfg *cfg, uint32_t block_sa
 	if (bx->live.preroll_us != 0U) {
 		return us_to_samples(cfg->fs_hz, bx->live.preroll_us);
 	}
-	return sdrdsp_class_lead_samples(cfg->fs_hz, cfg->rate_hz,
+	return zdsp_class_lead_samples(cfg->fs_hz, cfg->rate_hz,
 					 PREROLL_FIXED_BITS + agc_bits(cfg)) +
 	       PREROLL_BLOCKS * block_samples;
 }
@@ -219,11 +219,11 @@ static bool lag_fits(uint32_t preroll_samples, uint32_t block_samples)
 	return preroll_samples <= MAX_LAG_SAMPLES - 2U * block_samples;
 }
 
-static int derive_gate(struct sdrdsp_gate_cfg *gcfg, const struct flrc_phy_cfg *cfg)
+static int derive_gate(struct zdsp_gate_cfg *gcfg, const struct flrc_phy_cfg *cfg)
 {
-	sdrdsp_gate_cfg_default(gcfg, cfg->fs_hz);
-	gcfg->open_q8 = sdrdsp_ratio_q8_from_mdb(bx->live.open_mdb);
-	gcfg->close_q8 = sdrdsp_ratio_q8_from_mdb(bx->live.close_mdb);
+	zdsp_gate_cfg_default(gcfg, cfg->fs_hz);
+	gcfg->open_q8 = zdsp_ratio_q8_from_mdb(bx->live.open_mdb);
+	gcfg->close_q8 = zdsp_ratio_q8_from_mdb(bx->live.close_mdb);
 	gcfg->hang_samples = us_to_samples(cfg->fs_hz, bx->live.hang_us);
 	gcfg->preroll_samples = derive_preroll(cfg, gcfg->block_samples);
 	if (!lag_fits(gcfg->preroll_samples, gcfg->block_samples)) {
@@ -255,9 +255,9 @@ static void reset_stream(uint64_t origin, bool keep_floor)
 	bs.fault = false;
 	bs.span_words = 0;
 	if (keep_floor) {
-		(void)sdrdsp_gate_resync(&bs.gate);
+		(void)zdsp_gate_resync(&bs.gate);
 	} else {
-		sdrdsp_gate_reset(&bs.gate);
+		zdsp_gate_reset(&bs.gate);
 	}
 }
 
@@ -269,21 +269,21 @@ static void reset_fifo(void)
 
 static void apply_servo_levels(void)
 {
-	sdrdsp_gate_set_levels(&bs.gate, sdrdsp_servo_open_q8(&bx->servo),
-			       sdrdsp_servo_close_q8(&bx->servo));
+	zdsp_gate_set_levels(&bs.gate, zdsp_servo_open_q8(&bx->servo),
+			       zdsp_servo_close_q8(&bx->servo));
 }
 
 static int start_path(uint64_t origin)
 {
-	struct sdrdsp_gate_cfg gcfg;
-	struct sdrdsp_servo_cfg scfg;
+	struct zdsp_gate_cfg gcfg;
+	struct zdsp_servo_cfg scfg;
 	int ret;
 
-	sdrdsp_gate_cfg_default(&gcfg, bs.phy_cfg->fs_hz);
+	zdsp_gate_cfg_default(&gcfg, bs.phy_cfg->fs_hz);
 	derive_window(&bx->class_cfg, bs.phy_cfg, gcfg.block_samples);
 	ret = derive_gate(&gcfg, bs.phy_cfg);
 	if (ret == 0) {
-		ret = sdrdsp_gate_init(&bs.gate, &gcfg);
+		ret = zdsp_gate_init(&bs.gate, &gcfg);
 	}
 	if (ret != 0) {
 		return ret;
@@ -291,8 +291,8 @@ static int start_path(uint64_t origin)
 	bs.lag_samples = gcfg.preroll_samples + 2U * gcfg.block_samples;
 	bs.servo_on = bx->live.servo;
 	if (bs.servo_on) {
-		sdrdsp_servo_cfg_default(&scfg);
-		sdrdsp_servo_init(&bx->servo, &scfg, k_uptime_get_32());
+		zdsp_servo_cfg_default(&scfg);
+		zdsp_servo_init(&bx->servo, &scfg, k_uptime_get_32());
 		apply_servo_levels();
 	}
 	reset_fifo();
@@ -319,7 +319,7 @@ bool rx_burst_active(void)
 
 uint64_t rx_burst_stage_pos(void)
 {
-	return bs.origin + sdrdsp_gate_pos(&bs.gate);
+	return bs.origin + zdsp_gate_pos(&bs.gate);
 }
 
 bool rx_burst_poll(uint64_t stage_pos)
@@ -448,13 +448,13 @@ static void note_overrun(void)
 {
 	bx->overruns++;
 	if (bs.servo_on) {
-		sdrdsp_servo_note_overrun(&bx->servo);
+		zdsp_servo_note_overrun(&bx->servo);
 	}
 	drop_span();
 }
 
-static void log_span(const struct sdrdsp_span *span, uint32_t env_q8,
-		     enum sdrdsp_class_verdict verdict)
+static void log_span(const struct zdsp_span *span, uint32_t env_q8,
+		     enum zdsp_class_verdict verdict)
 {
 	bx->log[bx->log_n++ % SPAN_LOG] = (struct span_rec){
 		.burst_samples = span->burst_samples,
@@ -464,25 +464,25 @@ static void log_span(const struct sdrdsp_span *span, uint32_t env_q8,
 	bx->env_max_q8 = MAX(bx->env_max_q8, env_q8);
 }
 
-static enum sdrdsp_class_verdict judge_span(const struct sdrdsp_span *span)
+static enum zdsp_class_verdict judge_span(const struct zdsp_span *span)
 {
-	enum sdrdsp_class_verdict verdict = SDRDSP_CLASS_OK;
+	enum zdsp_class_verdict verdict = ZDSP_CLASS_OK;
 	uint32_t env_q8 = 0;
 
 	if (bx->live.class_mode != CLASS_OFF || bs.servo_on) {
-		verdict = sdrdsp_class_judge(&bx->class_cfg, span, &env_q8);
+		verdict = zdsp_class_judge(&bx->class_cfg, span, &env_q8);
 		bx->verdicts[verdict]++;
 		log_span(span, env_q8, verdict);
 	}
 	if (bs.servo_on) {
-		sdrdsp_servo_note(&bx->servo, verdict);
+		zdsp_servo_note(&bx->servo, verdict);
 	}
 	return verdict;
 }
 
-static void close_span(const struct sdrdsp_span *span)
+static void close_span(const struct zdsp_span *span)
 {
-	enum sdrdsp_class_verdict verdict;
+	enum zdsp_class_verdict verdict;
 
 	follow_to(&bs.copy, span->end, true);
 	if (bs.fault) {
@@ -492,7 +492,7 @@ static void close_span(const struct sdrdsp_span *span)
 		return;
 	}
 	verdict = judge_span(span);
-	if (bx->live.class_mode == CLASS_ON && verdict != SDRDSP_CLASS_OK) {
+	if (bx->live.class_mode == CLASS_ON && verdict != ZDSP_CLASS_OK) {
 		drop_span();
 	} else if (bs.span_bad || bx->q_wr - bx->q_rd >= SPAN_Q) {
 		note_overrun();
@@ -502,22 +502,22 @@ static void close_span(const struct sdrdsp_span *span)
 }
 
 /* The gate passed max_burst_samples (class on): the span cannot be a frame. */
-static void drop_overlong_span(const struct sdrdsp_span *span)
+static void drop_overlong_span(const struct zdsp_span *span)
 {
 	(void)judge_span(span);
 	drop_span();
 }
 
-static void handle_event(const struct sdrdsp_gate_event *event)
+static void handle_event(const struct zdsp_gate_event *event)
 {
-	if (event->kind == SDRDSP_GATE_OPEN) {
+	if (event->kind == ZDSP_GATE_OPEN) {
 		begin_span(MAX(event->span.start, bs.trail.pos));
 		return;
 	}
 	if (!bs.copying) {
 		return; /* the rest of a span already dropped as overlong */
 	}
-	if (event->kind == SDRDSP_GATE_OVERLONG) {
+	if (event->kind == ZDSP_GATE_OVERLONG) {
 		drop_overlong_span(&event->span);
 	} else {
 		close_span(&event->span);
@@ -525,7 +525,7 @@ static void handle_event(const struct sdrdsp_gate_event *event)
 }
 
 /* From inside the gate's feed: the stage still holds the samples of the chunk being scanned. */
-static void on_event(void *ctx, const struct sdrdsp_gate_event *event)
+static void on_event(void *ctx, const struct zdsp_gate_event *event)
 {
 	ARG_UNUSED(ctx);
 	handle_event(event);
@@ -535,7 +535,7 @@ static void on_event(void *ctx, const struct sdrdsp_gate_event *event)
  * lag behind it, so that a span that follows another closely still gets its pre-roll. */
 static void follow_scan(void)
 {
-	const uint64_t pos = sdrdsp_gate_pos(&bs.gate);
+	const uint64_t pos = zdsp_gate_pos(&bs.gate);
 
 	if (bs.copying) {
 		follow_to(&bs.copy, pos, true);
@@ -560,7 +560,7 @@ static void restart_after_gap(struct rx_burst_gap *gap, uint32_t lost, bool lapp
 
 static void apply_servo(void)
 {
-	if (bs.servo_on && sdrdsp_servo_tick(&bx->servo, k_uptime_get_32())) {
+	if (bs.servo_on && zdsp_servo_tick(&bx->servo, k_uptime_get_32())) {
 		apply_servo_levels();
 	}
 }
@@ -586,7 +586,7 @@ uint32_t rx_burst_scan(uint32_t max, struct rx_burst_gap *gap)
 	}
 	bs.expect_valid = true;
 	bs.expect_index = index + got;
-	sdrdsp_gate_feed(&bs.gate, (const int16_t *)(const void *)words, got, on_event, NULL);
+	zdsp_gate_feed(&bs.gate, (const int16_t *)(const void *)words, got, on_event, NULL);
 	if (!zsdr_stage_advance(bs.reader, got)) {
 		restart_after_gap(gap, 0, true);
 		return got;
@@ -646,7 +646,7 @@ void rx_burst_consume(uint32_t count)
 
 /* ------------------------------------------------------------------ shell */
 
-static const char *const verdict_name[SDRDSP_CLASS_N] = {"ok", "short", "long", "envelope"};
+static const char *const verdict_name[ZDSP_CLASS_N] = {"ok", "short", "long", "envelope"};
 static const char *const class_name[] = {"off", "on", "log"};
 
 #define GATE_USAGE "usage: sflrc rx gate on|off|show [open_db close_db hang_us preroll_us] | " \
@@ -661,9 +661,9 @@ static void request_restart(void)
 static int check_preroll(const struct shell *sh, const struct user_cfg *cfg)
 {
 	const uint32_t fs_hz = bs.phy_cfg != NULL ? bs.phy_cfg->fs_hz : 0U;
-	struct sdrdsp_gate_cfg defaults;
+	struct zdsp_gate_cfg defaults;
 
-	sdrdsp_gate_cfg_default(&defaults, fs_hz);
+	zdsp_gate_cfg_default(&defaults, fs_hz);
 	if (fs_hz != 0U && cfg->preroll_us != 0U &&
 	    !lag_fits(us_to_samples(fs_hz, cfg->preroll_us), defaults.block_samples)) {
 		shell_error(sh, "preroll_us: the stage holds a quarter of it at most (%u samples)",
@@ -708,7 +708,7 @@ static int parse_levels(const struct shell *sh, size_t argc, char **argv, size_t
 
 static void print_gate(const struct shell *sh)
 {
-	const struct sdrdsp_class_cfg *cls = &bx->class_cfg;
+	const struct zdsp_class_cfg *cls = &bx->class_cfg;
 	const uint32_t shown = MIN(bx->log_n, SPAN_LOG);
 	const struct user_cfg set = user_load();
 
@@ -716,7 +716,7 @@ static void print_gate(const struct shell *sh)
 			"hang_us=%u preroll_us=%u lag_samples=%u floor=%u",
 		    set.on, bs.active, bs.error, class_name[set.class_mode], set.servo,
 		    U(set.open_mdb), U(set.close_mdb), U(set.hang_us), U(set.preroll_us),
-		    U(bs.lag_samples), U(sdrdsp_gate_floor(&bs.gate)));
+		    U(bs.lag_samples), U(zdsp_gate_floor(&bs.gate)));
 	shell_print(sh, "gate: window=%u min_samples=%u max_samples=%u env_max_q8=%u fifo_words=%u",
 		    bs.class_window, U(cls->min_samples), U(cls->max_samples), U(cls->env_max_q8),
 		    U(FIFO_WORDS));
@@ -770,14 +770,14 @@ static int cmd_gate_class(const struct shell *sh, size_t argc, char **argv)
 
 static void print_servo(const struct shell *sh)
 {
-	const struct sdrdsp_servo *servo = &bx->servo;
+	const struct zdsp_servo *servo = &bx->servo;
 
 	shell_print(sh, "servo: on=%u active=%u open_mdb=%u close_mdb=%u rate_x10=%u ok=%u "
 			"short=%u long=%u envelope=%u overruns=%u",
 		    user_load().servo, bs.servo_on, U(servo->open_mdb),
 		    U(servo->open_mdb - servo->cfg.offset_mdb), U(servo->last_rate_x10),
-		    U(servo->counts[SDRDSP_CLASS_OK]), U(servo->counts[SDRDSP_CLASS_SHORT]),
-		    U(servo->counts[SDRDSP_CLASS_LONG]), U(servo->counts[SDRDSP_CLASS_ENVELOPE]),
+		    U(servo->counts[ZDSP_CLASS_OK]), U(servo->counts[ZDSP_CLASS_SHORT]),
+		    U(servo->counts[ZDSP_CLASS_LONG]), U(servo->counts[ZDSP_CLASS_ENVELOPE]),
 		    U(servo->overruns));
 }
 
@@ -828,8 +828,8 @@ void rx_burst_print_stats(const struct shell *sh)
 		    U(bx->stop_drops), U(bx->trail_skips));
 	shell_print(sh, "stats: rej_short=%u rej_long=%u rej_envelope=%u rej_fifo_full=%u "
 			"class_ok=%u env_max_q8=%u scan_cyc_per_sample_x100=%u",
-		    U(bx->verdicts[SDRDSP_CLASS_SHORT]), U(bx->verdicts[SDRDSP_CLASS_LONG]),
-		    U(bx->verdicts[SDRDSP_CLASS_ENVELOPE]), U(bx->overruns),
-		    U(bx->verdicts[SDRDSP_CLASS_OK]), U(bx->env_max_q8),
+		    U(bx->verdicts[ZDSP_CLASS_SHORT]), U(bx->verdicts[ZDSP_CLASS_LONG]),
+		    U(bx->verdicts[ZDSP_CLASS_ENVELOPE]), U(bx->overruns),
+		    U(bx->verdicts[ZDSP_CLASS_OK]), U(bx->env_max_q8),
 		    U(scanned != 0U ? (uint32_t)(bx->scan_cyc * 100U / scanned) : 0U));
 }

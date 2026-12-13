@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# What the chip's hardware offers the DSP library: the only place of lib/dsp that names a chip. The
+# build picks a module's backend from these symbols (lib/dsp/zdsp.cmake), the sources and headers test
+# them (or nothing: the C model is always there). Sourced unconditionally, so that the symbols exist
+# in every build, also for the libraries that depend on them.
+
+config ZDSP_CAP_PIE_S3
+	bool
+	default y if SOC_SERIES_ESP32S3
+	help
+	  The ESP32-S3's vector unit (PIE, the ee.* instructions, 128 bit registers and the 40 bit
+	  accumulator). Its registers are not part of the thread context: a run of kernel calls holds
+	  the interrupt lock (zdsp_vec_begin()).
+
+config ZDSP_CAP_PIE_V2P1
+	bool
+	default y if SOC_SERIES_ESP32P4
+	help
+	  The ESP32-P4's vector unit (PIE v2.1, RISC-V custom instructions; Espressif's assembler only).
+
+config ZDSP_CAP_PIE_V2P2
+	bool
+	default y if SOC_SERIES_ESP32S31 && SMP
+	help
+	  The ESP32-S31's vector unit (PIE v2.2). Its registers are not saved either: the kernels run on
+	  CPU 1 only, which no other thread uses.
+
+config ZDSP_CAP_CORDIC
+	bool
+	default y if SOC_SERIES_ESP32S31
+	help
+	  The ESP32-S31's CORDIC accelerator (phase, magnitude, sine and cosine).
+
+config ZDSP_CAP_GDMA_M2M
+	bool
+	default y if SOC_SERIES_ESP32S3
+	help
+	  Memory to memory copies through a GDMA channel.

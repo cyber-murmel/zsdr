@@ -1,0 +1,203 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# The DSP library's modules and the choice of their backends (lib/dsp, headers include/zdsp).
+#
+# A module is a folder <mod>/ with its C model <mod>.c (always built, the bit exact reference), the
+# backend files of the chips (<mod>_s3pie.S, later _p4pie.S, _s31pie.S, _cordic.c) and <mod>.cmake that
+# declares them with zdsp_module(). zdsp_add() adds modules to a target: the library's own, or an app or
+# a unit test that compiles the sources by hand. The backend is the first declared one whose capability
+# symbol (Kconfig.caps) is set and whose ZDSP_<MOD>_FORCE_C is not, else the C model: native_sim and
+# the hosts have no capability and always get C. A module is added to at most one target per build.
+#
+# Who claims a module: an explicit zdsp_add() of an app or test wins over the library (lib/dsp is read
+# inside find_package(Zephyr), before the app, so it only records the modules Kconfig selects and fills
+# the zdsp library at the end of the app's CMakeLists.txt, with the modules nobody claimed). A module
+# that two targets ask for by name is an error, one that a target asks for twice is added once.
+
+set(ZDSP_DIR ${CMAKE_CURRENT_LIST_DIR} CACHE INTERNAL "lib/dsp")
+
+# zdsp_module(<mod> C <src..> [BACKEND <NAME> CAP <KCONFIG_CAP> SOURCES <src..>]... [DEPENDS <mod..>])
+# The sources are relative to the calling file. A backend NAME that ends in "PIE" of a RISC-V chip
+# needs Espressif's assembler (see zdsp_add).
+function(zdsp_module mod)
+  set(mode "")
+  set(backends "")
+  set(c_sources "")
+  set(depends "")
+  set(name "")
+  foreach(arg IN LISTS ARGN)
+    if(arg STREQUAL "C" OR arg STREQUAL "DEPENDS" OR arg STREQUAL "BACKEND")
+      set(mode ${arg})
+    elseif(arg STREQUAL "CAP" OR arg STREQUAL "SOURCES")
+      set(mode ${arg})
+    elseif(mode STREQUAL "C")
+      get_filename_component(abs ${arg} ABSOLUTE BASE_DIR ${CMAKE_CURRENT_LIST_DIR})
+      list(APPEND c_sources ${abs})
+    elseif(mode STREQUAL "DEPENDS")
+      list(APPEND depends ${arg})
+    elseif(mode STREQUAL "BACKEND")
+      set(name ${arg})
+      list(APPEND backends ${name})
+      set_property(GLOBAL PROPERTY ZDSP_${mod}_${name}_SOURCES "")
+    elseif(mode STREQUAL "CAP")
+      set_property(GLOBAL PROPERTY ZDSP_${mod}_${name}_CAP ${arg})
+    elseif(mode STREQUAL "SOURCES")
+      get_filename_component(abs ${arg} ABSOLUTE BASE_DIR ${CMAKE_CURRENT_LIST_DIR})
+      set_property(GLOBAL APPEND PROPERTY ZDSP_${mod}_${name}_SOURCES ${abs})
+    else()
+      message(FATAL_ERROR "zdsp_module(${mod}): ${arg} outside C, BACKEND or DEPENDS")
+    endif()
+  endforeach()
+  set_property(GLOBAL PROPERTY ZDSP_${mod}_C ${c_sources})
+  set_property(GLOBAL PROPERTY ZDSP_${mod}_BACKENDS ${backends})
+  set_property(GLOBAL PROPERTY ZDSP_${mod}_DEPENDS ${depends})
+endfunction()
+
+# The modules DEPENDS names too, each once, dependencies first.
+function(zdsp_resolve out)
+  set(ordered "")
+  foreach(mod IN LISTS ARGN)
+    if(NOT mod IN_LIST ordered)
+      include(${ZDSP_DIR}/${mod}/${mod}.cmake)
+      get_property(deps GLOBAL PROPERTY ZDSP_${mod}_DEPENDS)
+      zdsp_resolve(dep_order ${deps})
+      foreach(dep IN LISTS dep_order)
+        if(NOT dep IN_LIST ordered)
+          list(APPEND ordered ${dep})
+        endif()
+      endforeach()
+      list(APPEND ordered ${mod})
+    endif()
+  endforeach()
+  set(${out} ${ordered} PARENT_SCOPE)
+endfunction()
+
+# Whether the backend can be built here: RISC-V PIE needs riscv32-esp-elf-as (the Zephyr SDK's
+# assembler does not know PIE), as lib/zsdr/zsdr_pfbq.cmake probes it.
+function(zdsp_backend_buildable out mod backend cap)
+  set(${out} TRUE PARENT_SCOPE)
+  if(cap STREQUAL "ZDSP_CAP_PIE_V2P1" OR cap STREQUAL "ZDSP_CAP_PIE_V2P2")
+    find_program(ZDSP_ESP_RISCV_AS riscv32-esp-elf-as)
+    if(NOT ZDSP_ESP_RISCV_AS)
+      set(${out} FALSE PARENT_SCOPE)
+    endif()
+  endif()
+endfunction()
+
+# The RISC-V PIE sources as objects of Espressif's assembler, no relaxation (the hardware loops' ends
+# are words the assembler resolves itself), as lib/zsdr/zsdr_pfbq.cmake does for the P4.
+function(zdsp_assemble_riscv target cap)
+  if(cap STREQUAL "ZDSP_CAP_PIE_V2P1")
+    set(arch rv32imafc_zicsr_zifencei_xespv2p1)
+  else()
+    set(arch rv32imafc_zicsr_zifencei_xespv2p2)
+  endif()
+  foreach(src IN LISTS ARGN)
+    get_filename_component(base ${src} NAME_WE)
+    set(obj ${CMAKE_CURRENT_BINARY_DIR}/zdsp_${base}.o)
+    add_custom_command(OUTPUT ${obj}
+      COMMAND ${ZDSP_ESP_RISCV_AS} -march=${arch} -mabi=ilp32f -mno-relax ${src} -o ${obj}
+      DEPENDS ${src}
+      COMMENT "Assembling ${base}.S (PIE)")
+    target_sources(${target} PRIVATE ${obj})
+    set_source_files_properties(${obj} PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
+  endforeach()
+endfunction()
+
+# The first declared backend that the build selects, else C (backend NAME in ${out}). A REQUIRE entry
+# <mod>:<NAME> of the caller makes a different outcome an error.
+function(zdsp_pick out mod)
+  string(TOUPPER ${mod} MOD)
+  set(picked C)
+  get_property(backends GLOBAL PROPERTY ZDSP_${mod}_BACKENDS)
+  if(NOT CONFIG_ZDSP_${MOD}_FORCE_C)
+    foreach(backend IN LISTS backends)
+      get_property(cap GLOBAL PROPERTY ZDSP_${mod}_${backend}_CAP)
+      if(CONFIG_${cap})
+        zdsp_backend_buildable(ok ${mod} ${backend} ${cap})
+        if(ok)
+          set(picked ${backend})
+          break()
+        endif()
+        if("${mod}:${backend}" IN_LIST ZDSP_REQUIRE)
+          message(FATAL_ERROR "zdsp ${mod}: backend ${backend} required, but riscv32-esp-elf-as is not on the PATH")
+        endif()
+        message(WARNING "zdsp ${mod}: riscv32-esp-elf-as not found, the C model runs in place of ${backend}")
+      endif()
+    endforeach()
+  endif()
+  foreach(required IN LISTS ZDSP_REQUIRE)
+    if(required MATCHES "^${mod}:(.*)$" AND NOT CMAKE_MATCH_1 STREQUAL picked)
+      if(CONFIG_ZDSP_${MOD}_FORCE_C)
+        message(WARNING "zdsp ${mod}: backend ${CMAKE_MATCH_1} required, but CONFIG_ZDSP_${MOD}_FORCE_C builds the C model")
+        continue()
+      endif()
+      message(FATAL_ERROR "zdsp ${mod}: backend ${CMAKE_MATCH_1} required, the build picks ${picked}")
+    endif()
+  endforeach()
+  set(${out} ${picked} PARENT_SCOPE)
+endfunction()
+
+# The sources of one module into the target, with the backend the build picks.
+function(zdsp_attach target mod)
+  string(TOUPPER ${mod} MOD)
+  zdsp_pick(backend ${mod})
+  get_property(c_sources GLOBAL PROPERTY ZDSP_${mod}_C)
+  set(sources ${c_sources})
+  if(NOT backend STREQUAL "C")
+    get_property(cap GLOBAL PROPERTY ZDSP_${mod}_${backend}_CAP)
+    get_property(backend_sources GLOBAL PROPERTY ZDSP_${mod}_${backend}_SOURCES)
+    if(cap MATCHES "^ZDSP_CAP_PIE_V2P[12]$")
+      zdsp_assemble_riscv(${target} ${cap} ${backend_sources})
+    else()
+      list(APPEND sources ${backend_sources})
+    endif()
+  endif()
+  target_sources(${target} PRIVATE ${sources})
+  set_source_files_properties(${c_sources} TARGET_DIRECTORY ${target} PROPERTIES
+    COMPILE_DEFINITIONS ZDSP_${MOD}_BACKEND_${backend})
+  message(STATUS "zdsp ${mod}: ${backend} (${target})")
+endfunction()
+
+# zdsp_add(<target> MODULES <mod..> [REQUIRE <mod>:<BACKEND>..])
+# The modules named, and the ones they DEPEND on that no target has yet. REQUIRE is checked for every
+# module named, also when it was added before.
+function(zdsp_add target)
+  cmake_parse_arguments(ARG "" "" "MODULES;REQUIRE" ${ARGN})
+  set(ZDSP_REQUIRE ${ARG_REQUIRE})
+  zdsp_resolve(order ${ARG_MODULES})
+  foreach(mod IN LISTS order)
+    get_property(owner GLOBAL PROPERTY ZDSP_ADDED_${mod})
+    if(NOT owner)
+      set_property(GLOBAL PROPERTY ZDSP_ADDED_${mod} ${target})
+      zdsp_attach(${target} ${mod})
+    elseif(mod IN_LIST ARG_MODULES)
+      if(NOT owner STREQUAL target)
+        message(FATAL_ERROR "zdsp ${mod}: already added to ${owner}, cannot be added to ${target} too")
+      endif()
+      zdsp_pick(ignored ${mod})
+    endif()
+  endforeach()
+endfunction()
+
+# lib/dsp: the modules Kconfig selects (core always), for the library at the end of the app's CMakeLists.txt.
+function(zdsp_select_for_library)
+  set_property(GLOBAL PROPERTY ZDSP_LIBRARY_MODULES ${ARGN})
+  cmake_language(DEFER DIRECTORY ${CMAKE_SOURCE_DIR} CALL zdsp_fill_library)
+endfunction()
+
+# What no explicit zdsp_add() took goes into the zdsp library; the library may stay empty (an archive
+# without objects, so its language is set).
+function(zdsp_fill_library)
+  get_property(wanted GLOBAL PROPERTY ZDSP_LIBRARY_MODULES)
+  set_target_properties(zdsp PROPERTIES LINKER_LANGUAGE C)
+  set(ZDSP_REQUIRE "")
+  zdsp_resolve(order ${wanted})
+  foreach(mod IN LISTS order)
+    get_property(owner GLOBAL PROPERTY ZDSP_ADDED_${mod})
+    if(NOT owner)
+      set_property(GLOBAL PROPERTY ZDSP_ADDED_${mod} zdsp)
+      zdsp_attach(zdsp ${mod})
+    endif()
+  endforeach()
+endfunction()

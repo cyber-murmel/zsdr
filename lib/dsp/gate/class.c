@@ -1,19 +1,19 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * Span classifier, see include/zsdr/sdrdsp_class.h.
+ * Span classifier, see include/zdsp/class.h.
  */
 
-#include <zsdr/sdrdsp_class.h>
+#include <zdsp/class.h>
 
 #include <zephyr/sys/util.h>
 
 /* Mean power below this: the shifted sums truncate to 0 and noise would look constant. */
 #define ENV_MEAN_MIN    256U
 #define ENV_UNKNOWN_Q8  0xFFFFFFU
-#define ENV_SQ_SHIFT    16U /* sum_p2 holds p^2 / 2^16 (see struct sdrdsp_span) */
+#define ENV_SQ_SHIFT    16U /* sum_p2 holds p^2 / 2^16 (see struct zdsp_span) */
 
-void sdrdsp_class_window(struct sdrdsp_class_cfg *cfg, uint32_t fs_hz, uint32_t rate_hz,
+void zdsp_class_window(struct zdsp_class_cfg *cfg, uint32_t fs_hz, uint32_t rate_hz,
 			 uint32_t bits_min, uint32_t bits_max, uint32_t tol_pct,
 			 uint32_t tol_samples)
 {
@@ -26,7 +26,7 @@ void sdrdsp_class_window(struct sdrdsp_class_cfg *cfg, uint32_t fs_hz, uint32_t 
 	cfg->max_samples = (uint32_t)high;
 }
 
-uint32_t sdrdsp_class_lead_samples(uint32_t fs_hz, uint32_t rate_hz, uint32_t bits)
+uint32_t zdsp_class_lead_samples(uint32_t fs_hz, uint32_t rate_hz, uint32_t bits)
 {
 	return (uint32_t)(((uint64_t)bits * fs_hz + rate_hz - 1U) / rate_hz);
 }
@@ -41,7 +41,7 @@ static uint64_t mean_of_squares_scaled(uint64_t sum_p2, uint32_t samples)
 	return (sum_p2 << ENV_SQ_SHIFT) / samples;
 }
 
-uint32_t sdrdsp_span_env_q8(const struct sdrdsp_span *span)
+uint32_t zdsp_span_env_q8(const struct zdsp_span *span)
 {
 	uint64_t mean, mean_sq, ratio_q8;
 
@@ -54,30 +54,30 @@ uint32_t sdrdsp_span_env_q8(const struct sdrdsp_span *span)
 	}
 	mean_sq = (mean * mean) >> 8;
 	ratio_q8 = mean_of_squares_scaled(span->sum_p2, span->env_samples) / mean_sq;
-	if (ratio_q8 <= SDRDSP_RATIO_ONE) {
+	if (ratio_q8 <= ZDSP_RATIO_ONE) {
 		return 0;
 	}
-	return ratio_q8 - SDRDSP_RATIO_ONE > ENV_UNKNOWN_Q8 ? ENV_UNKNOWN_Q8 :
-							       (uint32_t)(ratio_q8 - SDRDSP_RATIO_ONE);
+	return ratio_q8 - ZDSP_RATIO_ONE > ENV_UNKNOWN_Q8 ? ENV_UNKNOWN_Q8 :
+							       (uint32_t)(ratio_q8 - ZDSP_RATIO_ONE);
 }
 
-enum sdrdsp_class_verdict sdrdsp_class_judge(const struct sdrdsp_class_cfg *cfg,
-					     const struct sdrdsp_span *span, uint32_t *env_q8)
+enum zdsp_class_verdict zdsp_class_judge(const struct zdsp_class_cfg *cfg,
+					     const struct zdsp_span *span, uint32_t *env_q8)
 {
-	const uint32_t env = sdrdsp_span_env_q8(span);
+	const uint32_t env = zdsp_span_env_q8(span);
 
 	if (env_q8 != NULL) {
 		*env_q8 = env;
 	}
 	if (span->overlong || span->burst_samples > cfg->max_samples) {
-		return SDRDSP_CLASS_LONG;
+		return ZDSP_CLASS_LONG;
 	}
 	if (span->burst_samples < cfg->min_samples) {
-		return SDRDSP_CLASS_SHORT;
+		return ZDSP_CLASS_SHORT;
 	}
 	if (cfg->env_max_q8 != 0U && span->env_samples >= cfg->env_min_samples &&
 	    env > cfg->env_max_q8) {
-		return SDRDSP_CLASS_ENVELOPE;
+		return ZDSP_CLASS_ENVELOPE;
 	}
-	return SDRDSP_CLASS_OK;
+	return ZDSP_CLASS_OK;
 }

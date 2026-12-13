@@ -83,7 +83,7 @@ int gfsk_rate_init(struct gfsk_rate *rate, const struct gfsk_rate_cfg *cfg)
 	rate->step = ((uint64_t)in_hz << STEP_FRAC) / out_hz;
 	lo_hz = in_hz < out_hz ? in_hz : out_hz;
 	/* Cutoff in cycles per input sample: 0.5 x 0.95 x min(1, out / in). */
-	sdr_taps_init(rate->taps, 1.0, rate->nt, rate->nt, GFSK_RATE_PH, (double)rate->nt / 2.0,
+	zdsp_rs_taps_init(rate->taps, 1.0, rate->nt, rate->nt, GFSK_RATE_PH, (double)rate->nt / 2.0,
 		      0.5 * ((double)CUTOFF_Q8 / 256.0) * (double)lo_hz / (double)in_hz,
 		      (double)(rate->nt / 2U - 1U));
 	if (gfsk_fe_init(&rate->fe, in_hz, cfg->dc_shift, cfg->cfo_hz) != 0) {
@@ -175,16 +175,16 @@ static inline void emit_output(struct gfsk_rate *rate, struct sink *sink)
 		acc_q += taps[tap] * (int32_t)win_q[tap];
 	}
 	/* Saturated to 16 bit, so that the gain (below 2^16) cannot overflow the product. */
-	acc_i = sdr_sat16(acc_i >> 15);
-	acc_q = sdr_sat16(acc_q >> 15);
+	acc_i = zdsp_sat16(acc_i >> 15);
+	acc_q = zdsp_sat16(acc_q >> 15);
 	rate->rel += (int64_t)rate->step;
 	if (rate->cfo_on) {
 		cfo_accumulate(rate, acc_i, acc_q);
 	}
 	if (sink->out16_i != NULL) {
 		if (sink->nout < sink->cap) {
-			sink->out16_i[sink->nout] = sdr_sat16((acc_i * gain) >> 8);
-			sink->out16_q[sink->nout] = sdr_sat16((acc_q * gain) >> 8);
+			sink->out16_i[sink->nout] = zdsp_sat16((acc_i * gain) >> 8);
+			sink->out16_q[sink->nout] = zdsp_sat16((acc_q * gain) >> 8);
 		}
 		sink->nout++;
 		return;

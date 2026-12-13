@@ -15,7 +15,7 @@
 #define SQRT1_2 0.70710678118654752440
 #define BT_MIN 0.5
 #define BIT_RATE_MIN_HZ 1000U
-#define RAMP_HALF_TURN (SDR_COS_N / 2U)
+#define RAMP_HALF_TURN (ZDSP_COS_N / 2U)
 #define Q15_ONE 32768
 #define FRAC_Q16_MAX 0xFFFFU
 
@@ -73,13 +73,13 @@ static double phase_pulse(double pos, const struct pulse_shape *shape)
 }
 
 /* One cosine table for all instances, filled by the first init (every writer stores the same). */
-static int16_t cos_tab[SDR_COS_N];
+static int16_t cos_tab[ZDSP_COS_N];
 static bool cos_ready;
 
 static void cos_table_init(void)
 {
 	if (!__atomic_load_n(&cos_ready, __ATOMIC_ACQUIRE)) {
-		sdr_cos_init(cos_tab);
+		zdsp_cos_init(cos_tab);
 		__atomic_store_n(&cos_ready, true, __ATOMIC_RELEASE);
 	}
 }
@@ -181,7 +181,7 @@ static int32_t ramp_weight(const struct gfsk_modx *mod, uint32_t i)
 {
 	uint32_t idx = (uint32_t)(((uint64_t)i * RAMP_HALF_TURN) / mod->ramp);
 
-	return (Q15_ONE - cos_tab[idx & (SDR_COS_N - 1U)]) >> 1;
+	return (Q15_ONE - cos_tab[idx & (ZDSP_COS_N - 1U)]) >> 1;
 }
 
 /*
@@ -212,7 +212,7 @@ size_t gfsk_modx_render(struct gfsk_modx *mod, struct zsdr_iq16 *out, size_t wan
 		phase = signed_add(phase, mod->b_prev, tap(mod->pulse, 2U * GRID, f16));
 		phase = signed_add(phase, mod->b_cur, tap(mod->pulse, GRID, f16));
 		phase = signed_add(phase, mod->b_next, tap(mod->pulse, 0U, f16));
-		sdr_cs(cos_tab, phase, &cos_v, &sin_v);
+		zdsp_cs(cos_tab, phase, &cos_v, &sin_v);
 		if (index < mod->ramp) {
 			amp = (amp * ramp_weight(mod, (uint32_t)index)) >> 15;
 		} else if (index >= mod->total - mod->ramp) {

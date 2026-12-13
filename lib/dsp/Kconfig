@@ -1,0 +1,75 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+rsource "Kconfig.caps"
+
+config ZDSP
+	bool "Generic int16 DSP of the soft radios"
+	help
+	  The DSP library (lib/dsp, headers include/zdsp): float helpers without a library call, Q15
+	  cosine table and NCO, saturation, and the vector unit's begin and end. The modules below add the
+	  kernels, each with a C model that gives the same bits and runs where the chip has no kernel. The
+	  soft modems select the library and the modules they use. The helpers are inline in the header
+	  and need no object code.
+
+	  The modules have a FORCE_C option each, except two on purpose: core has none, because
+	  zdsp_vec_begin() and zdsp_vec_end() must match the vector backend of any other module in the
+	  build (the C model would leave the vector unit off); gate has none because it is plain C.
+	  A FORCE_C beats a REQUIRE of zdsp_add() (a warning, not an error).
+
+config ZDSP_RS
+	bool
+	select ZDSP
+	help
+	  Resampler: the multiply-accumulate of the input resampler and the run of outputs from the
+	  mirrored history, the tap table (include/zdsp/rs.h).
+
+config ZDSP_RS_FORCE_C
+	bool "DSP library: resampler as the C model"
+	depends on ZDSP_RS
+	help
+	  Use the C model in place of the chip's kernel, to compare the two on a board.
+
+config ZDSP_FE
+	bool
+	select ZDSP
+	help
+	  Front end (DC, clamp, gain, rotation) and the halfband decimator (include/zdsp/fe.h).
+
+config ZDSP_FE_FORCE_C
+	bool "DSP library: front end as the C model"
+	depends on ZDSP_FE
+	help
+	  Use the C model in place of the chip's kernel, to compare the two on a board.
+
+config ZDSP_COPY
+	bool
+	select ZDSP
+	help
+	  Plane copy into the mirrored history (include/zdsp/copy.h).
+
+config ZDSP_COPY_FORCE_C
+	bool "DSP library: plane copy as the C model"
+	depends on ZDSP_COPY
+	help
+	  Use the C model in place of the chip's kernel, to compare the two on a board.
+
+config ZDSP_POW
+	bool
+	select ZDSP
+	help
+	  Power sum of an int16 spectrum (include/zdsp/pow.h).
+
+config ZDSP_POW_FORCE_C
+	bool "DSP library: power sum as the C model"
+	depends on ZDSP_POW
+	help
+	  Use the C model in place of the chip's kernel, to compare the two on a board.
+
+config ZDSP_GATE
+	bool "Burst gate, span classifier and gate servo"
+	select ZDSP
+	help
+	  lib/dsp/gate/gate.c, class.c and servo.c: a power gate with hysteresis that cuts a sample
+	  stream into bursts, the classifier that drops spans which cannot be frames (length window,
+	  constant envelope) and the servo of the gate's open threshold (include/zdsp/gate.h and
+	  class.h). Plain C. Selected by the receivers that use them (APP_RX_GATE of apps/flrc).

@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * Servo of the gate's open threshold from the classifier's rejects, see
- * include/zsdr/sdrdsp_class.h. The control variable is the rate of rejected spans, not their share
+ * include/zdsp/class.h. The control variable is the rate of rejected spans, not their share
  * of all spans: with no traffic the share is always 1 and would drive the threshold to its
  * maximum. The rate settles the threshold just above the noise, where a few false opens a
  * second get through and the classifier drops them without a decode. It rises fast and falls
@@ -13,14 +13,14 @@
 
 #include <string.h>
 
-#include <zsdr/sdrdsp_class.h>
+#include <zdsp/class.h>
 
 #define MS_PER_S 1000U
 #define LONG_DOMINATES_MIN 2U /* long rejects a window that can dominate */
 
-void sdrdsp_servo_cfg_default(struct sdrdsp_servo_cfg *cfg)
+void zdsp_servo_cfg_default(struct zdsp_servo_cfg *cfg)
 {
-	*cfg = (struct sdrdsp_servo_cfg){
+	*cfg = (struct zdsp_servo_cfg){
 		.target_per_s = 20,
 		.min_mdb = 6000,
 		.max_mdb = 15000,
@@ -31,7 +31,7 @@ void sdrdsp_servo_cfg_default(struct sdrdsp_servo_cfg *cfg)
 	};
 }
 
-void sdrdsp_servo_init(struct sdrdsp_servo *servo, const struct sdrdsp_servo_cfg *cfg,
+void zdsp_servo_init(struct zdsp_servo *servo, const struct zdsp_servo_cfg *cfg,
 		       uint32_t now_ms)
 {
 	memset(servo, 0, sizeof(*servo));
@@ -40,40 +40,40 @@ void sdrdsp_servo_init(struct sdrdsp_servo *servo, const struct sdrdsp_servo_cfg
 	servo->window_start_ms = now_ms;
 }
 
-void sdrdsp_servo_note(struct sdrdsp_servo *servo, enum sdrdsp_class_verdict verdict)
+void zdsp_servo_note(struct zdsp_servo *servo, enum zdsp_class_verdict verdict)
 {
-	if ((unsigned int)verdict < SDRDSP_CLASS_N) {
+	if ((unsigned int)verdict < ZDSP_CLASS_N) {
 		servo->window_counts[verdict]++;
 		servo->counts[verdict]++;
 	}
 }
 
-void sdrdsp_servo_note_overrun(struct sdrdsp_servo *servo)
+void zdsp_servo_note_overrun(struct zdsp_servo *servo)
 {
 	servo->window_overruns++;
 	servo->overruns++;
 }
 
-static uint32_t window_rejects(const struct sdrdsp_servo *servo)
+static uint32_t window_rejects(const struct zdsp_servo *servo)
 {
-	return servo->window_counts[SDRDSP_CLASS_SHORT] + servo->window_counts[SDRDSP_CLASS_LONG] +
-	       servo->window_counts[SDRDSP_CLASS_ENVELOPE] + servo->window_overruns;
+	return servo->window_counts[ZDSP_CLASS_SHORT] + servo->window_counts[ZDSP_CLASS_LONG] +
+	       servo->window_counts[ZDSP_CLASS_ENVELOPE] + servo->window_overruns;
 }
 
-static bool window_long_dominates(const struct sdrdsp_servo *servo)
+static bool window_long_dominates(const struct zdsp_servo *servo)
 {
 	uint32_t total = 0;
-	const uint32_t longs = servo->window_counts[SDRDSP_CLASS_LONG];
+	const uint32_t longs = servo->window_counts[ZDSP_CLASS_LONG];
 
-	for (uint32_t k = 0; k < SDRDSP_CLASS_N; k++) {
+	for (uint32_t k = 0; k < ZDSP_CLASS_N; k++) {
 		total += servo->window_counts[k];
 	}
 	return longs >= LONG_DOMINATES_MIN && longs * 2U > total;
 }
 
-bool sdrdsp_servo_tick(struct sdrdsp_servo *servo, uint32_t now_ms)
+bool zdsp_servo_tick(struct zdsp_servo *servo, uint32_t now_ms)
 {
-	const struct sdrdsp_servo_cfg *cfg = &servo->cfg;
+	const struct zdsp_servo_cfg *cfg = &servo->cfg;
 	const uint32_t elapsed_ms = now_ms - servo->window_start_ms;
 	const uint32_t before = servo->open_mdb;
 	const uint32_t rejects = window_rejects(servo);
@@ -104,14 +104,14 @@ bool sdrdsp_servo_tick(struct sdrdsp_servo *servo, uint32_t now_ms)
 	return servo->open_mdb != before;
 }
 
-uint32_t sdrdsp_servo_open_q8(const struct sdrdsp_servo *servo)
+uint32_t zdsp_servo_open_q8(const struct zdsp_servo *servo)
 {
-	return sdrdsp_ratio_q8_from_mdb(servo->open_mdb);
+	return zdsp_ratio_q8_from_mdb(servo->open_mdb);
 }
 
-uint32_t sdrdsp_servo_close_q8(const struct sdrdsp_servo *servo)
+uint32_t zdsp_servo_close_q8(const struct zdsp_servo *servo)
 {
 	const uint32_t offset = servo->cfg.offset_mdb;
 
-	return sdrdsp_ratio_q8_from_mdb(servo->open_mdb > offset ? servo->open_mdb - offset : 0U);
+	return zdsp_ratio_q8_from_mdb(servo->open_mdb > offset ? servo->open_mdb - offset : 0U);
 }

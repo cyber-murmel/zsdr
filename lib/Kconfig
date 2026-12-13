@@ -2,7 +2,7 @@
 
 rsource "zsdr/Kconfig"
 rsource "ieee802154/Kconfig"
-rsource "sdrdsp/Kconfig"
+rsource "dsp/Kconfig"
 rsource "gfsk/Kconfig"
 rsource "flrc/Kconfig"
 rsource "lora/Kconfig"

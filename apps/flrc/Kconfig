@@ -48,8 +48,8 @@ config APP_RX
 	bool
 	default y
 	select ZSDR_FLRC
-	select ZSDR_SDRDSP
-	select ZSDR_SDRDSP_GATE
+	select ZDSP
+	select ZDSP_GATE
 	select ZSDR_APP_CAL_RUN
 	help
 	  The live receiver (src/rx.c): lib/flrc on the ring's stage, and the frames' carrier

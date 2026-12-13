@@ -17,7 +17,7 @@
 #include "gfsk_demod_off.h"
 #include "gfsk_attr.h"
 
-#if defined(__ZEPHYR__) && defined(CONFIG_SOC_SERIES_ESP32S3)
+#if defined(__ZEPHYR__) && defined(CONFIG_ZDSP_CAP_PIE_S3)
 #include <zephyr/kernel.h>
 
 #include <zsdr/zsdr_xtensa.h>

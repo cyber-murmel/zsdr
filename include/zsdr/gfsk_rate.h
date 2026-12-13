@@ -8,7 +8,7 @@
  *
  * Per input sample: the gfsk_fe stage (DC remover, NCO that takes the carrier offset out, set_cfo()
  * or gfsk_rate_cfo_est_hz() after the preamble), then a polyphase resampler (64 phases, nearest phase
- * with a 65th row for the round up, Kaiser windowed sinc from sdr_taps_init() of sdrdsp.h, its cutoff at
+ * with a 65th row for the round up, Kaiser windowed sinc from zdsp_rs_taps_init() of zdsp/rs.h, its cutoff at
  * 0.95 of the lower of the two Nyquist frequencies, so it decimates and interpolates alike). The
  * tap count follows the decimation ratio, 8 output samples of span: 16 taps up to a ratio of 2, then
  * 8 x ratio, 64 at most: a ratio above 8 is refused with -EINVAL (125 kb/s from 4 MS/s at 4 samples per
@@ -26,9 +26,9 @@
  * cycles per input sample, 484 Mcycles/s; 125 kb/s from 4 MS/s (ratio 8, 64 taps) 51 cycles, 204
  * Mcycles/s; 325 kb/s from 4 MS/s (ratio 3.08, 32 taps) 70 cycles, 282 Mcycles/s. Plus the DC remover and
  * NCO (about 30 cycles per input sample) and the demodulator: plain C does not run real time at any
- * bit rate from 4 MS/s (from 2 MS/s only the lowest rates). Plan, not done: the PIE kernel sdr_pie_rs_g
- * (SDRDSP_PIE_KERN) is not a drop-in for emit_output(): it needs the history as a mirrored
- * SDR_HBUF = 512 sample buffer (not nt), an absolute Q22 position instead of rel, and the tap rows
+ * bit rate from 4 MS/s (from 2 MS/s only the lowest rates). Plan, not done: the PIE kernel zdsp_rs_run
+ * (the S3 kernel) is not a drop-in for emit_output(): it needs the history as a mirrored
+ * ZDSP_RS_HBUF = 512 sample buffer (not nt), an absolute Q22 position instead of rel, and the tap rows
  * and buffers aligned(16); the history and position bookkeeping of front_sample() change with it.
  *
  * The demodulator sees blocks of GFSK_RATE_BLK output samples whatever the chunking of the
@@ -44,7 +44,8 @@
 #include <stdint.h>
 
 #include <zsdr/gfsk_demod.h>
-#include <zsdr/sdrdsp.h>
+#include <zdsp/rs.h>
+#include <zdsp/zdsp.h>
 
 #define GFSK_RATE_NT_MIN 16U /* resampler taps at least */
 #define GFSK_RATE_NT_MAX 64U /* and at most */
@@ -75,7 +76,7 @@ struct gfsk_fe {
 	int64_t dc_i, dc_q;   /* DC estimates, Q(dc_shift) */
 	int32_t sum_i, sum_q; /* sums of the first GFSK_FE_DC_SEED samples */
 	uint8_t dc_shift, dc_seed_n, mix;
-	int16_t cos_tab[SDR_COS_N];
+	int16_t cos_tab[ZDSP_COS_N];
 };
 
 /** 0, or -EINVAL for in_rate_hz 0 or a dc_shift outside 0 and GFSK_FE_DC_MIN..GFSK_FE_DC_MAX. */

@@ -30,7 +30,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include <zsdr/sdrdsp.h>
+#include <zdsp/zdsp.h>
 #include <zsdr/zsdr.h>
 
 #ifdef __cplusplus

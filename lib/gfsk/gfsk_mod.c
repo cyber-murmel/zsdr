@@ -353,7 +353,7 @@ bool gfsk_rows_init(struct gfsk_rows *rows, const struct gfsk_tab *tab, const st
 	return true;
 }
 
-#if defined(__ZEPHYR__) && defined(CONFIG_SOC_SERIES_ESP32S3)
+#if defined(__ZEPHYR__) && defined(CONFIG_ZDSP_CAP_PIE_S3)
 /*
  * As lib/ieee802154/ieee154_dsp.h (commit 7f60090): the vector unit may be used where the caller
  * (the DAC filler) enabled it on this CPU and holds interrupts off, as nothing saves its

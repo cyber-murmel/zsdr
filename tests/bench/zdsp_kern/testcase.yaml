@@ -1,0 +1,21 @@
+common:
+  tags:
+    - zsdr
+    - zdsp
+  harness: ztest
+tests:
+  bench.zsdr.zdsp_kern:
+    platform_allow:
+      - native_sim
+      - native_sim/native/64
+    integration_platforms:
+      - native_sim
+  # On the board (twister --device-testing, see the esp32s3-build skill): the PIE kernels against their C models.
+  bench.zsdr.zdsp_kern.s3:
+    tags: hardware
+    platform_allow:
+      - xiao_esp32s3/esp32s3/procpu
+  bench.zsdr.zdsp_kern.c6:
+    build_only: true
+    platform_allow:
+      - xiao_esp32c6/esp32c6/hpcore

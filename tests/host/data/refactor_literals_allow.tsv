@@ -672,3 +672,42 @@ f24c9457	lib/zsdr	"zsdr/cal"	Settings subtree and key renamed esp_sdr to zsdr (u
 7ebc41ad	apps/vrt_49_2	"the 80 MS/s starts look for the clean synchronizer edge again"	US spelling: synchroniser becomes synchronizer (user request 2026-12-12, doc/dev/writing.md R11)
 7ebc41ad	lib/zsdr	"diag16: no clean synchroniser edge (%d)"	US spelling: synchroniser becomes synchronizer (user request 2026-12-12, doc/dev/writing.md R11)
 7ebc41ad	lib/zsdr	"diag16: no clean synchronizer edge (%d)"	US spelling: synchroniser becomes synchronizer (user request 2026-12-12, doc/dev/writing.md R11)
+dc88fe7e	apps/flrc	#include <zsdr/sdrdsp_gate.h>	lib/sdrdsp moved to lib/dsp and its headers to include/zdsp (zdsp_ prefix); the include names the new header
+dc88fe7e	apps/flrc	#include <zdsp/class.h>	The generic header sdrdsp.h is split into include/zdsp/<module>.h; the file includes the headers of the modules it uses
+dc88fe7e	apps/flrc	#include <zdsp/gate.h>	The generic header sdrdsp.h is split into include/zdsp/<module>.h; the file includes the headers of the modules it uses
+dc88fe7e	include	#include <zsdr/sdrdsp.h>	lib/sdrdsp moved to lib/dsp and its headers to include/zdsp (zdsp_ prefix); the include names the new header
+dc88fe7e	include	#include <zsdr/sdrdsp_gate.h>	lib/sdrdsp moved to lib/dsp and its headers to include/zdsp (zdsp_ prefix); the include names the new header
+dc88fe7e	include	#include <zdsp/gate.h>	The generic header sdrdsp.h is split into include/zdsp/<module>.h; the file includes the headers of the modules it uses
+dc88fe7e	include	#include <zdsp/rs.h>	The generic header sdrdsp.h is split into include/zdsp/<module>.h; the file includes the headers of the modules it uses
+dc88fe7e	include	#include <zdsp/zdsp.h>	The generic header sdrdsp.h is split into include/zdsp/<module>.h; the file includes the headers of the modules it uses
+dc88fe7e	lib/dsp	#include <zsdr/sdrdsp_class.h>	lib/sdrdsp moved to lib/dsp and its headers to include/zdsp (zdsp_ prefix); the include names the new header
+dc88fe7e	lib/dsp	#include <zsdr/sdrdsp_gate.h>	lib/sdrdsp moved to lib/dsp and its headers to include/zdsp (zdsp_ prefix); the include names the new header
+dc88fe7e	lib/dsp	#include "../model.h"	lib/dsp is the new home of lib/sdrdsp: the includes of its split per-module sources (C models, backends, model.h)
+dc88fe7e	lib/dsp	#include <stdint.h>	lib/dsp is the new home of lib/sdrdsp: the includes of its split per-module sources (C models, backends, model.h)
+dc88fe7e	lib/dsp	#include <zdsp/class.h>	lib/dsp is the new home of lib/sdrdsp: the includes of its split per-module sources (C models, backends, model.h)
+dc88fe7e	lib/dsp	#include <zdsp/copy.h>	lib/dsp is the new home of lib/sdrdsp: the includes of its split per-module sources (C models, backends, model.h)
+dc88fe7e	lib/dsp	#include <zdsp/fe.h>	lib/dsp is the new home of lib/sdrdsp: the includes of its split per-module sources (C models, backends, model.h)
+dc88fe7e	lib/dsp	#include <zdsp/gate.h>	lib/dsp is the new home of lib/sdrdsp: the includes of its split per-module sources (C models, backends, model.h)
+dc88fe7e	lib/dsp	#include <zdsp/pow.h>	lib/dsp is the new home of lib/sdrdsp: the includes of its split per-module sources (C models, backends, model.h)
+dc88fe7e	lib/dsp	#include <zdsp/rs.h>	lib/dsp is the new home of lib/sdrdsp: the includes of its split per-module sources (C models, backends, model.h)
+dc88fe7e	lib/dsp	#include <zdsp/zdsp.h>	lib/dsp is the new home of lib/sdrdsp: the includes of its split per-module sources (C models, backends, model.h)
+dc88fe7e	lib/dsp	#include <zephyr/kernel.h>	lib/dsp is the new home of lib/sdrdsp: the includes of its split per-module sources (C models, backends, model.h)
+dc88fe7e	lib/dsp	#include <zsdr/zsdr_place.h>	lib/dsp is the new home of lib/sdrdsp: the includes of its split per-module sources (C models, backends, model.h)
+dc88fe7e	lib/dsp	#include <zsdr/zsdr_xtensa.h>	lib/dsp is the new home of lib/sdrdsp: the includes of its split per-module sources (C models, backends, model.h)
+dc88fe7e	lib/gfsk	#include <zdsp/pow.h>	The generic header sdrdsp.h is split into include/zdsp/<module>.h; the file includes the headers of the modules it uses
+dc88fe7e	lib/gfsk	#include <zdsp/rs.h>	The generic header sdrdsp.h is split into include/zdsp/<module>.h; the file includes the headers of the modules it uses
+dc88fe7e	lib/lora	"sdr_pie_rs_g's history index"	The library moved from lib/sdrdsp to lib/dsp (zdsp_ prefix): the comment text names the renamed function sdr_pie_rs_g as zdsp_rs_run; not a message
+dc88fe7e	lib/lora	"zdsp_rs_run's history index"	The library moved from lib/sdrdsp to lib/dsp (zdsp_ prefix): the comment text names the renamed function sdr_pie_rs_g as zdsp_rs_run; not a message
+dc88fe7e	lib/lora	#include <zsdr/sdrdsp.h>	lib/sdrdsp moved to lib/dsp and its headers to include/zdsp (zdsp_ prefix); the include names the new header
+dc88fe7e	lib/lora	#include <zdsp/copy.h>	The generic header sdrdsp.h is split into include/zdsp/<module>.h; the file includes the headers of the modules it uses
+dc88fe7e	lib/lora	#include <zdsp/fe.h>	The generic header sdrdsp.h is split into include/zdsp/<module>.h; the file includes the headers of the modules it uses
+dc88fe7e	lib/lora	#include <zdsp/pow.h>	The generic header sdrdsp.h is split into include/zdsp/<module>.h; the file includes the headers of the modules it uses
+dc88fe7e	lib/lora	#include <zdsp/rs.h>	The generic header sdrdsp.h is split into include/zdsp/<module>.h; the file includes the headers of the modules it uses
+dc88fe7e	lib/lora	#include <zdsp/zdsp.h>	The generic header sdrdsp.h is split into include/zdsp/<module>.h; the file includes the headers of the modules it uses
+dc88fe7e	apps/flrc	#include <zsdr/sdrdsp_class.h>	lib/sdrdsp moved to lib/dsp and its headers to include/zdsp (zdsp_ prefix); the include names the new header
+dc88fe7e	apps/lora	"cp_diff=%u powsum_diff=%u pkscan_diff=%u hb_diff=%u cyc_hb_128in=%u (64 outputs)"	slora pietest drops the generic rs, fe, copy, pow and hb comparisons, which tests/bench/zdsp_kern covers now
+dc88fe7e	apps/lora	"cyc_cp8blocks=%u cyc_powsum1024=%u cyc_dechirp_u32=%u"	slora pietest drops the generic rs, fe, copy, pow and hb comparisons, which tests/bench/zdsp_kern covers now
+dc88fe7e	apps/lora	"pietest: cyc_rs=%u cyc_rsg_nv2_x10=%u cyc_rsg_nv3_x10=%u cyc_rsg_nv4_x10=%u cyc_rsg_nv8_x10=%u cyc_wdot200=%u cyc_dechirp64=%u cyc_fe8blocks=%u "	slora pietest drops the generic rs, fe, copy, pow and hb comparisons, which tests/bench/zdsp_kern covers now
+dc88fe7e	apps/lora	"pietest: rs_diff=%u rs_g_diff=%u wdot_diff=%u dechirp_diff=%u fe_diff=%u "	slora pietest drops the generic rs, fe, copy, pow and hb comparisons, which tests/bench/zdsp_kern covers now
+dc88fe7e	apps/lora	"pietest: cyc_wdot200=%u cyc_dechirp64=%u cyc_dechirp_u32=%u"	slora pietest drops the generic rs, fe, copy, pow and hb comparisons, which tests/bench/zdsp_kern covers now
+dc88fe7e	apps/lora	"pietest: wdot_diff=%u dechirp_diff=%u pkscan_diff=%u"	slora pietest drops the generic rs, fe, copy, pow and hb comparisons, which tests/bench/zdsp_kern covers now

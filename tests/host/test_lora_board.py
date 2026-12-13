@@ -56,7 +56,6 @@ def test_pietest_passes(shell):
     if re.search(r"(?i)(unknown|not found|wrong parameter count|help)", text) and "pietest:" not in text:
         pytest.skip("this image has no `slora pietest` (CONFIG_APP_LORA_BENCH off)")
     diffs = dict(re.findall(r"(\w+_diff)=(\d+)", text))
-    assert set(diffs) >= {"rs_diff", "rs_g_diff", "wdot_diff", "dechirp_diff", "fe_diff",
-                          "powsum_diff", "pkscan_diff"}, text
+    assert set(diffs) >= {"wdot_diff", "dechirp_diff", "pkscan_diff"}, text
     assert all(int(v) == 0 for v in diffs.values()), text
     assert "pietest: PASS" in text, text

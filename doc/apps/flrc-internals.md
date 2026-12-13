@@ -123,7 +123,7 @@ The C framers are `lib/flrc/flrc_phy.c` (`include/zsdr/flrc_phy.h`). They put th
 
 ### Signal gate
 
-The app puts a level gate of `lib/sdrdsp` in front of the decoder (`apps/flrc/src/rx_burst.c`). It opens 6 dB over a slow noise floor, closes at 3 dB with a hang of 200 us and passes a pre-roll of the preamble. The burst goes through a 256 KiB PSRAM FIFO, so that the decoder lags without lapping the sample stage (`ZSDR_STAGE_WORDS`, 16240 words: 8 ms at 2 MS/s, 4 ms at 4 MS/s). An optional classifier drops bursts of the wrong length or a non-constant envelope (default: log only), and a servo can move the open threshold with the reject rate (default off). Without the gate the decoder starts on noise: about 4400 false starts in a bench run in which the gate leaves about 700 (measured on the bench, 2026-12-10).
+The app puts a level gate of `lib/dsp` in front of the decoder (`apps/flrc/src/rx_burst.c`). It opens 6 dB over a slow noise floor, closes at 3 dB with a hang of 200 us and passes a pre-roll of the preamble. The burst goes through a 256 KiB PSRAM FIFO, so that the decoder lags without lapping the sample stage (`ZSDR_STAGE_WORDS`, 16240 words: 8 ms at 2 MS/s, 4 ms at 4 MS/s). An optional classifier drops bursts of the wrong length or a non-constant envelope (default: log only), and a servo can move the open threshold with the reject rate (default off). Without the gate the decoder starts on noise: about 4400 false starts in a bench run in which the gate leaves about 700 (measured on the bench, 2026-12-10).
 
 ### Cost
 

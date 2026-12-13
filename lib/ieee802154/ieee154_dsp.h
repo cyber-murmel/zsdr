@@ -126,7 +126,7 @@ static inline __attribute__((always_inline)) int ieee154_dsp_chip(const struct i
 	return 1 + (int)((frame->chips[chip_index / 32U] >> (31U - chip_index % 32U)) & 1U);
 }
 
-#if defined(CONFIG_SOC_SERIES_ESP32S3)
+#if defined(CONFIG_ZDSP_CAP_PIE_S3)
 /* PS.INTLEVEL: nonzero while interrupts are masked (arch_irq_lock()). */
 #define IEEE154_DSP_PS_INTLEVEL 0xfU
 /* CPENABLE bit of the vector unit (coprocessor 3). */

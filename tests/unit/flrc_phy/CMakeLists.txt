@@ -39,8 +39,6 @@ set_source_files_properties(${GFSK_D2_SRC} PROPERTIES COMPILE_OPTIONS "-U__ZEPHY
 target_compile_definitions(app PRIVATE FLRC_TEST_DATA="${REC_OUT}")
 
 # The receiver's filter as on the S3 (CONFIG_ZSDR_FLRC_PIE): the vector kernel's C model, bit for bit.
-target_sources(app PRIVATE ${CMAKE_CURRENT_LIST_DIR}/../../../lib/sdrdsp/sdrdsp_pie_model.c)
-set_source_files_properties(${GFSK_LIB}/gfsk_d2.c
-  PROPERTIES COMPILE_DEFINITIONS "GFSK_D2_PIE;SDRDSP_PIE_KERN;SDRDSP_PIE_HOST")
-set_source_files_properties(${CMAKE_CURRENT_LIST_DIR}/../../../lib/sdrdsp/sdrdsp_pie_model.c
-  PROPERTIES COMPILE_DEFINITIONS "SDRDSP_PIE_KERN;SDRDSP_PIE_HOST")
+include(${CMAKE_CURRENT_LIST_DIR}/../../../lib/dsp/zdsp.cmake)
+zdsp_add(app MODULES rs pow)
+set_source_files_properties(${GFSK_LIB}/gfsk_d2.c PROPERTIES COMPILE_DEFINITIONS GFSK_D2_PIE)

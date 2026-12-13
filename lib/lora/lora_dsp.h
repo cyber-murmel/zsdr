@@ -17,14 +17,11 @@
 
 #include <zsdr/zsdr_dsp.h>
 
-/* The generic part (zsdr/sdrdsp.h) takes its own switches: this library's stand for them. */
-#if defined(LORA_PHY_PIE_KERN) && !defined(SDRDSP_PIE_KERN)
-#define SDRDSP_PIE_KERN
-#endif
-#if defined(LORA_PHY_PIE_HOST) && !defined(SDRDSP_PIE_HOST)
-#define SDRDSP_PIE_HOST
-#endif
-#include <zsdr/sdrdsp.h>
+#include <zdsp/copy.h>
+#include <zdsp/fe.h>
+#include <zdsp/pow.h>
+#include <zdsp/rs.h>
+#include <zdsp/zdsp.h>
 
 #ifdef __ZEPHYR__
 #include <zephyr/toolchain.h>
@@ -129,10 +126,10 @@ static inline void lora_fft_i16(int16_t *data, uint32_t point_count, const int16
 				int32_t rotated_im = ((int32_t)bottom[0] * twiddle_im + (int32_t)bottom[1] * twiddle_re + 16384) >> 15;
 				int32_t top_re = top[0], top_im = top[1];
 
-				top[0] = sdr_sat16((top_re + rotated_re + 1) >> 1);
-				top[1] = sdr_sat16((top_im + rotated_im + 1) >> 1);
-				bottom[0] = sdr_sat16((top_re - rotated_re + 1) >> 1);
-				bottom[1] = sdr_sat16((top_im - rotated_im + 1) >> 1);
+				top[0] = zdsp_sat16((top_re + rotated_re + 1) >> 1);
+				top[1] = zdsp_sat16((top_im + rotated_im + 1) >> 1);
+				bottom[0] = zdsp_sat16((top_re - rotated_re + 1) >> 1);
+				bottom[1] = zdsp_sat16((top_im - rotated_im + 1) >> 1);
 			}
 		}
 	}
@@ -160,10 +157,10 @@ static inline void lora_fft_dif_i16(int16_t *data, uint32_t point_count, const i
 				int32_t rotated_im = ((int32_t)bottom[1] * twiddle_re - (int32_t)bottom[0] * twiddle_im + 16384 * LORA_FFT_RND) >> 15;
 				int32_t top_re = top[0], top_im = top[1];
 
-				top[0] = sdr_sat16((top_re + rotated_re + LORA_FFT_RND) >> 1);
-				top[1] = sdr_sat16((top_im + rotated_im + LORA_FFT_RND) >> 1);
-				bottom[0] = sdr_sat16((top_re - rotated_re + LORA_FFT_RND) >> 1);
-				bottom[1] = sdr_sat16((top_im - rotated_im + LORA_FFT_RND) >> 1);
+				top[0] = zdsp_sat16((top_re + rotated_re + LORA_FFT_RND) >> 1);
+				top[1] = zdsp_sat16((top_im + rotated_im + LORA_FFT_RND) >> 1);
+				bottom[0] = zdsp_sat16((top_re - rotated_re + LORA_FFT_RND) >> 1);
+				bottom[1] = zdsp_sat16((top_im - rotated_im + LORA_FFT_RND) >> 1);
 			}
 		}
 	}
@@ -174,7 +171,7 @@ static inline void lora_fft_dif_i16(int16_t *data, uint32_t point_count, const i
 /* lora_fft_pie.c: the vector unit enabled, interrupts off for the transform. data is 16 byte
  * aligned. */
 void lora_fft_pie(int16_t *x, uint32_t n, const int16_t *tw);
-/* The same inside sdr_pie_begin()/sdr_pie_end() (the vector unit is on and interrupts are off already). */
+/* The same inside zdsp_vec_begin()/zdsp_vec_end() (the vector unit is on and interrupts are off already). */
 void lora_fft_pie_held(int16_t *x, uint32_t n, const int16_t *tw);
 #endif
 
@@ -192,7 +189,7 @@ static inline void lora_fft(int16_t *data, uint32_t point_count, const int16_t *
 
 #if defined(LORA_PHY_PIE_KERN)
 /* lora_pie.S (the vector unit, interrupts off between begin and end), see there; the generic kernels
- * (resampler, front end, halfband, power sum) are in <zsdr/sdrdsp.h>. */
+ * (resampler, front end, halfband, power sum) are lib/dsp. */
 /* The same result, vector coarse pass: 16 byte aligned, n a multiple of 32, 0 < sum < 2^31 - 1 the powsum. */
 uint64_t lora_pie_pkscanv(const int16_t *x, uint32_t n, uint32_t sum);
 uint64_t lora_pie_pkscan(const int16_t *x, uint32_t n);
@@ -358,7 +355,7 @@ static ALWAYS_INLINE void lora_window_vector(const struct lora_win *win, uint32_
 
 	for (uint32_t chunk_start = 0; chunk_start < chip_count; chunk_start += LORA_WIN_ZCH) {
 		const uint32_t chunk_count = chip_count - chunk_start < LORA_WIN_ZCH ? chip_count - chunk_start : LORA_WIN_ZCH;
-		unsigned int key = sdr_pie_begin();
+		unsigned int key = zdsp_vec_begin();
 
 		if (raw) {
 			const uint32_t src = pos + (uint32_t)hwr_i + chunk_start;
@@ -380,12 +377,12 @@ static ALWAYS_INLINE void lora_window_vector(const struct lora_win *win, uint32_
 			LORA_PROF_LEAVE();
 			LORA_PROF_ENTER(2); /* LORA_PROF_FFT */
 			lora_fft_pie_held(out, chip_count, win->tw);
-			sdr_pie_end(key);
+			zdsp_vec_end(key);
 			fft_done = true;
 			break;
 		}
 #endif
-		sdr_pie_end(key);
+		zdsp_vec_end(key);
 		if (win->yield != NULL && chunk_start + chunk_count < chip_count) {
 			win->yield(win->yield_ctx);
 		}
@@ -403,9 +400,9 @@ static ALWAYS_INLINE void lora_window_vector(const struct lora_win *win, uint32_
 	 * by 1/n, puts it into bin 0 (stored first) as -1: put it back, or bin 0 is favoured by
 	 * a LSB in noise. */
 	if (upchirp) {
-		out[0] = sdr_sat16((int32_t)out[0] + 1);
+		out[0] = zdsp_sat16((int32_t)out[0] + 1);
 	} else {
-		out[1] = sdr_sat16((int32_t)out[1] + 1);
+		out[1] = zdsp_sat16((int32_t)out[1] + 1);
 	}
 	/* A big FFT is a stretch of its own: drain the input ring (out is not touched by it). */
 	if (win->yield != NULL && chip_count >= LORA_YIELD_FFT_MIN_N) {
@@ -438,8 +435,8 @@ static ALWAYS_INLINE void lora_window_resample_chip(const struct lora_win *win, 
 			acc_im += (int32_t)tmp[2 * i + 1] * taps_row[i];
 		}
 	}
-	*resampled_re = sdr_sat16(acc_re >> 15);
-	*resampled_im = sdr_sat16(acc_im >> 15);
+	*resampled_re = zdsp_sat16(acc_re >> 15);
+	*resampled_im = zdsp_sat16(acc_im >> 15);
 	if (phase_index == 0U && win->delta0) {
 		/* the identity: the vector path above reads the ring itself */
 		const bool in_ring = all_in && pos + tap_count <= cap;
@@ -485,9 +482,9 @@ static ALWAYS_INLINE void lora_window_scalar(const struct lora_win *win, int64_t
 		phase = (uint32_t)win->chirp[k] << shift;
 		phase = (upchirp ? 0U - phase : phase) + ph_ramp;
 		ph_ramp += dphi;
-		sdr_cs(win->cos_tab, phase, &cos_value, &sin_value);
-		mix_re = sdr_sat16((resampled_re * cos_value - resampled_im * sin_value + 16384) >> 15);
-		mix_im = sdr_sat16((resampled_re * sin_value + resampled_im * cos_value + 16384) >> 15);
+		zdsp_cs(win->cos_tab, phase, &cos_value, &sin_value);
+		mix_re = zdsp_sat16((resampled_re * cos_value - resampled_im * sin_value + 16384) >> 15);
+		mix_im = zdsp_sat16((resampled_re * sin_value + resampled_im * cos_value + 16384) >> 15);
 #ifdef LORA_FFT_DIF
 		out[2 * k] = (int16_t)mix_re;
 		out[2 * k + 1] = (int16_t)mix_im;
@@ -533,7 +530,7 @@ static inline void lora_window_q(const struct lora_win *win, int64_t int_pos, ui
 	const uint32_t hwr_f = (uint32_t)win->hwr_q;
 	const int32_t hwr_i = (int32_t)(win->hwr_q >> 32);
 	uint32_t dphi = cfo_hz == 0.0f ? 0U
-		: (uint32_t)(int32_t)sdr_roundf(-cfo_hz / win->bw_f * 4294967296.0f);
+		: (uint32_t)(int32_t)zdsp_roundf(-cfo_hz / win->bw_f * 4294967296.0f);
 	/* t = frac_q32 - hwr_q + k step, as an integer and a Q32 fraction */
 	uint32_t tap_frac = frac_q32 - hwr_f;
 	int32_t tap_int = (int32_t)(frac_q32 < hwr_f ? -1 : 0) - hwr_i;
@@ -622,8 +619,8 @@ static ALWAYS_INLINE void lora_peak_scan_bins(const int16_t *spectrum, uint32_t 
 	bool vector_index_done = false;
 
 	{
-		unsigned int key = sdr_pie_begin();
-		uint32_t coarse_sum = sdr_pie_powsum(spectrum, bin_count);
+		unsigned int key = zdsp_vec_begin();
+		uint32_t coarse_sum = zdsp_pow_sum(spectrum, bin_count);
 
 		/* the detect state (need > 0) takes the bin of the strongest coarse power: one vector pass */
 		if (need > 0.0f && coarse_sum != 0U && coarse_sum < 0x7FFFFFFFU && (bin_count & 7U) == 0U) {
@@ -635,7 +632,7 @@ static ALWAYS_INLINE void lora_peak_scan_bins(const int16_t *spectrum, uint32_t 
 			vector_result = lora_pie_pkscanv(spectrum, bin_count, coarse_sum);
 			vector_done = true;
 		}
-		sdr_pie_end(key);
+		zdsp_vec_end(key);
 		sum = coarse_sum;
 		if (coarse_sum == 0x7FFFFFFFU) {
 			/* saturated: the loop below adds it up exactly (a strong peak) */
@@ -706,7 +703,7 @@ static ALWAYS_INLINE float lora_peak_interpolate(const int16_t *spectrum, uint32
 	const float den2 = curv_re * curv_re + curv_im * curv_im;
 
 	if (den2 > 0.0f) {
-		delta = (slope_re * curv_re + slope_im * curv_im) * sdr_recipf2(den2);
+		delta = (slope_re * curv_re + slope_im * curv_im) * zdsp_recipf2(den2);
 		delta = delta > 0.5f ? 0.5f : (delta < -0.5f ? -0.5f : delta);
 	}
 	return delta;
@@ -724,14 +721,14 @@ static ALWAYS_INLINE float lora_peak_timing_error(const int16_t *spectrum, uint3
 	float sum_im = (float)(spectrum[2 * x_km + 1] + spectrum[2 * x_kp + 1]);
 	float diff_re = (float)(spectrum[2 * x_km] - spectrum[2 * x_kp]);
 	float diff_im = (float)(spectrum[2 * x_km + 1] - spectrum[2 * x_kp + 1]);
-	const float recip_mag = sdr_recipf(mag_squared);
+	const float recip_mag = zdsp_recipf(mag_squared);
 	float along_peak = (diff_re * peak_re + diff_im * peak_im) * (0.5f * recip_mag);
 	float across_peak = (sum_im * peak_re - sum_re * peak_im) * recip_mag;
-	float phi = 6.2831853f * (float)best_bin * sdr_recipf((float)bin_count);
-	float sin_phi = sdr_sinf(phi);
-	float cos_phi = sdr_sinf(phi + 1.57079633f > 6.28318531f ? phi - 4.71238898f : phi + 1.57079633f);
+	float phi = 6.2831853f * (float)best_bin * zdsp_recipf((float)bin_count);
+	float sin_phi = zdsp_sinf(phi);
+	float cos_phi = zdsp_sinf(phi + 1.57079633f > 6.28318531f ? phi - 4.71238898f : phi + 1.57079633f);
 
-	return (cos_phi * along_peak - sin_phi * across_peak) * sdr_recipf(1.0f + sin_phi * sin_phi);
+	return (cos_phi * along_peak - sin_phi * across_peak) * zdsp_recipf(1.0f + sin_phi * sin_phi);
 }
 
 /* single precision only (the LX7 FPU has no double). spectrum is the FFT output: natural order, or with
@@ -780,7 +777,7 @@ static inline void lora_peak_find_t(const int16_t *spectrum, uint32_t bin_count,
 		/* 32 bit conversions are the cheap ones: the sum without the peak is below 2^32 in all but the
 		 * loudest spectra */
 		peak->noise = ((rest >> 32) ? (float)rest : (float)(uint32_t)rest) *
-			      sdr_recipf2((float)(bin_count - 5));
+			      zdsp_recipf2((float)(bin_count - 5));
 	}
 	if (need > 0.0f && !(peak->noise > 0.0f && peak->pk >= 0.99f * need * peak->noise)) {
 		/* the detect state: not a preamble symbol, nobody reads the bin or the timing error */

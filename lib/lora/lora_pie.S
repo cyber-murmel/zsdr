@@ -1,11 +1,11 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * Vector kernels (ESP32-S3 PIE) of the soft LoRa receiver (the generic ones are in lib/sdrdsp/sdrdsp_pie.S). Planar int16 data (I and Q apart), the
+ * Vector kernels (ESP32-S3 PIE) of the soft LoRa receiver (the generic ones are in the *_s3pie.S files of lib/dsp). Planar int16 data (I and Q apart), the
  * accumulator is ACCX (or QACC in lora_pie_wdot), 40 bits: no product sum overflows. The sums of lora_pie_wdot are rounded (+16384
  * in the QACC); the elementwise products of the dechirp are
  * floored (ee.vmul.s16). lora_pie_model.c has every kernel in C, bit for bit. The callers have the vector unit enabled
- * and interrupts off (sdr_pie_begin()); no vector register lives across a call.
+ * and interrupts off (zdsp_vec_begin()); no vector register lives across a call.
  *
  * uint64_t lora_pie_pkscan(const int16_t *x, uint32_t n);
  *   The strongest of n complex bins (interleaved int16, any alignment to 2 bytes, n >= 1): the low
@@ -14,7 +14,7 @@
  *
  * uint64_t lora_pie_pkscanv(const int16_t *x, uint32_t n, uint32_t sum);
  *   The same result as lora_pie_pkscan, faster: x 16 byte aligned, n a multiple of 32, 0 < sum < 2^31 - 1
- *   the sum of all powers (sdr_pie_powsum). Pass 1: the power of every bin as the sum of two
+ *   the sum of all powers (zdsp_pow_sum). Pass 1: the power of every bin as the sum of two
  *   floored squares >> s (s from sum: the 16 bit lanes never saturate), lane maximum. Pass 2: the
  *   blocks of 32 bins that have a lane above max - 2 (the floors err by less than 2) are scanned
  *   exactly, as pkscan does; the strongest bin and every bin equal to it are in such a group.

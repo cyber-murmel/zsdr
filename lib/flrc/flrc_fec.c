@@ -16,7 +16,7 @@
 #include <zephyr/sys/util.h>
 #include <zsdr/flrc_fec.h>
 #ifdef FLRC_FEC_PIE
-#include <zsdr/sdrdsp.h>
+#include <zdsp/zdsp.h>
 
 /* flrc_fec_pie.S */
 void flrc_fec_pie_steps(int16_t *work, const uint8_t *sel, uint32_t steps, uint64_t *surv,
@@ -245,10 +245,10 @@ static volatile bool pie_usable = true;
 
 static void trellis_steps_pie(int16_t *work, const uint8_t *sel, uint32_t steps, uint64_t *surv)
 {
-	unsigned int key = sdr_pie_begin();
+	unsigned int key = zdsp_vec_begin();
 
 	flrc_fec_pie_steps(work, sel, steps, surv, &cost_tab);
-	sdr_pie_end(key);
+	zdsp_vec_end(key);
 }
 #endif
 

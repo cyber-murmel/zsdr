@@ -15,7 +15,7 @@
 #include <zephyr/ztest.h>
 
 #include <zsdr/gfsk_modx.h>
-#include <zsdr/sdrdsp.h>
+#include <zdsp/zdsp.h>
 #include <zsdr/zsdr.h>
 
 #include "app_s3tx.h"

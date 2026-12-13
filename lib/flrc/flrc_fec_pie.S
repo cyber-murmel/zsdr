@@ -6,7 +6,7 @@
  * the twin would wrap: they agree while a metric stays below 0x7FFF, which flrc_fec.c guarantees
  * with 0x4000 + 2 per step and a bound on the steps), eight states a vector, kept as the even-numbered
  * (E) and the odd-numbered (O) states apart: butterfly j joins E[j] and O[j] to the next states j
- * and j + 32. The caller has the vector unit enabled and interrupts off (sdr_pie_begin()).
+ * and j + 32. The caller has the vector unit enabled and interrupts off (zdsp_vec_begin()).
  *
  * void flrc_fec_pie_steps(int16_t *work, const uint8_t *sel, uint32_t steps, uint64_t *surv,
  *                         const void *tab);

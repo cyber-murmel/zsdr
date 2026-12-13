@@ -6,6 +6,8 @@
 
 #include <zsdr/gfsk_d2.h>
 #include <zsdr/flrc_prof.h>
+#include <zdsp/pow.h>
+#include <zdsp/rs.h>
 
 #include <errno.h>
 #include <math.h>
@@ -34,8 +36,8 @@ void flrc_prof_reset(void)
 #define FE_SLICE     64U
 /* The vector unit for the filter sums over a slice's events (interrupts off for that time). */
 #ifdef GFSK_D2_PIE
-#define D2_PIE_BEGIN(key) unsigned int key = sdr_pie_begin()
-#define D2_PIE_END(key)   sdr_pie_end(key)
+#define D2_PIE_BEGIN(key) unsigned int key = zdsp_vec_begin()
+#define D2_PIE_END(key)   zdsp_vec_end(key)
 #else
 #define D2_PIE_BEGIN(key)
 #define D2_PIE_END(key)
@@ -111,7 +113,7 @@ int gfsk_fe_init(struct gfsk_fe *front, uint32_t in_rate_hz, uint8_t dc_shift, i
 	}
 	front->in_rate_hz = in_rate_hz;
 	front->dc_shift = dc_shift;
-	sdr_cos_init(front->cos_tab);
+	zdsp_cos_init(front->cos_tab);
 	gfsk_fe_set_cfo(front, cfo_hz);
 	gfsk_fe_reset(front);
 	return 0;
@@ -162,10 +164,10 @@ static inline __attribute__((always_inline)) void dc_run_plain_n(struct gfsk_fe 
 		diff_q2 = in_q[1] - ((acc_q + half) >> dc_sh);
 		acc_i += diff_i2;
 		acc_q += diff_q2;
-		out_i[0] = (int16_t)sdr_sat16(diff_i);
-		out_q[0] = (int16_t)sdr_sat16(diff_q);
-		out_i[1] = (int16_t)sdr_sat16(diff_i2);
-		out_q[1] = (int16_t)sdr_sat16(diff_q2);
+		out_i[0] = (int16_t)zdsp_sat16(diff_i);
+		out_q[0] = (int16_t)zdsp_sat16(diff_q);
+		out_i[1] = (int16_t)zdsp_sat16(diff_i2);
+		out_q[1] = (int16_t)zdsp_sat16(diff_q2);
 	}
 	if (count != 0U) {
 		int32_t diff_i = in_i[0] - ((acc_i + half) >> dc_sh);
@@ -173,8 +175,8 @@ static inline __attribute__((always_inline)) void dc_run_plain_n(struct gfsk_fe 
 
 		acc_i += diff_i;
 		acc_q += diff_q;
-		out_i[0] = (int16_t)sdr_sat16(diff_i);
-		out_q[0] = (int16_t)sdr_sat16(diff_q);
+		out_i[0] = (int16_t)zdsp_sat16(diff_i);
+		out_q[0] = (int16_t)zdsp_sat16(diff_q);
 	}
 	front->dc_i = acc_i;
 	front->dc_q = acc_q;
@@ -205,22 +207,22 @@ D2_HOT(gfsk_fe_run) void gfsk_fe_run(struct gfsk_fe *front, const int16_t *in_i,
 		if (dc_sh != 0U) {
 			if (front->dc_seed_n < GFSK_FE_DC_SEED) {
 				/* The first samples: the estimate is their running mean, not yet the pole. */
-				val_i = sdr_sat16(seed_remove(front, &front->sum_i, &front->dc_i, val_i, dc_sh));
-				val_q = sdr_sat16(seed_remove(front, &front->sum_q, &front->dc_q, val_q, dc_sh));
+				val_i = zdsp_sat16(seed_remove(front, &front->sum_i, &front->dc_i, val_i, dc_sh));
+				val_q = zdsp_sat16(seed_remove(front, &front->sum_q, &front->dc_q, val_q, dc_sh));
 				front->dc_seed_n++;
 			} else {
-				val_i = sdr_sat16(dc_remove(&front->dc_i, val_i, dc_sh));
-				val_q = sdr_sat16(dc_remove(&front->dc_q, val_q, dc_sh));
+				val_i = zdsp_sat16(dc_remove(&front->dc_i, val_i, dc_sh));
+				val_q = zdsp_sat16(dc_remove(&front->dc_q, val_q, dc_sh));
 			}
 		}
 		if (front->mix) {
 			int32_t cosv, sinv;
 
-			sdr_cs(front->cos_tab, front->ph, &cosv, &sinv);
+			zdsp_cs(front->cos_tab, front->ph, &cosv, &sinv);
 			front->ph += front->ph_step;
 			/* |val| <= 2^15 and cos^2 + sin^2 = 1 (Q15): the sums stay below 2^31. */
-			out_i[idx] = sdr_sat16((val_i * cosv + val_q * sinv + 16384) >> 15);
-			out_q[idx] = sdr_sat16((val_q * cosv - val_i * sinv + 16384) >> 15);
+			out_i[idx] = zdsp_sat16((val_i * cosv + val_q * sinv + 16384) >> 15);
+			out_q[idx] = zdsp_sat16((val_q * cosv - val_i * sinv + 16384) >> 15);
 		} else {
 			out_i[idx] = (int16_t)val_i;
 			out_q[idx] = (int16_t)val_q;
@@ -274,7 +276,7 @@ static void dh_rotate(struct gfsk_d2 *recv, int32_t delta_hz)
 		uint32_t slot = (recv->nsym - k) % GFSK_D2_DH;
 		int32_t cosv, sinv, cur_i = recv->dh_i[slot], cur_q = recv->dh_q[slot];
 
-		sdr_cs(recv->fe.cos_tab, phase, &cosv, &sinv);
+		zdsp_cs(recv->fe.cos_tab, phase, &cosv, &sinv);
 		recv->dh_i[slot] = (int16_t)((cur_i * cosv + cur_q * sinv) >> 15);
 		recv->dh_q[slot] = (int16_t)((cur_q * cosv - cur_i * sinv) >> 15);
 	}
@@ -654,8 +656,8 @@ static inline void taps_complex(const struct gfsk_d2 *recv, const int16_t *tap_i
 		acc_i += tap_i[k] * (int32_t)win_i[k] - tap_q[k] * (int32_t)win_q[k];
 		acc_q += tap_i[k] * (int32_t)win_q[k] + tap_q[k] * (int32_t)win_i[k];
 	}
-	*raw_i = sdr_sat16(acc_i >> 15);
-	*raw_q = sdr_sat16(acc_q >> 15);
+	*raw_i = zdsp_sat16(acc_i >> 15);
+	*raw_q = zdsp_sat16(acc_q >> 15);
 }
 
 /* The same for real taps: the vector kernel (taps 16 byte aligned and zero past nt; the caller has the
@@ -666,7 +668,7 @@ static inline void taps_real(const struct gfsk_d2 *recv, const int16_t *tap_i, c
 #ifdef GFSK_D2_PIE
 	int16_t out_i, out_q;
 
-	sdr_pie_rs(win_i, win_q, tap_i, (recv->nt + 7U) / 8U, &out_i, &out_q);
+	zdsp_rs_vec(win_i, win_q, tap_i, (recv->nt + 7U) / 8U, &out_i, &out_q);
 	*raw_i = out_i;
 	*raw_q = out_q;
 #else
@@ -676,8 +678,8 @@ static inline void taps_real(const struct gfsk_d2 *recv, const int16_t *tap_i, c
 		acc_i += tap_i[k] * (int32_t)win_i[k];
 		acc_q += tap_i[k] * (int32_t)win_q[k];
 	}
-	*raw_i = sdr_sat16(acc_i >> 15);
-	*raw_q = sdr_sat16(acc_q >> 15);
+	*raw_i = zdsp_sat16(acc_i >> 15);
+	*raw_q = zdsp_sat16(acc_q >> 15);
 #endif
 }
 
@@ -707,7 +709,7 @@ D2_PLACE(filt) static inline void filt(const struct gfsk_d2 *recv, uint64_t pos,
 	if (recv->ps != 0U) {
 		int32_t cosv, sinv;
 
-		sdr_cs(recv->fe.cos_tab, high * recv->ps + recv->ps_tab[row] + recv->ph_off, &cosv, &sinv);
+		zdsp_cs(recv->fe.cos_tab, high * recv->ps + recv->ps_tab[row] + recv->ph_off, &cosv, &sinv);
 		*out_i = (raw_i * cosv + raw_q * sinv) >> 15;
 		*out_q = (raw_q * cosv - raw_i * sinv) >> 15;
 	} else {
@@ -1166,7 +1168,7 @@ D2_HOT(run_events) static void run_events(struct gfsk_d2 *recv, struct gfsk_d2_s
 static inline uint32_t slice_power(const int16_t *pl_i, const int16_t *pl_q)
 {
 #ifdef GFSK_D2_PIE
-	uint64_t sum = (uint64_t)sdr_pie_powsum(pl_i, FE_SLICE / 2U) + sdr_pie_powsum(pl_q, FE_SLICE / 2U);
+	uint64_t sum = (uint64_t)zdsp_pow_sum(pl_i, FE_SLICE / 2U) + zdsp_pow_sum(pl_q, FE_SLICE / 2U);
 
 	return sum > 0x7FFFFFFFULL ? 0x7FFFFFFFU : (uint32_t)sum;
 #else

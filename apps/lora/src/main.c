@@ -3084,7 +3084,7 @@ static int cmd_bench(const struct shell *sh, size_t argc, char **argv)
  * arithmetic the host unit tests run): the same data into both, the results must be equal to the
  * last bit. Random data, with the extremes of the int16 range where the kernel saturates; every
  * alignment of the data; the cycles of one call. Prints PASS or FAIL; the return value is -EIO on
- * a difference.
+ * a difference. The generic kernels of lib/dsp (rs, fe, copy, pow) are compared in tests/bench/zdsp_kern.
  */
 #define PT_RND() (rng = rng * 1664525U + 1013904223U, (int32_t)(rng >> 8))
 
@@ -3126,9 +3126,8 @@ struct pt_run {
 	int16_t *in_i, *in_q, *row, *taps, *out_i, *out_q, *model_i, *model_q, *dechirp_i, *dechirp_q,
 		*cos_table, *sin_table, *kern_out, *model_out, *hist_kern, *hist_model, *tab,
 		*fe_coef, *iq, *spectrum;
-	unsigned int bad_rs, bad_rsn, bad_w, bad_d, bad_fe, bad_cp, bad_ps, bad_pk, bad_hb;
-	uint32_t cyc_hb, cyc_rsg[4], cyc_rs, cyc_w, cyc_d, cyc_fe, cyc_cp, cyc_ps, cyc_pk32,
-		cyc_pk4096, cyc_du, cyc_du32, cyc_pk_parts[7], cyc_pk32d;
+	unsigned int bad_w, bad_d, bad_pk;
+	uint32_t cyc_w, cyc_d, cyc_pk32, cyc_pk4096, cyc_du, cyc_du32, cyc_pk_parts[7], cyc_pk32d;
 };
 
 static void pt_init(struct pt_run *run)
@@ -3147,72 +3146,6 @@ static void pt_init(struct pt_run *run)
 	};
 }
 
-/* rs: 1 to 3 vectors of taps, every alignment of the data */
-static void pt_rs(struct pt_run *run)
-{
-	for (uint32_t vectors = 1; vectors <= 3; vectors++) {
-		for (int off = 0; off < 8; off++) {
-			unsigned int key;
-			uint32_t start_cycles;
-
-			pt_fill(run->taps, 24, 16383, true);
-			key = sdr_pie_begin();
-			start_cycles = zsdr_ccount();
-			sdr_pie_rs(run->in_i + off, run->in_q + off, run->taps, vectors, run->out_i,
-				    run->out_q);
-			run->cyc_rs = zsdr_ccount() - start_cycles;
-			sdr_pie_end(key);
-			sdr_pie_rs_model(run->in_i + off, run->in_q + off, run->taps, vectors,
-					  run->model_i, run->model_q);
-			run->bad_rs += (*run->out_i != *run->model_i) + (*run->out_q != *run->model_q);
-		}
-	}
-}
-
-/* One run of rs_g with @p vectors of taps; @p rep picks the stop by tmax. */
-static void pt_rs_g_case(struct pt_run *run, uint32_t vectors, int rep)
-{
-	int16_t *taps = (int16_t *)(void *)cap_buf;
-	struct sdr_pie_rsg job, model_job;
-	const uint32_t phase_start = ((uint32_t)pt_val(500, false) + 500U + 1000U) << 22;
-	unsigned int key;
-	uint32_t start_cycles;
-
-	pt_fill(taps, 129 * 8 * vectors, 16383, true);
-	job = (struct sdr_pie_rsg){phase_start | ((uint32_t)pt_val(32767, false) * 127U & 0x3FFFFFU),
-				    (2U << 22) + (uint32_t)pt_val(1000, false) * 4096U + 0x1E0000U,
-				    phase_start + (rep & 1 ? 70U << 22 : 400U << 22), 37, run->in_i,
-				    run->in_q, taps, vectors, run->out_i, run->out_q, 0};
-	model_job = job;
-	model_job.oi = run->model_i;
-	model_job.oq = run->model_q;
-	key = sdr_pie_begin();
-	start_cycles = zsdr_ccount();
-	sdr_pie_rs_g(&job);
-	if (vectors == 2 || vectors == 3 || vectors == 4 || vectors == 8) {
-		run->cyc_rsg[vectors == 2 ? 0 : (vectors == 3 ? 1 : (vectors == 4 ? 2 : 3))] =
-			(zsdr_ccount() - start_cycles) * 10U / (job.n ? job.n : 1U);
-	}
-	sdr_pie_end(key);
-	sdr_pie_rs_g_model(&model_job);
-	run->bad_rsn += (job.n != model_job.n) + (job.pos != model_job.pos) +
-			pt_diff(run->out_i, run->model_i, model_job.n) +
-			pt_diff(run->out_q, run->model_q, model_job.n);
-}
-
-/* rs_g: outputs from random places, tap phases and steps; 1 to 8 and 16 vectors of taps; the stop
- * by nmax (37) and by tmax; cycles of 37 outputs */
-static void pt_rs_g(struct pt_run *run)
-{
-	static const uint8_t vector_counts[] = {1, 2, 3, 4, 5, 6, 7, 8, 16};
-
-	for (unsigned int index = 0; index < ARRAY_SIZE(vector_counts); index++) {
-		for (int rep = 0; rep < 4; rep++) {
-			pt_rs_g_case(run, vector_counts[index], rep);
-		}
-	}
-}
-
 /* wdot: 9 taps (the ninth too), at all alignments of the data, 8 to 200 outputs */
 static void pt_wdot(struct pt_run *run)
 {
@@ -3226,12 +3159,12 @@ static void pt_wdot(struct pt_run *run)
 
 			memset(run->row, 0, 80);
 			pt_fill(run->row + 8, 9, 16383, true);
-			key = sdr_pie_begin();
+			key = zdsp_vec_begin();
 			start_cycles = zsdr_ccount();
 			lora_pie_wdot(run->in_i + off, run->in_q + off, run->row, outputs, run->kern_out,
 				      run->kern_out + 512);
 			run->cyc_w = zsdr_ccount() - start_cycles;
-			sdr_pie_end(key);
+			zdsp_vec_end(key);
 			lora_pie_wdot_model(run->in_i + off, run->in_q + off, run->row, outputs,
 					    run->model_out, run->model_out + 512);
 			run->bad_w += pt_diff(run->kern_out, run->model_out, outputs) +
@@ -3252,14 +3185,14 @@ static void pt_dechirp(struct pt_run *run)
 
 		pt_fill(run->dechirp_i, 1024, 8191, true);
 		pt_fill(run->dechirp_q, 1024, 8191, true);
-		key = sdr_pie_begin();
+		key = zdsp_vec_begin();
 		start_cycles = zsdr_ccount();
 		lora_pie_dechirp(run->dechirp_i, run->dechirp_q, run->cos_table, run->sin_table,
 				 run->kern_out, 64U | direction);
 		run->cyc_d = zsdr_ccount() - start_cycles;
 		lora_pie_dechirp(run->dechirp_i + 64, run->dechirp_q + 64, run->cos_table + 64,
 				 run->sin_table + 64, run->kern_out + 128, 512U | direction);
-		sdr_pie_end(key);
+		zdsp_vec_end(key);
 		lora_pie_dechirp_model(run->dechirp_i, run->dechirp_q, run->cos_table, run->sin_table,
 				       run->model_out, 64U | direction);
 		lora_pie_dechirp_model(run->dechirp_i + 64, run->dechirp_q + 64, run->cos_table + 64,
@@ -3276,12 +3209,12 @@ static void pt_dechirp_u_case(struct pt_run *run, int off, uint32_t chip_count, 
 
 	pt_fill(run->dechirp_i, 1024, 32767, true);
 	pt_fill(run->dechirp_q, 1024, 32767, true);
-	key = sdr_pie_begin();
+	key = zdsp_vec_begin();
 	start_cycles = zsdr_ccount();
 	lora_pie_dechirp_u(run->dechirp_i + off, run->dechirp_q + off, run->cos_table,
 			   run->sin_table, run->kern_out, chips);
 	run->cyc_du = zsdr_ccount() - start_cycles;
-	sdr_pie_end(key);
+	zdsp_vec_end(key);
 	lora_pie_dechirp_u_model(run->dechirp_i + off, run->dechirp_q + off, run->cos_table,
 				 run->sin_table, run->model_out, chips);
 	run->bad_d += pt_diff(run->kern_out, run->model_out, 2 * chip_count);
@@ -3304,160 +3237,6 @@ static void pt_dechirp_u(struct pt_run *run)
 	}
 }
 
-/* The twiddle table and the coefficient planes of one fe case. */
-static void pt_fe_prepare(struct pt_run *run, int gain, int limit, uint32_t phase_step)
-{
-	for (int i = 0; i < 1024; i++) {
-		run->tab[i] = (int16_t)lrint(32767.0 * cos(6.283185307179586 * i / 1024.0));
-	}
-	pt_fill(run->iq + 2, 2 * 8 * 40, 20000, true);
-	for (int k = 0; k < 8; k++) {
-		const uint32_t idx = ((uint32_t)k * phase_step + (1U << 21)) >> 22;
-
-		run->fe_coef[k] = (int16_t)limit;
-		run->fe_coef[8 + k] = (int16_t)-limit;
-		run->fe_coef[16 + k] = 150;
-		run->fe_coef[24 + k] = -90;
-		run->fe_coef[32 + k] = (int16_t)gain;
-		run->fe_coef[40 + k] = run->tab[idx & 1023];
-		run->fe_coef[48 + k] = run->tab[(idx - 256) & 1023];
-	}
-	memset(run->hist_kern, 0, 2048 * 2);
-	memset(run->hist_model, 0, 2048 * 2);
-}
-
-/* fe: 8 and 40 blocks of 8, every gain regime, the four flag settings, three mirror offsets,
- * the iq 4 byte aligned but not 16 */
-static void pt_fe(struct pt_run *run)
-{
-	static const int gains[] = {128, 256, 3000, 7680};
-	static const uint32_t mirrors[] = {512U, 0U, 200U};
-
-	for (int gain_index = 0; gain_index < 4; gain_index++) {
-		for (int flag_set = 0; flag_set < 12; flag_set++) {
-			const uint32_t mirror = mirrors[flag_set >> 2];
-			const int gain = gains[gain_index];
-			const int limit = MIN(32767, 32767 * 256 / gain);
-			const uint32_t phase0 = 0x12345678U, phase_step = 0x00ab1234U;
-			const uint32_t blocks = (flag_set & 3) == 0 ? 8 : 40;
-			struct sdr_pie_fe_job job, model_job;
-			unsigned int key;
-			uint32_t start_cycles;
-
-			pt_fe_prepare(run, gain, limit, phase_step);
-			job = (struct sdr_pie_fe_job){run->iq + 2, blocks, run->hist_kern,
-						       run->hist_kern + 1024, (uint32_t)(flag_set & 3),
-						       phase0, 8U * phase_step, run->tab,
-						       run->fe_coef, mirror};
-			model_job = (struct sdr_pie_fe_job){run->iq + 2, blocks, run->hist_model,
-							     run->hist_model + 1024,
-							     (uint32_t)(flag_set & 3), phase0,
-							     8U * phase_step, run->tab,
-							     run->fe_coef, mirror};
-			key = sdr_pie_begin();
-			start_cycles = zsdr_ccount();
-			sdr_pie_fe(&job);
-			run->cyc_fe = (zsdr_ccount() - start_cycles) * 8U / blocks;
-			sdr_pie_end(key);
-			sdr_pie_fe_model(&model_job);
-			run->bad_fe += pt_diff(run->hist_kern, run->hist_model, 2048);
-		}
-	}
-}
-
-/* cp: blocks of 8 of two planes into the history and its mirror, at every block offset */
-static void pt_cp(struct pt_run *run)
-{
-	for (uint32_t blocks = 0; blocks <= 40; blocks = blocks < 3U ? blocks + 1U : blocks + 37U) {
-		for (uint32_t off = 0; off < 3; off++) {
-			unsigned int key;
-			uint32_t start_cycles;
-
-			memset(run->hist_kern, 0x5a, 2048 * 2);
-			memset(run->hist_model, 0x5a, 2048 * 2);
-			key = sdr_pie_begin();
-			start_cycles = zsdr_ccount();
-			sdr_pie_cp(run->in_i + 8U * off, run->in_q + 8U * off,
-				    run->hist_kern + 8U * off, run->hist_kern + 1024 + 8U * off, blocks);
-			run->cyc_cp = (zsdr_ccount() - start_cycles) * 8U / (blocks ? blocks : 1U);
-			sdr_pie_end(key);
-			sdr_pie_cp_model(run->in_i + 8U * off, run->in_q + 8U * off,
-					  run->hist_model + 8U * off, run->hist_model + 1024 + 8U * off,
-					  blocks);
-			run->bad_cp += pt_diff(run->hist_kern, run->hist_model, 2048);
-		}
-	}
-}
-
-/* One hb case: @p blocks of 8 input samples, @p groups of 4 outputs, the input at @p off. */
-static void pt_hb_case(struct pt_run *run, uint32_t blocks, uint32_t groups, int off)
-{
-	static const int16_t halfband_taps[16] = {-584, 662, -1074, 1773, -3282, 10364, 10364,
-						  -3282, 1773, -1074, 662, -584, 16384, 0, 0, 0};
-	int16_t *input = run->bank + 26000, *taps = run->bank + 31744;
-	int16_t *even = run->bank + 30400, *odd = run->bank + 30800, *out = run->bank + 31200;
-	int16_t *model_even = run->bank + 26400, *model_odd = run->bank + 26800;
-	int16_t *model_out = run->bank + 27200;
-	struct sdr_pie_hb_job job, model_job;
-	unsigned int key;
-	uint32_t start_cycles;
-
-	memcpy(taps, halfband_taps, sizeof(halfband_taps));
-	pt_fill(input, 300, ((blocks + groups) & 1U) ? 32767 : 4095, true);
-	pt_fill(even, 384, ((blocks + groups) & 2U) ? 32767 : 4095, true);
-	pt_fill(odd, 384, ((blocks + groups) & 2U) ? 32767 : 4095, true);
-	memcpy(model_even, even, 384 * 2);
-	memcpy(model_odd, odd, 384 * 2);
-	for (int guard = 0; guard < 160; guard++) {
-		out[guard] = model_out[guard] = 0x5a5a;
-	}
-	job = (struct sdr_pie_hb_job){input + 2 * off, blocks, even + 24, odd + 16, groups, even, odd,
-				       out + 8, taps};
-	model_job = (struct sdr_pie_hb_job){input + 2 * off, blocks, model_even + 24, model_odd + 16,
-					     groups, model_even, model_odd, model_out + 8, taps};
-	key = sdr_pie_begin();
-	start_cycles = zsdr_ccount();
-	sdr_pie_hb(&job);
-	if (blocks == 16U && groups == 16U) {
-		run->cyc_hb = zsdr_ccount() - start_cycles;
-	}
-	sdr_pie_end(key);
-	sdr_pie_hb_model(&model_job);
-	run->bad_hb += pt_diff(even, model_even, 384) + pt_diff(odd, model_odd, 384) +
-		       pt_diff(out, model_out, 160);
-}
-
-/* hb (the halfband decimator): blocks of 8 input samples split into evens and odds, groups of
- * 4 outputs, every alignment of the input (4 bytes), full range data and small; the scratch and the
- * guard words around the output are compared whole */
-static void pt_hb(struct pt_run *run)
-{
-	for (uint32_t blocks = 0; blocks <= 16; blocks += (blocks < 2 ? 1U : 7U)) {
-		for (uint32_t groups = 0; groups <= 16; groups += (groups < 2 ? 1U : 7U)) {
-			for (int off = 0; off < 4; off++) {
-				pt_hb_case(run, blocks, groups, off);
-			}
-		}
-	}
-}
-
-/* powsum: the spectra of the receiver are small (the FFT divides by n); 64 to 1024 bins */
-static void pt_powsum(struct pt_run *run)
-{
-	for (uint32_t bins = 64; bins <= 1024; bins *= 4) {
-		unsigned int key;
-		uint32_t start_cycles, sum;
-
-		pt_fill(run->spectrum, 2 * bins, 2047, false);
-		key = sdr_pie_begin();
-		start_cycles = zsdr_ccount();
-		sum = sdr_pie_powsum(run->spectrum, bins);
-		run->cyc_ps = zsdr_ccount() - start_cycles;
-		sdr_pie_end(key);
-		run->bad_ps += sum != sdr_pie_powsum_model(run->spectrum, bins);
-	}
-}
-
 /* pkscan: the strongest bin of random spectra, with the extremes and ties */
 static void pt_pkscan(struct pt_run *run)
 {
@@ -3473,9 +3252,9 @@ static void pt_pkscan(struct pt_run *run)
 				spectrum[2 * (bins / 2)] = spectrum[2 * (bins / 3)];
 				spectrum[2 * (bins / 2) + 1] = spectrum[2 * (bins / 3) + 1];
 			}
-			key = sdr_pie_begin();
+			key = zdsp_vec_begin();
 			result = lora_pie_pkscan(spectrum, bins);
-			sdr_pie_end(key);
+			zdsp_vec_end(key);
 			model_result = lora_pie_pkscan_model(spectrum, bins);
 			run->bad_pk += result != model_result;
 		}
@@ -3514,18 +3293,18 @@ static void pt_pkscanv_fill(int16_t *spectrum, uint32_t bins, int32_t amp, int r
 static void pt_pkscanv_case(struct pt_run *run, uint32_t bins)
 {
 	int16_t *spectrum = run->spectrum;
-	unsigned int key = sdr_pie_begin();
-	const uint32_t sum = sdr_pie_powsum(spectrum, bins);
+	unsigned int key = zdsp_vec_begin();
+	const uint32_t sum = zdsp_pow_sum(spectrum, bins);
 	uint64_t result;
 
 	if (sum == 0U || sum >= 0x7FFFFFFFU) {
-		sdr_pie_end(key);
+		zdsp_vec_end(key);
 		return;
 	}
 	result = lora_pie_pkscanv(spectrum, bins, sum);
 	run->bad_pk += lora_pie_pkidx(spectrum, bins, sum) != lora_pie_pkidx_model(spectrum, bins, sum);
 	run->bad_pk += lora_pie_pkidx(spectrum, 8U, sum) != lora_pie_pkidx_model(spectrum, 8U, sum);
-	sdr_pie_end(key);
+	zdsp_vec_end(key);
 	run->bad_pk += result != lora_pie_pkscan_model(spectrum, bins);
 }
 
@@ -3545,24 +3324,24 @@ static void pt_pkscanv(struct pt_run *run)
 	}
 	/* n = 0 returns zero (a zero count would run the zero overhead loop 2^32 times) */
 	{
-		unsigned int key = sdr_pie_begin();
+		unsigned int key = zdsp_vec_begin();
 
 		run->bad_pk += lora_pie_pkscan(run->spectrum, 0U) != 0U;
-		sdr_pie_end(key);
+		zdsp_vec_end(key);
 	}
 }
 
 /* The cycles of the pieces of one peak search at 32 bins, and of the guards around them. */
 static void pt_peak_parts(struct pt_run *run, int16_t *spectrum, uint32_t bins)
 {
-	unsigned int key = sdr_pie_begin();
+	unsigned int key = zdsp_vec_begin();
 	uint32_t start_cycles, part_start_cycles, sum;
 
-	(void)sdr_pie_powsum(spectrum, bins);
+	(void)zdsp_pow_sum(spectrum, bins);
 	(void)lora_pie_pkscanv(spectrum, bins, 1000000U);
 	(void)lora_pie_pkidx(spectrum, bins, 1000000U);
 	start_cycles = zsdr_ccount();
-	sum = sdr_pie_powsum(spectrum, bins);
+	sum = zdsp_pow_sum(spectrum, bins);
 	part_start_cycles = zsdr_ccount();
 	(void)lora_pie_pkscanv(spectrum, bins, sum);
 	run->cyc_pk_parts[1] = zsdr_ccount() - part_start_cycles;
@@ -3573,11 +3352,11 @@ static void pt_peak_parts(struct pt_run *run, int16_t *spectrum, uint32_t bins)
 	(void)lora_pie_pkidx(spectrum, bins, sum);
 	run->cyc_pk_parts[6] = zsdr_ccount() - part_start_cycles;
 	run->cyc_pk_parts[0] = part_start_cycles - start_cycles;
-	sdr_pie_end(key);
+	zdsp_vec_end(key);
 	start_cycles = zsdr_ccount();
 	for (int repeat = 0; repeat < 64; repeat++) {
-		key = sdr_pie_begin();
-		sdr_pie_end(key);
+		key = zdsp_vec_begin();
+		zdsp_vec_end(key);
 	}
 	run->cyc_pk_parts[2] = (zsdr_ccount() - start_cycles) / 64U;
 	start_cycles = zsdr_ccount();
@@ -3605,8 +3384,8 @@ static void pt_peak_probe(struct pt_run *run)
 
 		pt_fill(spectrum, 2 * bins, 40, false);
 		spectrum[2 * (bins / 3)] = 3000;
-		key = sdr_pie_begin();
-		sdr_pie_end(key);
+		key = zdsp_vec_begin();
+		zdsp_vec_end(key);
 		if (pass) {
 			run->cyc_pk4096 = lora_phy_peak_probe(spectrum, bins, 8U, false, 0.0f, &sink);
 			continue;
@@ -3651,11 +3430,8 @@ static void pt_fft_bias(const struct shell *sh, struct pt_run *run)
 static void pt_print_results(const struct shell *sh, const struct pt_run *run)
 {
 	shell_print(sh, "pietest: cyc_peak32=%u cyc_peak32_detect=%u cyc_peak4096=%u (32 bins: powsum %u pkscanv %u begin_end %u irq %u enable %u pkscan %u pkidx %u)", U(run->cyc_pk32), U(run->cyc_pk32d), U(run->cyc_pk4096), U(run->cyc_pk_parts[0]), U(run->cyc_pk_parts[1]), U(run->cyc_pk_parts[2]), U(run->cyc_pk_parts[3]), U(run->cyc_pk_parts[4]), U(run->cyc_pk_parts[5]), U(run->cyc_pk_parts[6]));
-	shell_print(sh, "pietest: rs_diff=%u rs_g_diff=%u wdot_diff=%u dechirp_diff=%u fe_diff=%u "
-			"cp_diff=%u powsum_diff=%u pkscan_diff=%u hb_diff=%u cyc_hb_128in=%u (64 outputs)", run->bad_rs, run->bad_rsn,
-		    run->bad_w, run->bad_d, run->bad_fe, run->bad_cp, run->bad_ps, run->bad_pk, run->bad_hb, U(run->cyc_hb));
-	shell_print(sh, "pietest: cyc_rs=%u cyc_rsg_nv2_x10=%u cyc_rsg_nv3_x10=%u cyc_rsg_nv4_x10=%u cyc_rsg_nv8_x10=%u cyc_wdot200=%u cyc_dechirp64=%u cyc_fe8blocks=%u "
-			"cyc_cp8blocks=%u cyc_powsum1024=%u cyc_dechirp_u32=%u", U(run->cyc_rs), U(run->cyc_rsg[0]), U(run->cyc_rsg[1]), U(run->cyc_rsg[2]), U(run->cyc_rsg[3]), U(run->cyc_w), U(run->cyc_d), U(run->cyc_fe), U(run->cyc_cp), U(run->cyc_ps), U(run->cyc_du32));
+	shell_print(sh, "pietest: wdot_diff=%u dechirp_diff=%u pkscan_diff=%u", run->bad_w, run->bad_d, run->bad_pk);
+	shell_print(sh, "pietest: cyc_wdot200=%u cyc_dechirp64=%u cyc_dechirp_u32=%u", U(run->cyc_w), U(run->cyc_d), U(run->cyc_du32));
 }
 
 static int cmd_pietest(const struct shell *sh, size_t argc, char **argv)
@@ -3674,15 +3450,9 @@ static int cmd_pietest(const struct shell *sh, size_t argc, char **argv)
 	pt_init(&run);
 	pt_fill(run.in_i, 1088, 8191, true);
 	pt_fill(run.in_q, 1088, 8191, true);
-	pt_rs(&run);
-	pt_rs_g(&run);
 	pt_wdot(&run);
 	pt_dechirp(&run);
 	pt_dechirp_u(&run);
-	pt_fe(&run);
-	pt_cp(&run);
-	pt_hb(&run);
-	pt_powsum(&run);
 	pt_pkscan(&run);
 	pt_pkscanv(&run);
 	pt_peak_probe(&run);
@@ -3690,8 +3460,7 @@ static int cmd_pietest(const struct shell *sh, size_t argc, char **argv)
 #if IS_ENABLED(CONFIG_ZSDR_LORA_PIE_FFT)
 	pt_fft_bias(sh, &run);
 #endif
-	if (run.bad_rs + run.bad_rsn + run.bad_w + run.bad_d + run.bad_fe + run.bad_cp + run.bad_ps +
-		    run.bad_pk + run.bad_hb != 0U) {
+	if (run.bad_w + run.bad_d + run.bad_pk != 0U) {
 		shell_print(sh, "pietest: FAIL");
 		return -EIO;
 	}

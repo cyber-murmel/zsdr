@@ -212,7 +212,7 @@ Libraries
 - ``flrc`` (``CONFIG_ZSDR_FLRC``): soft FLRC and SX1280 GFSK framers. `FLRC <doc/apps/flrc.rst>`__.
 - ``gfsk`` (``CONFIG_ZSDR_GFSK``): software GFSK modem. `GFSK <doc/modem/gfsk.md>`__.
 - ``lora`` (``CONFIG_ZSDR_LORA``): soft LoRa receiver, the PHY core. `LoRa <doc/apps/lora.rst>`__.
-- ``sdrdsp`` (``CONFIG_ZSDR_SDRDSP``): generic int16 DSP of the soft radios. `Burst gating <doc/modem/burst-gating.md>`__.
+- ``dsp`` (``CONFIG_ZDSP``): generic int16 DSP of the soft radios. `Burst gating <doc/modem/burst-gating.md>`__.
 - ``bluetooth_le``: Bluetooth LE packet code vendored from Ubertooth. `ubertooth <doc/apps/ubertooth.rst>`__.
 - ``boot_select`` (``CONFIG_ZSDR_BOOT_SELECT``): MCUboot starts the image a flash sector asks for. `Multiapp <doc/apps/multiapp.rst>`__.
 - ``app_common``: what the apps share (DFU, watchdog, calibration store). `Apps <doc/apps/index.md>`__.
