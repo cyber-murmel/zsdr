@@ -124,6 +124,17 @@ int flrc_modecfg_option(const struct shell *sh, const char *key, const char *val
 			return -EINVAL;
 		}
 		cfg->header = val[0] == 'v';
+	} else if (strcmp(key, "cr") == 0 && !gfsk) {
+		if (strcmp(val, "1") == 0) {
+			cfg->cr = FLRC_PHY_CR_1;
+		} else if (strcmp(val, "3/4") == 0) {
+			cfg->cr = FLRC_PHY_CR_3_4;
+		} else if (strcmp(val, "1/2") == 0) {
+			cfg->cr = FLRC_PHY_CR_1_2;
+		} else {
+			shell_error(sh, "cr=1|3/4|1/2");
+			return -EINVAL;
+		}
 	} else if (strcmp(key, "crc") == 0 || strcmp(key, "len") == 0) {
 		if (app_shell_long(sh, val, 0, SHELL_BYTE_MAX, &num) != 0) {
 			shell_error(sh, "for %s", key);

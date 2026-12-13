@@ -355,6 +355,38 @@ ZTEST(flrc_tx, test_roundtrip_flrc)
 	zassert_equal(rt_fail, 0U, "%u of %u round trips failed", rt_fail, rt_run);
 }
 
+/* The coding rates 1/2 and 3/4: the transmitter's frames through the receiver's Viterbi decoder. */
+ZTEST(flrc_tx, test_roundtrip_coded)
+{
+	static const uint32_t rates[] = {260000, 650000, 1300000};
+	static const enum flrc_phy_cr crs[] = {FLRC_PHY_CR_1_2, FLRC_PHY_CR_3_4};
+
+	rt_run = rt_fail = 0;
+	for (size_t i = 0; i < ARRAY_LEN(rates); i++) {
+		for (size_t r = 0; r < ARRAY_LEN(crs); r++) {
+			for (size_t l = 0; l < ARRAY_LEN(plens); l++) {
+				struct flrc_tx_cfg c;
+				char what[64];
+
+				memset(&c, 0, sizeof(c));
+				flrc_phy_cfg_default(&c.phy, FLRC_PHY_MODE_FLRC, rates[i]);
+				c.phy.header = (l != 1U);
+				c.phy.length = (uint8_t)plens[l];
+				c.phy.crc = (uint8_t)(1U + (i + l) % 3U);
+				c.phy.cr = crs[r];
+				c.out_hz = 4000000U;
+				c.bt_q8 = FLRC_TX_BT_0_5;
+				c.amp = AMP;
+				snprintk(what, sizeof(what), "FLRC %u b/s cr %d %u B", rates[i],
+					 (int)crs[r], plens[l]);
+				round_trip(&c, plens[l], (unsigned int)(i + r), what);
+			}
+		}
+	}
+	printk("FLRC coded round trips: %u run, %u failed\n", rt_run, rt_fail);
+	zassert_equal(rt_fail, 0, "%u of %u coded round trips failed", rt_fail, rt_run);
+}
+
 ZTEST(flrc_tx, test_roundtrip_gfsk)
 {
 	static const uint32_t rates[] = {250000, 1000000, 2000000};

@@ -13,9 +13,10 @@
  * payload MSB first and a CRC of 2, 3 or 4 bytes (polynomials 0x755B, 0x5D6DCB, 0xF4ACFB13, init
  * all ones, MSB first, over sync word, header and payload). The bits go through the MSK
  * precoding (f_k = d_k ^ d_(k-1) ^ ((k + 1) & 1)), so the receiver searches the sync word in the
- * precoded stream and undoes the precoding after it. Coding rates 1/2 and 3/4 send header, payload and
- * CRC through the convolutional code of flrc_fec.h (transmit side: flrc_phy_data_bits()); the
- * receiver does not decode them yet: flrc_phy_mem_size() returns 0 and flrc_phy_init() -ENOTSUP.
+ * precoded stream and undoes the precoding after it. Coding rates 1/2 and 3/4 send header, payload
+ * and CRC through the convolutional code of flrc_fec.h (transmit side: flrc_phy_data_bits()); the
+ * receiver collects the coded bits of the frame and decodes them with a Viterbi decoder at its end
+ * (more memory: flrc_phy_mem_split()).
  *
  * GFSK: preamble 0101..., a sync word of 1 to 5 bytes (up to 3 slots), an optional 9 bit header (8
  * bit length and a zero bit), the payload MSB first, a CRC of 1 or 2 bytes (0x07, 0x1021, init all
@@ -61,7 +62,7 @@ enum flrc_phy_mode {
 	FLRC_PHY_MODE_GFSK = 1,
 };
 
-/** FLRC coding rate: 1/2 and 3/4 are transmit only so far. */
+/** FLRC coding rate (1/2 and 3/4 need extra receiver memory). */
 enum flrc_phy_cr {
 	FLRC_PHY_CR_1 = 0,
 	FLRC_PHY_CR_3_4 = 1,
@@ -263,6 +264,15 @@ struct flrc_phy {
 	int32_t snap_ppm;
 	struct flrc_phy_cand cand[FLRC_PHY_CANDS];
 	uint8_t raw[(FLRC_PHY_RAW_BITS + 7U) / 8U];
+	/* coding rates 1/2 and 3/4: the coded bits of the frame (one a byte) and the Viterbi
+	 * survivors */
+	bool coded;
+	uint8_t *cbit;
+	uint64_t *csurv;
+	uint16_t cn;                        /* coded bits received */
+	uint16_t clook;                     /* coded bits that give the header (0: known), */
+	uint16_t ctotal;                    /* coded bits of the frame (0: not known yet) */
+	uint16_t cinfo;                     /* its data bits */
 	uint32_t drop_syms_acc;             /* symbols dropped before the last flush */
 	/* the frame being received */
 	uint8_t nstage;
@@ -359,8 +369,8 @@ size_t flrc_phy_mem_size(const struct flrc_phy_cfg *cfg);
 /**
  * The memory as two regions, like lora_phy_mem_split(): @p hot holds what every sample touches (the
  * symbol buffer), @p ring the ingest ring (4 bytes a sample, a power of two of them), which is
- * written once and read once a sample and may sit in PSRAM. Each includes 16 bytes of alignment slack and
- * flrc_phy_mem_size() is hot + ring.
+ * written once and read once a sample and may sit in PSRAM. Each includes 16 bytes of alignment
+ * slack and flrc_phy_mem_size() is hot + ring + flrc_phy_fec_bytes().
  * @return 0 and the two sizes, or -EINVAL.
  */
 int flrc_phy_mem_split(const struct flrc_phy_cfg *cfg, size_t *hot, size_t *ring);
@@ -372,6 +382,15 @@ int flrc_phy_mem_split(const struct flrc_phy_cfg *cfg, size_t *hot, size_t *ring
  */
 int flrc_phy_init(struct flrc_phy *rx, const struct flrc_phy_cfg *cfg, void *mem, size_t mem_size,
 		  flrc_phy_frame_cb_t cb, void *user);
+
+/**
+ * The Viterbi memory of the coding rates 1/2 and 3/4 (coded bits, data bits and survivor words of a
+ * longest frame), 0 at coding rate 1. flrc_phy_init() places it behind the ring; with
+ * flrc_phy_init_split() give it to flrc_phy_fec_attach() before the first sample. A receiver
+ * without it reads the coded bits as data.
+ */
+size_t flrc_phy_fec_bytes(const struct flrc_phy_cfg *cfg);
+int flrc_phy_fec_attach(struct flrc_phy *rx, void *mem, size_t size);
 
 /** flrc_phy_init() with the two regions of flrc_phy_mem_split(), each 4 byte aligned, in any memory. */
 int flrc_phy_init_split(struct flrc_phy *rx, const struct flrc_phy_cfg *cfg, void *hot_mem,

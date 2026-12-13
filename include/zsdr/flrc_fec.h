@@ -58,6 +58,15 @@ size_t flrc_fec_encode(uint8_t *bits, size_t n_info, size_t cap, enum flrc_fec_r
 unsigned int flrc_fec_decode(const uint8_t *coded, size_t n_coded, size_t n_info,
 			     enum flrc_fec_rate rate, uint64_t *scratch, uint8_t *info);
 
+/**
+ * Decode the start of a frame whose end has not come in: @p steps inputs (coded holds their bits),
+ * the path ends in the best state, info[0 .. n_info) gets the first @p n_info data bits (the last
+ * few of the steps are the least certain: let steps exceed n_info by 12 or more). @p scratch has @p
+ * steps words. Returns the path metric.
+ */
+unsigned int flrc_fec_decode_open(const uint8_t *coded, size_t n_coded, size_t steps, size_t n_info,
+				  enum flrc_fec_rate rate, uint64_t *scratch, uint8_t *info);
+
 #ifdef __cplusplus
 }
 #endif

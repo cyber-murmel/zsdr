@@ -9,6 +9,7 @@
  * first.
  */
 
+#include <stdbool.h>
 #include <zsdr/flrc_fec.h>
 
 #define K_STATES   64U
@@ -137,12 +138,14 @@ static uint64_t trellis_step(const uint16_t *old, uint16_t *next, const unsigned
 	return surv;
 }
 
-unsigned int flrc_fec_decode(const uint8_t *coded, size_t n_coded, size_t n_info,
-			     enum flrc_fec_rate rate, uint64_t *scratch, uint8_t *info)
+/* The Viterbi pass over @p steps inputs; ends in state 0 (the tail) or, when @p open, in the best
+ * state. */
+static unsigned int decode_steps(const uint8_t *coded, size_t n_coded, size_t steps, size_t n_out,
+				 enum flrc_fec_rate rate, uint64_t *scratch, uint8_t *info,
+				 bool open)
 {
 	uint16_t m0[K_STATES], m1[K_STATES];
 	uint16_t *cur = m0, *nxt = m1, *tmp;
-	size_t steps = n_info + FLRC_FEC_TAIL;
 	unsigned int state = 0, metric;
 
 	for (unsigned int s = 0; s < K_STATES; s++) {
@@ -157,14 +160,30 @@ unsigned int flrc_fec_decode(const uint8_t *coded, size_t n_coded, size_t n_info
 		cur = nxt;
 		nxt = tmp;
 	}
-	metric = cur[0];
+	for (unsigned int s = 0; open && s < K_STATES; s++) {
+		state = cur[s] < cur[state] ? s : state;
+	}
+	metric = cur[state];
 	for (size_t t = steps; t-- > 0;) {
 		unsigned int x = (unsigned int)((scratch[t] >> state) & 1U);
 
-		if (t < n_info) {
+		if (t < n_out) {
 			info[t] = (uint8_t)(state >> 5);
 		}
 		state = ((state & 31U) << 1) | x;
 	}
 	return metric;
+}
+
+unsigned int flrc_fec_decode(const uint8_t *coded, size_t n_coded, size_t n_info,
+			     enum flrc_fec_rate rate, uint64_t *scratch, uint8_t *info)
+{
+	return decode_steps(coded, n_coded, n_info + FLRC_FEC_TAIL, n_info, rate, scratch, info,
+			    false);
+}
+
+unsigned int flrc_fec_decode_open(const uint8_t *coded, size_t n_coded, size_t steps, size_t n_info,
+				  enum flrc_fec_rate rate, uint64_t *scratch, uint8_t *info)
+{
+	return decode_steps(coded, n_coded, steps, n_info, rate, scratch, info, true);
 }

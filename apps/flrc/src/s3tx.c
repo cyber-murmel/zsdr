@@ -324,7 +324,7 @@ static int parse_tx_options(const struct shell *sh, size_t argc, char **argv, si
 		} else if (strcmp(argv[idx], "pre") == 0 && app_shell_long(sh, val, 0, 32, &num) == 0) {
 			set->phy.pre_bits = (uint8_t)num;
 		} else {
-			shell_error(sh, "bad option: %s (sync nosync crc len hdr white freq gain amp cfo "
+			shell_error(sh, "bad option: %s (sync nosync crc cr len hdr white freq gain amp cfo "
 					"pre)", argv[idx]);
 			return -EINVAL;
 		}
@@ -436,11 +436,11 @@ static int cmd_show(const struct shell *sh, size_t argc, char **argv)
 		snprintk(residual, sizeof(residual), "%d", (int)residual_hz);
 	}
 	bin2hex(s3tx.phy.sync[0].word, s3tx.phy.sync[0].len, sync, sizeof(sync));
-	shell_print(sh, "tx: mode=%s rate_hz=%u h_q12=%u bt_q8=%u hdr=%u len=%u crc=%u white=%u "
+	shell_print(sh, "tx: mode=%s rate_hz=%u h_q12=%u bt_q8=%u hdr=%u len=%u crc=%u cr=%u white=%u "
 			"pre=%u sync=0x%s sync_len=%u ch_khz=%u cfo=%d",
 		    s3tx.phy.mode == FLRC_PHY_MODE_GFSK ? "gfsk" : "flrc", U(s3tx.phy.rate_hz),
 		    U(s3tx.phy.h_q12), U(s3tx.bt_q8), s3tx.phy.header, U(s3tx.phy.length),
-		    U(s3tx.phy.crc), s3tx.phy.whiten, U(s3tx.phy.pre_bits),
+		    U(s3tx.phy.crc), U(s3tx.phy.cr), s3tx.phy.whiten, U(s3tx.phy.pre_bits),
 		    s3tx.phy.sync[0].len > 0U ? sync : "0", U(s3tx.phy.sync[0].len),
 		    U(s3tx.channel_khz), (int)s3tx.cfo_hz);
 	shell_print(sh, "tx: lo_mhz=%u if_hz=%d fs_hz=%u ramp=%u edge_hz=%u gain=%d gain_max=%d amp=%d "
@@ -591,7 +591,7 @@ static int cmd_bench(const struct shell *sh, size_t argc, char **argv)
 static const struct shell_static_entry s3tx_entries[] = {
 	SHELL_CMD_ARG(cfg, NULL,
 		      "flrc <kb/s> <bt off|0.5..> [opt..] | gfsk <kb/s> <h> <bt> [white] [opt..]: "
-		      "opt sync= nosync hdr=var|fixed crc= len= pre= freq= gain= amp= cfo=",
+		      "opt sync= nosync hdr=var|fixed crc= cr=1|3/4|1/2 len= pre= freq= gain= amp= cfo=",
 		      cmd_cfg, 4, 14),
 	SHELL_CMD_ARG(opt, NULL, "<gain> <cfo_hz> <amp 1..511>: the knobs outside the packet", cmd_opt,
 		      4, 0),

@@ -124,6 +124,9 @@ static struct k_thread ring_thread, phy_thread;
 /* Frame queue, the PHY's ring and the trace live in PSRAM; the framer's symbol buffer is hot. */
 ZSDR_BUF_DEFINE(BULK, struct rx_frame, frame_q_buf, [CONFIG_APP_RX_FRAMES], 4, NONE);
 ZSDR_BUF_DEFINE(BULK, struct trace_buf, trace_buf, [1], 8, NONE);
+/* The Viterbi memory of the coding rates 1/2 and 3/4 (flrc_phy_fec_bytes(): 11.8 KB). */
+#define FEC_BYTES 12288U
+ZSDR_BUF_DEFINE(BULK, uint8_t, fec_mem, [FEC_BYTES], 16, NONE);
 static uint8_t hot_mem[WORK_BYTES] __aligned(16);
 static struct k_msgq frame_q;
 
@@ -487,6 +490,9 @@ static void phy_run(void)
 	k_msgq_purge(&frame_q);
 	ret = flrc_phy_init_split(&phy, &phy_cfg, hot_mem, sizeof(hot_mem), NULL, 0, frame_cb,
 				  NULL);
+	if (ret == 0) {
+		ret = flrc_phy_fec_attach(&phy, fec_mem, sizeof(fec_mem));
+	}
 	phy_valid = ret == 0;
 	if (ret == 0) {
 		zsdr_stage_init(phy_half);
@@ -601,7 +607,7 @@ static int parse_options(const struct shell *sh, size_t argc, char **argv, size_
 		} else if (strcmp(argv[idx], "trig") == 0) {
 			cfg->trig_db = (uint8_t)num;
 		} else {
-			shell_error(sh, "unknown option: %s (sync nosync tol crc len hdr fs inv trig pre"
+			shell_error(sh, "unknown option: %s (sync nosync tol crc len hdr cr fs inv trig pre"
 					"%s)", argv[idx], gfsk ? " white" : "");
 			return -EINVAL;
 		}
@@ -651,11 +657,11 @@ static int pick_fs(const struct shell *sh, bool gfsk, long rate_kbps, long *fs_m
 static void print_started(const struct shell *sh, const struct flrc_phy_cfg *cfg, size_t hot,
 			  size_t ring)
 {
-	shell_print(sh, "rx: running mode=%s rate_hz=%u fs=%u h_q12=%u bt_q8=%u hdr=%u len=%u crc=%u "
+	shell_print(sh, "rx: running mode=%s rate_hz=%u fs=%u h_q12=%u bt_q8=%u hdr=%u len=%u crc=%u cr=%u "
 			"white=%u inv=%u pre=%u ring=%u hot=%u ringmem=%u",
 		    cfg->mode == FLRC_PHY_MODE_GFSK ? "gfsk" : "flrc", U(cfg->rate_hz), U(cfg->fs_hz),
 		    U(cfg->h_q12), U(cfg->bt_q8),
-		    cfg->header, U(cfg->length), U(cfg->crc), cfg->whiten, cfg->invert,
+		    cfg->header, U(cfg->length), U(cfg->crc), U(cfg->cr), cfg->whiten, cfg->invert,
 		    U(cfg->pre_bits), U(cfg->ring_samples), U(hot), U(ring));
 }
 
@@ -707,6 +713,11 @@ static int cmd_start(const struct shell *sh, size_t argc, char **argv)
 	if (ret != 0 || flrc_phy_mem_split(&cfg, &hot, &ring) != 0) {
 		shell_error(sh, "configuration refused (%d): rate/fs/h/sync/crc/len out of range", ret);
 		return ret != 0 ? ret : -EINVAL;
+	}
+	if (flrc_phy_fec_bytes(&cfg) > sizeof(fec_mem)) {
+		shell_error(sh, "the Viterbi memory needs %u bytes, there are %u", U(flrc_phy_fec_bytes(&cfg)),
+			    U(sizeof(fec_mem)));
+		return -ENOMEM;
 	}
 	if (hot > sizeof(hot_mem)) {
 		shell_error(sh, "the receiver needs %u bytes, there are %u", U(hot),

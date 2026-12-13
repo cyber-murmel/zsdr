@@ -614,13 +614,41 @@ static uint32_t ring_cap_of(const struct flrc_phy_cfg *cfg)
 
 #define ALIGN_PAD 16U
 
+/* The coded frame's bits (one a byte) and the survivor words of the Viterbi decoder: only for the
+ * coding rates. */
+#define FEC_BITS_BYTES (((size_t)FLRC_FEC_MAX_CODED + 7U) & ~(size_t)7U)
+#define FEC_INFO_BYTES (((size_t)FLRC_FEC_MAX_INFO + 7U) & ~(size_t)7U)
+
+size_t flrc_phy_fec_bytes(const struct flrc_phy_cfg *cfg)
+{
+	if (!is_flrc(cfg) || cfg->cr == FLRC_PHY_CR_1) {
+		return 0U;
+	}
+	return FEC_BITS_BYTES + FEC_INFO_BYTES + FLRC_FEC_SCRATCH_WORDS * sizeof(uint64_t) +
+	       ALIGN_PAD;
+}
+
+static void *align16(void *p);
+
+int flrc_phy_fec_attach(struct flrc_phy *rx, void *mem, size_t size)
+{
+	uint8_t *p = align16(mem);
+
+	if (!rx->coded) {
+		return 0;
+	}
+	if (mem == NULL || size < flrc_phy_fec_bytes(&rx->cfg)) {
+		return -EINVAL;
+	}
+	rx->cbit = p;
+	rx->csurv = (uint64_t *)(void *)(p + FEC_BITS_BYTES + FEC_INFO_BYTES);
+	return 0;
+}
+
 int flrc_phy_mem_split(const struct flrc_phy_cfg *cfg, size_t *hot, size_t *ring)
 {
 	if (flrc_phy_cfg_check(cfg) != 0) {
 		return -EINVAL;
-	}
-	if (is_flrc(cfg) && cfg->cr != FLRC_PHY_CR_1) {
-		return -ENOTSUP; /* the receiver decodes the coding rates 1/2 and 3/4 not yet */
 	}
 	*hot = sym_bytes() + ALIGN_PAD;
 	*ring = (size_t)ring_cap_of(cfg) * 2U * sizeof(int16_t) + ALIGN_PAD;
@@ -634,7 +662,7 @@ size_t flrc_phy_mem_size(const struct flrc_phy_cfg *cfg)
 	if (flrc_phy_mem_split(cfg, &hot, &ring) != 0) {
 		return 0;
 	}
-	return hot + ring;
+	return hot + ring + flrc_phy_fec_bytes(cfg);
 }
 
 static void *align16(void *p)
@@ -665,6 +693,7 @@ int flrc_phy_init_split(struct flrc_phy *rx, const struct flrc_phy_cfg *cfg, voi
 	rx->cb = cb;
 	rx->user = user;
 	rx->sym = (struct gfsk_d2_sym *)align16(hot_mem);
+	rx->coded = flrc_phy_fec_bytes(cfg) != 0U;
 	rx->ring_own.iq = cap != 0U ? (int16_t *)align16(ring_mem) : NULL;
 	rx->ring_own.mask = cap != 0U ? cap - 1U : 0U;
 	rx->ring = &rx->ring_own;
@@ -684,10 +713,17 @@ int flrc_phy_init(struct flrc_phy *rx, const struct flrc_phy_cfg *cfg, void *mem
 {
 	size_t hot, ring;
 
-	if (flrc_phy_mem_split(cfg, &hot, &ring) != 0 || mem == NULL || mem_size < hot + ring) {
+	int ret;
+
+	if (flrc_phy_mem_split(cfg, &hot, &ring) != 0 || mem == NULL ||
+	    mem_size < hot + ring + flrc_phy_fec_bytes(cfg)) {
 		return -EINVAL;
 	}
-	return flrc_phy_init_split(rx, cfg, mem, hot, (uint8_t *)mem + hot, ring, cb, user);
+	ret = flrc_phy_init_split(rx, cfg, mem, hot, (uint8_t *)mem + hot, ring, cb, user);
+	if (ret == 0) {
+		ret = flrc_phy_fec_attach(rx, (uint8_t *)mem + hot + ring, flrc_phy_fec_bytes(cfg));
+	}
+	return ret;
 }
 
 void flrc_phy_reset(struct flrc_phy *rx)
@@ -762,6 +798,68 @@ FLRC_HOT(field_bit) static bool field_bit(struct flrc_phy *rx, unsigned int d)
 	}
 }
 
+/* Inputs of the Viterbi pass that reads the length header of a variable frame: 16 and the tail's
+ * worth. */
+#define FEC_LOOK_STEPS 30U
+
+static enum flrc_fec_rate fec_rate(const struct flrc_phy *rx)
+{
+	return rx->cfg.cr == FLRC_PHY_CR_3_4 ? FLRC_FEC_3_4 : FLRC_FEC_1_2;
+}
+
+/* Coded bits behind @p steps data bits of the stream (the tail included in neither). */
+static unsigned int coded_of(const struct flrc_phy *rx, unsigned int steps)
+{
+	return (unsigned int)flrc_fec_coded_bits(steps, fec_rate(rx));
+}
+
+/* The frame's data bits (header, payload, CRC) are all in: decode and run them through the framer.
+ */
+FLRC_PLACE(fec_finish) static bool fec_finish(struct flrc_phy *rx, unsigned int n_info)
+{
+	uint8_t *info = rx->cbit + FEC_BITS_BYTES;
+	bool done = false;
+
+	(void)flrc_fec_decode(rx->cbit, rx->cn, n_info, fec_rate(rx), rx->csurv, info);
+	for (unsigned int i = 0; i < n_info && !done; i++) {
+		done = field_bit(rx, info[i]);
+	}
+	if (!done &&
+	    rx->crc_w != 0U) { /* the header read differently the second time: not this frame */
+		rx->crc_rx = rx->crc_reg ^ 1U;
+	}
+	return true;
+}
+
+/* One coded bit of the frame; true when the frame is complete (decoded at its end). */
+FLRC_PLACE(coded_bit) static bool coded_bit(struct flrc_phy *rx, unsigned int d)
+{
+	if (rx->cn >= FLRC_FEC_MAX_CODED) {
+		return false;
+	}
+	rx->cbit[rx->cn++] = (uint8_t)d;
+	if (rx->ctotal == 0U) {
+		uint8_t *head = rx->cbit + FEC_BITS_BYTES;
+		unsigned int len;
+
+		if (rx->cn < rx->clook) {
+			return false;
+		}
+		(void)flrc_fec_decode_open(rx->cbit, rx->cn, FEC_LOOK_STEPS, 16U, fec_rate(rx),
+					   rx->csurv, head);
+		len = 0;
+		for (unsigned int i = 9U; i < 16U; i++) {
+			len = (len << 1) | head[i];
+		}
+		rx->cinfo = (uint16_t)(16U + 8U * len + rx->crc_w);
+		rx->ctotal = (uint16_t)coded_of(rx, rx->cinfo);
+	}
+	if (rx->cn < rx->ctotal) {
+		return false;
+	}
+	return fec_finish(rx, rx->cinfo);
+}
+
 /* One decided bit (after the invert) of the stream behind the sync word. */
 FLRC_HOT(rx_bit) static bool rx_bit(struct flrc_phy *rx, unsigned int bit)
 {
@@ -771,6 +869,9 @@ FLRC_HOT(rx_bit) static bool rx_bit(struct flrc_phy *rx, unsigned int bit)
 		d = rx->dprev ^ bit ^ ((rx->jidx + FLRC_ALT) & 1U);
 		rx->dprev = (uint8_t)d;
 		rx->jidx++;
+		if (rx->coded && rx->cbit != NULL) {
+			return coded_bit(rx, d);
+		}
 	} else if (rx->cfg.whiten) {
 		d ^= flrc_phy_whiten_next(&rx->wh);
 	}
@@ -932,13 +1033,23 @@ FLRC_PLACE(begin_frame) static void begin_frame(struct flrc_phy *rx, const struc
 			}
 		}
 	}
+	rx->cn = 0;
+	rx->clook = 0;
+	rx->ctotal = 0;
 	if (rx->cfg.header) {
 		rx->state = FLRC_PHY_ST_HEADER;
 		rx->hdr_bits = is_flrc(&rx->cfg) ? 16U : 9U;
+		if (rx->cbit != NULL) {
+			rx->clook = (uint16_t)coded_of(rx, FEC_LOOK_STEPS - FLRC_FEC_TAIL);
+		}
 	} else {
 		rx->state = FLRC_PHY_ST_PAYLOAD;
 		f->len = rx->cfg.length;
 		rx->pay_bits = (uint16_t)(8U * rx->cfg.length);
+		if (rx->cbit != NULL) {
+			rx->cinfo = (uint16_t)(rx->pay_bits + rx->crc_w);
+			rx->ctotal = (uint16_t)coded_of(rx, rx->cinfo);
+		}
 	}
 }
 
@@ -981,6 +1092,11 @@ FLRC_PLACE(replay) static bool replay(struct flrc_phy *rx, unsigned int j)
 			rx->end = (uint16_t)(i + 1U);
 			return true;
 		}
+	}
+	if (rx->cbit != NULL) {
+		rx->cand[j].need =
+			(uint16_t)(rx->cand[j].off + (rx->ctotal != 0U ? rx->ctotal : rx->clook));
+		return false;
 	}
 	rx->cand[j].need = rx->state == FLRC_PHY_ST_HEADER ? (uint16_t)(rx->raw_n + 8U) :
 			   (uint16_t)(rx->cand[j].off + (rx->cfg.header ? rx->hdr_bits : 0U) + rx->pay_bits + rx->crc_w);
@@ -1250,6 +1366,10 @@ FLRC_PLACE(hdr_plausible) static bool hdr_plausible(struct flrc_phy *rx, const s
 	unsigned int hb = is_flrc(&rx->cfg) ? 16U : 9U;
 	unsigned int h;
 
+	if (rx->cbit !=
+	    NULL) { /* a coded header needs the frame's start decoded: judged by the CRC alone */
+		return true;
+	}
 	begin_frame(rx, m);
 	for (unsigned int k = 0; k < hb; k++) {
 		(void)rx_bit(rx, raw_bit(rx, off + k));
