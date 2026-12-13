@@ -425,7 +425,6 @@
 25f7c167	apps/flrc	#include <zsdr/zsdr_place.h>	New app apps/flrc: the include list of its main.c, as the code needs it
 25f7c167	apps/flrc	#include <zsdr/zsdr_rx.h>	New app apps/flrc: the include list of its main.c, as the code needs it
 25f7c167	apps/flrc	"S3 FLRC and GFSK transmitter: cfg, opt, show, send, sendn, bench"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
-25f7c167	apps/flrc	"capture buffer, transmitter and PSRAM heap do not fit the PSRAM"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
 25f7c167	apps/flrc	"gfsk <kb/s> <h> <bt off|0.5..> [white] [opt..]"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
 25f7c167	apps/flrc	"stats: ring_idle_pct_x10=%u"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
 25f7c167	apps/flrc	"the receiver needs %u bytes, there are %u"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
@@ -613,3 +612,32 @@
 25f7c167	apps/flrc	"prof: gate_slices=%llu gated=%llu"	New shell line of the idle gate profile counters, not a refactor
 25f7c167	apps/flrc	"BURST"	New trace event name of the long-burst trace (EV_BURST), not a refactor
 25f7c167	apps/flrc	"stats: idle_cyc_per_sample_x100=%u burst_cyc_per_sample_x100=%u burst_samples=%u"	New shell line of the idle and burst cycle counters, not a refactor
+25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	"-"	New text of the burst gate path (sflrc rx gate, FIFO statistics, FPOS trace event), not a refactor
+25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	"FPOS"	New text of the burst gate path (sflrc rx gate, FIFO statistics, FPOS trace event), not a refactor
+25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	"capture buffer, transmitter, burst FIFO and PSRAM heap do not fit the PSRAM"	BUILD_ASSERT text extended by the burst FIFO, not a refactor
+25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	"class on|off|log | servo on|off|show   (- keeps a value, preroll_us 0 is auto)"	New text of the burst gate path (sflrc rx gate, FIFO statistics, FPOS trace event), not a refactor
+25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	"class"	New text of the burst gate path (sflrc rx gate, FIFO statistics, FPOS trace event), not a refactor
+25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	"class_ok=%u env_max_q8=%u scan_cyc_per_sample_x100=%u"	New text of the burst gate path (sflrc rx gate, FIFO statistics, FPOS trace event), not a refactor
+25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	"envelope"	New text of the burst gate path (sflrc rx gate, FIFO statistics, FPOS trace event), not a refactor
+25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	"fifo_overruns=%u spans=%u rebaselines=%u"	New text of the burst gate path (sflrc rx gate, FIFO statistics, FPOS trace event), not a refactor
+25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	"gate: on=%u active=%u class=%s servo=%u open_mdb=%u close_mdb=%u "	New text of the burst gate path (sflrc rx gate, FIFO statistics, FPOS trace event), not a refactor
+25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	"gate: span burst_samples=%u env_q8=%u verdict=%s"	New text of the burst gate path (sflrc rx gate, FIFO statistics, FPOS trace event), not a refactor
+25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	"gate: window=%u min_samples=%u max_samples=%u env_max_q8=%u fifo_words=%u"	New text of the burst gate path (sflrc rx gate, FIFO statistics, FPOS trace event), not a refactor
+25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	"hang_us=%u preroll_us=%u lag_samples=%u floor=%u"	New text of the burst gate path (sflrc rx gate, FIFO statistics, FPOS trace event), not a refactor
+25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	"log"	New text of the burst gate path (sflrc rx gate, FIFO statistics, FPOS trace event), not a refactor
+25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	"long"	New text of the burst gate path (sflrc rx gate, FIFO statistics, FPOS trace event), not a refactor
+25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	"on|off|show [open_db close_db hang_us preroll_us] | class on|off|log | "	New text of the burst gate path (sflrc rx gate, FIFO statistics, FPOS trace event), not a refactor
+25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	"open_db and close_db: 0 to 40 dB over the floor, close up to open"	New text of the burst gate path (sflrc rx gate, FIFO statistics, FPOS trace event), not a refactor
+25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	"servo on|off|show: the burst gate and its FIFO"	New text of the burst gate path (sflrc rx gate, FIFO statistics, FPOS trace event), not a refactor
+25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	"servo"	New text of the burst gate path (sflrc rx gate, FIFO statistics, FPOS trace event), not a refactor
+25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	"servo: on=%u active=%u open_mdb=%u close_mdb=%u rate_x10=%u ok=%u "	New text of the burst gate path (sflrc rx gate, FIFO statistics, FPOS trace event), not a refactor
+25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	"short"	New text of the burst gate path (sflrc rx gate, FIFO statistics, FPOS trace event), not a refactor
+25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	"short=%u long=%u envelope=%u overruns=%u"	New text of the burst gate path (sflrc rx gate, FIFO statistics, FPOS trace event), not a refactor
+25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	"show"	New text of the burst gate path (sflrc rx gate, FIFO statistics, FPOS trace event), not a refactor
+25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	"stats: gate=%u class=%s opens=%u open_samples=%llu fifo_fill_max=%u "	New text of the burst gate path (sflrc rx gate, FIFO statistics, FPOS trace event), not a refactor
+25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	"stats: rej_short=%u rej_long=%u rej_envelope=%u rej_fifo_full=%u "	New text of the burst gate path (sflrc rx gate, FIFO statistics, FPOS trace event), not a refactor
+25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	"usage: sflrc rx gate on|off|show [open_db close_db hang_us preroll_us] | "	New text of the burst gate path (sflrc rx gate, FIFO statistics, FPOS trace event), not a refactor
+25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	#include "rx_burst.h"	New include of the burst gate path (rx_burst.c, lib/sdrdsp gate and classifier), not a refactor
+25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	#include <zsdr/sdrdsp_class.h>	New include of the burst gate path (rx_burst.c, lib/sdrdsp gate and classifier), not a refactor
+25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	#include <zsdr/sdrdsp_gate.h>	New include of the burst gate path (rx_burst.c, lib/sdrdsp gate and classifier), not a refactor
+25f7c167bd8878c2453559e6fe7dffbefbfb4339	include	#include <zsdr/sdrdsp_gate.h>	New include of the burst gate path (rx_burst.c, lib/sdrdsp gate and classifier), not a refactor

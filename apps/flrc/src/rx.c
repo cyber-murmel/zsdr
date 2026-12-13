@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * The live receiver: `sflrc rx start|stop|stats|frames|trace`.
+ * The live receiver: `sflrc rx start|stop|stats|frames|trace|gate`.
  *
  * CPU 1 runs zsdr_ring_run() (thread flrc_ring, cooperative): 16 MS/s box 4 filtered to 4 MS/s,
  * halved to 2 MS/s for the slow FLRC rates, the band mixed to 0 Hz (the LO sits 4 MHz below the
@@ -12,6 +12,11 @@
  * below 8 ms. A hole in the stage's stream ends the frame in progress (flrc_phy_flush()). Frames go
  * through a queue to `frames`; the carrier offset of every frame
  * with a good CRC goes to the crystal calibration (app_cal_feed()).
+ *
+ * `gate` (on by default) puts the burst path in front of that: a signal gate (rx_burst.c) scans
+ * every sample, copies the spans it opens into a FIFO in PSRAM, and the framer reads those spans
+ * from there, with a flush after each, so that it neither runs on noise nor has to keep up with
+ * the stage during a long burst. `gate off` is the path above, for comparison.
  */
 
 #include <errno.h>
@@ -36,6 +41,7 @@
 #include "app_shell.h"
 #include "modecfg.h"
 #include "rx.h"
+#include "rx_burst.h"
 #include "s3tx.h"
 
 #define U(x) ((unsigned int)(x))
@@ -51,6 +57,8 @@
 #define RING_RESTARTS   16U
 /* Samples one turn of the receive loop feeds the framer at most (the stage holds 16240). */
 #define FEED_MAX 512U
+/* Pieces of FEED_MAX samples the gate scans before the framer gets a turn. */
+#define SCAN_TURNS 16U
 #define WORK_BYTES 6144U
 #define FRAME_HEAD 16U
 #define TRACE_N    128U
@@ -61,9 +69,9 @@
 #define TX_PSRAM_KB                                                                                \
 	COND_CODE_1(CONFIG_APP_FLRC_TX,                                                            \
 		    (CONFIG_ZSDR_TX_DAC_RING_SAMPLES / 256 + CONFIG_APP_FLRC_TX_PRERENDER_KB), (0))
-BUILD_ASSERT(CONFIG_APP_CAP_KB + TX_PSRAM_KB + 32 +
+BUILD_ASSERT(CONFIG_APP_CAP_KB + TX_PSRAM_KB + CONFIG_APP_RX_BURST_KB + 32 +
 		     CONFIG_ESP_SPIRAM_HEAP_SIZE / 1024 <= CONFIG_ESP_SPIRAM_SIZE / 1024 - 16,
-	     "capture buffer, transmitter and PSRAM heap do not fit the PSRAM");
+	     "capture buffer, transmitter, burst FIFO and PSRAM heap do not fit the PSRAM");
 
 enum rx_state {
 	RX_IDLE = 0,
@@ -77,6 +85,7 @@ enum trace_ev {
 	EV_FULL,
 	EV_FLUSH,
 	EV_BURST, /* a long burst ended: a is the cycles it took */
+	EV_FPOS,  /* a frame's place in the stage: see frame_cb() */
 };
 
 /* A frame as `frames` prints it. */
@@ -135,6 +144,10 @@ static struct {
 static struct {
 	struct zsdr_stage_reader rd;
 	uint64_t expect, produced;
+	/* Stage position of the framer's sample 0 (its last flush), and of the end of the chunk it
+	 * is fed now: the framer's sample counts become stage positions, the base of rx.produced. */
+	uint64_t pos_base, feed_end;
+	bool span_open; /* burst path: the framer is inside a span */
 	bool first, gap_pending;
 	uint32_t gaps, lost, lapped, full, fill_max;
 	uint32_t frames, ok, crc_bad, q_drop, seq, ring_ended;
@@ -252,8 +265,11 @@ static void frame_cb(const struct flrc_phy_frame *frame, void *user)
 	if (frame->crc_present && frame->crc_ok) {
 		app_cal_feed((float)frame->cfo_hz);
 	}
-	trace_add(EV_FRAME, frame->sync_sample,
+	trace_add(EV_FRAME, rx.pos_base + frame->sync_sample,
 		  (int32_t)(frame->len | (uint32_t)rec.crc << 16), frame->cfo_hz);
+	trace_add(EV_FPOS, rx.pos_base + frame->sync_sample,
+		  (int32_t)(rx.feed_end - (rx.pos_base + frame->end_sample)),
+		  (int32_t)(frame->end_sample - frame->sync_sample));
 	if (k_msgq_put(&frame_q, &rec, K_NO_WAIT) != 0) {
 		static struct rx_frame old;
 
@@ -263,13 +279,45 @@ static void frame_cb(const struct flrc_phy_frame *frame, void *user)
 	}
 }
 
+/* @p got samples ending at stage position @p end_pos through the framer, with the cycle and burst
+ * accounting. Returns the cycles the framer took. */
+static uint32_t run_phy(const uint32_t *words, uint32_t got, uint64_t end_pos)
+{
+	const uint32_t t_feed = zsdr_ccount();
+	const bool burst_in = flrc_phy_in_burst(&phy);
+	uint32_t t_done;
+
+	rx.feed_end = end_pos;
+	flrc_phy_feed(&phy, (const int16_t *)(const void *)words, got);
+	t_done = zsdr_ccount();
+	if (burst_in || flrc_phy_in_burst(&phy)) {
+		rx.burst_cyc += t_done - t_feed;
+		rx.burst_samples += got;
+	}
+	const bool burst_out = flrc_phy_in_burst(&phy);
+
+	if (burst_out != rx.in_burst) {
+		const uint32_t cyc = (uint32_t)(rx.burst_cyc - rx.burst_mark);
+
+		if (!burst_out && cyc >= BURST_TRACE_CYC) {
+			trace_add(EV_BURST, end_pos, (int32_t)cyc, 0);
+		}
+		rx.burst_mark = rx.burst_cyc;
+		rx.in_burst = burst_out;
+	}
+	rx.work_cyc += t_done - t_feed;
+	rx.work_max = MAX(rx.work_max, t_done - t_feed);
+	rx.samples += got;
+	return t_done - t_feed;
+}
+
 /* What the stage holds, at most FEED_MAX samples, through the framer. A hole in the stream (or a
  * reader the sink lapped) is noted; the main loop then flushes. Returns the samples fed. */
 static uint32_t feed(void)
 {
 	const uint32_t *words;
 	uint64_t index;
-	uint32_t got, t_feed, t_done;
+	uint32_t got, framer_cyc;
 	const uint32_t t_start = zsdr_ccount();
 
 	got = zsdr_stage_peek(&rx.rd, &words, &index, FEED_MAX);
@@ -289,29 +337,7 @@ static uint32_t feed(void)
 	}
 	rx.first = false;
 	rx.fill_max = MAX(rx.fill_max, zsdr_stage_written() - rx.rd.pos); /* the backlog, samples */
-	t_feed = zsdr_ccount();
-	const bool burst_in = flrc_phy_in_burst(&phy);
-
-	flrc_phy_feed(&phy, (const int16_t *)(const void *)words, got);
-	t_done = zsdr_ccount();
-	if (burst_in || flrc_phy_in_burst(&phy)) {
-		rx.burst_cyc += t_done - t_feed;
-		rx.burst_samples += got;
-	}
-	const bool burst_out = flrc_phy_in_burst(&phy);
-
-	if (burst_out != rx.in_burst) {
-		const uint32_t cyc = (uint32_t)(rx.burst_cyc - rx.burst_mark);
-
-		if (!burst_out && cyc >= BURST_TRACE_CYC) {
-			trace_add(EV_BURST, rx.produced + got, (int32_t)cyc, 0);
-		}
-		rx.burst_mark = rx.burst_cyc;
-		rx.in_burst = burst_out;
-	}
-	rx.work_cyc += t_done - t_feed;
-	rx.work_max = MAX(rx.work_max, t_done - t_feed);
-	rx.samples += got;
+	framer_cyc = run_phy(words, got, rx.produced + got);
 	rx.produced += got;
 	rx.expect = index + got;
 	if (!zsdr_stage_advance(&rx.rd, got)) {
@@ -321,8 +347,93 @@ static uint32_t feed(void)
 		trace_add(EV_GAP, rx.produced, 0, 1);
 	}
 	/* the bookkeeping around the framer: the stats' drain cost */
-	rx.drain_cyc += (t_feed - t_start) + (zsdr_ccount() - t_done);
+	rx.drain_cyc += (zsdr_ccount() - t_start) - framer_cyc;
 	return got;
+}
+
+/* The burst path's samples through the framer: one piece of the oldest span in the FIFO. */
+static uint32_t feed_fifo(void)
+{
+	struct rx_burst_view view;
+
+	if (!rx_burst_peek(&view, FEED_MAX)) {
+		return 0;
+	}
+	if (!rx.span_open) {
+		rx.pos_base = view.base;
+		rx.span_open = true;
+	}
+	(void)run_phy(view.words, view.count, view.base + view.count);
+	rx.produced = view.base + view.count;
+	rx_burst_consume(view.count);
+	if (view.last) {
+		flrc_phy_flush(&phy);
+		rx.span_open = false;
+	}
+	return view.count;
+}
+
+/* The burst path's gate over what the stage holds, at most SCAN_TURNS pieces. */
+static uint32_t scan_stage(void)
+{
+	uint32_t scanned = 0;
+
+	rx.fill_max = MAX(rx.fill_max, zsdr_stage_written() - rx.rd.pos);
+	for (uint32_t turn = 0; turn < SCAN_TURNS; turn++) {
+		struct rx_burst_gap gap;
+		const uint32_t got = rx_burst_scan(FEED_MAX, &gap);
+
+		if (gap.hit) {
+			rx.gaps++;
+			rx.lost += gap.lost;
+			rx.lapped = rx.rd.lapped;
+			trace_add(EV_GAP, rx_burst_stage_pos(), (int32_t)gap.lost, gap.lapped);
+		} else if (got == 0U) {
+			break;
+		}
+		scanned += got;
+	}
+	return scanned;
+}
+
+/* The burst path went on, off or started over: the framer starts over at the stage position of the
+ * reader (what it held is lost, as at a hole). */
+static void switch_path(uint64_t stage_pos)
+{
+	flrc_phy_flush(&phy);
+	trace_add(EV_FLUSH, stage_pos, 0, 1);
+	rx.produced = stage_pos;
+	rx.pos_base = stage_pos;
+	rx.span_open = false;
+	rx.gap_pending = false;
+	rx.first = true;
+}
+
+static void poll_burst_path(void)
+{
+	const uint64_t stage_pos = rx_burst_active() ? rx_burst_stage_pos() : rx.produced;
+
+	if (rx_burst_poll(stage_pos)) {
+		switch_path(stage_pos);
+	}
+}
+
+static bool feed_once(void)
+{
+	if (rx_burst_active()) {
+		const uint32_t scanned = scan_stage();
+
+		return (scanned | feed_fifo()) != 0U;
+	}
+	if (rx.gap_pending) {
+		/* the frames before the hole, then the receiver starts over */
+		flrc_phy_flush(&phy);
+		rx.pos_base = rx.produced;
+		trace_add(EV_FLUSH, rx.produced, 0, 0);
+		rx.gap_pending = false;
+		return true;
+	}
+	return feed() != 0U;
 }
 
 static void rx_loop(void)
@@ -333,14 +444,8 @@ static void rx_loop(void)
 			rx.err = ring_tot.ret;
 			break;
 		}
-		if (rx.gap_pending) {
-			/* the frames before the hole, then the receiver starts over */
-			flrc_phy_flush(&phy);
-			trace_add(EV_FLUSH, rx.produced, 0, 0);
-			rx.gap_pending = false;
-			continue;
-		}
-		if (feed() == 0U) {
+		poll_burst_path();
+		if (!feed_once()) {
 			k_usleep(100);
 		}
 	}
@@ -360,6 +465,7 @@ static void phy_run(void)
 	if (ret == 0) {
 		zsdr_stage_init(phy_half);
 		zsdr_stage_reader_init(&rx.rd);
+		rx_burst_attach(&phy_cfg, &rx.rd);
 		atomic_set(&ring_stop_req, 0);
 		k_sem_reset(&ring_done);
 		k_sem_give(&ring_go);
@@ -631,6 +737,9 @@ static int cmd_stop(const struct shell *sh, size_t argc, char **argv)
  *  stats: idle_cyc_per_sample_x100= burst_cyc_per_sample_x100= burst_samples= (feeds that began or
  *         ended inside a burst count as burst)
  *  stats: ring_idle_pct_x10= (the ring CPU's spare time in the runs that ended: after rx stop)
+ *  stats: gate= class= opens= open_samples= fifo_fill_max= (samples) fifo_overruns= spans=
+ *         rebaselines=; rej_short= rej_long= rej_envelope= rej_fifo_full= class_ok=
+ *         env_max_q8= scan_cyc_per_sample_x100= (the burst path, see `gate`)
  */
 static int cmd_stats(const struct shell *sh, size_t argc, char **argv)
 {
@@ -671,6 +780,7 @@ static int cmd_stats(const struct shell *sh, size_t argc, char **argv)
 		    U(samples > rx.burst_samples ? (uint32_t)((work - rx.burst_cyc) * 100U / (samples - rx.burst_samples)) : 0U),
 		    U(rx.burst_samples != 0U ? (uint32_t)(rx.burst_cyc * 100U / rx.burst_samples) : 0U),
 		    U((uint32_t)rx.burst_samples));
+	rx_burst_print_stats(sh);
 	shell_print(sh, "stats: ring_idle_pct_x10=%u",
 		    U(ring_tot.elapsed_us == 0U ? 0U : (uint32_t)(ring_tot.idle_cycles * 10U * 100U /
 			(ring_tot.elapsed_us * (sys_clock_hw_cycles_per_sec() / 1000000U)))));
@@ -710,14 +820,17 @@ static int cmd_frames(const struct shell *sh, size_t argc, char **argv)
 
 /*
  * trace [on|off|clear|<n>]: the last n events (default 32), oldest first.
- *  trace: i=<index> ev=<FRAME|GAP|FULL|FLUSH> pos=<input sample> a=<int> b=<int>
+ *  trace: i=<index> ev=<FRAME|GAP|FULL|FLUSH|BURST|FPOS> pos=<stage sample> a=<int> b=<int>
  * FRAME: pos the sync word's end, a = len | crc << 16 (0 bad, 1 ok, 2 none), b the carrier
  * offset; GAP: a samples lost; FULL: a samples the PHY's ring had no room for; FLUSH: the receiver
- * started over after a gap.
+ * started over after a gap (b=1: the burst path went on or off);
+ * FPOS: a frame's place in the stage's time base (the one of FLUSH and GAP), pos the sync word's
+ * end, a the samples the framer had been fed past the frame's end when it came out, b the frame's
+ * length in samples (sync end to frame end).
  */
 static int cmd_trace(const struct shell *sh, size_t argc, char **argv)
 {
-	static const char *const ev_name[] = {"?", "FRAME", "GAP", "FULL", "FLUSH", "BURST"};
+	static const char *const ev_name[] = {"?", "FRAME", "GAP", "FULL", "FLUSH", "BURST", "FPOS"};
 	struct trace_buf *trc = &trace_buf[0];
 	uint32_t count = 32, written = trc->wr, first;
 
@@ -758,6 +871,10 @@ static const struct shell_static_entry rx_entries[] = {
 	SHELL_CMD(stats, NULL, "PHY, ring and CPU statistics", cmd_stats),
 	SHELL_CMD_ARG(frames, NULL, "[clear]: the queued frames, one line each", cmd_frames, 1, 1),
 	SHELL_CMD_ARG(trace, NULL, "[on|off|clear|<n>]: event trace", cmd_trace, 1, 1),
+	SHELL_CMD_ARG(gate, NULL,
+		      "on|off|show [open_db close_db hang_us preroll_us] | class on|off|log | "
+		      "servo on|off|show: the burst gate and its FIFO",
+		      rx_burst_cmd, 2, 5),
 #ifdef CONFIG_ZSDR_FLRC_PROF
 	SHELL_CMD_ARG(prof, NULL, "[reset]: cycles per receiver stage", flrc_rx_prof_cmd, 1, 1),
 #endif

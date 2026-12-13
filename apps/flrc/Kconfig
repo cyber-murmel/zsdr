@@ -48,6 +48,8 @@ config APP_RX
 	bool
 	default y
 	select ZSDR_FLRC
+	select ZSDR_SDRDSP
+	select ZSDR_SDRDSP_GATE
 	select ZSDR_APP_CAL_RUN
 	help
 	  The live receiver (src/rx.c): lib/flrc on the ring's stage, and the frames' carrier
@@ -89,6 +91,16 @@ config APP_RX_FRAMES
 	int "Live receiver: frames queued for `sflrc rx frames`"
 	default 128
 	range 8 1024
+
+config APP_RX_BURST_KB
+	int "Live receiver: burst FIFO in PSRAM, KiB"
+	default 256
+	range 16 2048
+	help
+	  The signal gate (`sflrc rx gate`) copies each open span of the stage's samples, 4 bytes a
+	  sample, into this FIFO, and the framer decodes from it in its own time: the framer may lag
+	  the stage by as many samples as it holds (256 KiB are 65536 samples, 32 ms at 2 MS/s).
+	  A span that does not fit is dropped and counted.
 
 rsource "../../lib/app_common/Kconfig"
 source "samples/subsys/usb/common/Kconfig.sample_usbd"
