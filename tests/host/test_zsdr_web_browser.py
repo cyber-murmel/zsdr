@@ -18,12 +18,13 @@ import time
 import pytest
 
 from conftest import REPO
-from zsdr_web_dist import build_dist
 import websdr_margins as wm
 
 pytest.importorskip("playwright")
 pytest.importorskip("websockets")
 from playwright.sync_api import sync_playwright  # noqa: E402
+
+pytestmark = pytest.mark.usefixtures("dist_built")
 
 RATE_SPS = 2500000
 FFT_SIZE = 1024
@@ -36,7 +37,6 @@ WINDOW_S = 10
 
 @pytest.fixture(scope="module")
 def mock_url():
-    build_dist()
     proc = subprocess.Popen([sys.executable, str(REPO / "apps/websdr/tools/mock_server.py"), "--port", "0",
                              "--rate", str(RATE_SPS)], stdout=subprocess.PIPE, text=True)
     port = re.search(r":(\d+)/", proc.stdout.readline()).group(1)

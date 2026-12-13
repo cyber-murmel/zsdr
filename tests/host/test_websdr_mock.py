@@ -19,6 +19,8 @@ pytest.importorskip("websockets")
 pytest.importorskip("numpy")
 from websockets.sync.client import connect  # noqa: E402
 
+pytestmark = pytest.mark.usefixtures("dist_built")
+
 TOOLS = REPO / "apps/websdr/tools"
 RATE = 1000000
 TONE_AMPLITUDE = 64

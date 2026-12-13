@@ -53,7 +53,8 @@ import install_www  # noqa: E402
 
 BOARD_URL = os.environ.get("ZSDR_BOARD_URL", "")
 PAGE_URL = os.environ.get("ZSDR_PAGE_URL", BOARD_URL)   # where the page is loaded from (apps/websdr/tools/board_proxy.py)
-pytestmark = pytest.mark.skipif(not BOARD_URL, reason="no board: set ZSDR_BOARD_URL=http://<board>/")
+pytestmark = [pytest.mark.skipif(not BOARD_URL, reason="no board: set ZSDR_BOARD_URL=http://<board>/"),
+              pytest.mark.usefixtures("dist_built")]
 
 GL_ARGS = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"]
 SOAK = float(os.environ.get("ZSDR_SOAK", "1"))

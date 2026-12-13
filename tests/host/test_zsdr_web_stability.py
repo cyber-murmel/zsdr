@@ -25,6 +25,8 @@ pytest.importorskip("playwright")
 pytest.importorskip("websockets")
 from playwright.sync_api import sync_playwright  # noqa: E402
 
+pytestmark = pytest.mark.usefixtures("dist_built")
+
 GL_ARGS = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"]
 RATE_SPS = 1250000
 HASH = f"#rate={RATE_SPS}&fft=1024&rps=60&window=1&running=1"

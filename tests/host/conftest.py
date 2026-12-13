@@ -537,3 +537,11 @@ def fsk_clib(tmp_path_factory):
                                  ctypes.c_float, ctypes.c_void_p, ctypes.c_size_t,
                                  ctypes.POINTER(ctypes.c_float)]
     return lib
+
+
+@pytest.fixture(scope="session")
+def dist_built():
+    """web/zsdr-web/dist is current (make, once per session). The files that serve it apply this through
+    `pytestmark = pytest.mark.usefixtures("dist_built")`, so a stale dist can never be served."""
+    from zsdr_web_dist import build_dist
+    return build_dist()
