@@ -2,7 +2,7 @@
 // Starts what main.js of web/zsdr-web starts (the rx worker, the DSP worker and the MessageChannel between them),
 // loads the Qt app and hands every worker message to C++ (src/bridge.cpp, the embind functions zsdr_on_*).
 // Messages that arrive before the Qt module is up are queued in order. C++ answers through zsdr_command().
-import { run_gpu_check, gpu_without_webgl2 } from "./gpu_check.js";
+import { run_gpu_check, gpu_without_webgl2, describe_missing_webgl2 } from "./gpu_check.js";
 
 const INFO_RETRY_FIRST_MS = 1000;
 const INFO_RETRY_MAX_MS = 8000;
@@ -63,14 +63,25 @@ function call_qt(name, ...args) {
   if (name === "zsdr_on_rows") hook.qt_rows_dropped++;
 }
 
+class WebGL2UnavailableError extends Error {
+  constructor() {
+    super("WebGL2 is not available in this browser");
+  }
+}
+
+// The text of the JS page: what failed, and for a browser without WebGL2 the way out. The element is the one
+// style.css of the JS page calls #status-message.
+function show_start_error(error) {
+  const text = `Cannot start: ${error.message || error}`;
+  const advice = error instanceof WebGL2UnavailableError ? `. ${describe_missing_webgl2(location.origin)}` : "";
+  document.getElementById("status-message").textContent = text + advice;
+}
+
 function show_load_failure(error) {
   qt_failed = true;
   pending.length = 0;
   console.error(error);
-  const message = document.createElement("pre");
-  message.style.color = "white";
-  message.textContent = `Cannot load the Qt app: ${error.message || error}`;
-  document.body.append(message);
+  show_start_error(error);
 }
 
 // The options of the controls: freq_mhz, rate, gain ("auto" or dB) and running go to the board as the controls
@@ -220,14 +231,19 @@ function check_gpu() {
   const gl = document.createElement("canvas").getContext("webgl2");
   if (gl === null) {
     hook.gpu = gpu_without_webgl2();
-    return;
+    throw new WebGL2UnavailableError();
   }
   run_gpu_check(gl, document.getElementById("gpu-anchor"), (gpu) => { hook.gpu = gpu; });   // not awaited
   gl.getExtension("WEBGL_lose_context")?.loseContext();   // the renderer was read before run_gpu_check's first await
 }
 
 async function start() {
-  check_gpu();
+  try {
+    check_gpu();
+  } catch (error) {
+    show_load_failure(error);   // nothing to start: Qt needs the context as well
+    return;
+  }
   dsp_worker.onmessage = handle_worker_message;
   rx_worker.onmessage = handle_worker_message;   // only errors
   dsp_worker.onerror = (event) => call_qt("zsdr_on_error", `worker: ${event.message}`);

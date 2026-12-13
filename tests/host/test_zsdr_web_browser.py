@@ -1,10 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """zsdr-web and zsdr-qt in headless Chromium (Playwright) against the mock server: the page, the wasm core, the
 views and the board contract end to end. Every test runs on both pages (the `app` fixture); what the JS page shows in
-DOM elements is read from the hooks of window.zsdr on the Qt page (the helpers below), and what only the JS page
-has yet is marked with `js_only`. The mock carries a CW tone and short FSK bursts at known offsets
-(/info tone_hz, burst_hz); the bursts are shorter than one row, so they must show in the max row and stay
-small in the mean row.
+DOM elements is read from the hooks of window.zsdr on the Qt page (the helpers below). The mock carries a CW
+tone and short FSK bursts at known offsets (/info tone_hz, burst_hz); the bursts are shorter than one row, so they
+must show in the max row and stay small in the mean row.
 
 Working command (NixOS, from the repository root):
   PW=$(nix-build '<nixpkgs>' -A playwright-driver.browsers --no-out-link)
@@ -55,15 +54,6 @@ def dist(app):
     if app == "zsdr-qt" and shutil.which("qt-cmake") is None:
         pytest.skip("qt-cmake of Qt for wasm is not on PATH: run inside nix-shell web/zsdr-qt/shell.nix")
     return build_dist(app)
-
-
-@pytest.fixture
-def js_only(app):
-    """js_only(reason) at the start of a test skips it on the Qt page; the reason names the gap."""
-    def skip_on_qt(reason):
-        if app == "zsdr-qt":
-            pytest.skip(f"JS page only, {reason}")
-    return skip_on_qt
 
 
 def start_mock(dist):
@@ -349,12 +339,7 @@ def test_a_busy_main_thread_shows_in_its_lateness(page):
     page.wait_for_function("window.zsdr.load.main.late_mean_ms >= 3", polling=50, timeout=5000)
 
 
-START_ERROR_TEXT = {"zsdr-web": "document.getElementById('status-message')?.textContent",
-                    "zsdr-qt": "window.zsdr?.qt_status"}
-
-
-def webgl2_message(app):
-    return f"/WebGL2/.test({START_ERROR_TEXT[app]} || '')"
+WEBGL2_MESSAGE = "/WebGL2/.test(document.getElementById('status-message')?.textContent || '')"   # both pages
 
 
 VULKAN_FLAG = "--enable-features=Vulkan"
@@ -445,9 +430,9 @@ def test_gpu_hint_dismissed_stays_away_after_a_reload(open_gpu_page):
     assert not hint_shown(page)
 
 
-def test_gpu_hint_absent_for_a_gpu_renderer_even_without_webgpu(open_gpu_page, app):
+def test_gpu_hint_absent_for_a_gpu_renderer_even_without_webgpu(open_gpu_page):
     page = open_gpu_page(GPU_ARGS, init_script="delete Navigator.prototype.gpu;",   # WebGPU missing, WebGL on the GPU
-                         ready=f"(window.zsdr && window.zsdr.gpu) || {webgl2_message(app)}")
+                         ready=f"(window.zsdr && window.zsdr.gpu) || {WEBGL2_MESSAGE}")
     if page.evaluate("window.zsdr.gpu === null || window.zsdr.gpu.webgl_software"):
         pytest.skip("no GPU on this host: no WebGL2 or only a software renderer")
     assert not hint_shown(page)
@@ -461,17 +446,14 @@ def test_gpu_hint_does_not_wait_for_a_hanging_webgpu_adapter(open_gpu_page):
     page.wait_for_function("window.zsdr.gpu.webgpu === false", timeout=6000)   # the 2 s timeout
 
 
-def test_gpu_hint_missing_webgl2_is_said_with_the_command_line(open_gpu_page, app, js_only):
-    js_only("qt gap: start errors (plan step 6): no 'Cannot start' text with the Chromium command line when WebGL2 "
-            "is missing")
-    page = open_gpu_page(GL_ARGS, init_script=NO_WEBGL2, ready=webgl2_message(app))
+def test_gpu_hint_missing_webgl2_is_said_with_the_command_line(open_gpu_page):
+    page = open_gpu_page(GL_ARGS, init_script=NO_WEBGL2, ready=WEBGL2_MESSAGE)
     assert page.evaluate("window.zsdr.gpu.webgl_renderer") is None
     text = page.locator("#status-message").inner_text()
     assert f"chromium {VULKAN_FLAG}" in text and "chrome://gpu" in text, text
 
 
-def test_gpu_hint_another_start_error_gives_no_gpu_advice(open_gpu_page, js_only):
-    js_only("qt gap: start errors (plan step 6): no plain 'Cannot start: <msg>' text for another start error")
+def test_gpu_hint_another_start_error_gives_no_gpu_advice(open_gpu_page):
     broken = "HTMLCanvasElement.prototype.getContext = function () { throw new Error('shader boom'); };"
     page = open_gpu_page(GL_ARGS, init_script=broken,
                          ready="/shader boom/.test(document.getElementById('status-message')?.textContent || '')")

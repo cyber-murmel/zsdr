@@ -959,7 +959,7 @@ def test_a_qt_app_that_does_not_load_shows_the_error_and_queues_nothing(mock_url
     try:
         page.route("**/zsdr_qt.wasm", lambda route: route.fulfill(status=404, body="gone"))
         page.goto(mock_url)
-        page.wait_for_function("document.body.innerText.includes('Cannot load the Qt app')", timeout=LOAD_TIMEOUT_MS)
+        page.wait_for_function("document.body.innerText.includes('Cannot start:')", timeout=LOAD_TIMEOUT_MS)
         page.wait_for_function("window.zsdr.ready && window.zsdr.info !== null", timeout=LOAD_TIMEOUT_MS)
         assert page.evaluate("[window.zsdr.qt_failed, window.zsdr.qt_pending]") == [True, 0]   # show_load_failure
         page.evaluate("window.zsdr.configure({ running: true, freq_mhz: 2440 }); window.zsdr.set_band('ble', false)")
