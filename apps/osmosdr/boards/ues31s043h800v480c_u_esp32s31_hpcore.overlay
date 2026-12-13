@@ -17,7 +17,7 @@ zephyr_udc0: &usb_otg {
 
 /*
  * The flash layout MCUboot and the image agree on (sysbuild.cmake), apps/multiapp's: Espressif's 8 MB
- * table at 0x2000 (two 3840 KiB slots, the storage partition at 0x7b0000), the calibration and FAT
- * partitions it adds are not used here.
+ * table at 0x2000 (two 3840 KiB slots, the storage partition at 0x7b0000), and the calibration partition
+ * (chosen for the settings in calstore_s31.overlay); the FAT partition it adds is not used here.
  */
 #include "../../../lib/app_common/dts/partitions_s31.dtsi"

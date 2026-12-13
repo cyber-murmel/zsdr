@@ -829,7 +829,8 @@ config ZSDR_CALSTORE
 	  zsdr_init() applies the stored one before it first tunes. The
 	  app chooses the settings backend: lib/app_common/calstore.conf and
 	  calstore.overlay set up the file backend on a FAT volume in
-	  the storage partition.
+	  the storage partition; calstore_s31.conf sets up ZMS in the
+	  calibration partition of the ESP32-S31.
 
 config ZSDR_FREQ_CORR_DEFAULT_PPB
 	int "Crystal correction in force until a calibration is applied, ppb"

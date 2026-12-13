@@ -126,8 +126,8 @@ CH340, ``/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0``.
 - The image boots through MCUboot and is signed with MCUboot's public development key unless
   ``-DSB_CONFIG_BOOT_SIGNATURE_KEY_FILE=<key>`` names another.
 - The flash layout is ``apps/multiapp``'s.
-- The crystal correction's storage partition moved: a calibration made with v0.4.0-rc1 is not
-  found, so calibrate again (there is no migration).
+- The crystal correction is kept in the ``calibration`` partition, as in ``apps/multiapp``.
+  A calibration made before is not found, so calibrate again (there is no migration).
 - The image has no software reset, no shell and no watchdog. The reset button pulls the chip's
   enable pin and resets everything; a fatal error halts.
 - The offsets, the layout and the reason are in

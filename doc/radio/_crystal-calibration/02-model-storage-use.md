@@ -28,7 +28,7 @@ The WHY2025 badge's C6 has no room for a store, because its image fills SRAM blo
 :::{dropdown} Settings backend per app
 - The app picks the settings backend. `lib/app_common/calstore.conf` sets the file backend at `/FLASH:/settings`, the FAT volume name the MicroPython platforms use.
 - `lib/app_common/calstore.overlay` puts that volume on the storage partition for apps that have none. It is automounted and formatted on first mount.
-- The S31 loader keeps the record in a partition of its own, `calibration` (16 KiB), on ZMS settings (`lib/app_common/dts/partitions_s31.dtsi`). It does not use the FAT volume.
+- On the S31, `apps/multiapp`, `osmosdr` and `rfprobe` keep the record in a partition of its own, `calibration` (16 KiB), on ZMS settings (`lib/app_common/calstore_s31.conf`, `calstore_s31.overlay`, `lib/app_common/dts/partitions_s31.dtsi`). It does not use the FAT volume. A record in the old FAT file is not read: recalibrate after updating.
 :::
 
 ## Calibrating a board

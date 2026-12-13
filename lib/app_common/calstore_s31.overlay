@@ -1,0 +1,12 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * The settings of calstore_s31.conf on the "calibration" partition (cal_partition). The app's
+ * board or SoC overlay includes dts/partitions_s31.dtsi, which defines it.
+ */
+
+/ {
+	chosen {
+		zephyr,settings-partition = &cal_partition;
+	};
+};

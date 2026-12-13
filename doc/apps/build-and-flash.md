@@ -51,8 +51,8 @@ Steps for a XIAO ESP32S3 with [multiapp](../../apps/multiapp/README.rst); the RE
 - Every ESP32-S31 app (the CoreBoard's and the VIEWE board's) is built with `west build --sysbuild` too. Only `samples/tx_tone` is a plain build there; `samples/capture` is sysbuild, as its `sample.yaml` says.
 - On the ESP32-S31, MCUboot verifies ED25519 signatures. The image is signed with MCUboot's public development key (`root-ed25519.pem` in its tree). `-DSB_CONFIG_BOOT_SIGNATURE_KEY_FILE=<key>` names another key.
 - On the ESP32-S31, `west flash` writes MCUboot and the signed image to the offsets in [Flash layout](../dev/flash-layout.md#esp32-s31).
-- The release's ESP32-S31 `merged.bin` holds both and is written at the start of flash. The one of `apps/multiapp` also holds the FAT volume. It is padded with 0xFF over the two calibration locations, so it erases the crystal calibration: calibrate again after it.
-- `osmosdr` (ESP32-S31) and `rfprobe` keep the calibration in `storage_partition`. The offsets are in [Flash layout](../dev/flash-layout.md#esp32-s31).
+- The release's ESP32-S31 `merged.bin` holds both and is written at the start of flash. The one of `apps/multiapp` also holds the FAT volume. It is padded with 0xFF over the calibration partition and the old storage partition, so it erases the crystal calibration: calibrate again after it.
+- On the ESP32-S31, `apps/multiapp`, `osmosdr` and `rfprobe` keep the calibration in the `calibration` partition. A calibration stored in the old FAT file is not read: recalibrate after updating. The offsets are in [Flash layout](../dev/flash-layout.md#esp32-s31).
 - Most ESP32-S31 apps share one MCUboot image and the flash layout of `apps/multiapp`. Its files are `lib/app_common/sysbuild/mcuboot_s31.cmake`, `Kconfig.s31` and `lib/app_common/dts/partitions_s31.dtsi`.
 - That layout is Espressif's 8 MB table with two slots. It adds a `calibration` partition and the FAT volume; sizes and offsets are in [Flash layout](../dev/flash-layout.md#esp32-s31).
 - Two apps do not include `mcuboot_s31.cmake`. Their own `sysbuild.cmake` sets MCUboot up: `apps/multiapp` and `apps/micropython`.

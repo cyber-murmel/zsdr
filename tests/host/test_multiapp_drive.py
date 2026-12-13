@@ -1071,11 +1071,51 @@ def test_the_s31_host_keeps_the_calibration_in_that_partition_with_zms():
     assert "multiapp" not in store.replace("apps/multiapp", "") and "STORE_BEGIN" not in store
 
 
-def test_the_standalone_apps_and_other_boards_keep_their_calibration_backends():
+def _s31_platforms():
+    import yaml
+    found = set()
+    for rel in ("apps/osmosdr/sample.yaml", "tests/bench/rfprobe/sample.yaml"):
+        for test in yaml.safe_load((REPO / rel).read_text())["tests"].values():
+            found.update(p for p in test.get("platform_allow", []) if "esp32s31" in p)
+    return found
+
+
+def test_the_standalone_s31_apps_share_the_calibration_partition_fragment():
+    conf = (REPO / "lib/app_common/calstore_s31.conf").read_text()
+    assert "CONFIG_SETTINGS_ZMS=y" in conf and "CONFIG_SETTINGS_FILE" not in conf
+    overlay = (REPO / "lib/app_common/calstore_s31.overlay").read_text()
+    assert "zephyr,settings-partition = &cal_partition;" in overlay
+    for rel in ("apps/osmosdr/CMakeLists.txt", "tests/bench/rfprobe/CMakeLists.txt"):
+        text = (REPO / rel).read_text()
+        assert re.search(r"^include\(.*/lib/app_common/calstore_s31\.cmake\)", text, re.M), rel
+    # The overlays that define cal_partition for the two apps' S31 images.
+    for rel in ("apps/osmosdr/boards/esp32s31_function_coreboard_esp32s31_hpcore.overlay",
+                "apps/osmosdr/boards/ues31s043h800v480c_u_esp32s31_hpcore.overlay",
+                "tests/bench/rfprobe/socs/esp32s31_hpcore.overlay"):
+        assert re.search(r'^#include ".*dts/partitions_s31\.dtsi"', (REPO / rel).read_text(), re.M), rel
+    # The board match covers every S31 platform the two apps list.
+    cmake = (REPO / "lib/app_common/calstore_s31.cmake").read_text()
+    regex = re.search(r'if\(app_board MATCHES "([^"]+)"\)', cmake).group(1)
+    platforms = _s31_platforms()
+    assert platforms
+    for platform in platforms:
+        assert re.search(regex, platform), platform
+
+
+def test_the_other_apps_and_boards_keep_their_calibration_backends():
     conf = (REPO / "lib/app_common/calstore.conf").read_text()
     assert "CONFIG_SETTINGS_FILE=y" in conf and "CONFIG_ZMS" not in conf
     assert "calibration" not in (MULTIAPP / "boards/partitions.dtsi").read_text()
     assert "calibration" not in (MULTIAPP / "sysbuild/mcuboot.overlay").read_text()
+    # rfprobe: calstore.conf on every board but the S31 (its own fragment) and the C5-Zero.
+    rfprobe = (REPO / "tests/bench/rfprobe/CMakeLists.txt").read_text()
+    cond = re.search(r"^if\((.*calstore_s31.*)\)\n  list\(APPEND EXTRA_CONF_FILE .*calstore\.conf",
+                     rfprobe, re.M)
+    assert cond, "rfprobe's calstore.conf branch"
+    assert "NOT calstore_s31" in cond.group(1) and "waveshare_esp32c5_zero" in cond.group(1)
+    # The S3 apps keep ZMS on the storage partition.
+    for app in ("lora", "flrc"):
+        assert "calstore_zms.cmake" in (REPO / "apps" / app / "CMakeLists.txt").read_text(), app
 
 
 def test_the_usb_thread_is_the_one_zephyr_names_usbd():

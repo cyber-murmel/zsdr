@@ -2,10 +2,10 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * The crystal calibration in Zephyr settings, key "zsdr/cal", with a version word. The
- * app picks the backend; the apps here use the file backend on a FAT volume in the
- * storage partition (lib/app_common/calstore.conf and calstore.overlay), apps/multiapp on the
- * ESP32-S31 settings on ZMS in a partition of its own, so that the device never writes the FAT
- * volume the PC may have as a USB drive.
+ * app picks the backend; the ESP32-S31 apps use settings on ZMS in a partition of its own
+ * (lib/app_common/calstore_s31.conf), so that the device never writes the FAT volume the PC may
+ * have as a USB drive; the other apps the file backend on a FAT volume in the storage partition
+ * (lib/app_common/calstore.conf and calstore.overlay).
  */
 
 #include <errno.h>

@@ -2,10 +2,12 @@
 
 cmake_minimum_required(VERSION 3.20.0)
 
-# The crystal calibration ("probe cal") kept in settings on the storage partition, with the
-# die temperature ("probe temp"). Not the settings volume on the ESP32-C5-Zero: its SRAM has
-# no room for it beside the calibration's work memory (its board file keeps the sensor).
-if(NOT BOARD MATCHES "^waveshare_esp32c5_zero")
+# The crystal calibration ("probe cal") kept in settings, with the die temperature ("probe temp"):
+# on ZMS in the calibration partition on the ESP32-S31 (calstore_s31.*), a FAT file on the storage
+# partition elsewhere (calstore.*). Not on the ESP32-C5-Zero: its SRAM has no room for it beside
+# the calibration's work memory (its board file keeps the sensor).
+include(${CMAKE_CURRENT_LIST_DIR}/../../../lib/app_common/calstore_s31.cmake)
+if(NOT calstore_s31 AND NOT app_board MATCHES "^waveshare_esp32c5_zero")
   list(APPEND EXTRA_CONF_FILE ${CMAKE_CURRENT_LIST_DIR}/../../../lib/app_common/calstore.conf)
   list(APPEND EXTRA_DTC_OVERLAY_FILE ${CMAKE_CURRENT_LIST_DIR}/../../../lib/app_common/calstore.overlay)
 endif()

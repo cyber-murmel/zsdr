@@ -13,13 +13,14 @@ This page lists the flash offsets and partitions the guide pages leave out: wher
 | MCUboot | 0x2000 | verifies ED25519 | `lib/app_common/sysbuild/mcuboot_s31.cmake` |
 | Signed image, slot 0 | 0x20000 | `west flash` writes it here | `west flash` of a sysbuild build |
 | Release `merged.bin` | 0x0 | holds MCUboot and the image | release assets |
-| `storage_partition` (calibration of `osmosdr` and `rfprobe`) | 0x7b0000 | 0xfb0000 until v0.4.0-rc1 | `osmosdr` and `rfprobe` |
-| `calibration` partition | 0x7e0000 | 16 KiB | `lib/app_common/dts/partitions_s31.dtsi` |
+| `storage_partition` | 0x7b0000 | 0xfb0000 until v0.4.0-rc1; no S31 app writes it | `lib/app_common/dts/partitions_s31.dtsi` |
+| `calibration` partition | 0x7e0000 | 16 KiB, the crystal calibration of `apps/multiapp`, `osmosdr` and `rfprobe` (ZMS settings) | `lib/app_common/dts/partitions_s31.dtsi` |
 | FAT volume | 0x800000 | 8 MiB | `lib/app_common/dts/partitions_s31.dtsi` |
 
 - The table is Espressif's 8 MB one with two slots of 3840 KiB. Most S31 apps share it with `apps/multiapp` (`Kconfig.s31`, `partitions_s31.dtsi`).
 - `apps/multiapp`'s release `merged.bin` also holds the FAT volume. It is padded with 0xFF over 0x7b0000 and 0x7e0000, so it erases the crystal calibration: calibrate again after it.
 - `apps/micropython` on the VIEWE board uses `sysbuild/mcuboot_p4.overlay` and `lib/app_common/dts/partitions_p4.dtsi`: the same 8 MB table without the `calibration` partition.
+- `apps/multiapp`, `osmosdr` and `rfprobe` keep its calibration in the `calibration` partition, so the device never writes the FAT volume. A calibration stored earlier in the FAT file `/FLASH:/settings` is not read: recalibrate after updating.
 - To write an S31 by hand: MCUboot and the image with `west flash`, the volume with `west dfu --storage`, or the release's `.bin` at 0x0 with `esptool`.
 
 ## ESP32-S3

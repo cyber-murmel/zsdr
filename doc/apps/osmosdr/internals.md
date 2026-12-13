@@ -45,7 +45,7 @@ The image boots through MCUboot (sysbuild, `Kconfig.sysbuild`, `sysbuild.cmake`)
 
 - The flash layout and MCUboot's trimmed configuration are `apps/multiapp`'s (`boards/` includes the layout too): Espressif's 8 MB table, two 3840 KiB slots, MCUboot in 56 KB, ED25519.
 - The image is signed with MCUboot's public development key (`root-ed25519.pem` in its tree) unless `-DSB_CONFIG_BOOT_SIGNATURE_KEY_FILE=<key>` names another.
-- In that layout the storage partition, with the crystal correction's settings, is at 0x7b0000. On v0.4.0-rc1 it was at 0xfb0000: a crystal calibration made then is not found, so calibrate again (there is no migration).
+- In that layout the crystal correction's settings (ZMS) are in the `calibration` partition at 0x7e0000. A calibration made earlier (v0.4.0-rc1, or in the FAT file) is not found: calibrate again (there is no migration).
 - The image has no software reset (no `CONFIG_REBOOT`, no shell, no watchdog), so nothing has to stop the ring's DMA before a CPU reset. A CPU reset does not reset that DMA, and MCUboot's second stage, loaded into TCM groups 1 to 3, would meet it in group 2.
 - A fatal error halts. The reset button (and the UART bridge's RTS) pulls the chip's enable pin, which resets everything.
 

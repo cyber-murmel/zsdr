@@ -151,15 +151,13 @@ Its apps use the USB-A socket J4 (high speed) or the RJ45 for data.
   sign an image that their bootloader boots. A build with another key names it with
   `-DSB_CONFIG_BOOT_SIGNATURE_KEY_FILE=<key>` (`ZSDR_SIGNING_KEY` is multiapp's only).
 - Upgrading from v0.4.0-rc1: `osmosdr` (then `osmosdr_hs`), on both boards, now uses multiapp's 8 MB flash layout
-  (`lib/app_common/dts/partitions_s31.dtsi`), the one MCUboot needs. The settings volume, the
-  `storage_partition`, moved from 0xfb0000 to 0x7b0000. A crystal calibration made on rc1 stays at the old
-  offset and is not found: run the crystal calibration again after flashing, with `zsdr_usb cal-set -p <ppb>` from the tools tarball against `osmosdr` (see
-  [crystal calibration](https://github.com/cyber-murmel/zsdr/blob/main/doc/radio/crystal-calibration.md)).
+  (`lib/app_common/dts/partitions_s31.dtsi`), the one MCUboot needs. On the S31, `multiapp`, `osmosdr` and `rfprobe`
+  now keep the crystal calibration in the `calibration` partition (0x7e0000), not in a settings file on the
+  `storage_partition`. A calibration made before is not found: run the crystal calibration again after flashing
+  (see [crystal calibration](https://github.com/cyber-murmel/zsdr/blob/main/doc/radio/crystal-calibration.md)).
   There is no migration: until 1.0 calibration data is not kept across upgrades.
 - v0.4.0-rc1's `esp-sdr-multiapp-v0.4.0-rc1-esp32s31_function_coreboard.bin` wrote multiapp's FAT volume (the llext
   apps) at 0x400000, inside the update slot, and not at 0x800000, where the partition is: multiapp did not find its apps.
   This is fixed in this release. If you flashed that file, flash this release's `multiapp` image.
   Written at 0x0, this release's `multiapp` image erases the crystal calibration: it is padded with 0xFF over
-  0x7b0000, where the images above keep it, and over 0x7e0000, where `multiapp` keeps its own (the `calibration`
-  partition of `lib/app_common/dts/partitions_s31.dtsi`). Run the crystal calibration again after flashing it: `zsdr_usb cal-set -p <ppb>` against `osmosdr` writes
-  0x7b0000, not multiapp's `calibration` partition (multiapp's own `rfprobe` writes that one).
+  0x7b0000 and over 0x7e0000, the `calibration` partition. Run the crystal calibration again after flashing it.

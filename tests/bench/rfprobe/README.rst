@@ -78,8 +78,8 @@ ESP32-S31
 
 The image boots through MCUboot, and ``west flash`` writes both
 (`Flash layout <../../../doc/dev/flash-layout.md>`__). The image has no software reset: a fatal
-error halts. The storage partition holds the calibration of ``probe cal``; after an update from
-v0.4.0-rc1, run ``probe cal`` again. The layout, the key and the reset are in the
+error halts. The ``calibration`` partition holds the calibration of ``probe cal``; after an update
+from an earlier build, run ``probe cal`` again. The layout, the key and the reset are in the
 `rfprobe reference <../../../doc/apps/rfprobe/index.md>`__.
 
 ESP32-S3
