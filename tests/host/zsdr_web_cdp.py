@@ -100,7 +100,7 @@ class CdpBrowser:
     """A Chromium started here with a DevTools port; kill() is the abrupt death of the whole browser."""
 
     def __init__(self, executable, args):
-        self.profile = tempfile.TemporaryDirectory()
+        self.profile = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)  # Chromium still writes while it exits
         self.process = subprocess.Popen([executable, "--headless=new", "--no-sandbox", "--remote-debugging-port=0",
                                          f"--user-data-dir={self.profile.name}", *args, "about:blank"],
                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
