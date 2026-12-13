@@ -1888,6 +1888,22 @@ ZTEST(websdr_ring, test_spill_takes_the_newest_sent_cell)
 	zassert_equal(job.from, 2U, "the last sent is the last to be acknowledged");
 }
 
+ZTEST(websdr_ring, test_spill_skips_a_sacked_cell)
+{
+	static const unsigned int newest[1][2] = {{2, 3}};
+	struct rs_spill job;
+	struct rt_tx last;
+	struct rt_ack k = sack_ack(seq_of(0), 1, newest);
+
+	sp_setup();
+	sp_rt.sack_perm = true;
+	sp_feed(3);
+	zassert_equal(sp_send(false, &last), 3U);
+	rt_ack_in(&sp_rt, &k, 1);
+	zassert_true(rs_spill_pick(&sp_pool, &sp_rt, &job));
+	zassert_equal(job.from, 1U, "the peer holds the newest already: its copy is not needed");
+}
+
 ZTEST(websdr_ring, test_spill_commit_moves_identity_and_frees_the_cell)
 {
 	struct rs_spill job;

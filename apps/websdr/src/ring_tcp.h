@@ -171,9 +171,6 @@ void rs_spill_cancel(struct rs_pool *pool, const struct rs_spill *job);
 
 unsigned int rs_free_count(const struct rs_pool *pool);
 
-/** The window segment in `slot` is SACKed (false when it is not in the window). */
-bool rt_slot_sacked(const struct rt *sender, uint16_t slot);
-
 /* ---- the sender ---- */
 
 #define RT_MAX_INFLIGHT 64U

@@ -242,25 +242,23 @@ unsigned int rs_free_count(const struct rs_pool *pool)
 	return (unsigned int)pool->free_n[RS_DATA] + pool->free_n[RS_CTL] + pool->free_n[RS_SPILL];
 }
 
-/* the newest sent data slot (the last to be acknowledged) that no frame holds: the best one to give up */
+/* The newest sent data slot (the last to be acknowledged) that no frame holds and the peer has not SACKed: the best
+ * one to give up. The window is in send order, which is the producer's order, so the walk starts at its newest
+ * segment and stops at the first fit: it runs under the lock the ACK interrupt takes, and a scan of every cell against
+ * the whole window made the interrupt wait. Only the segments of the window are candidates: an acknowledged slot that
+ * rt_reap() has not returned yet is never worth a copy. */
 static int find_spill_candidate(const struct rs_pool *pool, const struct rt *window)
 {
-	int best = -1;
+	for (unsigned int i = window->cnt; i-- != 0U;) {
+		const struct rt_seg *seg = &window->seg[(window->head + i) % RT_MAX_INFLIGHT];
+		const struct rs_slot *slot = &pool->s[seg->slot];
 
-	for (uint16_t id = 0; id < pool->n; id++) {
-		const struct rs_slot *slot = &pool->s[id];
-
-		if (slot->kind != RS_DATA) {
-			break; /* the data slots come first */
-		}
-		if (slot->state != RS_SENT || slot->tx_pending != 0 || rt_slot_sacked(window, id)) {
-			continue;
-		}
-		if (best < 0 || (int32_t)(slot->prod_seq - pool->s[best].prod_seq) > 0) {
-			best = id;
+		if (slot->kind == RS_DATA && slot->state == RS_SENT && slot->tx_pending == 0 &&
+		    (seg->flags & RTS_SACKED) == 0U) {
+			return seg->slot;
 		}
 	}
-	return best;
+	return -1;
 }
 
 bool rs_spill_pick(struct rs_pool *pool, const struct rt *window, struct rs_spill *job)
@@ -474,18 +472,6 @@ WS_ISR_FN static ALWAYS_INLINE void release_acked_segments(struct rt *sender, ui
 		sender->cnt--;
 		sender->done++;
 	}
-}
-
-bool rt_slot_sacked(const struct rt *sender, uint16_t slot)
-{
-	for (unsigned int i = 0; i < sender->cnt; i++) {
-		const struct rt_seg *seg = &sender->seg[(sender->head + i) % RT_MAX_INFLIGHT];
-
-		if (seg->slot == slot) {
-			return (seg->flags & RTS_SACKED) != 0U;
-		}
-	}
-	return false;
 }
 
 bool rt_retarget(struct rt *sender, uint16_t from, uint16_t to)
