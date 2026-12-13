@@ -30,8 +30,8 @@
 /* the trailer word of a VRT data packet: sample loss indicator and its enable bit (vrt_trailer_word()) */
 #define TF_TRAILER_LOSS 0x01001000U
 
-/** The sum of `n` bytes (RFC 1071), to be added to other sums. */
-uint64_t cs_sum(const void *buf, size_t n);
+/** The sum of `length_bytes` bytes (RFC 1071), to be added to other sums. */
+uint64_t cs_sum(const void *buf, size_t length_bytes);
 
 /** A sum folded to 16 bits (end around carry). */
 uint16_t cs_fold(uint64_t sum);
@@ -40,19 +40,21 @@ uint16_t cs_fold(uint64_t sum);
 uint16_t cs_finish(uint64_t sum);
 
 /**
- * RFC 1624 equation 3: the checksum `c` (complemented form) after the 16 bit word `old` of the data became `now`.
+ * RFC 1624 equation 3: the checksum `checksum` (complemented form) after the 16 bit word `old` of the data
+ * became `now`.
  * Equals recomputation except that 0x0000 and 0xffff may swap (data summing to 0 or 0xffff are the same sum).
  */
-uint16_t cs_update16(uint16_t c, uint16_t old, uint16_t now);
+uint16_t cs_update16(uint16_t checksum, uint16_t old, uint16_t now);
 
 /** The same for a 32 bit word (two 16 bit words, high first). */
-uint16_t cs_update32(uint16_t c, uint32_t old, uint32_t now);
+uint16_t cs_update32(uint16_t checksum, uint32_t old, uint32_t now);
 
 /** The same on a sum (uncomplemented): the sum of the data after a 32 bit word of it changed. Returns a folded sum. */
 uint64_t cs_sum_replace32(uint64_t sum, uint32_t old, uint32_t now);
 
-/** The TCP checksum of a whole segment (`tcp`, `len` bytes, checksum field as it is), for IPv4 or IPv6. */
-uint16_t tf_tcp_checksum(const uint8_t *src_ip, const uint8_t *dst_ip, bool v6, const uint8_t *tcp, size_t len);
+/** The TCP checksum of a whole segment (`tcp`, `tcp_len_bytes` bytes, checksum field as it is), for IPv4 or IPv6. */
+uint16_t tf_tcp_checksum(const uint8_t *src_ip, const uint8_t *dst_ip, bool is_ipv6, const uint8_t *tcp,
+			 size_t tcp_len_bytes);
 
 struct tf_tmpl {
 	uint8_t hdr[TF_HDR6_LEN];
@@ -63,20 +65,20 @@ struct tf_tmpl {
 };
 
 /** Addresses are 4 bytes (IPv4) or 16 bytes (IPv6), in network order; the ports in host order. */
-void tf_tmpl_init(struct tf_tmpl *t, const uint8_t dst_mac[6], const uint8_t src_mac[6], bool v6,
+void tf_tmpl_init(struct tf_tmpl *tmpl, const uint8_t dst_mac[6], const uint8_t src_mac[6], bool is_ipv6,
 		  const uint8_t *src_ip, const uint8_t *dst_ip, uint16_t sport, uint16_t dport);
 
 /**
- * Write the headers of a segment of `paylen` payload bytes, whose sum is `paysum`, to `out` (t->len bytes).
+ * Write the headers of a segment of `payload_bytes` payload bytes, whose sum is `paysum`, to `out` (tmpl->len bytes).
  * `ip_id` is the IPv4 identification (ignored for IPv6). Returns the header length.
  */
-size_t tf_stamp(const struct tf_tmpl *t, uint8_t *out, uint32_t seq, uint32_t ack, uint16_t win, uint8_t flags,
-		uint16_t paylen, uint64_t paysum, uint16_t ip_id);
+size_t tf_stamp(const struct tf_tmpl *tmpl, uint8_t *out, uint32_t seq, uint32_t ack, uint16_t win, uint8_t flags,
+		uint16_t payload_bytes, uint64_t paysum, uint16_t ip_id);
 
 /**
  * Set the sample loss indicator in the trailer (last 4 bytes) of the VRT packet that ends the TCP payload
- * `payload` of `len` bytes, and fix `*sum` by RFC 1624. Returns false if it was set already or `len` is odd (the sum could not be fixed by words).
+ * `payload` of `payload_bytes` bytes, and fix `*sum` by RFC 1624. Returns false if it was set already or `payload_bytes` is odd (the sum could not be fixed by words).
  */
-bool tf_mark_loss(uint8_t *payload, uint16_t len, uint64_t *sum);
+bool tf_mark_loss(uint8_t *payload, uint16_t payload_bytes, uint64_t *sum);
 
 #endif

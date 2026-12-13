@@ -35,7 +35,7 @@ WS_ISR_FN uint64_t cs_sum(const void *buf, size_t length_bytes)
 		const word_t *word_ptr = (const word_t *)(const void *)cursor;
 		uint32_t accumulator = 0;
 
-		for (size_t k = length_bytes / 2U; k != 0U; k--) {
+		for (size_t words_left = length_bytes / 2U; words_left != 0U; words_left--) {
 			accumulator += *word_ptr++;
 		}
 		accumulator = (accumulator & 0xffffU) + (accumulator >> 16);
@@ -89,7 +89,7 @@ uint64_t cs_sum_replace32(uint64_t sum, uint32_t old, uint32_t now)
 	return (uint16_t)~cs_update32((uint16_t)~cs_fold(sum), old, now);
 }
 
-WS_ISR_FN static uint64_t pseudo_sum(const uint8_t *src, const uint8_t *dst, bool is_ipv6)
+WS_ISR_FN static uint64_t sum_pseudo_header(const uint8_t *src, const uint8_t *dst, bool is_ipv6)
 {
 	const size_t address_bytes = is_ipv6 ? 16U : 4U;
 
@@ -98,9 +98,9 @@ WS_ISR_FN static uint64_t pseudo_sum(const uint8_t *src, const uint8_t *dst, boo
 }
 
 WS_ISR_FN uint16_t tf_tcp_checksum(const uint8_t *src_ip, const uint8_t *dst_ip, bool is_ipv6, const uint8_t *tcp,
-				   size_t len)
+				   size_t tcp_len_bytes)
 {
-	uint64_t sum = pseudo_sum(src_ip, dst_ip, is_ipv6) + len + cs_sum(tcp, len);
+	uint64_t sum = sum_pseudo_header(src_ip, dst_ip, is_ipv6) + tcp_len_bytes + cs_sum(tcp, tcp_len_bytes);
 
 	return cs_finish(sum);
 }
@@ -140,49 +140,49 @@ void tf_tmpl_init(struct tf_tmpl *tmpl, const uint8_t dst_mac[6], const uint8_t 
 	put16(header, sport);
 	put16(header + 2, dport);
 	header[12] = 0x50; /* 5 words, no options */
-	tmpl->tcp_base = (uint32_t)cs_fold(pseudo_sum(src_ip, dst_ip, is_ipv6) + cs_sum(header, 4) + 0x5000U);
+	tmpl->tcp_base = (uint32_t)cs_fold(sum_pseudo_header(src_ip, dst_ip, is_ipv6) + cs_sum(header, 4) + 0x5000U);
 }
 
 size_t tf_stamp(const struct tf_tmpl *tmpl, uint8_t *out, uint32_t seq, uint32_t ack, uint16_t win, uint8_t flags,
-		uint16_t paylen, uint64_t paysum, uint16_t ip_id)
+		uint16_t payload_bytes, uint64_t paysum, uint16_t ip_id)
 {
-	uint8_t *header = out + TF_ETH_LEN;
+	uint8_t *ip_header = out + TF_ETH_LEN;
 	uint8_t *tcp;
-	const uint16_t tcplen = (uint16_t)(TF_TCP_LEN + paylen);
+	const uint16_t tcp_len_bytes = (uint16_t)(TF_TCP_LEN + payload_bytes);
 	uint64_t sum;
 
 	memcpy(out, tmpl->hdr, tmpl->len);
 	if (tmpl->v6) {
-		put16(header + 4, tcplen);
-		tcp = header + TF_IP6_LEN;
+		put16(ip_header + 4, tcp_len_bytes);
+		tcp = ip_header + TF_IP6_LEN;
 	} else {
-		const uint16_t total = (uint16_t)(TF_IP4_LEN + tcplen);
+		const uint16_t ip_total_bytes = (uint16_t)(TF_IP4_LEN + tcp_len_bytes);
 
-		put16(header + 2, total);
-		put16(header + 4, ip_id);
-		put16(header + 10, cs_finish((uint64_t)tmpl->ip_base + total + ip_id));
-		tcp = header + TF_IP4_LEN;
+		put16(ip_header + 2, ip_total_bytes);
+		put16(ip_header + 4, ip_id);
+		put16(ip_header + 10, cs_finish((uint64_t)tmpl->ip_base + ip_total_bytes + ip_id));
+		tcp = ip_header + TF_IP4_LEN;
 	}
 	put32(tcp + 4, seq);
 	put32(tcp + 8, ack);
 	tcp[13] = flags;
 	put16(tcp + 14, win);
-	sum = (uint64_t)tmpl->tcp_base + tcplen + (seq >> 16) + (seq & 0xffffU) + (ack >> 16) + (ack & 0xffffU) +
+	sum = (uint64_t)tmpl->tcp_base + tcp_len_bytes + (seq >> 16) + (seq & 0xffffU) + (ack >> 16) + (ack & 0xffffU) +
 	      flags + win + paysum;
 	put16(tcp + 16, cs_finish(sum));
 	return tmpl->len;
 }
 
-bool tf_mark_loss(uint8_t *payload, uint16_t len, uint64_t *sum)
+bool tf_mark_loss(uint8_t *payload, uint16_t payload_bytes, uint64_t *sum)
 {
 	uint8_t *trailer;
 	uint32_t old;
 
-	if (len < 4U || (len & 1U) != 0U) {
+	if (payload_bytes < 4U || (payload_bytes & 1U) != 0U) {
 		/* the trailer must sit on a word of the sum */
 		return false;
 	}
-	trailer = payload + len - 4U;
+	trailer = payload + payload_bytes - 4U;
 	old = get32(trailer);
 	if ((old & TF_TRAILER_LOSS) == TF_TRAILER_LOSS) {
 		return false;

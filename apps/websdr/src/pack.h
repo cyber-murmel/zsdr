@@ -33,32 +33,32 @@ struct ws_pack {
 	uint8_t count;
 };
 
-void ws_pack_init(struct ws_pack *p, uint32_t stream_id);
+void ws_pack_init(struct ws_pack *pack, uint32_t stream_id);
 
 /**
  * A run of the ring starts at the sample index `index` at `rate`. The next packet carries the
  * loss bit when `continuation` (samples went missing before it), and the clock is set afresh.
  */
-void ws_pack_run(struct ws_pack *p, uint32_t rate, uint64_t index, bool continuation);
+void ws_pack_run(struct ws_pack *pack, uint32_t rate, uint64_t index, bool continuation);
 
 /** Samples were dropped: the loss bit of the next packet. */
-void ws_pack_loss(struct ws_pack *p);
+void ws_pack_loss(struct ws_pack *pack);
 
 /**
- * Append the packet of `payload` (`bytes`, 8+8 bit items, the first being the sample `index`) to
- * the message `msg` of `*len` bytes so far. A gap of the index since the last packet sets the loss bit
+ * Append the packet of `payload` (`payload_bytes`, 8+8 bit items, the first being the sample `index`) to
+ * the message `msg` of `*msg_bytes` bytes so far. A gap of the index since the last packet sets the loss bit
  * and the clock again. Returns 0, -ENOSPC when the message is full (nothing written) or -EINVAL.
  */
-int ws_pack_add(struct ws_pack *p, uint8_t *msg, size_t *len, const uint8_t *payload, size_t bytes,
-		uint64_t index);
+int ws_pack_add(struct ws_pack *pack, uint8_t *msg, size_t *msg_bytes, const uint8_t *payload,
+		size_t payload_bytes, uint64_t index);
 
 /**
  * ws_pack_add() that also returns, in `*sum`, the sum of the packet's big endian 16 bit words (unfolded, not
  * complemented) computed while the samples are copied (the TCP checksum of the ring sender uses it). `sum` NULL:
  * ws_pack_add().
  */
-int ws_pack_add_sum(struct ws_pack *p, uint8_t *msg, size_t *len, const uint8_t *payload, size_t bytes,
-		    uint64_t index, uint64_t *sum);
+int ws_pack_add_sum(struct ws_pack *pack, uint8_t *msg, size_t *msg_bytes, const uint8_t *payload,
+		    size_t payload_bytes, uint64_t index, uint64_t *sum);
 
 /**
  * Messages before `msg` were dropped: set the sample loss bit in the trailer of its first packet (a packet of

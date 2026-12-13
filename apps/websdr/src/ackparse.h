@@ -28,11 +28,11 @@ enum ap_res {
 };
 
 /**
- * `frame`, `len`: the Ethernet frame from the destination address on, no FCS (it may be padded to 60 bytes: the
+ * `frame`, `frame_bytes`: the Ethernet frame from the destination address on, no FCS (it may be padded to 60 bytes: the
  * IP length rules). Claims only: IPv4 with header length 5 (no fragments) or IPv6 with next header TCP, flags
  * exactly ACK, no payload, seq == rcv_nxt, options only NOP, EOL and SACK (up to 4 blocks) with the checksum
  * verified. Timestamps and anything else go to the stack.
  */
-enum ap_res ap_parse(const uint8_t *frame, uint16_t len, const struct ap_conn *c, struct rt_ack *out);
+enum ap_res ap_parse(const uint8_t *frame, uint16_t frame_bytes, const struct ap_conn *conn, struct rt_ack *out);
 
 #endif
