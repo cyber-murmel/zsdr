@@ -25,6 +25,8 @@ class Bridge : public QObject
     Q_PROPERTY(int bins READ bins NOTIFY binsChanged)
     Q_PROPERTY(qint64 drawnRows READ drawnRows NOTIFY drawnRowsChanged)
     Q_PROPERTY(double rowPeriodS READ rowPeriodS NOTIFY rowPeriodChanged)
+    Q_PROPERTY(bool paused READ paused WRITE setPaused NOTIFY pausedChanged)
+    Q_PROPERTY(QString colormap READ colormap WRITE setColormap NOTIFY colormapChanged)
     Q_PROPERTY(ControlsModel *controls READ controls CONSTANT)
 
 public:
@@ -38,9 +40,15 @@ public:
     qint64 drawnRows() const { return m_drawn_rows; }
     // Seconds per row, from the rows_per_s the core runs (the spectrum hold decays with it).
     double rowPeriodS() const { return m_row_period_s; }
+    bool paused() const { return m_paused; }
+    void setPaused(bool paused);
+    QString colormap() const { return m_colormap; }
+    void setColormap(const QString &name);
     ControlsModel *controls() { return &m_controls; }
     // The waterfall has handed rows to the GPU (window.zsdr.qt_drawn_rows).
     void noteDrawnRows(int count);
+    // Something the scene graph could not do (window.zsdr.qt_render_error); GUI thread only.
+    void noteRenderError(const QString &message);
     // The row buffers of the latest batch (count * bins floats), to be filled before onRows().
     std::vector<float> &maxBuffer() { return m_max; }
     std::vector<float> &meanBuffer() { return m_mean; }
@@ -71,6 +79,8 @@ signals:
     void rowsChanged();
     void binsChanged();
     void rowPeriodChanged();
+    void pausedChanged();
+    void colormapChanged();
     void drawnRowsChanged();
     void ready(const QVariantMap &settings);
     void configured(const QVariantMap &settings);
@@ -93,6 +103,8 @@ private:
     qint64 m_drawn_rows = 0;
     int m_bins = 0;
     double m_row_period_s = 1.0 / 60;
+    bool m_paused = false;
+    QString m_colormap = QStringLiteral("turbo");
     BoardControl m_board;
     ControlsModel m_controls{m_board};
     std::vector<float> m_max;    // all rows of the latest batch, count * bins

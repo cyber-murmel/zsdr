@@ -6,6 +6,8 @@
 #include <QQmlEngine>
 #include <QQuickItem>
 
+#include "ring_texture.h"
+
 #include <vector>
 
 class WaterfallItem : public QQuickItem
@@ -37,6 +39,8 @@ protected:
 private:
     void resetHistory(int bins);
     void takeRows(int bins, int count);
+    void clearPending();
+    void queuePendingRows(RingTexture &max_history, RingTexture &mean_history);
 
     double m_db_min = -110;
     double m_db_max = -10;
@@ -50,7 +54,11 @@ private:
     int m_bins = 0;
     int m_head = 0;
     int m_filled_rows = 0;
+    // Rows not yet queued to the textures: a ring of QUEUE_ROWS_MAX slots (the oldest is overwritten, O(1)) that
+    // holds the max and mean row of a slot at slot * m_bins, and the ring row of the texture it is for.
     std::vector<int> m_pending_ring_rows;
-    std::vector<float> m_pending_max;   // one row of m_bins floats per entry of m_pending_ring_rows
+    std::vector<float> m_pending_max;
     std::vector<float> m_pending_mean;
+    int m_pending_first = 0;
+    int m_pending_count = 0;
 };

@@ -35,6 +35,7 @@ target_compile_options(zsdr_qt PRIVATE ${ZSDR_QT_SIZE_FLAGS})
 target_link_options(zsdr_qt PRIVATE ${ZSDR_QT_SIZE_FLAGS} -lembind)
 target_link_libraries(zsdr_qt PRIVATE Qt6::Quick Qt6::QuickControls2 Qt6::GuiPrivate)
 
-# Room for an 8192-bin waterfall history in 32-bit floats (8192 * 4 B * 2 rows kinds * 1024 rows = 64 MiB) next to
-# Qt's own heap; the heap still grows when needed.
+# The waterfall history lives in the GPU textures (WebGL memory, not this heap): 2048 rows * 8192 bins * 4 B = 64 MiB
+# each for max and mean, 128 MiB at 8192 bins. The heap holds Qt, the Bridge row buffers and the 256 row pending
+# queues (8 MiB for max and mean at 8192 bins); it still grows when needed.
 set_target_properties(zsdr_qt PROPERTIES QT_WASM_INITIAL_MEMORY "128MB")

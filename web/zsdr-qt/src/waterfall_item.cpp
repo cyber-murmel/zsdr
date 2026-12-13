@@ -13,6 +13,7 @@
 #include <QSGMaterialShader>
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 
 namespace {
@@ -40,17 +41,12 @@ constexpr int UNIFORM_BYTES = PARAMS_OFFSET + int(sizeof(WaterfallParams));
 constexpr int BINDING_MAX = 1;
 constexpr int BINDING_MEAN = 2;
 constexpr int BINDING_COLORMAP = 3;
-// Rows of the ring queued for the next frame at most; the older ones of a stalled GUI would be overwritten anyway.
-constexpr int PENDING_ROWS_MAX = HISTORY_ROWS;
 
 class WaterfallMaterial : public QSGMaterial
 {
 public:
-    WaterfallMaterial()
-        : max_history([](int count) { Bridge::instance()->noteDrawnRows(count); }), mean_history()
-    {
-        setFlag(QSGMaterial::Blending, false);
-    }
+    // Blending on: the shader returns premultiplied colour times qt_Opacity, so a faded waterfall shows what is behind.
+    WaterfallMaterial() { setFlag(QSGMaterial::Blending, true); }
     ~WaterfallMaterial() override { delete colormap; }
 
     QSGMaterialType *type() const override
@@ -67,6 +63,7 @@ public:
     }
 
     WaterfallParams params;
+    std::atomic<int> drawn_rows{0};   // written by the render thread, taken by the item while it syncs
     RingTexture max_history;
     RingTexture mean_history;
     QSGTexture *colormap = nullptr;
@@ -90,8 +87,11 @@ public:
             std::memcpy(bytes, state.combinedMatrix().constData(), MATRIX_BYTES);
         const float opacity = state.opacity();
         std::memcpy(bytes + OPACITY_OFFSET, &opacity, sizeof(opacity));
-        std::memcpy(bytes + PARAMS_OFFSET, &static_cast<WaterfallMaterial *>(new_material)->params,
-                    sizeof(WaterfallParams));
+        auto *material = static_cast<WaterfallMaterial *>(new_material);
+        std::memcpy(bytes + PARAMS_OFFSET, &material->params, sizeof(WaterfallParams));
+        // The draw that follows samples the rows uploaded so far.
+        material->drawn_rows += material->max_history.takeUploadedRows();
+        material->mean_history.takeUploadedRows();
         return true;
     }
 
@@ -143,6 +143,8 @@ public:
 
     void markMaterialDirty() { markDirty(DirtyMaterial); }
 
+    bool textureFailed() const { return m_material.max_history.failed() || m_material.mean_history.failed(); }
+
 private:
     QSGGeometry m_geometry;
     WaterfallMaterial m_material;
@@ -189,10 +191,17 @@ void WaterfallItem::resetHistory(int bins)
     m_head = 0;
     m_filled_rows = 0;
     m_history_reset = true;
-    m_pending_ring_rows.clear();
-    m_pending_max.clear();
-    m_pending_mean.clear();
+    clearPending();
     update();
+}
+
+void WaterfallItem::clearPending()
+{
+    m_pending_first = 0;
+    m_pending_count = 0;
+    m_pending_ring_rows.assign(QUEUE_ROWS_MAX, 0);
+    m_pending_max.resize(size_t(QUEUE_ROWS_MAX) * std::max(1, m_bins));
+    m_pending_mean.resize(m_pending_max.size());
 }
 
 void WaterfallItem::takeRows(int bins, int count)
@@ -201,21 +210,32 @@ void WaterfallItem::takeRows(int bins, int count)
         return;
     Bridge *bridge = Bridge::instance();
     for (int row = 0; row < count; row++) {
-        if (int(m_pending_ring_rows.size()) == PENDING_ROWS_MAX) {
-            m_pending_ring_rows.erase(m_pending_ring_rows.begin());
-            m_pending_max.erase(m_pending_max.begin(), m_pending_max.begin() + bins);
-            m_pending_mean.erase(m_pending_mean.begin(), m_pending_mean.begin() + bins);
+        if (m_pending_count == QUEUE_ROWS_MAX) {   // nobody draws: the oldest row is lost, as the ring would lose it
+            m_pending_first = (m_pending_first + 1) % QUEUE_ROWS_MAX;
+            m_pending_count--;
         }
-        const size_t first = size_t(row) * bins;
-        m_pending_ring_rows.push_back(m_head);
-        m_pending_max.insert(m_pending_max.end(), bridge->maxBuffer().begin() + first,
-                             bridge->maxBuffer().begin() + first + bins);
-        m_pending_mean.insert(m_pending_mean.end(), bridge->meanBuffer().begin() + first,
-                              bridge->meanBuffer().begin() + first + bins);
+        const int slot = (m_pending_first + m_pending_count) % QUEUE_ROWS_MAX;
+        const size_t source = size_t(row) * bins;
+        const size_t target = size_t(slot) * bins;
+        m_pending_ring_rows[slot] = m_head;
+        std::copy_n(bridge->maxBuffer().begin() + source, bins, m_pending_max.begin() + target);
+        std::copy_n(bridge->meanBuffer().begin() + source, bins, m_pending_mean.begin() + target);
+        m_pending_count++;
         m_head = (m_head + 1) % HISTORY_ROWS;
         m_filled_rows = std::min(HISTORY_ROWS, m_filled_rows + 1);
     }
     update();
+}
+
+void WaterfallItem::queuePendingRows(RingTexture &max_history, RingTexture &mean_history)
+{
+    for (int i = 0; i < m_pending_count; i++) {
+        const int slot = (m_pending_first + i) % QUEUE_ROWS_MAX;
+        max_history.queueRow(m_pending_ring_rows[slot], m_pending_max.data() + size_t(slot) * m_bins);
+        mean_history.queueRow(m_pending_ring_rows[slot], m_pending_mean.data() + size_t(slot) * m_bins);
+    }
+    m_pending_first = 0;
+    m_pending_count = 0;
 }
 
 QSGNode *WaterfallItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
@@ -223,6 +243,9 @@ QSGNode *WaterfallItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
     auto *node = static_cast<WaterfallNode *>(old);
     if (!node) {
         node = new WaterfallNode;
+        m_head = 0;   // the new textures are empty: the rows of the old ones are gone
+        m_filled_rows = 0;
+        clearPending();
         m_history_reset = true;
         m_colormap_dirty = true;
     }
@@ -237,13 +260,11 @@ QSGNode *WaterfallItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
         material.setColormap(texture);
         m_colormap_dirty = false;
     }
-    for (size_t row = 0; row < m_pending_ring_rows.size(); row++) {
-        material.max_history.queueRow(m_pending_ring_rows[row], m_pending_max.data() + row * m_bins);
-        material.mean_history.queueRow(m_pending_ring_rows[row], m_pending_mean.data() + row * m_bins);
-    }
-    m_pending_ring_rows.clear();
-    m_pending_max.clear();
-    m_pending_mean.clear();
+    queuePendingRows(material.max_history, material.mean_history);
+    Bridge::instance()->noteDrawnRows(material.drawn_rows.exchange(0));
+    if (node->textureFailed())
+        Bridge::instance()->noteRenderError(
+            QStringLiteral("waterfall texture of %1 bins cannot be created").arg(m_bins));
 
     const double pixel_ratio = window() ? window()->effectiveDevicePixelRatio() : 1.0;
     material.params = {float(m_view_start), float(m_view_end), float(m_db_min), float(m_db_max), std::max(1, m_bins),

@@ -31,6 +31,7 @@ Window {
             clip: true   // the traces start at -200 dB and are drawn outside the item
             dbMin: Bridge.controls.dbMin
             dbMax: Bridge.controls.dbMax
+            paused: Bridge.paused
             rowPeriodS: Bridge.rowPeriodS
         }
         WaterfallItem {
@@ -40,6 +41,8 @@ Window {
             clip: true
             dbMin: Bridge.controls.dbMin
             dbMax: Bridge.controls.dbMax
+            paused: Bridge.paused
+            colormap: Bridge.colormap
         }
     }
 }

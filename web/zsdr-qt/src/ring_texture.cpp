@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ring_texture.h"
 
-RingTexture::RingTexture(std::function<void(int)> on_uploaded) : m_on_uploaded(std::move(on_uploaded))
+RingTexture::RingTexture()
 {
     setFiltering(QSGTexture::Nearest);   // 32 bit float textures are not filterable in WebGL2
 }
@@ -13,10 +13,15 @@ void RingTexture::resize(int bins)
     m_bins = bins;
     m_texture.reset();
     m_queue.clear();
+    m_failed = false;
 }
 
 void RingTexture::queueRow(int ring_row, const float *values)
 {
+    if (m_failed)
+        return;
+    if (int(m_queue.size()) == QUEUE_ROWS_MAX)
+        m_queue.pop_front();
     m_queue.push_back({ring_row, QByteArray(reinterpret_cast<const char *>(values), m_bins * int(sizeof(float)))});
 }
 
@@ -29,10 +34,15 @@ bool RingTexture::ensureTexture(QRhi *rhi)
 {
     if (m_texture)
         return true;
-    m_texture.reset(rhi->newTexture(QRhiTexture::R32F, textureSize()));
-    if (m_texture->create())
+    if (m_failed)
+        return false;
+    const bool fits = m_bins <= rhi->resourceLimit(QRhi::TextureSizeMax);
+    m_texture.reset(fits ? rhi->newTexture(QRhiTexture::R32F, textureSize()) : nullptr);
+    if (m_texture && m_texture->create())
         return true;
     m_texture.reset();
+    m_failed = true;
+    m_queue.clear();
     return false;
 }
 
@@ -50,8 +60,6 @@ void RingTexture::commitTextureOperations(QRhi *rhi, QRhiResourceUpdateBatch *up
     QRhiTextureUploadDescription upload;
     upload.setEntries(entries.begin(), entries.end());
     updates->uploadTexture(m_texture.get(), upload);
-    const int uploaded = int(m_queue.size());
+    m_uploaded_rows += int(m_queue.size());
     m_queue.clear();
-    if (m_on_uploaded)
-        m_on_uploaded(uploaded);
 }

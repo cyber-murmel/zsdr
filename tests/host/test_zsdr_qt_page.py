@@ -45,6 +45,12 @@ TONE_COLUMN_TOLERANCE_PX = 6
 FFT_SIZE = 1024
 TONE_BIN = FFT_SIZE // 2 + round(125000 / 1250000 * FFT_SIZE)   # the mock's defaults: tone 125 kHz at 1.25 MS/s
 TONE_BIN_TOLERANCE = 3
+SPECTRUM_TOP_PX = MARGIN_PX + CONTROLS_HEIGHT_PX + STATUS_HEIGHT_PX
+RATE_AFTER_CHANGE_SPS = 2500000
+TONE_BIN_AFTER_RATE_CHANGE = FFT_SIZE // 2 + round(125000 / RATE_AFTER_CHANGE_SPS * FFT_SIZE)
+ROWS_AFTER_RATE_CHANGE = 30   # new rows to wait for; the rows of the old rate stay below them
+NEW_ROWS_PX = 10             # the top pixel rows of the waterfall, newest first
+OLD_ROWS_PX = (70, 90)       # pixel rows that still show the old tone, ROWS_AFTER_RATE_CHANGE + in flight < 70
 ROWS_IN_FLIGHT_MAX = 200   # rows the DSP worker posted that C++ has not been given yet when both are read
 GZIP_WASM_MAX_BYTES = 10 * 1000 * 1000
 
@@ -271,3 +277,120 @@ def test_refused_tune_is_reported_and_the_stream_still_starts(dist, open_page):
         page, _ = open_page(url)
         wait_for_stream(page)   # rate, gain and start went out although the tune was refused
         assert "board: frequency not reachable" in page.evaluate("window.zsdr.qt_status")
+
+
+def tone_x(bin_index, bins=FFT_SIZE):
+    return (bin_index + 0.5) / bins * PLOT_WIDTH_PX
+
+
+def waterfall_peak_x(png, top_px, rows_px):
+    distances = column_distances(png, top_px, rows_px)
+    return distances.index(max(distances))
+
+
+def mean_color(png, top_px, rows_px):
+    """Mean RGB of the plot area rows [top_px, top_px + rows_px)."""
+    width, _, bpp, rows = decode_png(png)
+    sums, count = [0, 0, 0], 0
+    for row in rows[top_px:top_px + rows_px]:
+        for x in range(MARGIN_PX, MARGIN_PX + PLOT_WIDTH_PX):
+            for channel in range(3):
+                sums[channel] += row[x * bpp + channel]
+            count += 1
+    return [value / count for value in sums]
+
+
+def color_distance(first, second):
+    return sum(abs(a - b) for a, b in zip(first, second))
+
+
+def screenshot(page):
+    page.wait_for_timeout(300)   # a frame after the last change
+    return page.locator("canvas").first.screenshot()
+
+
+def freeze(page):
+    """Stop the plots taking rows and let the frame in flight finish; the screenshots after it are stable."""
+    page.evaluate("window.zsdr.set_paused(true)")
+    page.wait_for_function("window.zsdr.qt_paused === true", timeout=5000)
+    page.wait_for_timeout(500)
+
+
+def is_row_max_yellow(pixel):
+    return pixel[0] > 200 and pixel[1] > 170 and pixel[2] < 130   # ROW_MAX_COLOR of spectrum_item.cpp
+
+
+def spectrum_trace_tops(png):
+    """For each x of the plot area: the topmost pixel row of the spectrum (from its top) with the max trace colour."""
+    _, _, bpp, rows = decode_png(png)
+    tops = []
+    for x in range(PLOT_WIDTH_PX):
+        column = range(SPECTRUM_TOP_PX, SPECTRUM_TOP_PX + SPECTRUM_HEIGHT_PX)
+        hits = [y for y in column if is_row_max_yellow(rows[y][(MARGIN_PX + x) * bpp:(MARGIN_PX + x) * bpp + 3])]
+        tops.append(hits[0] - SPECTRUM_TOP_PX if hits else SPECTRUM_HEIGHT_PX)
+    return tops
+
+
+def test_spectrum_shows_the_tone_as_a_peak(run):
+    tops = spectrum_trace_tops(run[2])
+    window = tops[round(tone_x(TONE_BIN)) - TONE_COLUMN_TOLERANCE_PX:round(tone_x(TONE_BIN)) + TONE_COLUMN_TOLERANCE_PX]
+    median = sorted(tops)[len(tops) // 2]
+    assert min(window) < median - 30, (min(window), median)
+    assert min(window) == min(tops) or min(tops) < min(window) + 5   # the tone is the highest line, burst aside
+
+
+def test_waterfall_scrolls_with_the_newest_row_at_the_top(mock_url, open_page):
+    page, errors = open_page(mock_url)
+    page.wait_for_function(f"window.zsdr && window.zsdr.qt_rows >= {ROWS_WANTED}", timeout=LOAD_TIMEOUT_MS)
+    page.evaluate(f"window.zsdr.configure({{ rate: {RATE_AFTER_CHANGE_SPS} }})")
+    page.wait_for_function(f"window.zsdr.stats && window.zsdr.stats.rate_hz === {RATE_AFTER_CHANGE_SPS}", timeout=10000)
+    rows = page.evaluate("window.zsdr.qt_rows")
+    page.wait_for_function(f"window.zsdr.qt_rows >= {rows} + {ROWS_AFTER_RATE_CHANGE}", timeout=10000)
+    freeze(page)
+    png = screenshot(page)
+    newest_x = waterfall_peak_x(png, WATERFALL_TOP_PX, NEW_ROWS_PX)
+    oldest_x = waterfall_peak_x(png, WATERFALL_TOP_PX + OLD_ROWS_PX[0], OLD_ROWS_PX[1] - OLD_ROWS_PX[0])
+    assert abs(newest_x - tone_x(TONE_BIN_AFTER_RATE_CHANGE)) <= TONE_COLUMN_TOLERANCE_PX, newest_x
+    assert abs(oldest_x - tone_x(TONE_BIN)) <= TONE_COLUMN_TOLERANCE_PX, oldest_x
+    assert errors == []
+
+
+def test_db_range_and_colormap_change_the_pixels(mock_url, open_page):
+    page, _ = open_page(mock_url)
+    page.wait_for_function(f"window.zsdr && window.zsdr.qt_rows >= {ROWS_WANTED}", timeout=LOAD_TIMEOUT_MS)
+    freeze(page)
+    area = (WATERFALL_TOP_PX, WATERFALL_ROWS_PX)
+    reference = mean_color(screenshot(page), *area)
+    page.evaluate("window.zsdr.set_db(-40, -30)")
+    shifted = mean_color(screenshot(page), *area)
+    assert color_distance(reference, shifted) > 30, (reference, shifted)
+    page.evaluate("window.zsdr.set_colormap('gray')")
+    gray = mean_color(screenshot(page), *area)
+    assert max(gray) - min(gray) < 3, gray   # the grey ramp has no hue
+
+
+def test_pause_stops_new_rows(mock_url, open_page):
+    page, _ = open_page(mock_url)
+    wait_for_stream(page)
+    freeze(page)
+    drawn = page.evaluate("window.zsdr.qt_drawn_rows")
+    rows = page.evaluate("window.zsdr.qt_rows")
+    page.wait_for_timeout(1000)
+    assert page.evaluate("window.zsdr.qt_rows") > rows + 20   # the stream goes on
+    assert page.evaluate("window.zsdr.qt_drawn_rows") == drawn
+    page.evaluate("window.zsdr.set_paused(false)")
+    page.wait_for_function(f"window.zsdr.qt_drawn_rows > {drawn} + 20", timeout=10000)
+
+
+def test_fft_size_change_still_draws_the_tone(mock_url, open_page):
+    page, errors = open_page(mock_url)
+    wait_for_stream(page)
+    page.evaluate("window.zsdr.configure({ fft_size: 2048 })")
+    page.wait_for_function("window.zsdr.qt_bins === 2048", timeout=10000)
+    page.wait_for_function(f"window.zsdr.qt_rows >= 100 + {ROWS_WANTED}", timeout=10000)
+    freeze(page)
+    png = screenshot(page)
+    expected = tone_x(2 * TONE_BIN + 1, 2 * FFT_SIZE)   # the same frequency in a twice as wide FFT
+    assert abs(waterfall_peak_x(png, WATERFALL_TOP_PX, NEW_ROWS_PX) - expected) <= TONE_COLUMN_TOLERANCE_PX
+    assert not page.evaluate("window.zsdr.qt_render_error")
+    assert errors == []

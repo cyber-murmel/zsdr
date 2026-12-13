@@ -23,6 +23,8 @@ const hook = { ready: false, stats: null, info: null, bins: 0, batches: 0, rows:
   // are queued like the worker messages.
   set_freq_mhz: (mhz) => void call_qt("zsdr_set_freq_mhz", mhz),
   set_db: (low, high) => void call_qt("zsdr_set_db", low, high),
+  set_paused: (paused) => void call_qt("zsdr_set_paused", Boolean(paused)),
+  set_colormap: (name) => void call_qt("zsdr_set_colormap", String(name)),
   auto_db: () => void call_qt("zsdr_auto_db"),
   configure: (options) => configure(options) };
 window.zsdr = hook;

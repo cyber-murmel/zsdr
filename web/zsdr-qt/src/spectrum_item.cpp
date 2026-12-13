@@ -103,6 +103,7 @@ LineNode &line_at(QSGNode *root, int index)
 SpectrumItem::SpectrumItem(QQuickItem *parent) : QQuickItem(parent)
 {
     setFlag(ItemHasContents);
+    setClip(true);   // the traces start at -200 dB and are drawn outside the item
     connect(this, &SpectrumItem::displayChanged, this, &QQuickItem::update);
 }
 
@@ -126,6 +127,7 @@ void SpectrumItem::resetTraces(int bins)
 void SpectrumItem::resetHold()
 {
     std::fill(m_hold_db.begin(), m_hold_db.end(), NO_SIGNAL_DB);
+    update();
 }
 
 // The hold sees every row of a batch, so a short burst in an earlier row is not lost.

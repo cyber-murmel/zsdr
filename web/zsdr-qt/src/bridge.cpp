@@ -143,9 +143,35 @@ void Bridge::onRows(int bins, int count)
 
 void Bridge::noteDrawnRows(int count)
 {
+    if (count == 0)
+        return;
     m_drawn_rows += count;
     hook().set("qt_drawn_rows", double(m_drawn_rows));
     emit drawnRowsChanged();
+}
+
+// The display freezes (the plots take no rows) while the stream goes on.
+void Bridge::setPaused(bool paused)
+{
+    if (paused == m_paused)
+        return;
+    m_paused = paused;
+    hook().set("qt_paused", paused);
+    emit pausedChanged();
+}
+
+void Bridge::setColormap(const QString &name)
+{
+    if (name == m_colormap)
+        return;
+    m_colormap = name;
+    hook().set("qt_colormap", name.toStdString());
+    emit colormapChanged();
+}
+
+void Bridge::noteRenderError(const QString &message)
+{
+    hook().set("qt_render_error", message.toStdString());
 }
 
 void Bridge::onStats(const QVariantMap &message)
@@ -224,6 +250,8 @@ void zsdr_select_rate(int sps) { Bridge::instance()->controls()->selectRate(sps)
 void zsdr_select_gain(const std::string &db) { Bridge::instance()->controls()->selectGain(QString::fromStdString(db)); }
 void zsdr_set_running(bool running) { Bridge::instance()->controls()->setRunning(running); }
 void zsdr_set_db(double low, double high) { Bridge::instance()->controls()->setDbRange(low, high); }
+void zsdr_set_paused(bool paused) { Bridge::instance()->setPaused(paused); }
+void zsdr_set_colormap(const std::string &name) { Bridge::instance()->setColormap(QString::fromStdString(name)); }
 void zsdr_auto_db() { Bridge::instance()->controls()->autoDb(); }
 
 }   // namespace
@@ -244,5 +272,7 @@ EMSCRIPTEN_BINDINGS(zsdr_bridge)
     emscripten::function("zsdr_select_gain", &zsdr_select_gain);
     emscripten::function("zsdr_set_running", &zsdr_set_running);
     emscripten::function("zsdr_set_db", &zsdr_set_db);
+    emscripten::function("zsdr_set_paused", &zsdr_set_paused);
+    emscripten::function("zsdr_set_colormap", &zsdr_set_colormap);
     emscripten::function("zsdr_auto_db", &zsdr_auto_db);
 }
