@@ -4,9 +4,11 @@
 Previous: [lora internals](lora-internals.md) · Up: [Apps](index.md) · Next: [usb_bulk_iq](../../samples/usb_bulk_iq/README.rst)
 <!-- nav-end -->
 
-The framing of the SX1280's FLRC and GFSK packet modes as measured on air for the [flrc](../../apps/flrc/README.rst) app, and the host reference that implements it. What was measured: FLRC coding rate 1 at 260 kb/s with BT off (and one frame with BT 0.5), GFSK `rate=250_600` (250 kb/s, h 0.5), payloads of 6 bytes, and the recordings that vary the sync word, header, CRC code and whitening. Everything else below (the field ranges, the other bit rates, BT 1.0, the preamble lengths) comes from the datasheet or from the SX1280's setting names and is not checked on air. The reference is `apps/flrc/tools/flrc_ref.py`, the capture tool is `apps/flrc/tools/flrc_cap.py`, the tests are `tests/host/test_flrc_ref.py`.
+The framing of the SX1280's FLRC and GFSK packet modes as measured on air for the [flrc](../../apps/flrc/README.rst) app, and the host reference that implements it. The reference is `apps/flrc/tools/flrc_ref.py`, the capture tool is `apps/flrc/tools/flrc_cap.py`, the tests are `tests/host/test_flrc_ref.py`.
 
 ## How it was measured
+
+What was measured: FLRC coding rate 1 at 260 kb/s with BT off (and one frame with BT 0.5), GFSK `rate=250_600` (250 kb/s, h 0.5), payloads of 6 bytes, and the recordings that vary the sync word, header, CRC code and whitening. Everything else below (the field ranges, the other bit rates, BT 1.0, the preamble lengths) comes from the datasheet or from the SX1280's setting names and is not checked on air.
 
 The T3-S3's SX1280 sends one packet per `sflrc sx sendn` at 2475 MHz and -18 dBm. An ESP32-S3 DevKitC records the raw I/Q at 16 MS/s with the signal at +4 MHz (the receiver's LO sits 4 MHz below). The payload is a big endian 16 bit sequence number followed by the bytes 02 03 04 05 and so on (byte k is k). The host mixes the 4 MHz away, low passes with a boxcar of 0.8 symbol, takes the phase difference of consecutive samples (the discriminator), recovers the symbol clock and slices at the symbol centers. The bit stream is searched for the known preamble and sync word in all four sign and alternation combinations. Whatever decodes and has a CRC that checks is the framing; the CRC polynomials were found by solving for them on the captured frames (the `crcsolve` style search over width, polynomial and initial value).
 
