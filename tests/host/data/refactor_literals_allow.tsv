@@ -619,7 +619,8 @@
 25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	"class"	New text of the burst gate path (sflrc rx gate, FIFO statistics, FPOS trace event), not a refactor
 25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	"class_ok=%u env_max_q8=%u scan_cyc_per_sample_x100=%u"	New text of the burst gate path (sflrc rx gate, FIFO statistics, FPOS trace event), not a refactor
 25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	"envelope"	New text of the burst gate path (sflrc rx gate, FIFO statistics, FPOS trace event), not a refactor
-25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	"fifo_overruns=%u spans=%u rebaselines=%u hole_drops=%u stop_drops=%u"	New text of the burst gate path (sflrc rx gate, FIFO statistics, FPOS trace event), not a refactor
+25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	"fifo_overruns=%u spans=%u rebaselines=%u hole_drops=%u stop_drops=%u "	New text of the burst gate path (sflrc rx gate, FIFO statistics, FPOS trace event), not a refactor
+25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	"trail_skips=%u"	New text of the burst gate path (sflrc rx gate, FIFO statistics, FPOS trace event), not a refactor
 25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	"gate: on=%u active=%u err=%d class=%s servo=%u open_mdb=%u close_mdb=%u "	New text of the burst gate path (sflrc rx gate, FIFO statistics, FPOS trace event), not a refactor
 25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	"gate: span burst_samples=%u env_q8=%u verdict=%s"	New text of the burst gate path (sflrc rx gate, FIFO statistics, FPOS trace event), not a refactor
 25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	"gate: window=%u min_samples=%u max_samples=%u env_max_q8=%u fifo_words=%u"	New text of the burst gate path (sflrc rx gate, FIFO statistics, FPOS trace event), not a refactor
@@ -642,5 +643,5 @@
 25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	#include <zsdr/sdrdsp_gate.h>	New include of the burst gate path (rx_burst.c, lib/sdrdsp gate and classifier), not a refactor
 25f7c167bd8878c2453559e6fe7dffbefbfb4339	include	#include <zsdr/sdrdsp_gate.h>	New include of the burst gate path (rx_burst.c, lib/sdrdsp gate and classifier), not a refactor
 25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	"hang_us: at least 1"	New text of the burst gate path (sflrc rx gate, FIFO statistics, FPOS trace event), not a refactor
-25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	"preroll_us: the stage holds half of it at most (%u samples)"	New text of the burst gate path (sflrc rx gate, FIFO statistics, FPOS trace event), not a refactor
+25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	"preroll_us: the stage holds a quarter of it at most (%u samples)"	New text of the burst gate path (sflrc rx gate, FIFO statistics, FPOS trace event), not a refactor
 25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	#include <zephyr/spinlock.h>	Spinlock for the shell and PHY threads' settings snapshot (rx_burst.c), not a refactor

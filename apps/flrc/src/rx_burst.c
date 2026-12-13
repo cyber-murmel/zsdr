@@ -43,7 +43,7 @@
  * (21 + 32), and the framer's warm-up (16 bits); the gate's own latency is at most two blocks. */
 #define PREROLL_BITS   (32U + 21U + 32U + 16U)
 #define PREROLL_BLOCKS 3U
-#define MAX_LAG_SAMPLES (ZSDR_STAGE_WORDS / 2U) /* the trailing reader must not be lapped */
+#define MAX_LAG_SAMPLES (ZSDR_STAGE_WORDS / 4U) /* the trailing reader should not be lapped */
 #define FLRC_PRE_BITS  21U
 #define FLRC_SYNC_BITS 32U
 #define CODE_TAIL_BITS 6U /* the convolutional code's termination, FLRC CR 3/4 and 1/2 */
@@ -149,7 +149,7 @@ struct burst_cold {
 	struct user_cfg live; /* the shell's settings as the path started with them */
 	struct span_desc queue[SPAN_Q];
 	uint32_t q_wr, q_rd, done_words;
-	uint32_t fill_max, overruns, spans_taken, hole_drops, stop_drops;
+	uint32_t fill_max, overruns, spans_taken, hole_drops, stop_drops, trail_skips;
 	uint32_t verdicts[SDRDSP_CLASS_N];
 	uint64_t scan_cyc, scan_samples;
 	uint32_t log_n;
@@ -178,7 +178,8 @@ static int count_air_bits(const struct flrc_phy_cfg *cfg, uint8_t pre_bits, uint
 }
 
 /* Bits on air of a frame: the uncoded start (AGC preamble, FLRC preamble, sync word) plus the
- * rest at the coding rate (FLRC CR 3/4 sends 4 bits for 3, CR 1/2 two for one, plus the tail). */
+ * rest and the code's tail at the coding rate (FLRC CR 3/4 sends 4 bits for 3, CR 1/2 two for
+ * one, rounded up). */
 static int count_air_bits_coded(const struct flrc_phy_cfg *cfg, uint8_t pre_bits, uint8_t len)
 {
 	const int data_bits = count_air_bits(cfg, pre_bits, len);
@@ -189,9 +190,9 @@ static int count_air_bits_coded(const struct flrc_phy_cfg *cfg, uint8_t pre_bits
 	if (data_bits <= 0 || cfg->mode != FLRC_PHY_MODE_FLRC || cfg->cr == FLRC_PHY_CR_1) {
 		return data_bits;
 	}
-	coded = (uint32_t)data_bits - start_bits;
+	coded = (uint32_t)data_bits - start_bits + CODE_TAIL_BITS;
 	coded = cfg->cr == FLRC_PHY_CR_3_4 ? (coded * 4U + 2U) / 3U : coded * 2U;
-	return (int)(start_bits + coded + CODE_TAIL_BITS);
+	return (int)(start_bits + coded);
 }
 
 /* The window of the time on air: shortest frame (shortest preamble, shortest payload) to longest
@@ -229,7 +230,7 @@ static uint32_t derive_preroll(const struct flrc_phy_cfg *cfg, uint32_t block_sa
 	       PREROLL_BLOCKS * block_samples;
 }
 
-/* The trailing reader's lag must stay below half the stage. */
+/* The trailing reader's lag stays within a quarter of the stage. */
 static bool lag_fits(uint32_t preroll_samples, uint32_t block_samples)
 {
 	return preroll_samples <= MAX_LAG_SAMPLES - 2U * block_samples;
@@ -259,7 +260,7 @@ static void reset_follower(struct follower *flw)
 }
 
 /* Starts the stream over at stage position @p origin. After a hole @p keep_floor keeps what the
- * gate learned of the noise; a span the gate had open is lost then, and counted. */
+ * gate learned of the noise; the span it had open is lost. */
 static void reset_stream(uint64_t origin, bool keep_floor)
 {
 	bs.origin = origin;
@@ -271,7 +272,7 @@ static void reset_stream(uint64_t origin, bool keep_floor)
 	bs.fault = false;
 	bs.span_words = 0;
 	if (keep_floor) {
-		bx->hole_drops += sdrdsp_gate_resync(&bs.gate) ? 1U : 0U;
+		(void)sdrdsp_gate_resync(&bs.gate);
 	} else {
 		sdrdsp_gate_reset(&bs.gate);
 	}
@@ -318,10 +319,13 @@ static int start_path(uint64_t origin)
 
 void rx_burst_attach(const struct flrc_phy_cfg *cfg, struct zsdr_stage_reader *reader)
 {
+	const uint32_t stop_drops = bx->stop_drops; /* counted at stop, kept over the next start */
+
 	bs.phy_cfg = cfg;
 	bs.reader = reader;
 	bs.active = false;
 	memset(bx, 0, sizeof(*bx));
+	bx->stop_drops = stop_drops;
 	atomic_set(&restart_req, 1);
 }
 
@@ -402,6 +406,32 @@ static void follow_to(struct follower *flw, uint64_t target, bool store)
 	}
 }
 
+/* The trailing reader to gate position @p target. A reader the sink lapped moves on to the
+ * oldest valid position and counts: the next span gets a shorter pre-roll, nothing is lost. */
+static void follow_trail(uint64_t target)
+{
+	struct follower *trail = &bs.trail;
+
+	while (trail->pos < target) {
+		const uint32_t lapped = trail->reader.lapped;
+		const uint32_t *words;
+		uint64_t index;
+		const uint32_t got = zsdr_stage_peek(&trail->reader, &words, &index,
+						     (uint32_t)MIN(target - trail->pos, COPY_CHUNK));
+
+		if (trail->reader.lapped != lapped) {
+			trail->pos = trail->reader.index - bs.origin;
+			bx->trail_skips++;
+			continue;
+		}
+		if (got == 0U) {
+			return;
+		}
+		(void)zsdr_stage_advance(&trail->reader, got); /* nothing is stored from it */
+		trail->pos += got;
+	}
+}
+
 /* ------------------------------------------------------------------ spans */
 
 static void begin_span(uint64_t start)
@@ -472,6 +502,12 @@ static void close_span(const struct sdrdsp_span *span)
 	enum sdrdsp_class_verdict verdict;
 
 	follow_to(&bs.copy, span->end, true);
+	if (bs.fault) {
+		/* a reader was lapped: the span's words are not its own, the stream restarts */
+		bx->hole_drops++;
+		drop_span();
+		return;
+	}
 	verdict = judge_span(span);
 	if (bx->live.class_mode == CLASS_ON && verdict != SDRDSP_CLASS_OK) {
 		drop_span();
@@ -522,7 +558,7 @@ static void follow_scan(void)
 		follow_to(&bs.copy, pos, true);
 	}
 	if (pos > bs.lag_samples) {
-		follow_to(&bs.trail, pos - bs.lag_samples, false);
+		follow_trail(pos - bs.lag_samples);
 	}
 }
 
@@ -530,6 +566,7 @@ static void follow_scan(void)
 static void restart_after_gap(struct rx_burst_gap *gap, uint32_t lost, bool lapped)
 {
 	if (bs.copying) {
+		bx->hole_drops++; /* the one dropped as long was counted */
 		drop_span();
 	}
 	reset_stream(rx_burst_stage_pos(), true);
@@ -627,20 +664,16 @@ static void request_restart(void)
 	atomic_set(&restart_req, 1);
 }
 
-/* hang_us at least 1, and a pre-roll whose lag fits the stage (once the rate is known). */
-static int check_timing(const struct shell *sh, const struct user_cfg *cfg)
+/* The pre-roll's lag must fit the stage (once the rate is known). */
+static int check_preroll(const struct shell *sh, const struct user_cfg *cfg)
 {
 	const uint32_t fs_hz = bs.phy_cfg != NULL ? bs.phy_cfg->fs_hz : 0U;
 	struct sdrdsp_gate_cfg defaults;
 
 	sdrdsp_gate_cfg_default(&defaults, fs_hz);
-	if (cfg->hang_us == 0U) {
-		shell_error(sh, "hang_us: at least 1");
-		return -EINVAL;
-	}
 	if (fs_hz != 0U && cfg->preroll_us != 0U &&
 	    !lag_fits(us_to_samples(fs_hz, cfg->preroll_us), defaults.block_samples)) {
-		shell_error(sh, "preroll_us: the stage holds half of it at most (%u samples)",
+		shell_error(sh, "preroll_us: the stage holds a quarter of it at most (%u samples)",
 			    U(MAX_LAG_SAMPLES));
 		return -EINVAL;
 	}
@@ -673,7 +706,11 @@ static int parse_levels(const struct shell *sh, size_t argc, char **argv, size_t
 			return -EINVAL;
 		}
 	}
-	return check_timing(sh, cfg);
+	if (cfg->hang_us == 0U) {
+		shell_error(sh, "hang_us: at least 1");
+		return -EINVAL;
+	}
+	return 0;
 }
 
 static void print_gate(const struct shell *sh)
@@ -708,6 +745,10 @@ static int cmd_gate_set(const struct shell *sh, size_t argc, char **argv)
 	}
 	if (!show) {
 		next.on = strcmp(argv[1], "on") == 0;
+	}
+	/* only turning it on starts a path the pre-roll must fit; off and show always go through */
+	if (next.on && !show && check_preroll(sh, &next) != 0) {
+		return -EINVAL;
 	}
 	user_store(&next);
 	if (!show || argc > 2) {
@@ -786,11 +827,12 @@ void rx_burst_print_stats(const struct shell *sh)
 	const uint64_t scanned = bx->scan_samples;
 
 	shell_print(sh, "stats: gate=%u class=%s opens=%u open_samples=%llu fifo_fill_max=%u "
-			"fifo_overruns=%u spans=%u rebaselines=%u hole_drops=%u stop_drops=%u",
+			"fifo_overruns=%u spans=%u rebaselines=%u hole_drops=%u stop_drops=%u "
+			"trail_skips=%u",
 		    bs.active, class_name[bx->live.class_mode], U(bs.gate.stats.opens),
 		    (unsigned long long)bs.gate.stats.open_samples, U(bx->fill_max), U(bx->overruns),
 		    U(bx->spans_taken), U(bs.gate.stats.rebaselines), U(bx->hole_drops),
-		    U(bx->stop_drops));
+		    U(bx->stop_drops), U(bx->trail_skips));
 	shell_print(sh, "stats: rej_short=%u rej_long=%u rej_envelope=%u rej_fifo_full=%u "
 			"class_ok=%u env_max_q8=%u scan_cyc_per_sample_x100=%u",
 		    U(bx->verdicts[SDRDSP_CLASS_SHORT]), U(bx->verdicts[SDRDSP_CLASS_LONG]),

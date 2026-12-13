@@ -6,6 +6,8 @@
 
 #include <zsdr/sdrdsp_class.h>
 
+#include <zephyr/sys/util.h>
+
 /* Mean power below this: the shifted sums truncate to 0 and noise would look constant. */
 #define ENV_MEAN_MIN    256U
 #define ENV_UNKNOWN_Q8  0xFFFFFFU
@@ -24,6 +26,16 @@ void sdrdsp_class_window(struct sdrdsp_class_cfg *cfg, uint32_t fs_hz, uint32_t 
 	cfg->max_samples = (uint32_t)high;
 }
 
+/* Mean of the squares in the units of mean_sq: scaled before it is divided, so that a small
+ * mean keeps its fraction. A sum too large to scale (a saturated one) is divided first. */
+static uint64_t mean_of_squares_scaled(uint64_t sum_p2, uint32_t samples)
+{
+	if (sum_p2 > UINT64_MAX >> ENV_SQ_SHIFT) {
+		return MIN(sum_p2 / samples, UINT64_MAX >> ENV_SQ_SHIFT) << ENV_SQ_SHIFT;
+	}
+	return (sum_p2 << ENV_SQ_SHIFT) / samples;
+}
+
 uint32_t sdrdsp_span_env_q8(const struct sdrdsp_span *span)
 {
 	uint64_t mean, mean_sq, ratio_q8;
@@ -36,7 +48,7 @@ uint32_t sdrdsp_span_env_q8(const struct sdrdsp_span *span)
 		return ENV_UNKNOWN_Q8;
 	}
 	mean_sq = (mean * mean) >> 8;
-	ratio_q8 = ((span->sum_p2 / span->env_samples) << ENV_SQ_SHIFT) / mean_sq;
+	ratio_q8 = mean_of_squares_scaled(span->sum_p2, span->env_samples) / mean_sq;
 	if (ratio_q8 <= SDRDSP_RATIO_ONE) {
 		return 0;
 	}

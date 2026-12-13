@@ -434,7 +434,7 @@ ZTEST(flrc_gate, test_full_scale_power_and_a_saturating_envelope_sum)
 
 ZTEST(flrc_gate, test_noise_at_a_low_level_does_not_look_constant)
 {
-	const double sigmas[] = {10.0, 20.0, 30.0};
+	const double sigmas[] = {10.0, 12.0, 14.0, 20.0, 30.0};
 
 	for (size_t idx = 0; idx < ARRAY_SIZE(sigmas); idx++) {
 		struct sdrdsp_gate gate;
@@ -448,7 +448,7 @@ ZTEST(flrc_gate, test_noise_at_a_low_level_does_not_look_constant)
 
 		close = nth(&log, SDRDSP_GATE_CLOSE, 0);
 		zassert_not_null(close, "sigma %d: no span", (int)sigmas[idx]);
-		zassert_true(sdrdsp_span_env_q8(&close->span) >= 154U, "sigma %d: metric %u",
+		zassert_true(sdrdsp_span_env_q8(&close->span) >= 230U, "sigma %d: metric %u",
 			     (int)sigmas[idx], sdrdsp_span_env_q8(&close->span));
 	}
 }
