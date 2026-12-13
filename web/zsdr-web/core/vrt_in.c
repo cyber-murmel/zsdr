@@ -20,11 +20,15 @@
 #define NO_EPOCH (-1)
 #define COUNTER_MASK 15
 #define BYTES_PER_SAMPLE 2
+#define PS_PER_S 1e12
 
 struct stream_state {
 	int last_count;       /* data packet counter, -1 before the first packet */
 	int expected_epoch;   /* NO_EPOCH when not waiting */
 	int current_epoch;
+	/* The first data packet after a change of settings follows the board's dropping of old buffers, which it
+	 * flags as loss and as a counter jump. That is not loss of the new stream. */
+	int resync_pending;
 	double sample_rate_hz;
 };
 
@@ -49,6 +53,11 @@ static void count_packet_gap(unsigned int count)
 		stats_add(ZSDR_STAT_GAPS, (count - (unsigned int)stream.last_count - 1) & COUNTER_MASK);
 	}
 	stream.last_count = (int)count;
+}
+
+static double read_stream_time_s(const struct vrt_fields *fields)
+{
+	return (double)fields->integer_seconds_timestamp + (double)fields->fractional_seconds_timestamp / PS_PER_S;
 }
 
 static int read_trailer_loss(const uint8_t *packet, uint32_t packet_words)
@@ -80,6 +89,28 @@ static void route_samples(const uint8_t *payload, uint32_t sample_count, enum vr
 	spectrum_analyse_samples((const int8_t *)payload, sample_count);
 }
 
+/* Counts the packet, judges its counter and loss bit, and takes its time stamp for the stream clock. */
+static void account_packet(const struct vrt_header *header, const struct vrt_fields *fields, const uint8_t *packet,
+			   uint32_t packet_words)
+{
+	stats_add(ZSDR_STAT_PACKETS, 1);
+	/* Old epoch data (gated) and the first packet of a new epoch say nothing about the new stream's health. */
+	int is_judged = stream.expected_epoch == NO_EPOCH && !stream.resync_pending;
+
+	if (is_judged) {
+		count_packet_gap(header->packet_count);
+	} else {
+		stream.last_count = (int)header->packet_count;
+	}
+	if (is_judged && header->has.trailer && read_trailer_loss(packet, packet_words)) {
+		stats_add(ZSDR_STAT_LOSS, 1);
+	}
+	if (stream.expected_epoch == NO_EPOCH) {
+		stream.resync_pending = 0;
+		stats_set(ZSDR_STAT_STREAM_TIME_S, read_stream_time_s(fields));
+	}
+}
+
 /* Returns 0, or a negative libvrt error when the packet does not parse. */
 static int handle_data_packet(const uint8_t *packet, uint32_t packet_words, enum vrt_in_mode mode)
 {
@@ -105,11 +136,7 @@ static int handle_data_packet(const uint8_t *packet, uint32_t packet_words, enum
 	if (body_words < 0) {
 		return VRT_ERR_MISMATCH_PACKET_SIZE;
 	}
-	stats_add(ZSDR_STAT_PACKETS, 1);
-	count_packet_gap(header.packet_count);
-	if (trailer_words && read_trailer_loss(packet, packet_words)) {
-		stats_add(ZSDR_STAT_LOSS, 1);
-	}
+	account_packet(&header, &fields, packet, packet_words);
 	route_samples(packet + 4 * (header_words + field_words), (uint32_t)body_words * 4 / BYTES_PER_SAMPLE, mode);
 	return 0;
 }
@@ -125,6 +152,7 @@ static void apply_epoch(const struct vrt_if_context *context)
 	if (epoch != stream.current_epoch) {
 		/* Samples before and after a change of the settings do not belong in one frame or row. */
 		spectrum_discard_partial();
+		stream.resync_pending = 1;
 	}
 	stream.current_epoch = epoch;
 	stats_set(ZSDR_STAT_EPOCH, epoch);
@@ -223,11 +251,17 @@ void vrt_in_expect_epoch(uint32_t epoch)
 	stream.expected_epoch = (int)epoch;
 }
 
-void vrt_in_reset_stream(void)
+void vrt_in_restart_stream(void)
 {
 	stream.last_count = -1;
-	stream.expected_epoch = NO_EPOCH;
 	stream.current_epoch = NO_EPOCH;
+	stream.resync_pending = 0;
 	stream.sample_rate_hz = 0;
 	spectrum_discard_partial();
+}
+
+void vrt_in_reset_stream(void)
+{
+	vrt_in_restart_stream();
+	stream.expected_epoch = NO_EPOCH;
 }

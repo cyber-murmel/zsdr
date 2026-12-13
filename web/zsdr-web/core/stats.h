@@ -8,7 +8,7 @@ enum zsdr_stat {
 	ZSDR_STAT_BYTES,
 	ZSDR_STAT_SAMPLES,         /* samples fed to the spectrum or dropped, gated ones not included. Books:
 			    * samples = (frames analysed + frames dropped) * fft_size + the open partial frame + discarded */
-	ZSDR_STAT_GAPS,            /* VRT data packet counter jumps (lost packets) */
+	ZSDR_STAT_GAPS,            /* VRT data packet counter jumps (lost packets), not counted across an epoch change */
 	ZSDR_STAT_LOSS,            /* data packets whose trailer flags sample loss */
 	ZSDR_STAT_PARSE_ERRORS,
 	ZSDR_STAT_FRAMES_ANALYSED, /* FFT frames run; times fft_size equals the samples analysed */
@@ -23,6 +23,8 @@ enum zsdr_stat {
 	ZSDR_STAT_FAILED,          /* the last context reported a failed start */
 	ZSDR_STAT_CONTEXTS,
 	ZSDR_STAT_SAMPLES_DISCARDED, /* samples of a partial frame thrown away by a change of settings or a reconnect */
+	ZSDR_STAT_STREAM_TIME_S,   /* time stamp of the last data packet that passed the epoch gate: the stream's own
+				    * clock (the board stamps sample time), 0 before the first */
 	ZSDR_STAT_COUNT
 };
 

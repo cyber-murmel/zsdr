@@ -31,7 +31,7 @@ FREQ_HZ = 2_437_000_000
 WINDOW_HANN = 1
 STAT = {name: i for i, name in enumerate(
     "packets bytes samples gaps loss parse_errors frames_analysed frames_dropped rows rows_lost samples_gated "
-    "epoch freq_hz rate_hz gain_db failed contexts samples_discarded".split())}
+    "epoch freq_hz rate_hz gain_db failed contexts samples_discarded stream_time_s".split())}
 MAX_PACKET_SAMPLES = 340   # keeps a packet inside the 8 word prefix handling and below one MTU
 
 
@@ -267,6 +267,53 @@ def test_a_settings_change_publishes_the_partial_row(lib):
     assert core.send(core.data(random_iq(size * 3))) == []
     rows = core.send(core.context(epoch=2, rate=size * 1000))
     assert len(rows) == 1 and core.stat("rows") == 1
+
+
+def test_a_local_configure_keeps_the_wait_for_the_epoch_of_an_ack(lib):
+    core = Core(lib, 256, rate=256_000)
+    core.send(core.context(epoch=1, rate=256_000))
+    lib.zsdr_expect_epoch(2)
+    assert lib.zsdr_configure(512, 0, ROWS_PER_S, 256_000) == 0   # a display change between the ack and the context
+    core.size = 512
+    core.send(core.data(random_iq(300)))              # still epoch 1: must stay gated
+    assert core.stat("samples") == 0 and core.stat("samples_gated") == 300
+    core.send(core.context(epoch=2, rate=256_000))
+    core.send(core.data(random_iq(300)))
+    assert core.stat("samples") == 300
+
+
+def test_a_new_connection_ends_the_wait_for_an_epoch(lib):
+    core = Core(lib, 256, rate=256_000)
+    lib.zsdr_expect_epoch(2)
+    lib.zsdr_reset_stream()
+    core.send(core.data(random_iq(300)))
+    assert core.stat("samples") == 300
+
+
+def test_gaps_and_loss_of_an_epoch_change_are_not_counted(lib):
+    """The board drops its old buffers on a change and flags loss and a counter jump on the next packet."""
+    core = Core(lib, 256, rate=256_000)
+    core.send(core.context(epoch=1, rate=256_000))
+    core.send(core.data(random_iq(100)))
+    lib.zsdr_expect_epoch(2)
+    core.send(core.data(random_iq(100)))              # old epoch, gated
+    core.send(core.context(epoch=2, rate=256_000))
+    core.data_count = (core.data_count + 5) & 15      # the board dropped buffers
+    core.send(core.data(random_iq(100), lost=True))
+    assert core.stat("gaps") == 0 and core.stat("loss") == 0
+    core.data_count = (core.data_count + 2) & 15      # genuine loss inside the new epoch
+    core.send(core.data(random_iq(100), lost=True))
+    assert core.stat("gaps") == 2 and core.stat("loss") == 1
+
+
+def test_stream_time_follows_the_time_stamp_of_accepted_data(lib):
+    core = Core(lib, 256, rate=256_000)
+    core.send(core.context(epoch=1, rate=256_000))
+    core.send(vrt_build.data_packet(0, 7, 250_000_000_000, random_iq(100).tobytes()))
+    assert core.stat("stream_time_s") == pytest.approx(7.25)
+    lib.zsdr_expect_epoch(2)
+    core.send(vrt_build.data_packet(1, 9, 0, random_iq(100).tobytes()))
+    assert core.stat("stream_time_s") == pytest.approx(7.25), "gated data must not move the stream clock"
 
 
 def test_failed_context_ends_the_wait(lib):

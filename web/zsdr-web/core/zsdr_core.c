@@ -31,7 +31,7 @@ int32_t zsdr_configure(uint32_t fft_size, uint32_t window, uint32_t rows_per_s, 
 		return error;
 	}
 	reset_counters();
-	vrt_in_reset_stream();
+	vrt_in_restart_stream();
 	stats_values[ZSDR_STAT_RATE_HZ] = sample_rate_hz;
 	return 0;
 }

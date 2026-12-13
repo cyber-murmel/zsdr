@@ -16,6 +16,10 @@ void vrt_in_process_message(const uint8_t *bytes, uint32_t length_bytes, enum vr
 /* Samples are discarded until a context packet carries this epoch (a failed start also ends the wait). */
 void vrt_in_expect_epoch(uint32_t epoch);
 
+/* A local change of the display: counters and the packet counter start over, but a wait for the epoch of an ack
+ * in flight goes on, or samples of the old epoch would open the gate early. */
+void vrt_in_restart_stream(void);
+
 /* New connection: forget the packet counter and any epoch wait. */
 void vrt_in_reset_stream(void);
 
