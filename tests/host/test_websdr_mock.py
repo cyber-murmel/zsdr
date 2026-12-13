@@ -220,6 +220,14 @@ def test_install_www(tmp_path, www):
     assert tmp_path / "zsdr_core.wasm.gz" in written
 
 
+def test_install_www_refuses_unbuilt_dist(tmp_path):
+    empty = tmp_path / "dist"
+    empty.mkdir()
+    with pytest.raises(SystemExit, match="build the web app first"):
+        load_install().install(empty, tmp_path / "out")
+    assert not (tmp_path / "out").exists()
+
+
 def load_install():
     from conftest import load
     return load("apps/websdr/tools/install_www.py")

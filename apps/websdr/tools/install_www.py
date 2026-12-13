@@ -7,11 +7,15 @@ import gzip
 import shutil
 from pathlib import Path
 
+REQUIRED = ("index.html", "zsdr_core.wasm")
 COMPRESSIBLE = {".wasm", ".html", ".js", ".css", ".json", ".svg", ".txt"}
 
 
 def install(src, dst):
     src, dst = Path(src), Path(dst)
+    missing = [n for n in REQUIRED if not (src / n).is_file()]
+    if missing:   # an unbuilt dist would install an empty app that only fails in the browser
+        raise SystemExit(f"{src} lacks {', '.join(missing)}: build the web app first (make -C web/zsdr-web all)")
     dst.mkdir(parents=True, exist_ok=True)
     written = []
     for f in sorted(p for p in src.rglob("*") if p.is_file()):

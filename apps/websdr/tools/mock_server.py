@@ -153,7 +153,6 @@ class Session:
             self.running = op == "start"
             if self.running:
                 self.restart()
-            return
         else:
             return await self.err("unknown op")
         self.epoch = (self.epoch + 1) & 0xFF
