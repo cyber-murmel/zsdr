@@ -16,6 +16,7 @@
 #include <zdsp/fft16.h>
 #include <zdsp/zdsp.h>
 #include <zsdr/zsdr_dsp.h>
+#include <zsdr/zsdr_proto.h>
 
 #include "zsdr_pfb_ref.h"
 #include <zsdr/zsdr_pfbq.h>
@@ -846,6 +847,84 @@ ZTEST(zsdr_pfbq, test_bench)
 		       zsdr_pfbq_prof[1] / n, zsdr_pfbq_prof[2] / n, zsdr_pfbq_prof[3] / n,
 		       zsdr_pfbq_prof[4] / n);
 	}
+}
+
+/* ---- interrupts-off windows ---- */
+
+/* zsdr_pfbq.c's longest begin to end window per step (ZSDR_PFBQ_IRQWIN), in zsdr_pfbq_now() ticks. */
+extern uint64_t zsdr_pfbq_irqwin[5];
+
+/*
+ * Bound of one window on the P4, us: about twice the worst measured (9 us, a conversion of 2048
+ * pairs at 360 MHz, 2026-12-13; doc/dev/_chips/02-p4.md).
+ */
+#define IRQWIN_BOUND_US 20U
+
+static const char *const win_names[5] = {"branch", "FFT", "conversion", "slide", "power"};
+
+/* One app-like configuration: a bank and detector over segments of @p seg_pairs pairs. */
+static void irqwin_case(uint16_t m, uint32_t chunk, uint32_t seg_pairs)
+{
+	/* The float bank's memory, free here: the internal RAM of the P4 has no room for more. */
+	int8_t *const seg = (int8_t *)fmem;
+	struct zsdr_detq_cfg dcfg = {.channels = m};
+	uint64_t idx = 1000000;
+
+	zassert_true(seg_pairs <= sizeof(fmem) / 2U);
+	for (size_t i = 0; i < 2U * seg_pairs; i++) {
+		seg[i] = (int8_t)(test_rng_u32() >> 24);
+	}
+	zassert_ok(zsdr_detq_init(&detq, &dcfg, dqmem, sizeof(dqmem)));
+	setup_q(&pq, qmem, sizeof(qmem), m, 8, ZSDR_DETQ_QUADS(16), chunk, 32.0f);
+	for (unsigned int s = 0; s < 40U; s++) {
+		zsdr_pfbq_push(&pq, idx, seg, seg_pairs, 1, 5, -3, bench_quad, &detq);
+		idx += seg_pairs + (s % 5U == 4U ? 5000U : 0U);
+	}
+}
+
+/*
+ * The longest time the PIE steps keep interrupts off, over the configurations the apps run (M of
+ * 16 to 80, T 8, the detector, segments of a USB block, ZSDR_SEG_PAIRS_MAX pairs) and a push that
+ * fills the conversion's largest piece.
+ */
+ZTEST(zsdr_pfbq, test_irq_windows)
+{
+	static const uint16_t banks[] = {16, 20, 32, 40, 64, 80};
+	uint64_t worst[5] = {0};
+
+	for (size_t i = 0; i < ARRAY_SIZE(banks); i++) {
+		memset(zsdr_pfbq_irqwin, 0, sizeof(zsdr_pfbq_irqwin));
+		irqwin_case(banks[i], 0, ZSDR_SEG_PAIRS_MAX);
+		irqwin_case(banks[i], 0, 2000);
+		for (size_t k = 0; k < ARRAY_SIZE(worst); k++) {
+			worst[k] = MAX(worst[k], zsdr_pfbq_irqwin[k]);
+		}
+		printk("irqwin M %2u:", banks[i]);
+		for (size_t k = 0; k < ARRAY_SIZE(worst); k++) {
+			printk(" %s %llu", win_names[k], zsdr_pfbq_irqwin[k]);
+		}
+		printk(" cycles\n");
+	}
+	memset(zsdr_pfbq_irqwin, 0, sizeof(zsdr_pfbq_irqwin));
+	irqwin_case(16, 4096, 4096);
+	for (size_t k = 0; k < ARRAY_SIZE(worst); k++) {
+		worst[k] = MAX(worst[k], zsdr_pfbq_irqwin[k]);
+	}
+	printk("irqwin M 16 chunk 4096:");
+	for (size_t k = 0; k < ARRAY_SIZE(worst); k++) {
+		printk(" %s %llu", win_names[k], zsdr_pfbq_irqwin[k]);
+	}
+	printk(" cycles\n");
+#if !defined(CONFIG_ARCH_POSIX)
+	const uint32_t mhz = DT_PROP(DT_NODELABEL(cpu0), clock_frequency) / 1000000U;
+
+	for (size_t k = 0; k < ARRAY_SIZE(worst); k++) {
+		printk("irqwin worst %-10s %6llu cycles %6.1f us at %u MHz\n", win_names[k],
+		       worst[k], (double)worst[k] / mhz, mhz);
+		zassert_true(!zsdr_pfbq_pie() || worst[k] <= (uint64_t)IRQWIN_BOUND_US * mhz,
+			     "%s window %llu cycles", win_names[k], worst[k]);
+	}
+#endif
 }
 
 ZTEST_SUITE(zsdr_pfbq, NULL, NULL, NULL, NULL, NULL);

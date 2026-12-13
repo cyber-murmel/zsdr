@@ -55,7 +55,7 @@ zdsp_pow_sum(spectrum, bins);
 zdsp_vec_end(key);
 ```
 
-`zdsp_vec_begin()` takes the interrupt lock of its core and enables the unit; `zdsp_vec_end()` gives the key back. Between them nothing else runs on that core, so the run must not block and must be short (bound it: `pfbq` converts int8 to int16 in pieces of at most 2048 pairs). The C backend of `core` does nothing.
+`zdsp_vec_begin()` takes the interrupt lock of its core and enables the unit; `zdsp_vec_end()` gives the key back. Between them nothing else runs on that core, so the run must not block and must be short (bound it: `pfbq` converts int8 to int16 in pieces of at most 2048 pairs, and none of its steps keeps interrupts off for more than 9 us on the P4 at 360 MHz, measured by `test_irq_windows`). The C backend of `core` does nothing.
 
 - The kernels clobber `q0` to `q7`, `QACC`, `XACC`, `SAR` and hardware loop 0, and each sets every piece of state it reads.
 - Another user of the unit on the same core must lock the same way. `lib/zsdr/src/zsdr_pfbq.c` does: each of its steps is between begin and end, and its `core` module is `REQUIRE`d (`core:P4PIE`).

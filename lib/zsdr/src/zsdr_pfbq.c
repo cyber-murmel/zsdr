@@ -669,12 +669,58 @@ uint64_t zsdr_pfbq_prof[5];
 #define PROF_END(k)  do { } while (0)
 #endif
 
+/* The steps that run between k->begin() and k->end(). */
+enum win_kind { WIN_BRANCH, WIN_FFT, WIN_CONV, WIN_SLIDE, WIN_POWER, WIN_KINDS };
+
+#if defined(ZSDR_PFBQ_IRQWIN)
+/* Longest begin to end window of each step, in zsdr_pfbq_now() ticks (test builds only). */
+uint64_t zsdr_pfbq_irqwin[WIN_KINDS];
+
+struct win {
+	unsigned int key;
+	uint64_t start;
+};
+
+static ALWAYS_INLINE struct win win_begin(const struct zsdr_pfbq_kern *k)
+{
+	struct win win = {.key = k->begin()};
+
+	win.start = zsdr_pfbq_now();
+	return win;
+}
+
+static ALWAYS_INLINE void win_end(const struct zsdr_pfbq_kern *k, struct win win, enum win_kind kind)
+{
+	const uint64_t ticks = zsdr_pfbq_now() - win.start;
+
+	k->end(win.key);
+	if (ticks > zsdr_pfbq_irqwin[kind]) {
+		zsdr_pfbq_irqwin[kind] = ticks;
+	}
+}
+#else
+struct win {
+	unsigned int key;
+};
+
+static ALWAYS_INLINE struct win win_begin(const struct zsdr_pfbq_kern *k)
+{
+	return (struct win){.key = k->begin()};
+}
+
+static ALWAYS_INLINE void win_end(const struct zsdr_pfbq_kern *k, struct win win, enum win_kind kind)
+{
+	ARG_UNUSED(kind);
+	k->end(win.key);
+}
+#endif
+
 /* The FFT of the branch sums in work into @p out, natural order, odd frames' signs undone. */
 static void fft(const struct zsdr_pfbq *pfb, int16_t *out)
 {
 	const struct zsdr_pfbq_kern *k = pfb->k;
 	unsigned int span = pfb->radix[0];
-	const unsigned int key = k->begin();
+	const struct win win = win_begin(k);
 
 	if (pfb->radix[0] == 5U) {
 		k->r5(out, pfb->work, pfb->m / 5U, &kc);
@@ -697,7 +743,7 @@ static void fft(const struct zsdr_pfbq *pfb, int16_t *out)
 		}
 	}
 	k->flip(out, pfb->m, &kc);
-	k->end(key);
+	win_end(k, win, WIN_FFT);
 }
 
 /* The quad nq: its frames' windows are in the history (or the zeros a flush put after it). */
@@ -733,10 +779,10 @@ static void quad(struct zsdr_pfbq *pfb, zsdr_pfbq_quad_cb callback, void *user)
 
 	{
 		PROF_START();
-		const unsigned int key = pfb->k->begin();
+		const struct win win = win_begin(pfb->k);
 
 		pfb->k->branch(&args);
-		pfb->k->end(key);
+		win_end(pfb->k, win, WIN_BRANCH);
 		PROF_END(0);
 	}
 	{
@@ -770,10 +816,10 @@ static void slide(struct zsdr_pfbq *pfb)
 {
 	const uint32_t keep = (uint32_t)(pfb->next + pfb->l - 1U - pfb->nq * pfb->d);
 	const uint32_t src = (pfb->fill - keep) & ~3U;
-	const unsigned int key = pfb->k->begin();
+	const struct win win = win_begin(pfb->k);
 
 	pfb->k->move(pfb->hist, pfb->hist + 2U * src, (pfb->fill - src + 3U) / 4U);
-	pfb->k->end(key);
+	win_end(pfb->k, win, WIN_SLIDE);
 	pfb->fill -= src;
 }
 
@@ -882,10 +928,10 @@ static void convert(struct zsdr_pfbq *pfb, const int8_t *src, uint32_t pairs, co
 	body = pairs & ~7U;
 	for (uint32_t done = 0U; done < body; done += CONV_PIECE) {
 		const uint32_t piece = body - done < CONV_PIECE ? body - done : CONV_PIECE;
-		const unsigned int key = pfb->k->begin();
+		const struct win win = win_begin(pfb->k);
 
 		pfb->k->conv(dst + 2U * done, src + 2U * done, piece, conv_vec);
-		pfb->k->end(key);
+		win_end(pfb->k, win, WIN_CONV);
 	}
 	conv_c(dst + 2U * body, src + 2U * body, pairs - body, conv_vec);
 }
@@ -1081,14 +1127,14 @@ static void block_power(struct zsdr_detq *det, unsigned int complete_frames)
 	/* A block of B frames is B / 4 quads: one group of four for the usual B of 16. */
 	for (unsigned int i = 0; i < nuse; i += 4U) {
 		const int16_t *q[4];
-		unsigned int key;
+		struct win win;
 
 		for (unsigned int j = 0; j < 4U; j++) {
 			q[j] = i + j < nuse ? det->use[i + j] : det->zero;
 		}
-		key = KERN->begin();
+		win = win_begin(KERN);
 		KERN->power4(q, det->m, det->sum);
-		KERN->end(key);
+		win_end(KERN, win, WIN_POWER);
 		for (unsigned int k = 0; k < det->m; k++) {
 			float channel_power = (float)det->sum[k] * scale;
 

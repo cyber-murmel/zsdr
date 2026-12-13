@@ -76,7 +76,7 @@ With `LORA_MATRIX_DIR` set to a directory of the 18 capture matrix recordings (`
 | Suite | Covers |
 |---|---|
 | `zsdr_pfb` | the P4's channelizer and burst detector of the gapless stream: the tests' float reference bank against numpy; M = 20 too (numpy reference regenerated with it) |
-| `zsdr_pfbq` | the fixed-point bank and its PIE kernels against that reference; M = 20 too |
+| `zsdr_pfbq` | the fixed-point bank and its PIE kernels against that reference; M = 20 too; on the badge also the longest interrupts-off window of each PIE step, bounded at 20 us |
 | `zsdr_link_host` | the P4 apps' host side of the serial transport to the C6: requests, replies and the splitter of the radio's stream |
 | `pcapng` | the pcap app's pcapng writer and records, byte for byte: blocks, the records, the comment |
 | `pcap_ble` | its Bluetooth LE decoder: the ubertooth_le golden packets GFSK modulated at 2 and 4 samples a symbol, LE 1M and 2M, offsets, bad CRCs, CONNECT_IND, an SNR sweep |
