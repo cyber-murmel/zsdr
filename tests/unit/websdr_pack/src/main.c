@@ -251,6 +251,67 @@ ZTEST(websdr_pack, test_run_index_space_with_offset)
 	}
 }
 
+static uint32_t lcg_state = 12345U;
+
+static uint8_t lcg_byte(void)
+{
+	lcg_state = lcg_state * 1664525U + 1013904223U;
+	return (uint8_t)(lcg_state >> 24);
+}
+
+/* the fused copy and sum equals the plain sum of the copy, at every length, for word and byte aligned buffers, for data
+ * full of carries (0xff) and for random data */
+ZTEST(websdr_pack, test_copy_sum_matches_cs_sum)
+{
+	static uint8_t src[WS_PKT_PAYLOAD + 8U] __aligned(4);
+	static uint8_t dst[WS_PKT_PAYLOAD + 8U] __aligned(4);
+
+	for (unsigned int fill = 0; fill < 3U; fill++) {
+		for (size_t i = 0; i < sizeof(src); i++) {
+			src[i] = fill == 0U ? 0xff : (fill == 1U ? lcg_byte() : (uint8_t)(i & 0x80U ? 0xffU : lcg_byte()));
+		}
+		for (unsigned int skew = 0; skew < 4U; skew += 3U) {
+			for (size_t len = 4U; len <= WS_PKT_PAYLOAD; len += 4U) {
+				memset(dst, 0, sizeof(dst));
+				const uint64_t got = ws_pack_copy_sum(dst + skew, src + skew, len);
+
+				zassert_mem_equal(dst + skew, src + skew, len, "copy fill %u skew %u len %zu", fill, skew, len);
+				zassert_equal(cs_fold(got), cs_fold(cs_sum(src + skew, len)), "sum fill %u skew %u len %zu",
+					      fill, skew, len);
+			}
+		}
+	}
+}
+
+/* every byte value at every byte of a looked at word, and random words, against vrt_clipped() */
+ZTEST(websdr_pack, test_clipped_matches_vrt_clipped)
+{
+	static uint32_t words[64];
+	uint8_t *bytes = (uint8_t *)words;
+
+	for (unsigned int stride = 1U; stride <= 4U; stride += 3U) {
+		for (unsigned int pos = 0; pos < 8U; pos++) {
+			for (unsigned int value = 0; value < 256U; value++) {
+				memset(words, 0x11, sizeof(words));
+				bytes[pos] = (uint8_t)value;
+				zassert_equal(ws_pack_clipped(bytes, sizeof(words), stride),
+					      vrt_clipped(bytes, sizeof(words), stride), "stride %u pos %u value %u", stride,
+					      pos, value);
+			}
+		}
+		for (unsigned int round = 0; round < 20000U; round++) {
+			for (size_t i = 0; i < sizeof(words); i++) {
+				/* near the range's end often, so that hits and misses both happen */
+				const uint8_t pick = lcg_byte();
+
+				bytes[i] = (pick & 0x80U) ? (uint8_t)(0x7eU + (pick & 3U)) : pick;
+			}
+			zassert_equal(ws_pack_clipped(bytes, sizeof(words), stride), vrt_clipped(bytes, sizeof(words), stride),
+				      "stride %u round %u", stride, round);
+		}
+	}
+}
+
 ZTEST(websdr_pack, test_mark_loss)
 {
 	struct ws_pack p;

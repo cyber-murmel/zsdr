@@ -33,6 +33,19 @@ struct ws_pack {
 	uint8_t count;
 };
 
+/**
+ * Copy `length_bytes` (a multiple of 4) from `src` to `dst` (no overlap) and return the sum of the copy as big endian
+ * 16 bit words (folded, not complemented), in one pass. A source or destination that is not word aligned takes
+ * memcpy() and a second pass.
+ */
+uint64_t ws_pack_copy_sum(uint8_t *dst, const uint8_t *src, size_t length_bytes);
+
+/**
+ * vrt_clipped() of `payload` (word aligned, a multiple of 4 bytes): every `stride`th word is looked at, and true
+ * when one has a byte of 0x7f or 0x80.
+ */
+bool ws_pack_clipped(const uint8_t *payload, size_t length_bytes, unsigned int stride);
+
 void ws_pack_init(struct ws_pack *pack, uint32_t stream_id);
 
 /**
