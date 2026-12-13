@@ -32,6 +32,32 @@
  * the application's (apps/vrt_49_2 tx_boot.c): one owner of a range, one pattern.
  */
 
+#if !defined(CONFIG_ZSDR_S31_HDX)
+/* Without the layout (an app that is a multiapp extension, apps/vrt_49_2): no canaries, nothing to check. */
+static inline void zsdr_hdx_guard_arm(void)
+{
+}
+
+static inline unsigned int zsdr_hdx_guard_check(const char *when)
+{
+	(void)when;
+	return 0;
+}
+
+static inline void zsdr_hdx_free_arm(void)
+{
+}
+
+static inline unsigned int zsdr_hdx_free_check(const char *when)
+{
+	(void)when;
+	return 0;
+}
+
+static inline void zsdr_hdx_free_disarm(void)
+{
+}
+#else
 /** Fill the group 3 foot guard. Once at init, and again whenever a check found it changed. */
 void zsdr_hdx_guard_arm(void);
 
@@ -53,6 +79,7 @@ void zsdr_hdx_free_disarm(void);
 
 /** Where the receive mode's data lies: [start, end) in group 1. */
 void zsdr_hdx_rx_range(uintptr_t *start, uintptr_t *end);
+#endif /* CONFIG_ZSDR_S31_HDX */
 
 /** @} */
 

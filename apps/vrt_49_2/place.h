@@ -9,7 +9,7 @@
  */
 
 /* The ESP32-S31 variant's; the ESP32-S3 variant (src/s3/) has no rules of its own. */
-#if defined(CONFIG_VRT_49_2_S31)
+#if defined(CONFIG_VRT_49_2_S31) || defined(CONFIG_MULTIAPP_WEB)
 #define ZSDR_PIN_CODE_tx_deadman ZSDR_IRAM
 #define ZSDR_PIN_CODE_tx_hook ZSDR_IRAM
 /* what the hook calls per packet, and the completion of a frame the MAC sent (interrupt); the rest of
@@ -77,4 +77,4 @@
 #define ZSDR_PIN_DATA_vfy_stack ZSDR_PSRAM_NOINIT
 #endif
 
-#endif /* CONFIG_VRT_49_2_S31 */
+#endif /* CONFIG_VRT_49_2_S31 || CONFIG_MULTIAPP_WEB */

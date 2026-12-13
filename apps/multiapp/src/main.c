@@ -9,7 +9,9 @@
 #include <zephyr/kernel.h>
 
 #include "app_cpu.h"
+#if defined(CONFIG_USB_DEVICE_STACK_NEXT)
 #include "app_usb.h"
+#endif
 #include "apps.h"
 #include "gitver.h"
 
@@ -33,10 +35,16 @@ int main(void)
 	(void)multiapp_drive_scan();
 	/* Without an app (none asked for, or it failed) the PC still has the volume as a USB drive. */
 	(void)multiapp_boot();
+#if defined(CONFIG_USB_DEVICE_STACK_NEXT)
 	/* The USB shell and DFU, and the trial watchdog that reverts an image that hangs. */
 	if (app_usb_init() != 0) {
 		printk("multiapp: usb init failed\n");
 	}
+#endif
+#if defined(CONFIG_MULTIAPP_WEB)
+	/* No USB device (a host only) and no trial watchdog: the network is the way in. */
+	multiapp_web_start();
+#endif
 	multiapp_usb_up();
 	multiapp_note_main_stack();
 	return 0;

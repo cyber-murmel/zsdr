@@ -35,10 +35,12 @@
 LOG_MODULE_DECLARE(vrt, LOG_LEVEL_INF);
 
 extern bool zsdr_ready;
+#if defined(CONFIG_ZSDR_S31_HDX)
 extern char __zsdr_hdx_start[], __zsdr_hdx_end[];
 extern char __zsdr_grp3_end[];
 
 #define G3_MAX  0x2F07AFB0UL
+#endif
 #define BOOT_MHZ 2437U
 #define OWNER_PRIO 5
 #define RETRY_MS 1000
@@ -520,10 +522,12 @@ void mode_init(struct net_if *iface)
 	k_thread_name_set(&owner_thread, "vrt_mode");
 	VRT_PIN(&owner_thread, 0);
 	k_thread_start(&owner_thread);
+#if defined(CONFIG_ZSDR_S31_HDX)
 	LOG_INF("mode owner: group 1 receive data %p..%p (%u B), ring group 2, guard group 3 foot %u B tail %u B",
 		(void *)__zsdr_hdx_start, (void *)__zsdr_hdx_end,
 		(unsigned int)(__zsdr_hdx_end - __zsdr_hdx_start), 64U,
 		(unsigned int)(G3_MAX - ROUND_UP((uintptr_t)__zsdr_grp3_end, 16U)));
+#endif
 }
 
 void mode_print(const struct shell *sh)
@@ -540,14 +544,24 @@ void mode_print(const struct shell *sh)
 		    mode.rx_failed ? ", the last receive start failed" : "", mode.stop_failed ? ", the last stop failed" : "",
 		    mode.rx_dead ? ", the receive mode does not run (being stopped)" : "",
 		    mode.fin_failed ? ", the end of the run is not cleaned up" : "");
+#if defined(CONFIG_ZSDR_S31_HDX)
 	shell_print(sh, "mode: ownership register 0x%08x; canary checks %u, words changed %u",
 		    (unsigned int)sys_read32(HP_SYSTEM_TCM_DATA_DUMP_CTRL_REG), hx.guard_checks, hx.guard_bad);
+#else
+	shell_print(sh, "mode: ownership register 0x%08x; canary checks not present (no half duplex layout)",
+		    (unsigned int)sys_read32(HP_SYSTEM_TCM_DATA_DUMP_CTRL_REG));
+#endif
 	shell_print(sh, "mode: last rx request: threads %u us, first node %u us, first frame %u us; last tx request: "
 		    "quiet %u us, engine %u us, first flip %u us, end %u ms", us_between(MODE_T_RX_REQ, MODE_T_RX_THREADS),
 		    us_between(MODE_T_RX_REQ, MODE_T_RX_NODE), us_between(MODE_T_RX_REQ, MODE_T_RX_FRAME),
 		    us_between(MODE_T_TX_REQ, MODE_T_TX_QUIET), us_between(MODE_T_TX_REQ, MODE_T_TX_READY),
 		    us_between(MODE_T_TX_REQ, MODE_T_TX_FLIP), us_between(MODE_T_TX_REQ, MODE_T_TX_END) / 1000U);
+#if defined(CONFIG_ZSDR_S31_HDX)
 	shell_print(sh, "mode: group 1 receive data %p..%p, canary above it to 0x2f040000; the last receive start: "
 		    "canary fill %u us, ring consumer %u us, sender %u us, ring enable %u us", (void *)__zsdr_hdx_start,
 		    (void *)__zsdr_hdx_end, hx.rx_us[0], hx.rx_us[1], hx.rx_us[2], hx.rx_us[3]);
+#else
+	shell_print(sh, "mode: the last receive start: ring consumer %u us, sender %u us, ring enable %u us",
+		    hx.rx_us[1], hx.rx_us[2], hx.rx_us[3]);
+#endif
 }

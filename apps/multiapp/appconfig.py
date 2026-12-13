@@ -9,7 +9,7 @@ app's configuration files, and writes #undef/#define lines the extension
 includes after autoconf.h.
 
 Only the Kconfig the apps use: one unconditional default per option, "depends
-on" symbols joined by && (several lines join the same way), "select" only of
+on" symbols (or SYMBOL = value) joined by && (several lines join the same way), "select" only of
 host options (which must be set).
 """
 
@@ -20,7 +20,8 @@ import sys
 CONFIG = re.compile(r"^config\s+(APP_\w+)\s*$")
 TYPE = re.compile(r"^\s+(bool|int|hex|string)\b")
 DEFAULT = re.compile(r"^\s+default\s+(.+?)\s*$")
-DEPENDS = re.compile(r"^\s+depends on\s+(\w+(?:\s*&&\s*\w+)*)\s*$")
+TERM = r"\w+(?:\s*=\s*-?\w+)?"
+DEPENDS = re.compile(rf"^\s+depends on\s+({TERM}(?:\s*&&\s*{TERM})*)\s*$")
 SELECT = re.compile(r"^\s+select\s+(\w+)\s*$")
 ASSIGN = re.compile(r"^CONFIG_(\w+)=(.*)$")
 
@@ -80,7 +81,10 @@ def main():
             if name in options:
                 values[name] = value
 
-    def enabled(symbol):
+    def enabled(term):
+        symbol, equals, wanted = (t.strip() for t in term.partition("="))
+        if equals:
+            return (values[symbol] if symbol in options else host.get(symbol)) == wanted
         if symbol in options:
             return values[symbol] == "y" and enabled_dep(symbol)
         return host.get(symbol) == "y"

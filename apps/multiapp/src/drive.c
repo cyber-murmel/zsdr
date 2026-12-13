@@ -25,15 +25,19 @@
 #include <zephyr/storage/disk_access.h>
 #include <zephyr/storage/flash_map.h>
 #include <zephyr/storage/stream_flash.h>
+#if defined(CONFIG_USB_DEVICE_STACK_NEXT)
 #include <zephyr/usb/class/usbd_dfu.h>
 #include <zephyr/usb/class/usbd_msc.h>
 #include <zephyr/usb/usbd.h>
+#endif
 
 #include <zsdr/zsdr_place.h>
 
 #include <multiapp/multiapp.h>
 
+#if defined(CONFIG_USB_DEVICE_STACK_NEXT)
 #include "app_usb.h"
+#endif
 #include "apps.h"
 #include "drive_proxy.h"
 
@@ -241,9 +245,12 @@ int multiapp_drive_file(const char *name, ssize_t *size, bool *same)
 #define PROXY_NAME "HFLASH"
 static char usb_flash_disk[8] = PROXY_NAME;
 
+/* The web build has no USB device: the stick port is a host (the LUNs and DFU target are device side). */
+#if defined(CONFIG_USB_DEVICE_STACK_NEXT)
 USBD_DEFINE_MSC_LUN(a_fat, usb_flash_disk, "zsdr", "multiapp", "1.0");
 #if DT_NODE_EXISTS(DT_NODELABEL(sd_fs))
 USBD_DEFINE_MSC_LUN(b_sd, "USD", "zsdr", "SD card", "1.0");
+#endif
 #endif
 
 void multiapp_drive_app_disks(void)
@@ -433,6 +440,7 @@ ssize_t multiapp_drive_read_file(const char *file, uint8_t *buf, size_t max)
 	return read_path(path, buf, max);
 }
 
+#if defined(CONFIG_USB_DEVICE_STACK_NEXT)
 /*
  * ---- DFU target "fat": the volume image ----
  *
@@ -525,3 +533,4 @@ bool app_usb_dfu_was_slot(void)
 {
 	return !dfu.written;
 }
+#endif /* CONFIG_USB_DEVICE_STACK_NEXT */

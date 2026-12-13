@@ -4,15 +4,20 @@
 # MCUboot (app_usb.h), system thread pinning (app_cpu.h), crash records
 # across resets (app_crash.h).
 
-include(${ZEPHYR_BASE}/samples/subsys/usb/common/common.cmake)
+# No USB device stack (the web build of multiapp, USB host only): no sample_usbd, no app_usb.c.
+if(CONFIG_USB_DEVICE_STACK_NEXT)
+  include(${ZEPHYR_BASE}/samples/subsys/usb/common/common.cmake)
+endif()
 # The placement rules (zsdr_place.h), also where the library is not built.
 include(${CMAKE_CURRENT_LIST_DIR}/../zsdr/place.cmake)
 
 target_include_directories(app PRIVATE ${CMAKE_CURRENT_LIST_DIR}/include)
 target_sources(app PRIVATE
-  ${CMAKE_CURRENT_LIST_DIR}/src/app_usb.c
   ${CMAKE_CURRENT_LIST_DIR}/src/app_cpu.c
   ${CMAKE_CURRENT_LIST_DIR}/src/app_crash.c)
+if(CONFIG_USB_DEVICE_STACK_NEXT)
+  target_sources(app PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src/app_usb.c)
+endif()
 # The double exception breadcrumb is a hand-written Xtensa vector (xtensa/corebits.h,
 # DEPC/EXCCAUSE/EPC1): every current user is an S3 app, gated the same way by
 # CONFIG_USB_DEVICE_STACK_NEXT, but guard by architecture here too so this file

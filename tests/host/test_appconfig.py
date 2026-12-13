@@ -114,6 +114,23 @@ def test_depends_conjunction(tmp_path, run_main):
     assert not any(l.startswith("#define CONFIG_APP_EXTRA") for l in off)
 
 
+def test_depends_symbol_equals_value(tmp_path, run_main):
+    """depends on SYMBOL = value: true and false for an app symbol, and for a host symbol."""
+    kconfig = KCONFIG.replace("\tdepends on APP_FAST\n", "\tdepends on APP_RATE = 1000 && HOST_MODE = 2\n")
+    k, _, _ = setup(tmp_path, kconfig=kconfig)
+    assert appconfig.parse_kconfig(k)["APP_EXTRA"]["depends"] == ["APP_RATE = 1000", "HOST_MODE = 2"]
+    host = "CONFIG_HOST_THING=y\nCONFIG_HOST_MODE=2\n"
+    extra = ("CONFIG_APP_EXTRA=y\n",)
+    on = generate(tmp_path, run_main, kconfig=kconfig, host=host, confs=extra)
+    assert "#define CONFIG_APP_EXTRA 1" in on
+    app_false = generate(tmp_path, run_main, kconfig=kconfig, host=host, confs=extra + ("CONFIG_APP_RATE=20\n",))
+    assert not any(l.startswith("#define CONFIG_APP_EXTRA") for l in app_false)
+    host_false = generate(tmp_path, run_main, kconfig=kconfig, host=host.replace("=2", "=3"), confs=extra)
+    assert not any(l.startswith("#define CONFIG_APP_EXTRA") for l in host_false)
+    host_missing = generate(tmp_path, run_main, kconfig=kconfig, confs=extra)
+    assert not any(l.startswith("#define CONFIG_APP_EXTRA") for l in host_missing)
+
+
 @pytest.mark.parametrize("line", ["\tdefault 5 if FOO", "\tdepends on A || B", "\timply X"])
 def test_unsupported(tmp_path, line):
     k, _, _ = setup(tmp_path, kconfig=f"config APP_X\n\tint \"x\"\n{line}\n")

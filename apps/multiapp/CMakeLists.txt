@@ -652,9 +652,13 @@ zephyr_link_libraries(-Wl,--wrap=sys_arch_reboot)
 # Stacks and plain buffers in the LP RAM (not behind the cache, so safe in flash operations).
 zephyr_linker_sources(RAM_SECTIONS multiapp_lpram_s31.ld)
 # After the link: the DMA buffers internal, no k_heap or slab in PSRAM, no stack of a flash thread in PSRAM.
+set(placement_web)
+if(CONFIG_MULTIAPP_WEB)
+  set(placement_web --web)
+endif()
 add_custom_target(multiapp_placement ALL
   COMMAND ${CMAKE_COMMAND} -E env READELF=${CMAKE_READELF}
-          ${PYTHON_EXECUTABLE} ${apps_dir}/../scripts/tcm_groups.py --multiapp
+          ${PYTHON_EXECUTABLE} ${apps_dir}/../scripts/tcm_groups.py --multiapp ${placement_web}
           --module-heap ${CONFIG_MULTIAPP_MODULE_HEAP_SIZE}:${ext_dir}/sdr.llext
           ${PROJECT_BINARY_DIR}/zephyr/${KERNEL_ELF_NAME}
   COMMENT "multiapp placement check")
@@ -678,6 +682,7 @@ multiapp_module(sdr INTERNAL
 zephyr_link_libraries(
   -T${ZEPHYR_HAL_ESPRESSIF_MODULE_DIR}/components/esp_rom/${CONFIG_SOC_SERIES}/ld/${CONFIG_SOC_SERIES}.rom.phy.ld)
 
+if(NOT CONFIG_MULTIAPP_WEB)
 multiapp_extension(hello REQUIRES sdr DEFINES MULTIAPP_STAGE_ABI_hello_op=${stage_abi_hello_op}
   SOURCES ${CMAKE_CURRENT_LIST_DIR}/ext/hello.c)
 multiapp_extension(capture STACK 4096 REQUIRES sdr SOURCES ${samples_dir}/capture/src/main.c)
@@ -692,6 +697,40 @@ set(osmosdr ${apps_dir}/osmosdr/src)
 target_sources(app PRIVATE src/osmosdr.c ${osmosdr}/usb_sdr.c)
 set_source_files_properties(src/osmosdr.c ${osmosdr}/usb_sdr.c PROPERTIES
   INCLUDE_DIRECTORIES "${osmosdr};${apps_dir}/../include")
+else()
+# vrt_49_2's S31 receive path: its sources as the standalone image lists them (apps/vrt_49_2/sources.cmake), without
+# the transmit mode. Its data is in the BANK2 heap (TCM group 3), its code in PSRAM.
+set(vrt ${apps_dir}/vrt_49_2/src)
+# The payload sum of the UDP checksum with PIE, assembled like apps/vrt_49_2/sources.cmake but without relaxation (llext
+# refuses R_RISCV_ALIGN) and in the extension's placement scope.
+find_program(ESP_AS riscv32-esp-elf-as)
+if(NOT ESP_AS)
+  message(FATAL_ERROR "multiapp: the web build's vrt_49_2 needs riscv32-esp-elf-as (the dev shell has it)")
+endif()
+set(vrt_sum_s ${CMAKE_CURRENT_BINARY_DIR}/vrt_sum_pie.s)
+set(vrt_sum_o ${CMAKE_CURRENT_BINARY_DIR}/vrt_sum_pie.o)
+add_custom_command(OUTPUT ${vrt_sum_o}
+  COMMAND ${CMAKE_C_COMPILER} -E -P -x assembler-with-cpp -imacros ${AUTOCONF_H} -DZSDR_PLACE_SCOPE=vrt_49_2
+          -I${ZEPHYR_BINARY_DIR}/include/generated -I${apps_dir}/../include
+          -o ${vrt_sum_s} ${vrt}/sum_pie.S
+  COMMAND ${ESP_AS} -mno-relax -march=rv32imafc_zicsr_zifencei_xespv2p2 -mabi=ilp32f -o ${vrt_sum_o} ${vrt_sum_s}
+  DEPENDS ${vrt}/sum_pie.S ${ZEPHYR_BINARY_DIR}/include/generated/zsdr_place_rules.h
+  VERBATIM)
+set_source_files_properties(${vrt_sum_o} PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
+multiapp_extension(vrt_49_2 APP ${apps_dir}/vrt_49_2 APP_KCONFIG ${apps_dir}/vrt_49_2/Kconfig.s31
+  APP_CONF ${CMAKE_CURRENT_LIST_DIR}/vrt_web.conf STACK 4096 INTERNAL BANK2 REQUIRES sdr
+  INCLUDES ${apps_dir}/../include ${apps_dir}/../lib/zsdr/src/txs ${apps_dir}/../lib/app_common/include
+  SOURCES ${vrt}/main.c ${vrt}/mode.c ${vrt}/vrt_mode.c ${vrt}/net.c ${vrt}/vrt_disp.c ${vrt}/vrt_cmd.c
+          ${vrt}/ctlproto.c ${vrt}/netframe.c ${vrt}/vrt_pkt.c ${vrt}/vrt_cells.c ${vrt}/rx_radio.c
+          ${vrt}/rx_send.c ${vrt}/rx_ctl.c ${vrt}/shell.c ${vrt}/tx_sess.c
+          ${vrt}/sum_pie.c ${vrt_sum_o} ${CMAKE_CURRENT_LIST_DIR}/ext/vrt_stop.c)
+# -O2 as the standalone image (apps/vrt_49_2/sources.cmake), not the -Os of the extensions: the hot code is its own
+llext_compile_options(vrt_49_2_ext -O2)
+target_sources(app PRIVATE src/osmosdr_none.c src/web.c)
+# the service's resources (HTTP_RESOURCE_DEFINE) are an iterable section of their own
+zephyr_linker_sources(SECTIONS web_sections.ld)
+zephyr_linker_section(NAME http_resource_desc_web_service KVMA RAM_REGION GROUP RODATA_REGION)
+endif()
 # MCUmgr's arm gate (src/netsvc.c, lib/app_common/net/mcumgr.conf).
 if(CONFIG_MCUMGR)
   target_sources(app PRIVATE src/netsvc.c)
@@ -704,6 +743,7 @@ if(CONFIG_SSH_SERVER)
   endif()
   target_sources(app PRIVATE src/sshd.c src/authkeys.c src/console_mux.c src/console_mux_core.c)
 endif()
+if(NOT CONFIG_MULTIAPP_WEB)
 set(hs_conf)
 if(CONFIG_MULTIAPP_OSMOSDR_LOAD_LOG)
   set(hs_conf APP_CONF ${apps_dir}/osmosdr/loadlog.conf)
@@ -715,10 +755,12 @@ multiapp_extension(osmosdr APP ${apps_dir}/osmosdr APP_KCONFIG ${apps_dir}/osmos
           ${apps_dir}/../lib/zsdr/src/zsdr_req_cal.c
           ${apps_dir}/../lib/zsdr/src/zsdr_req.c)
 endif()
+endif()
 
 # Hot-swap kernels (include/multiapp/stage.h, "Hot-swapping a stage" in doc/apps/multiapp-internals.md):
 # hello's stage on both chips, one in PSRAM and one INTERNAL, and rfprobe's ring sink where it has
 # the diagnostic-bus ring.
+if(NOT CONFIG_MULTIAPP_WEB)
 multiapp_kernel(hello_x2 STAGE hello_op APP hello INCLUDES ${CMAKE_CURRENT_LIST_DIR}/ext
   SOURCES ${CMAKE_CURRENT_LIST_DIR}/kernels/hello_x2.c)
 multiapp_kernel(hello_x4 STAGE hello_op APP hello INTERNAL INCLUDES ${CMAKE_CURRENT_LIST_DIR}/ext
@@ -727,6 +769,7 @@ if(CONFIG_SOC_SERIES_ESP32S31)
   multiapp_kernel(sink_scan16 STAGE ring_sink APP rfprobe INTERNAL
     INCLUDES ${bench_dir}/rfprobe/src
     SOURCES ${bench_dir}/rfprobe/kernels/sink_scan16.c)
+endif()
 endif()
 
 # The stock Wi-Fi driver, and a small app to try it. The boot's interface is the host's.

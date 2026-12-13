@@ -117,7 +117,7 @@ config APP_VRT_SENDER_CPU
 config APP_VRT_SUM_PIE
 	bool "The UDP checksum's payload sum with PIE in the sender on CPU 1"
 	default y
-	depends on ZSDR_TXS_PIE && APP_VRT_SENDER_CPU = 1 && SCHED_CPU_MASK
+	depends on APP_VRT_SENDER_CPU = 1 && SCHED_CPU_MASK
 	help
 	  At 40 MS/s CPU 0 spends about 16 points of its time on the sum of the payload for the IPv6 UDP checksum, which
 	  it makes while it copies the node into the cell. The S31's PIE vector unit exists on CPU 1 only (an illegal

@@ -175,6 +175,8 @@ static inline bool multiapp_stage_has_kernels(void)
 
 /* USB has started: the main() of an app that wanted that runs now. */
 void multiapp_usb_up(void);
+/* The web build's HTTP server (src/web.c) */
+void multiapp_web_start(void);
 
 /*
  * Start @p name now, or (returns 1) reboot into it: when an app is loaded or

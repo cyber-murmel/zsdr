@@ -258,6 +258,13 @@ config LLEXT_EXPORT_SYMBOL_GROUP_MULTIAPP
 	  default groups (every syscall, a libc subset) stay off: what they
 	  export is kept by the linker, kernel code in IRAM included.
 
+config MULTIAPP_WEB
+	bool "The web build: HTTP server, USB host, no USB device"
+	depends on SOC_SERIES_ESP32S31
+	help
+	  The build web.conf makes (sysbuild: SB_CONFIG_MULTIAPP_WEB): the OTG port is a host for a stick, the
+	  shell is on UART0, and no osmosdr, MicroPython or SSH. The host's USB device code is left out.
+
 # USB shell and DFU.
 rsource "../../lib/app_common/Kconfig"
 source "samples/subsys/usb/common/Kconfig.sample_usbd"

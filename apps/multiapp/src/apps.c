@@ -25,7 +25,9 @@
 #include <zephyr/sys/crc.h>
 #include <zephyr/sys/reboot.h>
 #include <zephyr/sys/sys_heap.h>
+#if defined(CONFIG_USB_DEVICE_STACK_NEXT)
 #include <zephyr/usb/usbd.h>
+#endif
 
 #include <esp_attr.h>
 #include <esp_rom_sys.h>
@@ -344,6 +346,7 @@ static int heaps_init(void)
 }
 SYS_INIT(heaps_init, APPLICATION, 0);
 
+#if defined(CONFIG_USB_DEVICE_STACK_NEXT)
 #if DT_HAS_COMPAT_STATUS_OKAY(espressif_esp32_usb_otg_hs)
 /* A high-speed controller (ESP32-S31) has each class in its high-speed configuration too. */
 #define CLASS_DROP_HS(ctx, name)                                                                   \
@@ -377,6 +380,8 @@ void app_usb_classes(struct usbd_context *ctx)
 		}
 	}
 }
+
+#endif /* CONFIG_USB_DEVICE_STACK_NEXT */
 
 void multiapp_shell_register(const struct shell_static_entry *root)
 {
@@ -417,6 +422,49 @@ const struct multiapp_embedded *multiapp_embedded_find(const char *name)
 	return NULL;
 }
 
+#if !defined(CONFIG_SOC_SERIES_ESP32S3)
+#if defined(CONFIG_SMP)
+/* Pinned threads fence the other cores; without the pinning the new code would not be fenced there. */
+BUILD_ASSERT(IS_ENABLED(CONFIG_SCHED_CPU_MASK) && IS_ENABLED(CONFIG_SCHED_CPU_MASK_PIN_ONLY),
+	     "SMP needs CONFIG_SCHED_CPU_MASK and CONFIG_SCHED_CPU_MASK_PIN_ONLY for sync_text()");
+#define FENCE_STACK_BYTES 1024
+K_THREAD_STACK_ARRAY_DEFINE(fence_stacks, CONFIG_MP_MAX_NUM_CPUS, FENCE_STACK_BYTES);
+static struct k_thread fence_threads[CONFIG_MP_MAX_NUM_CPUS];
+
+static void fence_entry(void *p1, void *p2, void *p3)
+{
+	ARG_UNUSED(p1);
+	ARG_UNUSED(p2);
+	ARG_UNUSED(p3);
+	__asm__ volatile("fence.i" ::: "memory");
+}
+
+/*
+ * fence.i orders the instruction fetch of the hart that runs it alone: each other core runs it
+ * too, in a thread pinned to it, before the new code may run there (SMP).
+ */
+static void fence_other_cpus(void)
+{
+	for (int cpu = 0; cpu < arch_num_cpus(); cpu++) {
+		struct k_thread *thread = &fence_threads[cpu];
+
+		if (cpu == arch_curr_cpu()->id) {
+			continue;
+		}
+		(void)k_thread_create(thread, fence_stacks[cpu], FENCE_STACK_BYTES, fence_entry, NULL,
+				      NULL, NULL, K_HIGHEST_THREAD_PRIO, 0, K_FOREVER);
+		(void)k_thread_cpu_pin(thread, cpu);
+		k_thread_start(thread);
+		(void)k_thread_join(thread, K_FOREVER);
+	}
+}
+#else
+static void fence_other_cpus(void)
+{
+}
+#endif
+#endif /* !CONFIG_SOC_SERIES_ESP32S3 */
+
 /* llext wrote the code through the data bus, and the ESP cache driver has no icache ops. */
 static void sync_text(const struct llext *ext)
 {
@@ -436,6 +484,7 @@ static void sync_text(const struct llext *ext)
 		Cache_Invalidate_Addr(CACHE_MAP_L1_ICACHE_MASK, text, size);
 	}
 	__asm__ volatile("fence.i" ::: "memory");
+	fence_other_cpus();
 #endif
 }
 
@@ -1687,7 +1736,10 @@ static int proxy_cmd(const char *name, const struct shell *sh, size_t argc, char
 			       "Command of the loaded app (multiapp list)", UTIL_CAT(proxy_cmd_, _name), \
 			       1, SHELL_OPT_ARG_CHECK_SKIP)
 
-/* Every root command the apps register: hello, rfprobe, wpan, osmosdr and vrt_49_2, link, wifitest, coex, espnow. */
+/*
+ * Every root command an app registers, as the build can load it: hello and probe (rfprobe), wpan, sdr (osmosdr and the
+ * S3's vrt_49_2), link and ofdm on the S3, wifi, coex and espnow with the Wi-Fi apps, vrt (vrt_49_2) in the web build.
+ */
 PROXY(hello);
 PROXY(probe);
 #if defined(CONFIG_SOC_SERIES_ESP32S3)
@@ -1695,6 +1747,9 @@ PROXY(wpan);
 PROXY(sdr);
 PROXY(link);
 PROXY(ofdm);
+#endif
+#if defined(CONFIG_MULTIAPP_WEB)
+PROXY(vrt);
 #endif
 #if defined(CONFIG_MULTIAPP_WIFI)
 PROXY(wifi);
@@ -1890,7 +1945,7 @@ static int cmd_crash(const struct shell *sh, size_t argc, char **argv)
 		shell_print(sh, "the boot into %s ended at step %s", tried_name,
 			    tried_step < ARRAY_SIZE(step_names) ? step_names[tried_step] : "?");
 	}
-	if (app_usb_dfu_stack(&used, &size)) {
+	if (IS_ENABLED(CONFIG_USB_DEVICE_STACK_NEXT) && app_usb_dfu_stack(&used, &size)) {
 		shell_print(sh, "last DFU download: %zu of %zu bytes of the USB thread's stack used",
 			    used, size);
 	}
