@@ -16,6 +16,7 @@ target_sources(app PRIVATE
   src/usb_disk.c
   src/ctl.c
   src/pack.c
+  src/macdiag.c
   ${vrt_dir}/vrt_pkt.c
   ${vrt_dir}/vrt_cmd.c)
 target_include_directories(app PRIVATE src ${vrt_dir} ${CMAKE_CURRENT_LIST_DIR}/../../include)
@@ -29,3 +30,11 @@ zephyr_linker_sources(RAM_SECTIONS net_psram_s31.ld)
 if(CONFIG_MCUMGR)
   target_sources(app PRIVATE src/netsvc.c)
 endif()
+
+# -O2 for the IP stack and the Ethernet drivers only (per-segment TCP cost); the image stays -Os,
+# a -O2 image does not fit below the sample ring.
+foreach(lib subsys__net__ip drivers__ethernet)
+  if(TARGET ${lib})
+    target_compile_options(${lib} PRIVATE -O2)
+  endif()
+endforeach()
