@@ -185,6 +185,64 @@ Open: the host counts many out-of-order segments (7 to 17 %), but the board rese
 
 A TCP ring sender is being designed (2026-12-10). It keeps the frames in a ring for retransmission and sends them decoupled from ACK processing, so the connection lock no longer serializes sending and ACKs. It replaces the earlier plan to patch the copy and checksum in `tcp.c` and to open two parallel WebSockets, which stays a fallback. Nothing of it is in the tree yet.
 
+## Qt GUI
+
+`web/zsdr-qt` is a second page for the same board: the spectrum, waterfall, axes, bands and controls are a Qt Quick app compiled to WebAssembly. It reads the same `/info` and `/iq` as the JS page, runs the same workers and the same C core (`zsdr_core.wasm`), and replaces only what draws and controls. The JS page (`web/zsdr-web/www`) is being retired: the Qt page is its successor, and the install and proxy tools below take either.
+
+Build the page inside its own shell, from the repository root:
+
+```
+nix-shell web/zsdr-qt/shell.nix --run 'make -j8 -C web/zsdr-qt'
+```
+
+The result is `web/zsdr-qt/dist/`. The shell needs Qt 6 for WebAssembly, which nixpkgs does not ship. `web/zsdr-qt/nix/qt-wasm.nix` builds it once from the sources of the nixpkgs Qt (about an hour). The shell imports that file, so the first `nix-shell` runs the build. To keep the result from being garbage collected, pin it with a gcroot:
+
+```
+nix-build web/zsdr-qt/nix/qt-wasm.nix -o build-clanker/zsdr-qt/qt-wasm
+```
+
+Never nest `nix-shell` calls: start the shell once and run everything in it.
+
+### The bridge between the page and Qt
+
+`loader.js` replaces `main.js` of the JS page. It starts the rx worker, the DSP worker and the `MessageChannel` between them, loads the Qt module, and hands every worker message to C++ through the embind functions `zsdr_on_ready`, `zsdr_on_rows`, `zsdr_on_stats`, `zsdr_on_info`, `zsdr_on_configured`, `zsdr_on_ctl`, `zsdr_on_open`, `zsdr_on_closed`, `zsdr_on_error`, `zsdr_on_hash_changed`, `zsdr_on_display_hz` and `zsdr_on_visibility` (`src/bridge.cpp`). Messages that arrive before the Qt module is up wait in a queue, in order. C++ answers through `zsdr_command()`, which `loader.js` turns into a message to the workers or a control frame on the socket.
+
+The tests read and drive the page through `window.zsdr`, the same object the JS page has, extended for Qt:
+
+- Counters and results: `stats`, `info`, `rows`, `last_mean`, `last_max`, `row_listeners`, `load` (lateness, frame and draw times per thread), `gpu`, `rx_discarded_messages`.
+- Qt state, set from C++: `qt_status`, `qt_status_fields`, `qt_freq_mhz`, `qt_rate`, `qt_fft_size`, `qt_rows_per_s`, `qt_rates`, `qt_gains`, `qt_perf_warning`, `qt_rows`, `qt_drawn_rows` and more.
+- Actions that stand in for clicks, since the Qt page has no DOM controls: `configure({ freq_mhz, rate, gain, fft_size, window, rows_per_s })`, `set_freq_mhz`, `set_db`, `auto_db`, `set_view`, `set_paused`, `set_colormap`, `set_band`.
+- Fault injection: `set_analysis_delay_ms`, `stall_worker_ms`, `set_rx_limit_bytes`.
+
+### One thread only
+
+The Qt page runs single-threaded, and so does its Qt build. The board serves its page over plain `http://<ip>`, which is not a secure context. Browsers expose `SharedArrayBuffer` only to secure, cross-origin isolated contexts, so there are no wasm threads. Qt's own work (QML, scene graph) shares the main thread of the page. The rx and DSP workers are ordinary Web Workers and need no `SharedArrayBuffer`.
+
+### Download size
+
+The board serves `.gz` copies. The dist is about 7.4 MB gzipped (`zsdr_qt.wasm` is most of it), against a budget of 10 MB. `test_dist_gzip_size` in `tests/host/test_zsdr_qt_page.py` compresses each file with `gzip -9` and fails above 10 MB.
+
+### Performance warning
+
+The page does not choose the FFT size or Rows/s: the user does, and the page keeps both. It warns only when this browser cannot keep up with them: when the rows that arrive, the rows drawn or the frames drawn fall below 85 % of what the settings ask for. The warning names what falls short and clears itself at 95 %. `src/perf_warning.h` has the rules; `window.zsdr.qt_perf_warning` holds the text.
+
+### Install and test
+
+Install the Qt dist like the JS one, and serve it from the PC against a real board:
+
+```
+python3 apps/zsdr-web/tools/install_www.py --www web/zsdr-qt/dist /tmp/stage
+python3 apps/zsdr-web/tools/board_proxy.py 192.168.178.151 --port 8082 --www web/zsdr-qt/dist
+```
+
+`install_www.py` refuses a dist that lacks `index.html` or `zsdr_core.wasm`. Run the Qt tests inside the zsdr-qt shell:
+
+```
+PW=$(nix-build '<nixpkgs>' -A playwright-driver.browsers --no-out-link)
+PLAYWRIGHT_BROWSERS_PATH=$PW PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS=true \
+  nix-shell web/zsdr-qt/shell.nix --run 'python3 -m pytest -q tests/host -k "zsdr_qt or zsdr_web_browser"'
+```
+
 ## See also
 
 - [Rate measurements](rate-measurements.md): the bench log behind the sample rates and transports.
