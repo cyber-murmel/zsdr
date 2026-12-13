@@ -865,10 +865,10 @@ D2_HOT(timing_loop) static int64_t timing_loop(struct gfsk_d2 *recv, int32_t err
 /* The squared distance of two d (the movement of their phase when their magnitudes are alike). */
 static inline int64_t dist2(int32_t first_i, int32_t first_q, int32_t second_i, int32_t second_q)
 {
-	int64_t di = first_i - second_i;
-	int64_t dq = first_q - second_q;
+	int64_t diff_i = first_i - second_i;
+	int64_t diff_q = first_q - second_q;
 
-	return di * di + dq * dq;
+	return diff_i * diff_i + diff_q * diff_q;
 }
 
 /*
