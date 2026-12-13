@@ -367,7 +367,7 @@ S31_IMAGES = {
     "esp32s31_function_coreboard": {
         "multiapp", "vrt_49_2", "vrt_49_2-onecore", "vrt_49_2-product", "vrt_49_2-injector",
         "vrt_49_2-no_rx80", "vrt_49_2-no_verify", "osmosdr", "osmosdr-loadlog",
-        "osmosdr-selftest"},
+        "osmosdr-selftest", "zsdr-web-build"},
     "ues31s043h800v480c_u": {
         "micropython", "osmosdr", "osmosdr-loadlog", "osmosdr-selftest"},
 }
@@ -443,7 +443,8 @@ def test_s31_apps_have_the_same_mcuboot_signature_and_layout():
     ahead of sysbuild's Kconfig; or the app's own sysbuild.conf, or multiapp's own key), MCUboot's overlay and
     configuration (mcuboot_s31.cmake, or its own), and the application's partitions as MCUboot's overlay has them."""
     apps, pairs = s31_apps()
-    assert apps == ["capture", "micropython", "multiapp", "osmosdr", "ptp_chain", "rfprobe", "rxbench", "vrt_49_2"]
+    assert apps == ["capture", "micropython", "multiapp", "osmosdr", "ptp_chain", "rfprobe", "rxbench", "vrt_49_2",
+                    "zsdr-web"]
     assert [a for a in apps if (BENCH / a).is_dir()] == ["ptp_chain", "rfprobe", "rxbench"]
     assert [a for a in apps if (SAMPLES_DIR / a).is_dir()] == ["capture"]
     for app in apps:
