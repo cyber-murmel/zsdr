@@ -19,9 +19,13 @@ const $ = (id) => document.getElementById(id);
 
 // What a browser test can look at; nothing in the page reads it.
 const hook = { ready: false, stats: null, info: null, bins: 0, batches: 0, rows: 0, last_max: null,
-  last_mean: null, row_listeners: [], messages_dropped: 0, busy: 0, rx_busy: 0, rx_messages: 0, rx_batches: 0, msps: 0,
+  last_mean: null, row_listeners: [], batches_dropped: 0, busy: 0, rx_busy: 0, rx_messages: 0, rx_batches: 0, messages_handled: 0,
+  rx_discarded_messages: 0, rx_discarded_bytes: 0, rx_outstanding_bytes: 0,
+  rx_peak_outstanding_bytes: 0, msps: 0,
   // Test only: the worker busy-waits this long for every batch of messages it analyses (not for one it drops).
   set_analysis_delay_ms: (delay_ms) => worker.postMessage({ cmd: "delay", delay_ms }),
+  // Test only: the rx worker discards messages beyond this many bytes the DSP worker has not handled yet.
+  set_rx_limit_bytes: (bytes) => rx_worker.postMessage({ cmd: "limit", bytes }),
   // Test only: the worker is busy for this long before it handles the next message, like a stalled browser.
   stall_worker_ms: (stall_ms) => worker.postMessage({ cmd: "stall", stall_ms }), lag_ms: 0 };
 window.zsdr = hook;
@@ -107,16 +111,22 @@ function handle_rows(message) {
 function handle_stats(message) {
   const stats = message.stats;
   hook.stats = stats;
-  hook.messages_dropped = message.messages_dropped;
+  hook.batches_dropped = message.batches_dropped;
   hook.messages_oversize = message.messages_oversize;
   hook.busy = message.busy;
   hook.rx_busy = message.rx_busy;
   hook.rx_messages = message.rx_messages;
   hook.rx_batches = message.rx_batches;
+  hook.messages_handled = message.messages_handled;
+  hook.rx_discarded_messages = message.rx_discarded_messages;
+  hook.rx_discarded_bytes = message.rx_discarded_bytes;
+  hook.rx_outstanding_bytes = message.rx_outstanding_bytes;
+  hook.rx_peak_outstanding_bytes = message.rx_peak_outstanding_bytes;
   hook.lag_ms = message.lag_ms;
   hook.msps = message.msps;
   status_bar.update({ stats, connection, msps: message.msps, busy: message.busy, rx_busy: message.rx_busy,
-    messages_dropped: message.messages_dropped, messages_oversize: message.messages_oversize });
+    batches_dropped: message.batches_dropped, messages_oversize: message.messages_oversize,
+    rx_discarded_messages: message.rx_discarded_messages, rx_discarded_bytes: message.rx_discarded_bytes });
   if (stats.contexts === 0 || stats.epoch === last_epoch) return;
   last_epoch = stats.epoch;
   controls.reflect_context(stats.freq_hz, stats.rate_hz);

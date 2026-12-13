@@ -5,7 +5,7 @@ synthetic complex tone in noise as VRT 49.2 packets, paced in real time (needs `
 
   mock_server.py [--port 8080] [--www DIR] [--rate 1250000] [--tone 125000] [--burst -200000]
                 [--pkt-bytes 1360] [--pkts-per-msg 3] [--restart-ms 0] [--loss-percent 0] [--freeze-after-s S]
-                [--clock-ppm P] [--refuse-tune]
+                [--clock-ppm P] [--refuse-tune] [--bad-every N]
 
 Control (text JSON): tune, rate, gain, start, stop. Each setting change bumps the settings epoch, answers
 {"op":"ack","epoch":N} and sends a context packet carrying it. A context also goes out at connect and
@@ -22,7 +22,8 @@ connections are fine.
 --clock-ppm P makes the time stamps run P ppm slow against the wall clock the stream is paced
 by: stream time falls behind wall time by P microseconds per second, as with the crystal drift of a real board
 (use a large P to see it in seconds). --refuse-tune answers every tune with an
-err, like a board that cannot reach the frequency."""
+err, like a board that cannot reach the frequency. --bad-every N ends every Nth data message with two stray bytes
+(a mis-sized message: its packets are good, the message does not end on a packet boundary)."""
 import argparse
 import asyncio
 import json
@@ -45,6 +46,7 @@ FMIN, FMAX = 2200000000, 2900000000
 GAINS = ["auto", 0, 10, 20, 30, 40, 50, 60, 71]
 PKT_BYTES = 1360           # payload bytes of a data packet: one TCP segment of 20 + 1360 + 4 + 4 (WebSocket header) = 1388
 PKTS_PER_MSG = 3           # as the board: one ring node of three packets is one WebSocket message (the board sends it fragmented)
+STRAY_TAIL = b"\0\0"        # less than a packet header: a message that does not end on a packet boundary
 PS = 10**12
 DEFAULT_WWW = Path(__file__).resolve().parents[3] / "web" / "zsdr-web" / "dist"
 BURST_MEAN_GAP_S = 0.25
@@ -78,6 +80,7 @@ class Session:
         self.freq, self.rate, self.gain = 2437000000, a.rate, -1
         self.epoch, self.running = 0, False
         self.dcount = self.ccount = 0
+        self.messages_built = 0
         self.rng = np.random.default_rng(1)
         self.restart()
 
@@ -142,6 +145,9 @@ class Session:
             self.loss_pending = False
             self.dcount = (self.dcount + 1) & 15
         self.n0 += spp * npk
+        self.messages_built += 1
+        if self.a.bad_every and self.messages_built % self.a.bad_every == 0:
+            out.append(STRAY_TAIL)
         return b"".join(out)
 
     def skip_message(self):
@@ -299,6 +305,7 @@ def parser():
     p.add_argument("--loss-percent", type=float, default=0.0, help="share of messages shed with the loss bit set on the next packet")
     p.add_argument("--freeze-after-s", type=float, default=None, help="the first connection goes silent after this long, TCP stays open")
     p.add_argument("--clock-ppm", type=float, default=0.0, help="time stamps run this many ppm slow against wall time")
+    p.add_argument("--bad-every", type=int, default=0, help="end every Nth data message with two stray bytes")
     p.add_argument("--refuse-tune", action="store_true", help="answer every tune with an err")
     return p
 

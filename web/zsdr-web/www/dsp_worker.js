@@ -14,11 +14,14 @@ const STAT_NAMES = ["packets", "bytes", "samples", "gaps", "loss", "parse_errors
 
 let core = null;
 let settings = { fft_size: 1024, window: 1, rows_per_s: 30 };
-let rx = { busy: 0, messages: 0, batches: 0, buffered_bytes: 0, open: false };   // the rx worker's last report
+let rx = { busy: 0, messages: 0, batches: 0, discarded_messages: 0, discarded_bytes: 0, outstanding_bytes: 0, peak_outstanding_bytes: 0,
+  buffered_bytes: 0, open: false };   // the rx worker's last report
 let busy_ms = 0;
 let last_stats_ms = performance.now();
 let last_samples = 0;
-let messages_dropped = 0;
+let batches_dropped = 0;
+let messages_handled = 0;     // messages given to the core, so the rx worker's count balances against it
+let rx_port = null;
 let messages_oversize = 0;
 const lag = new LagMeter();    // how far behind the board's stream the last message was handled
 let stall_ms = 0;              // test only, see the "stall" command
@@ -45,7 +48,7 @@ function configure_core(requested, rate_hz) {
   }
   settings = requested;
   restart_lag_measure();
-  messages_dropped = 0;
+  batches_dropped = 0;
   return true;
 }
 
@@ -87,8 +90,19 @@ function post_rows(count) {
     [max.buffer, mean.buffer]);
 }
 
-// A batch is one or more messages, each ending on a packet boundary.
-function handle_binary(buffer) {
+// The core takes one board message at a time: a message that does not parse costs only itself.
+function push_messages(lengths, analyse) {
+  let offset_bytes = 0;
+  for (const length_bytes of lengths) {
+    const rows = analyse(core.input_ptr + offset_bytes, length_bytes);
+    offset_bytes += length_bytes;
+    if (rows > 0) post_rows(rows);
+  }
+  messages_handled += lengths.length;
+}
+
+// A batch is one or more messages back to back; `lengths` says where each one ends.
+function handle_binary(buffer, lengths) {
   if (buffer.byteLength > core.capacity) {
     messages_oversize++;
     return;
@@ -100,15 +114,13 @@ function handle_binary(buffer) {
   const behind = lag.lag_ms > LAG_DROP_MS;
   const samples_before = view_stats()[STAT_INDEX.samples];
   if (!behind) wait_busy(analysis_delay_ms);
-  const analyse = behind ? core.exports.zsdr_drop_vrt : core.exports.zsdr_push_vrt;
-  const rows = analyse(core.input_ptr, buffer.byteLength);
+  push_messages(lengths, behind ? core.exports.zsdr_drop_vrt : core.exports.zsdr_push_vrt);
   const stats = view_stats();
   if (stats[STAT_INDEX.samples] > samples_before) {
-    if (behind) messages_dropped++;
+    if (behind) batches_dropped++;
     update_backlog(started_ms, stats);
   }
   busy_ms += performance.now() - started_ms;
-  if (rows > 0) post_rows(rows);
 }
 
 function handle_text(text) {
@@ -129,9 +141,11 @@ function handle_text(text) {
 function post_stats(now_ms) {
   const stats = read_stats();
   const elapsed_ms = now_ms - last_stats_ms;
-  postMessage({ type: "stats", stats, messages_dropped, messages_oversize,
+  postMessage({ type: "stats", stats, batches_dropped, messages_oversize,
     lag_ms: lag.lag_ms, busy: Math.min(1, busy_ms / elapsed_ms), msps: (stats.samples - last_samples) / elapsed_ms / 1e3,
-    rx_busy: rx.busy, rx_messages: rx.messages, rx_batches: rx.batches,
+    messages_handled, rx_busy: rx.busy, rx_messages: rx.messages, rx_batches: rx.batches,
+    rx_discarded_messages: rx.discarded_messages, rx_discarded_bytes: rx.discarded_bytes,
+    rx_outstanding_bytes: rx.outstanding_bytes, rx_peak_outstanding_bytes: rx.peak_outstanding_bytes,
     buffered_bytes: rx.buffered_bytes, open: rx.open });
   busy_ms = 0;
   last_stats_ms = now_ms;
@@ -142,14 +156,18 @@ function post_stats(now_ms) {
 function handle_rx_message({ data: message }) {
   if (core === null) return;   // the page connects only after "ready"
   switch (message.type) {
-    case "data": handle_binary(message.buffer); break;
+    case "data":
+      handle_binary(message.buffer, message.lengths);
+      rx_port.postMessage({ type: "handled", bytes: message.buffer.byteLength });   // also when it was refused
+      break;
     case "text": handle_text(message.text); break;
     case "rx_stats": rx = message; break;
     case "open":
       core.exports.zsdr_reset_stream();
       restart_lag_measure();
-      messages_dropped = 0;
+      batches_dropped = 0;
       messages_oversize = 0;
+      messages_handled = 0;
       postMessage({ type: "open" });
       break;
     case "closed": postMessage({ type: "closed", replaced: message.replaced }); break;
@@ -163,7 +181,8 @@ async function handle_init(command) {
     postMessage({ type: "error", text: `core failed to load: ${error.message}` });
     return;
   }
-  command.port.onmessage = handle_rx_message;
+  rx_port = command.port;
+  rx_port.onmessage = handle_rx_message;
   configure_core(command.settings, command.rate_hz);
   setInterval(() => post_stats(performance.now()), STATS_PERIOD_MS);
   postMessage({ type: "ready", settings });

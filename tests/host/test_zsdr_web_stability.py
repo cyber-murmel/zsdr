@@ -133,6 +133,12 @@ def assert_analysis_advances(page, seconds=1.5):
     assert stats(page)["frames_analysed"] > before + 50, "the waterfall froze"
 
 
+def assert_stream_clean_since_reconnect(page):
+    """A reconnect starts a new stream: the old one's last batch or a stale ack must not leave a gap or a parse error."""
+    s = stats(page)
+    assert s["gaps"] == 0 and s["parse_errors"] == 0, s
+
+
 def change_tune(page, mhz):
     page.fill("#freq", str(mhz))
     page.dispatch_event("#freq", "change")
@@ -147,7 +153,7 @@ def test_changes_during_a_radio_restart_pause_do_not_freeze_the_waterfall(mock_f
         apply_change()
         time.sleep(SETTLE_S)
         assert_analysis_advances(page)
-        assert page.evaluate("window.zsdr.messages_dropped") == 0
+        assert page.evaluate("window.zsdr.batches_dropped") == 0
     assert not page.errors, page.errors
 
 
@@ -155,7 +161,7 @@ def test_the_first_stream_after_connect_survives_a_restart_pause(mock_factory, o
     mock = mock_factory("--restart-ms", "1200")
     page = open_page(mock)
     wait_for_stream(page)
-    assert page.evaluate("window.zsdr.messages_dropped") == 0
+    assert page.evaluate("window.zsdr.batches_dropped") == 0
 
 
 def test_upstream_loss_is_not_client_lag(mock_factory, open_page):
@@ -164,7 +170,7 @@ def test_upstream_loss_is_not_client_lag(mock_factory, open_page):
     wait_for_stream(page)
     rows_before = page.evaluate("window.zsdr.rows")
     time.sleep(4)
-    assert page.evaluate("window.zsdr.messages_dropped") == 0
+    assert page.evaluate("window.zsdr.batches_dropped") == 0
     assert page.evaluate("window.zsdr.rows") - rows_before > 100
     assert stats(page)["loss"] > 0, "genuine loss must still show"
 
@@ -193,6 +199,7 @@ def test_an_op_while_disconnected_does_not_stall_the_next_connection(mock_factor
     page.wait_for_function("window.zsdr.stats.rate_hz === 1600000 && window.zsdr.stats.freq_hz === 2412e6 && "
                            "window.zsdr.stats.frames_analysed > 50", timeout=15000)
     assert_analysis_advances(page)
+    assert_stream_clean_since_reconnect(page)
 
 
 def test_a_silent_board_is_dropped_and_reconnected(mock_factory, open_page):
@@ -208,6 +215,7 @@ def test_a_silent_board_is_dropped_and_reconnected(mock_factory, open_page):
     page.wait_for_function("document.getElementById('status-connection').textContent.includes('open')", timeout=8000)
     before = stats(page)["frames_analysed"]
     page.wait_for_function(f"window.zsdr.stats.frames_analysed > {before} + 50", timeout=8000)
+    assert_stream_clean_since_reconnect(page)
 
 
 def test_a_broken_core_shows_an_error(mock_factory, open_page, dist, tmp_path):
@@ -296,7 +304,7 @@ def test_clock_drift_between_board_and_browser_is_not_lag(mock_factory, open_pag
     page = open_page(mock)
     wait_for_stream(page)
     time.sleep(DRIFT_RUN_S)
-    assert page.evaluate("window.zsdr.messages_dropped") == 0
+    assert page.evaluate("window.zsdr.batches_dropped") == 0
     assert page.evaluate("window.zsdr.lag_ms") < LAG_LIMIT_MS
     assert not page.errors, page.errors
 
@@ -305,13 +313,13 @@ def test_a_stalled_browser_sheds_its_backlog_and_catches_up(mock_factory, open_p
     mock = mock_factory()
     page = open_page(mock)
     wait_for_stream(page)
-    assert page.evaluate("window.zsdr.messages_dropped") == 0
+    assert page.evaluate("window.zsdr.batches_dropped") == 0
     page.evaluate(f"window.zsdr.stall_worker_ms({STALL_MS})")
-    page.wait_for_function("window.zsdr.messages_dropped > 100", timeout=int(CATCH_UP_S * 1000) + STALL_MS)
+    page.wait_for_function("window.zsdr.batches_dropped > 100", timeout=int(CATCH_UP_S * 1000) + STALL_MS)
     page.wait_for_function(f"window.zsdr.lag_ms < {LAG_LIMIT_MS} && window.zsdr.busy < 0.9", timeout=CATCH_UP_S * 1000)
-    dropped = page.evaluate("window.zsdr.messages_dropped")
+    dropped = page.evaluate("window.zsdr.batches_dropped")
     time.sleep(1.5)
-    assert page.evaluate("window.zsdr.messages_dropped") == dropped, "still dropping after the catch up"
+    assert page.evaluate("window.zsdr.batches_dropped") == dropped, "still dropping after the catch up"
     assert_analysis_advances(page)
 
 
@@ -326,16 +334,83 @@ def test_a_refused_tune_does_not_keep_the_stream_from_starting(mock_factory, ope
     mock.start()
     page.wait_for_function("window.zsdr.stats.frames_analysed > 0", timeout=15000)
     assert_analysis_advances(page)
+    assert_stream_clean_since_reconnect(page)
     assert not page.errors, page.errors
 
 
 def test_many_small_messages_arrive_as_batches_without_a_gap(mock_factory, open_page):
-    mock = mock_factory("--pkts-per-msg", "1", "--pkt-bytes", "400")   # about 3k messages/s: several per batch
-    page = open_page(mock)
+    # 200-sample messages at 640 kS/s: about 3200 messages/s, several per batch. The page's rate is the mock's, so
+    # the mock never has to restart its stream (mock_server.py does when it falls a second behind).
+    mock = mock_factory("--pkts-per-msg", "1", "--pkt-bytes", "400", "--rate", "640000")
+    page = open_page(mock, hash_text="#rate=640000&fft=1024&rps=60&window=1&running=1")
     wait_for_stream(page)
+    before = stats(page)["samples"]
     time.sleep(SETTLE_S)
     s = stats(page)
+    if s["samples"] - before < 0.95 * 640000 * SETTLE_S:
+        pytest.skip("the Python mock cannot keep pace with 3200 messages/s on this machine")
     messages, batches = page.evaluate("[window.zsdr.rx_messages, window.zsdr.rx_batches]")
     assert batches > 0 and messages > 1.5 * batches, (messages, batches)
     assert s["gaps"] == 0 and s["loss"] == 0 and s["parse_errors"] == 0 and s["frames_dropped"] == 0, s
+    assert not page.errors, page.errors
+
+
+BAD_EVERY = 10
+
+
+def test_a_bad_message_in_a_batch_costs_only_itself(mock_factory, open_page):
+    mock = mock_factory("--bad-every", str(BAD_EVERY))
+    page = open_page(mock)
+    wait_for_stream(page)
+    time.sleep(SETTLE_S)
+    s, handled = page.evaluate("[JSON.parse(JSON.stringify(window.zsdr.stats)), window.zsdr.messages_handled]")
+    assert s["parse_errors"] == pytest.approx(handled / BAD_EVERY, rel=0.15, abs=3), (s, handled)
+    # every packet of a bad message is good and the next message is not damaged: nothing is lost
+    assert s["gaps"] == 0 and s["loss"] == 0 and s["frames_dropped"] == 0, s
+    assert_analysis_advances(page)
+    assert not page.errors, page.errors
+
+
+def test_an_ack_does_not_overtake_older_data_in_a_batch(mock_factory, open_page):
+    # Small messages keep several in every batch. If the ack were forwarded ahead of the batch before it, the core
+    # would expect the new epoch while old data still arrives: those samples would be gated and the count would jump.
+    mock = mock_factory("--pkts-per-msg", "1", "--pkt-bytes", "400", "--rate", "640000")
+    page = open_page(mock, hash_text="#rate=640000&fft=1024&rps=60&window=1&running=1")
+    wait_for_stream(page)
+    for mhz in (2412, 2437, 2462, 2412, 2437):
+        change_tune(page, mhz)
+        time.sleep(0.7)
+    s = stats(page)
+    assert s["samples_gated"] == 0 and s["gaps"] == 0 and s["parse_errors"] == 0, s
+    assert page.evaluate("window.zsdr.rx_messages") > 1.5 * page.evaluate("window.zsdr.rx_batches")
+
+
+DISCARD_LIMIT_BYTES = 256 * 1024   # 0.1 s of the mock's 2.5 MB/s: the 16 MiB default would take 7 s of stall
+FFT_SIZE = 1024
+
+
+def test_a_stalled_dsp_worker_makes_the_rx_worker_discard_not_queue(mock_factory, open_page):
+    mock = mock_factory()
+    page = open_page(mock)
+    wait_for_stream(page)
+    page.evaluate(f"window.zsdr.set_rx_limit_bytes({DISCARD_LIMIT_BYTES})")
+    page.evaluate(f"window.zsdr.stall_worker_ms({STALL_MS})")
+    page.wait_for_function("window.zsdr.rx_discarded_messages > 100", timeout=int(CATCH_UP_S * 1000) + STALL_MS)
+    page.wait_for_function(f"window.zsdr.lag_ms < {LAG_LIMIT_MS} && window.zsdr.busy < 0.9", timeout=CATCH_UP_S * 1000)
+    discarded = page.evaluate("window.zsdr.rx_discarded_messages")
+    time.sleep(1.5)
+    assert page.evaluate("window.zsdr.rx_discarded_messages") == discarded, "still discarding after the catch up"
+    # the queue between the workers never held more than the limit (a batch is added whole, below it)
+    assert page.evaluate("window.zsdr.rx_peak_outstanding_bytes") <= DISCARD_LIMIT_BYTES
+    assert page.evaluate("window.zsdr.rx_discarded_bytes") > 1e6
+    assert_analysis_advances(page)
+    # stop the stream: every message received is either handled by the core or counted as discarded
+    page.click("#startstop")
+    time.sleep(1.5)
+    received, discarded, handled = page.evaluate(
+        "[window.zsdr.rx_messages, window.zsdr.rx_discarded_messages, window.zsdr.messages_handled]")
+    assert received == discarded + handled, (received, discarded, handled)
+    s = stats(page)
+    assert 0 <= s["samples"] - (s["frames_analysed"] + s["frames_dropped"]) * FFT_SIZE - s["samples_discarded"] < FFT_SIZE, s
+    assert s["gaps"] > 0, "the discards must show as gaps"
     assert not page.errors, page.errors

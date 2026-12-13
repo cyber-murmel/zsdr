@@ -124,9 +124,9 @@ def test_data_packets(mock):
             m = ws.recv(timeout=5)
             if isinstance(m, bytes):
                 pk = packets(m)
-                assert len(pk) == 1                            # one packet per message: one TCP segment on the board
+                assert len(pk) == 3 or pk[0][0] == 4           # a ring node of three packets, or one context
                 if pk[0][0] == 1:
-                    assert len(m) == 1384
+                    assert len(pk) == 3 and len(m) == 3 * 1384
                     datas += pk
     last_count, last_t = None, None
     for _, count, pkt in datas:

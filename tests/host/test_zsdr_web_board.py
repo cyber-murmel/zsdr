@@ -298,7 +298,7 @@ class Tab:
                 "rows_lost", "epoch", "rate_hz", "contexts", "failed")
         data = {k: s.get(k) for k in keys}
         data.update(self.page.evaluate("""window.zsdr ? ({rows: window.zsdr.rows, busy: window.zsdr.busy,
-            msps: window.zsdr.msps, dropped: window.zsdr.messages_dropped, oversize: window.zsdr.messages_oversize,
+            msps: window.zsdr.msps, dropped: window.zsdr.batches_dropped, oversize: window.zsdr.messages_oversize,
             status: document.getElementById('status').innerText.replace(/\\s+/g, ' ').slice(0, 200)}) : ({page: 'no window.zsdr'})"""))
         return data
 
@@ -396,7 +396,7 @@ class Churn:
     def counters(self):
         s = self.tab.stats() or {}
         extra = self.tab.page.evaluate("({rows: window.zsdr.rows, busy: window.zsdr.busy, "
-                                       "messages_dropped: window.zsdr.messages_dropped})")
+                                       "batches_dropped: window.zsdr.batches_dropped})")
         return {**{k: s.get(k) for k in STATS_KEYS}, **extra}
 
     def epoch(self):
@@ -440,7 +440,7 @@ class Churn:
         """Add the dropped-counter movement; on a stall the full before/after stats and the revive attempt."""
         after = self.counters()
         entry["dropped_frames"] = (after["frames_dropped"] or 0) - (before["frames_dropped"] or 0)
-        entry["dropped_messages"] = after["messages_dropped"] - before["messages_dropped"]
+        entry["dropped_batches"] = after["batches_dropped"] - before["batches_dropped"]
         if stalled:
             entry.update(before=before, after=after, revived_by_next_change=self.revive_attempt())
         self.log.append(entry)
@@ -489,8 +489,8 @@ def started_churn(tab, info):
 
 
 def assert_churn_clean(name, churn, tab):
-    drops = {"frames": sum(e["dropped_frames"] for e in churn.log), "messages": sum(e["dropped_messages"] for e in churn.log),
-             "steps_with_drops": sum(1 for e in churn.log if e["dropped_frames"] or e["dropped_messages"])}
+    drops = {"frames": sum(e["dropped_frames"] for e in churn.log), "batches": sum(e["dropped_batches"] for e in churn.log),
+             "steps_with_drops": sum(1 for e in churn.log if e["dropped_frames"] or e["dropped_batches"])}
     record(name, {"steps": churn.log, "drops": drops, "problems": tab.problems, "snapshot": tab.stream_snapshot()})
     assert not tab.problems, tab.problems[:10]
     failures = churn.failures()
@@ -613,7 +613,7 @@ def probe_rate(rate_sps):
 def dropped_counters(tab):
     """(frames, messages) the page has dropped so far (status bar: dropped frames, dropped messages)."""
     frames = (tab.stats() or {}).get("frames_dropped") or 0
-    return frames, tab.page.evaluate("window.zsdr.messages_dropped")
+    return frames, tab.page.evaluate("window.zsdr.batches_dropped")
 
 
 def sample_stream(tab, seconds):
@@ -627,7 +627,7 @@ def sample_stream(tab, seconds):
         drops = dropped_counters(tab)
         windows.append({"rows_gained": tab.rows() - rows_before, "busy": tab.page.evaluate("window.zsdr.busy"),
                         "msps": round(tab.page.evaluate("window.zsdr.msps"), 3),
-                        "dropped_frames": drops[0] - drops_before[0], "dropped_messages": drops[1] - drops_before[1]})
+                        "dropped_frames": drops[0] - drops_before[0], "dropped_batches": drops[1] - drops_before[1]})
     return windows
 
 

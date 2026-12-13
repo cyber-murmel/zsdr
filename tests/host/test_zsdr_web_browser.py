@@ -192,7 +192,7 @@ def test_a_slow_worker_sheds_frames_and_the_stream_keeps_flowing(page):
     after = stats(page)
     page.evaluate("window.zsdr.set_analysis_delay_ms(0)")
     assert after["frames_dropped"] > before["frames_dropped"], (before, after)
-    assert page.evaluate("window.zsdr.messages_dropped") > 0
+    assert page.evaluate("window.zsdr.batches_dropped") > 0
     grown = after["samples"] - before["samples"]
     assert grown > 0.5 * 4 * after["rate_hz"], (before, after)   # the stream was not stalled
     assert_books_balance(after)
