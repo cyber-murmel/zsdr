@@ -158,7 +158,6 @@ def test_zero_window_then_resume():
     assert not fails, str(fails)
 
 
-@pytest.mark.skip(reason="needs ring drop shell command (stage 5 firmware)")
 def test_drop_injection_recovers(console):
     permille = 10  # 1 %
     console.shell(f"ring drop {permille}")

@@ -239,4 +239,28 @@ static inline uint32_t rt_inflight_bytes(const struct rt *r)
 	return r->nxt - r->una;
 }
 
+/** Fault injection: drops a fraction of the outgoing frames (xorshift32, so a run repeats). 0 permille is off. */
+struct rt_drop {
+	uint32_t state;
+	uint32_t permille;
+};
+
+void rt_drop_set(struct rt_drop *d, uint32_t permille);
+
+/** True when the next frame is to be dropped; a load and a compare when off. */
+static inline bool rt_drop_hit(struct rt_drop *d)
+{
+	uint32_t x;
+
+	if (d->permille == 0U) {
+		return false;
+	}
+	x = d->state;
+	x ^= x << 13;
+	x ^= x >> 17;
+	x ^= x << 5;
+	d->state = x;
+	return (uint32_t)(((uint64_t)x * 1000U) >> 32) < d->permille;
+}
+
 #endif

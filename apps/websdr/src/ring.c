@@ -11,6 +11,7 @@
  */
 
 #include <errno.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <zephyr/cache.h>
@@ -109,6 +110,8 @@ struct stats {
 	uint32_t node_drops, node_stale, desc_waits, short_sends, ctl_full, ctxs, frames;
 };
 static struct stats st;
+static struct rt_drop drop_inj; /* `ring drop <permille>`, the sender thread's; the shell writes the rate */
+static uint32_t dropped_frames;
 
 /*
  * The ISR ACK path: the receive hook (MAC interrupt, CPU0) claims the pure in sequence ACKs of the attached connection
@@ -497,6 +500,25 @@ static void build_frame(struct dwmac_tx_frame *fr, const struct rt_tx *tx, uint8
 }
 
 /* A context packet or nothing, ordered behind the control path's replies (stream.c control()). */
+/* fault injection (`ring drop`): frames the MAC never gets are released as a sent one is; returns what is left */
+static unsigned int drop_filter(struct dwmac_tx_frame *fr, unsigned int n)
+{
+	unsigned int kept = 0U;
+
+	if (drop_inj.permille == 0U) {
+		return n;
+	}
+	for (unsigned int i = 0; i < n; i++) {
+		if (rt_drop_hit(&drop_inj)) {
+			dropped_frames++;
+			tx_done(fr[i].arg);
+		} else {
+			fr[kept++] = fr[i];
+		}
+	}
+	return kept;
+}
+
 static void context_tick(struct radio_state *rs, bool *ctx_valid, uint8_t *epoch, int64_t *last_ctx, uint8_t *count)
 {
 	static uint32_t words[STREAM_CTX_WORDS];
@@ -603,7 +625,8 @@ static void ring_entry(void *p1, void *p2, void *p3)
 		}
 		if (nfr != 0U) {
 			atomic_add(&outstanding, (atomic_val_t)nfr);
-			const int n = dwmac_send_frames(eth, fr, nfr);
+			nfr = drop_filter(fr, nfr);
+			const int n = nfr != 0U ? dwmac_send_frames(eth, fr, nfr) : 0;
 
 			if (n < (int)nfr) {
 				atomic_sub(&outstanding, (atomic_val_t)(nfr - (unsigned int)n));
@@ -656,7 +679,8 @@ static void ring_entry(void *p1, void *p2, void *p3)
 				break;
 			}
 			atomic_add(&outstanding, (atomic_val_t)nfr);
-			const int n = dwmac_send_frames(eth, fr, nfr);
+			nfr = drop_filter(fr, nfr);
+			const int n = nfr != 0U ? dwmac_send_frames(eth, fr, nfr) : 0;
 
 			if (n < (int)nfr) {
 				atomic_sub(&outstanding, (atomic_val_t)(nfr - (unsigned int)n));
@@ -810,6 +834,8 @@ int ring_attach(int ws_sock)
 	tf_tmpl_init(&tmpl, peer_mac, lladdr->addr, v6, src_ip, dst_ip, sport, dport);
 	ip_id = (uint16_t)(k_cycle_get_32() & 0xffffU);
 	memset(&st, 0, sizeof(st));
+	rt_drop_set(&drop_inj, 0U);
+	dropped_frames = 0U;
 	{
 		k_spinlock_key_t key = k_spin_lock(&lock);
 
@@ -1016,6 +1042,13 @@ static int cmd_ring(const struct shell *sh, size_t argc, char **argv)
 		print_isr(sh);
 		return 0;
 	}
+	if (argc >= 2 && strcmp(argv[1], "drop") == 0) {
+		if (argc >= 3) {
+			rt_drop_set(&drop_inj, (uint32_t)strtoul(argv[2], NULL, 10));
+		}
+		shell_print(sh, "ring drop %u permille, dropped %u", drop_inj.permille, dropped_frames);
+		return 0;
+	}
 	if (!rt_inited) {
 		shell_print(sh, "ring not attached");
 		return 0;
@@ -1029,4 +1062,4 @@ static int cmd_ring(const struct shell *sh, size_t argc, char **argv)
 	return 0;
 }
 
-SHELL_CMD_REGISTER(ring, NULL, "ring sender counters; ring israck [on|off]", cmd_ring);
+SHELL_CMD_REGISTER(ring, NULL, "ring sender counters; ring israck [on|off]; ring drop [permille]", cmd_ring);

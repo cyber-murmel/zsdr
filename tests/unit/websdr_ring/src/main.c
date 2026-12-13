@@ -1464,3 +1464,24 @@ ZTEST(websdr_ring, test_ap_bad_checksum)
 	fb[TF_ETH_LEN + TF_IP4_LEN + 11] ^= 0x01;
 	zassert_equal(ap_parse(fb, (uint16_t)n, &c, &a), AP_BADSUM);
 }
+
+ZTEST(websdr_ring, test_drop_off_and_rate)
+{
+	struct rt_drop d;
+	unsigned int hits = 0U;
+
+	rt_drop_set(&d, 0U);
+	for (unsigned int i = 0; i < 100000U; i++) {
+		zassert_false(rt_drop_hit(&d));
+	}
+	rt_drop_set(&d, 10U);
+	for (unsigned int i = 0; i < 200000U; i++) {
+		hits += rt_drop_hit(&d) ? 1U : 0U;
+	}
+	/* 1 % of 200000 is 2000 */
+	zassert_between_inclusive(hits, 1800U, 2200U);
+	rt_drop_set(&d, 5000U);
+	for (unsigned int i = 0; i < 1000U; i++) {
+		zassert_true(rt_drop_hit(&d), "clamped to 1000 permille drops everything");
+	}
+}

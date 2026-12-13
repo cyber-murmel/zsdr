@@ -609,3 +609,9 @@ void rt_flush(struct rt *r)
 	r->in_recovery = false;
 	r->timing = false;
 }
+
+void rt_drop_set(struct rt_drop *d, uint32_t permille)
+{
+	d->state = 0x2545f491U;
+	d->permille = permille > 1000U ? 1000U : permille;
+}
