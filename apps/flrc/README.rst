@@ -74,12 +74,18 @@ Shell
      - receive one frame, print rssi, sync slot and error flags
    * - ``sflrc sx rxn <n> <idle_ms> <len>``
      - receive up to ``n`` frames, print ``SXRXN`` with the frames that hold the counting payload
-   * - ``sflrc tx cfg flrc <kb/s> <bt> [opt]`` or ``gfsk <kb/s> <h> <bt> [white] [opt]``
-     - S3 transmitter (``CONFIG_APP_FLRC_TX``, DevKitC): the signal for ``tx send``; refuses what its
-       5 MS/s stream cannot carry (GFSK 2 Mb/s) and frames longer than the prerender buffer
-   * - ``sflrc tx show|send <hex|len=n>|sendn <n> <gap_ms> [len]|bench|dac``
-     - settings, one frame, ``n`` counting frames (big endian count, then byte k = k, prints ``TXN``),
-       renderer cycle count, DAC statistics
+   * - ``sflrc tx cfg gfsk <kb/s> <h> <bt> [white] [opt]``
+     - as ``tx cfg flrc``, for the SX1280 GFSK packet signal
+   * - ``sflrc tx cfg flrc <kb/s> <bt> [opt]``
+     - S3 transmitter signal (``CONFIG_APP_FLRC_TX``, DevKitC); refuses GFSK 2 Mb/s and long frames
+   * - ``sflrc tx show|bench|dac``
+     - settings, renderer cycle count, DAC statistics
+   * - ``sflrc tx opt <gain> <cfo_hz> <amp>``
+     - S3 TX gain (capped), frequency offset and amplitude 1 to 511, after ``tx cfg``
+   * - ``sflrc tx send <hex|len=n>``
+     - one frame
+   * - ``sflrc tx sendn <n> <gap_ms> [len]``
+     - ``n`` counting frames (big endian count, then byte k = k), prints ``TXN``
    * - ``sflrc tune <MHz> [gain|auto]``
      - S3 receiver center, 2400 to 2500 MHz, and gain; the LO sits 4 MHz below
    * - ``sflrc level``
