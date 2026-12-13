@@ -37,6 +37,8 @@ west flash -d build-clanker/esp32s31_function_coreboard/websdr-app
 
 `sample.yaml` has the build-only case `zsdr.websdr.build`. Image setup lives in `prj.conf`, `socs/esp32s31_hpcore.conf` and `net_override.conf`, applied after the shared network and MCUmgr settings.
 
+`make` bundles the modules of `www/` into `dist/main.js` and `dist/dsp_worker.js` (`web/zsdr-web/bundle.py`): a board has about eight free TCP connections, and a browser loading sixteen module files at once, or two tabs, was refused (ERR_CONNECTION_REFUSED). The sources stay plain modules.
+
 To install the page, copy `web/zsdr-web/dist/` (build it first: `nix-shell web/zsdr-web/shell.nix --run 'make -C web/zsdr-web'`) with `.gz` copies of the text files next to the originals. The Zephyr HTTP server picks a `.gz` by `Accept-Encoding`.
 
 ```

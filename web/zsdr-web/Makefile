@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# make            dist/ with the page and zsdr_core.wasm (needs clang and wasm-ld: nix-shell shell.nix)
+# make            dist/ with the page (modules bundled into two files) and zsdr_core.wasm (needs clang and wasm-ld: nix-shell shell.nix)
 # make native     build/libzsdr_core.so with the host cc, for tests/host/test_zsdr_core.py
 # make clean
 #
@@ -55,9 +55,16 @@ dist/zsdr_core.wasm: $(WASM_OBJ)
 	@mkdir -p dist
 	$(CLANG) $(WASM_LDFLAGS) $^ -o $@
 
-dist/index.html: $(WWW_FILES)
+# The page is served by a board with a handful of free TCP connections: the modules of www/ go out as one file per
+# entry point (bundle.py), the rest is copied.
+ENTRY_POINTS := main.js dsp_worker.js
+STATIC_FILES := $(filter-out %.js,$(WWW_FILES))
+
+dist/index.html: $(WWW_FILES) bundle.py
 	@mkdir -p dist
-	cp -r www/. dist/
+	rm -f dist/*.js
+	cp $(STATIC_FILES) dist/
+	python3 bundle.py www dist $(ENTRY_POINTS)
 	touch $@
 
 native: build/libzsdr_core.so
