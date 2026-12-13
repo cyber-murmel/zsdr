@@ -27,7 +27,7 @@ The projects `west.yml` pins, which of them are forks, and what each fork change
 ### Details
 
 - **Zephyr zsdr:** ESP32-S3 SMP (zephyrproject-rtos/zephyr#120082), CDC-NCM aggregation, llext and Xtensa changes for multiapp, the Communicator, WHY2025 and MCH2022 badges with their drivers.
-- **esp-dsp:** the ESP32-S3 FFT kernels for `apps/link` OFDM, the MicroPython app's Scan (`lib/app_common/esp_dsp.cmake`) and `apps/ubertooth`'s spectrum analyzer.
+- **esp-dsp:** the ESP32-S3 FFT kernels. The 16 bit kernel is the module `lib/dsp/fft16`, which the link OFDM, the MicroPython Scan, the Ubertooth spectrum analyzer and the soft LoRa receiver share. The float kernel serves the link OFDM only.
 - **MicroPython zsdr:** a Zephyr module. `CONFIG_MICROPY_STDIO_HOOK` gives the REPL to an SSH session on the ESP32-S31.
 
 <!-- nav-start -->

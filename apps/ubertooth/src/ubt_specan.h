@@ -12,11 +12,11 @@
  *     frequency) to interleaved int16, offset removed, periodic Hann window, times
  *     2^in_shift.
  *  3. The FFT (struct ubt_specan.fft), in place on 256 complex int16. Contract, that of
- *     esp-dsp dsps_fft2r_sc16_aes3_(data, 256, w) as apps/link/src/ofdm.c fft16() calls it:
+ *     zdsp_fft16_run(data, 256, w) of lib/dsp/fft16 (zdsp/fft16.h):
  *     natural order in, BIT REVERSED order out, forward (e^-j), every stage halves, so the
- *     output is DFT / 256 (rounded per stage), twiddles ubt_specan_w256 (cos, sin in
- *     bit reversed order, Q15, the table ofdm_init() builds for N = 256). ubt_specan_fft_ref()
- *     is the same algorithm in C (esp-dsp dsps_fft2r_sc16_ansi_), used by the tests.
+ *     output is DFT / 256 (rounded per stage), twiddles zdsp_fft16_twiddles(w, 256) (cos, sin in
+ *     bit reversed order, Q15). The host tests run esp-dsp's C version of the kernel
+ *     (ZDSP_FFT16_ESPDSP_C).
  *     The glue may replace steps 2 to 4 (a vector unit kernel that windows, transforms and
  *     accumulates): struct ubt_specan only needs acc[] and frames filled.
  *  4. ubt_specan_accum(): |X|^2 into 32 bit accumulators, in the FFT's bit reversed order.
@@ -62,12 +62,6 @@
 /* FFT contract (see above): 256 complex int16 pairs in place, natural in, bit reversed out, scaled
  * 1/256. */
 typedef void (*ubt_specan_fft_fn)(int16_t *iq);
-
-/* Twiddles for the esp-dsp kernel: w[2i] = cos, w[2i + 1] = sin of 2 pi rev7(i) / 256, Q15. */
-extern const int16_t ubt_specan_w256[UBT_SPECAN_N];
-
-/* Reference FFT, bit exact with esp-dsp's C version of the 16 bit kernel. */
-void ubt_specan_fft_ref(int16_t *iq_data);
 
 struct ubt_specan {
 	ubt_specan_fft_fn fft;

@@ -629,11 +629,13 @@ target_sources(app PRIVATE src/osmosdr.c ${osmosdr}/usb_sdr.c)
 set_source_files_properties(src/osmosdr.c ${osmosdr}/usb_sdr.c PROPERTIES
   INCLUDE_DIRECTORIES "${osmosdr};${apps_dir}/../include")
 
-# link, with the sources and flags of its own build (apps/link/sources.cmake) and esp-dsp's FFT.
+# link, with the sources and flags of its own build (apps/link/sources.cmake), esp-dsp's float FFT and the
+# 16 bit FFT module (lib/dsp builds nothing in an extension).
 include(${apps_dir}/link/sources.cmake)
-esp_dsp_s3_fft(esp_dsp_fft)
+include(${apps_dir}/../lib/dsp/zdsp.cmake)
+zdsp_extension_sources(LINK_ZDSP_SOURCES BACKENDS fft16)
 multiapp_extension(link APP ${apps_dir}/link STACK 2048 REQUIRES sdr
-  SOURCES ${LINK_SOURCES} ${esp_dsp_fft})
+  SOURCES ${LINK_SOURCES} ${LINK_FFT_FLOAT_SOURCE} ${LINK_ZDSP_SOURCES})
 llext_compile_definitions(link_ext QAM_SPS=CONFIG_APP_SPS)
 
 # Buffers of the apps that never run the receive ring, in its bank 0.

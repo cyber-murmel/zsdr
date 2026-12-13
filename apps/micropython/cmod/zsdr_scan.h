@@ -41,7 +41,7 @@ void zsdr_scan_init(struct zsdr_scan *s);
 
 /*
  * The S3's FFT of ZSDR_SCAN_N points (int16 I, Q interleaved, 16-byte aligned) in place:
- * esp-dsp's dsps_fft2r_sc16_aes3_() with @p tw (zsdr_scan_pie.c), or the same arithmetic in C
+ * zdsp_fft16_run() (lib/dsp/fft16, esp-dsp's dsps_fft2r_sc16_aes3_()) with @p tw (zsdr_scan_pie.c), or the same arithmetic in C
  * (ZSDR_SCAN_FFT16_MODEL, the host tests). Natural order in, bit reversed out, each stage halved:
  * DFT / N.
  */

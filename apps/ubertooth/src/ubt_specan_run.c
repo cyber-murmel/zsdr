@@ -12,11 +12,12 @@
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 
+#include <zdsp/fft16.h>
+#include <zdsp/zdsp.h>
 #include <zsdr/zsdr.h>
 #include <zsdr/zsdr_rx.h>
 
 #include "ubt_mode.h"
-#include "ubt_pie.h"
 #include "ubt_radio.h"
 #include "ubt_rssi.h"
 #include "ubt_specan.h"
@@ -75,6 +76,21 @@ void ubt_specan_set_fs_dbm(int dbm_q8)
 
 static void specan_close(void);
 
+/* The twiddle table of the transform: the open sweep's (sctx->w), in internal RAM. */
+static const int16_t *specan_w;
+
+/*
+ * The 256 point transform of ubt_specan.h. The vector registers are not part of the thread context, so
+ * interrupts stay masked for the 10 us of one transform.
+ */
+static void specan_fft256(int16_t *samples)
+{
+	unsigned int key = zdsp_vec_begin();
+
+	zdsp_fft16_run(samples, UBT_SPECAN_N, specan_w);
+	zdsp_vec_end(key);
+}
+
 /* Radio and state for a sweep of low..high MHz; NULL when it cannot be had. */
 static struct specan_ctx *specan_open(struct ubt_dev *dev, uint16_t low, uint16_t high)
 {
@@ -94,8 +110,9 @@ static struct specan_ctx *specan_open(struct ubt_dev *dev, uint16_t low, uint16_
 	}
 	memset(sctx, 0, sizeof(*sctx));
 	sctx->dev = dev;
-	ubt_pie_init(sctx->w);
-	ubt_specan_init(&sctx->sp, ubt_pie_fft256, UBT_SPECAN_IN_SHIFT);
+	zdsp_fft16_twiddles(sctx->w, UBT_SPECAN_N);
+	specan_w = sctx->w;
+	ubt_specan_init(&sctx->sp, specan_fft256, UBT_SPECAN_IN_SHIFT);
 	ubt_specan_packer_init(&sctx->packer, packer_clock, packer_emit, sctx);
 	(void)zsdr_rx_set_bandwidth(SPECAN_BW_MHZ);
 	ret = zsdr_rx_set_gain(SPECAN_GAIN);

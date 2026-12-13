@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * The lib/dsp kernels that have a backend besides C (core, rs, fe, copy, pow): the public function
+ * The lib/dsp kernels that have a backend besides C (core, rs, fe, copy, pow, fft16): the public function
  * and its C model (<name>_c) on the same fixed-seed random data, 16 byte aligned buffers, the
  * results equal to the last bit. Prints the cycles per sample of both. On the host the public names
  * are the models (the test then checks the aliases and the data layout), on the ESP32-S3 they are
@@ -12,13 +12,18 @@
 #include <string.h>
 
 #include <zephyr/ztest.h>
+#include <zephyr/sys/crc.h>
 
 #include <zdsp/copy.h>
 #include <zdsp/fe.h>
+#include <zdsp/fft16.h>
 #include <zdsp/pow.h>
 #include <zdsp/rs.h>
 #include <zdsp/zdsp.h>
 #include <zsdr/util/cycles.h>
+#include <zsdr/zsdr_dsp.h>
+
+#include "../../../unit/zdsp_fft16/src/golden.h"
 
 #define PLANE_SAMPLES 1088
 #define TAP_VECTORS_MAX 16
@@ -32,6 +37,7 @@
 #define HB_STATE_SAMPLES 384
 #define HB_OUT_SAMPLES 160
 #define POW_BINS_MAX 1024
+#define FFT_POINTS_MAX 4096
 
 static uint32_t rng_state;
 
@@ -51,6 +57,10 @@ static ZDSP_ALIGN int16_t hb_out[2][HB_OUT_SAMPLES];
 static ZDSP_ALIGN int16_t hb_taps[16] = {-584, 662, -1074, 1773, -3282, 10364, 10364, -3282, 1773,
 					 -1074, 662, -584, 16384, 0, 0, 0};
 static ZDSP_ALIGN int16_t spectrum[2 * POW_BINS_MAX];
+static ZDSP_ALIGN int16_t fft_table[FFT_POINTS_MAX];
+/* The transforms' data (two of 2 * FFT_POINTS_MAX values) is the tap buffer: its test runs on its own. */
+BUILD_ASSERT(sizeof(taps) >= 2U * 2U * FFT_POINTS_MAX * sizeof(int16_t));
+static int16_t *const fft_data[2] = {taps, taps + 2 * FFT_POINTS_MAX};
 
 /* A value of at most +-range, one in 16 an extreme of the int16 range when asked. */
 static int16_t random_value(int32_t range, bool extremes)
@@ -368,4 +378,107 @@ ZTEST(zdsp_kern, test_pow_sum)
 		zassert_equal(kernel_sum, model_sum, "pow_sum, %u bins", bins);
 	}
 	report("pow_sum", &cost);
+}
+
+/* The transform of the kernel and of its model on every size the callers use: 8 points (the link app's
+ * smallest receive FFT) to 4096 (the soft LoRa receiver at spreading factor 12), small values and full
+ * scale ones. */
+ZTEST(zdsp_kern, test_fft16)
+{
+	struct cost cost = {0};
+
+	for (uint32_t points = 8; points <= FFT_POINTS_MAX; points *= 2U) {
+		zdsp_fft16_twiddles(fft_table, points);
+		for (int extremes = 0; extremes < 2; extremes++) {
+			uint32_t start;
+			unsigned int key;
+
+			fill(fft_data[0], 2U * points, extremes ? 32767 : 2047, extremes);
+			memcpy(fft_data[1], fft_data[0], 2U * points * sizeof(int16_t));
+			key = zdsp_vec_begin();
+			start = zsdr_cycles();
+			zdsp_fft16_run(fft_data[0], points, fft_table);
+			cost.kernel_cycles += zsdr_cycles() - start;
+			zdsp_vec_end(key);
+			start = zsdr_cycles();
+			zdsp_fft16_run_c(fft_data[1], points, fft_table);
+			cost.model_cycles += zsdr_cycles() - start;
+			cost.samples += points;
+			zassert_equal(differences(fft_data[0], fft_data[1], 2U * points), 0,
+				      "fft16, %u points, extremes %d", points, extremes);
+		}
+	}
+	report("fft16", &cost);
+}
+
+/* The table of the library against the formulas the callers had before it, in the single precision of
+ * this target's libm (the golden of tests/unit/zdsp_fft16 was recorded with the host's):
+ * - apps/link: lrintf(32767 cosf(tau r / n)), the same with sinf, tau as a float, n 8 to 256;
+ * - the MicroPython Scan: its q15() of cosf and sinf at n 256, the angle from tau 6.2831853f;
+ * - apps/ubertooth's constant table and the soft LoRa receiver's double formula: the records of golden.h. */
+static int16_t q15_scan(float value)
+{
+	const float scaled = value * 32767.0f;
+	const int32_t rounded = (int32_t)(scaled < 0.0f ? scaled - 0.5f : scaled + 0.5f);
+
+	return (int16_t)(rounded > 32767 ? 32767 : (rounded < -32768 ? -32768 : rounded));
+}
+
+static uint32_t reversed_bits(uint32_t value, uint32_t bits)
+{
+	uint32_t reversed = 0;
+
+	for (uint32_t bit = 0; bit < bits; bit++) {
+		reversed |= ((value >> bit) & 1U) << (bits - 1U - bit);
+	}
+	return reversed;
+}
+
+ZTEST(zdsp_kern, test_fft16_twiddles_equal_the_old_float_formulas)
+{
+	static int16_t old_table[FFT_POINTS_MAX];
+
+	for (uint32_t points = 8; points <= 256; points *= 2U) {
+		const uint32_t bits = 31U - (uint32_t)__builtin_clz(points);
+
+		for (uint32_t i = 0; i < points / 2U; i++) {
+			const float angle = ZSDR_TAU_F * (float)reversed_bits(i, bits - 1U) / (float)points;
+
+			old_table[2U * i] = (int16_t)lrintf(32767.0f * cosf(angle));
+			old_table[2U * i + 1U] = (int16_t)lrintf(32767.0f * sinf(angle));
+		}
+		zdsp_fft16_twiddles(fft_table, points);
+		zassert_equal(differences(fft_table, old_table, points), 0, "link table, %u points",
+			      points);
+	}
+	for (uint32_t i = 0; i < 128U; i++) {
+		const float angle = 6.2831853f * (float)reversed_bits(i, 7U) / 256.0f;
+
+		old_table[2U * i] = q15_scan(cosf(angle));
+		old_table[2U * i + 1U] = q15_scan(sinf(angle));
+	}
+	zdsp_fft16_twiddles(fft_table, 256U);
+	zassert_equal(differences(fft_table, old_table, 256U), 0, "scan table");
+}
+
+static uint32_t pair_at(const int16_t *values, uint32_t index)
+{
+	return (uint16_t)values[index] | ((uint32_t)(uint16_t)values[index + 1U] << 16);
+}
+
+/* Every table the callers made before, as recorded on the host (the CRC of the table and its first and last
+ * pair): with the target's double libm too. */
+ZTEST(zdsp_kern, test_fft16_twiddles_equal_the_recorded_tables)
+{
+	for (uint32_t i = 0; i < ARRAY_SIZE(tab_recs); i++) {
+		const struct tab_rec *rec = &tab_recs[i];
+
+		zdsp_fft16_twiddles(fft_table, rec->n);
+		zassert_equal(crc32_ieee((const uint8_t *)fft_table, rec->n * sizeof(int16_t)), rec->crc,
+			      "table %d, %u points", rec->table, rec->n);
+		zassert_equal(pair_at(fft_table, 0U), rec->first, "table %d, %u points, first", rec->table,
+			      rec->n);
+		zassert_equal(pair_at(fft_table, rec->n - 2U), rec->last, "table %d, %u points, last",
+			      rec->table, rec->n);
+	}
 }

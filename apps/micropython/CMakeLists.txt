@@ -79,11 +79,11 @@ else()
   include(${ZEPHYR_ZSDR_MODULE_DIR}/lib/app_common/common.cmake)
 
   target_sources(app PRIVATE src/boot.c src/setjmp.S src/usb_disks.c)
-  # The Scan app's FFT kernel and frame passes (cmod/zsdr_scan_pie.c): assembly, so here and not
+  # The Scan app's FFT (lib/dsp/fft16) and frame passes (cmod/zsdr_scan_pie.c): assembly, so here and not
   # among the C modules, whose sources MicroPython's qstr pass reads.
-  include(${ZEPHYR_ZSDR_MODULE_DIR}/lib/app_common/esp_dsp.cmake)
-  esp_dsp_s3_fft(esp_dsp_fft)
-  target_sources(app PRIVATE ${esp_dsp_fft} cmod/zsdr_scan_vec.S)
+  include(${ZEPHYR_ZSDR_MODULE_DIR}/lib/dsp/zdsp.cmake)
+  zdsp_add(app MODULES fft16)
+  target_sources(app PRIVATE cmod/zsdr_scan_vec.S)
   # ff.h: usb_disks.c refreshes a FatFs volume without remounting it.
   target_link_libraries(app PRIVATE ELMFAT)
   # See setjmp.S.

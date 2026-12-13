@@ -21,6 +21,7 @@ Each table lists the main ztest suites of one area and what they check. The dire
 | `diag_dsp` | the diagnostic-bus ring's box16 and CIC decimator, bit-exact against naive references |
 | `dsp` | the shared signal processing helpers: the windows, sinc, the Kaiser window's I0 and beta of `zdsp/design.h` and the FFT against a direct DFT and whole-cycle tones of `zsdr_dsp.h` | <!-- term-ok -->
 | `zdsp_design` | the filter design of `lib/dsp/design` (`zdsp/design.h`): every window, sinc, Kaiser and tap builder against the outputs the callers' own code gave before it moved there (CRC-32 and first and last value, floats as bit patterns), `zdsp_rs_taps_init`, and that the module reproduces the fixed 802.15.4 receive taps | <!-- term-ok -->
+| `zdsp_fft16` | the int16 FFT of `lib/dsp/fft16` (`zdsp/fft16.h`): the twiddle builder and the C models against the tables and transforms the callers' own code gave before it moved there (CRC-32 and first and last value), a tone in its bin; the S3 kernel against the model is `tests/bench/zdsp_kern` on the board | <!-- term-ok -->
 | `lte` | the LTE crystal calibration's estimator and temperature model (below) |
 | `chancap_dsp` | the channelized + burst-gated capture's filter bank, decimator bank and detector, against a direct floating point model: tones per channel, rejection, the decimator, the detector |
 | `gapless_sort` | the C6 gapless receiver's width sorting on synthetic 80 MS/s dump words: Wi-Fi-wide noise wide; Bluetooth LE, 802.15.4 and two tones at any spacing narrow; the DC taken out; the mean frequency |

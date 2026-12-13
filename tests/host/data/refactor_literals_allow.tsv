@@ -720,3 +720,21 @@ dc88fe7e	lib/zsdr	#include <zdsp/design.h>	the windows, sinc and Kaiser helpers 
 dc88fe7e	lib/zsdr	#include <zsdr/zsdr_pfb.h>	zsdr_pfb.c, whose zsdr_pfb_proto() is zdsp_design_pfb_proto() of lib/dsp/design now, is gone
 dc88fe7e	lib/gfsk	#include <zdsp/design.h>	gfsk_sim.c (host simulator) takes its Hamming low-pass from lib/dsp/design (zdsp/design.h) instead of two private copies
 dc88fe7e	lib/dsp	#include <stdbool.h>	design.c: the window helper of the low-pass builder returns a bool-selected window; a system header, no behaviour
+dc88fe7e	apps/link	"hidden"	visibility attribute text of the esp-dsp shim moved into lib/dsp/fft16
+dc88fe7e	apps/link	#include <zdsp/fft16.h>	the fft16 module (lib/dsp/fft16) replaces the esp-dsp shims and private FFT copies of the callers
+dc88fe7e	apps/micropython	"hidden"	visibility attribute text of the esp-dsp shim moved into lib/dsp/fft16
+dc88fe7e	apps/micropython	#include <zdsp/design.h>	Scan design helpers come from lib/dsp/design (earlier design commit)
+dc88fe7e	apps/micropython	#include <zdsp/fft16.h>	the fft16 module (lib/dsp/fft16) replaces the esp-dsp shims and private FFT copies of the callers
+dc88fe7e	apps/micropython	#include <zdsp/zdsp.h>	vec_begin/vec_end around the fft16 kernel
+dc88fe7e	apps/ubertooth	"hidden"	visibility attribute text of the esp-dsp shim moved into lib/dsp/fft16
+dc88fe7e	apps/ubertooth	"ubt_specan.c ubt_specan_w256 (esp-dsp layout: cos, sin, bit reversed)"	the static w256 table is built by zdsp_fft16_twiddles now
+dc88fe7e	apps/ubertooth	#include "ubt_pie.h"	ubt_pie.c/h are gone, the kernel is lib/dsp/fft16
+dc88fe7e	apps/ubertooth	#include <zsdr/zsdr_xtensa.h>	ubt_pie.c, which is gone, included it; ubt_pack.c, ubt_radio.c, ubt_rx_sess.c and ubt_tx_run.c still do
+dc88fe7e	apps/ubertooth	#include <zdsp/fft16.h>	the fft16 module (lib/dsp/fft16) replaces the esp-dsp shims and private FFT copies of the callers
+dc88fe7e	apps/ubertooth	#include <zdsp/zdsp.h>	vec_begin/vec_end around the fft16 kernel
+dc88fe7e	lib/dsp	"hidden"	visibility attribute text of the esp-dsp shim, now in lib/dsp/fft16
+dc88fe7e	lib/dsp	#include <zdsp/fft16.h>	fft16.c implements the public header
+dc88fe7e	lib/lora	"hidden"	visibility attribute text of the esp-dsp shim moved into lib/dsp/fft16
+dc88fe7e	lib/lora	#include <zephyr/kernel.h>	lora_fft_pie.c, the only user, is gone
+dc88fe7e	lib/lora	#include <zsdr/zsdr_xtensa.h>	lora_fft_pie.c, the only user, is gone
+dc88fe7e	lib/lora	#include <zdsp/fft16.h>	the fft16 module (lib/dsp/fft16) replaces the esp-dsp shims and private FFT copies of the callers

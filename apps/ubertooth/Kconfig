@@ -32,6 +32,12 @@ config SAMPLE_USBD_PID
 	default 0x6002 if APP_UBERTOOTH_USB_ID_UBERTOOTH
 	default 0x0005 if APP_UBERTOOTH_USB_ID_PROJECT
 
+config APP_UBERTOOTH_SPECAN_FFT16
+	def_bool y
+	select ZDSP_FFT16
+	help
+	  The spectrum analyser's 256 point 16 bit FFT (lib/dsp/fft16).
+
 config APP_UBERTOOTH_GFSK_REF
 	bool "Reference demodulator for the bench"
 	default y

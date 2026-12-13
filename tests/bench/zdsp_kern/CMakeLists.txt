@@ -16,4 +16,4 @@ include(${CMAKE_CURRENT_LIST_DIR}/../../../lib/dsp/zdsp.cmake)
 
 target_sources(app PRIVATE src/main.c)
 target_include_directories(app PRIVATE ${CMAKE_CURRENT_LIST_DIR}/../../../include)
-zdsp_add(app MODULES core rs fe copy pow)
+zdsp_add(app MODULES core rs fe copy pow fft16)

@@ -11,6 +11,9 @@ cmake_minimum_required(VERSION 3.20.0)
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(ubertooth_specan_unit)
 
+include(${CMAKE_CURRENT_LIST_DIR}/../../../lib/dsp/zdsp.cmake)
+zdsp_add(app MODULES fft16)
+
 set(UBT_SRC ${CMAKE_CURRENT_LIST_DIR}/../../../apps/ubertooth/src)
 
 target_sources(app PRIVATE src/main.c ${UBT_SRC}/ubt_specan.c)

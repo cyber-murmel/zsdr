@@ -28,5 +28,10 @@ set_source_files_properties(${LINK_SRC_DIR}/qam.c ${LINK_SRC_DIR}/ofdm.c PROPERT
 set_source_files_properties(${LINK_SRC_DIR}/rs.c ${LINK_SRC_DIR}/bch.c ${LINK_SRC_DIR}/hamming.c
   PROPERTIES COMPILE_OPTIONS -O3)
 
-# esp-dsp's S3 FFT kernels, for CONFIG_APP_OFDM_ESP_DSP: esp_dsp_s3_fft().
-include(${ZEPHYR_ZSDR_MODULE_DIR}/lib/app_common/esp_dsp.cmake)
+# esp-dsp's S3 float FFT kernel (west project esp-dsp), for CONFIG_APP_OFDM_ESP_DSP: LINK_FFT_FLOAT_SOURCE,
+# to add to the sources. Its platform header enables the kernel by the IDF target macro. The 16 bit
+# transform is lib/dsp/fft16 (CONFIG_ZDSP_FFT16).
+set(LINK_FFT_FLOAT_SOURCE ${WEST_TOPDIR}/modules/lib/esp-dsp/modules/fft/float/dsps_fft2r_fc32_aes3_.S)
+set_source_files_properties(${LINK_FFT_FLOAT_SOURCE} PROPERTIES
+  COMPILE_DEFINITIONS CONFIG_IDF_TARGET_ESP32S3=1
+  INCLUDE_DIRECTORIES ${WEST_TOPDIR}/modules/lib/esp-dsp/modules/fft/include)

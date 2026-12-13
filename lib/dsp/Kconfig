@@ -65,6 +65,19 @@ config ZDSP_POW_FORCE_C
 	help
 	  Use the C model in place of the chip's kernel, to compare the two on a board.
 
+config ZDSP_FFT16
+	bool
+	select ZDSP
+	help
+	  int16 complex FFT, radix 2, natural order in and bit reversed out, every stage halved, and its
+	  twiddle table (include/zdsp/fft16.h).
+
+config ZDSP_FFT16_FORCE_C
+	bool "DSP library: int16 FFT as the C model"
+	depends on ZDSP_FFT16
+	help
+	  Use the C model in place of the chip's kernel, to compare the two on a board.
+
 config ZDSP_DESIGN
 	bool
 	select ZDSP

@@ -5,10 +5,7 @@ if(NOT CONFIG_ZSDR_AS_EXTENSION)
   zephyr_library()
   zephyr_library_sources(${LORA_SOURCES})
   if(CONFIG_ZSDR_LORA_PIE_FFT)
-    # esp-dsp's S3 kernel (west project esp-dsp), as the link app's OFDM receiver uses it.
-    include(${CMAKE_CURRENT_LIST_DIR}/../app_common/esp_dsp.cmake)
-    esp_dsp_s3_fft(lora_dsp_files)
-    zephyr_library_sources(${CMAKE_CURRENT_LIST_DIR}/lora_fft_pie.c ${lora_dsp_files})
+    # The transform is lib/dsp/fft16 (esp-dsp's S3 kernel), selected by the option.
     zephyr_library_compile_definitions(LORA_PHY_PIE_FFT)
   endif()
   if(CONFIG_ZSDR_LORA_PIE_KERN)

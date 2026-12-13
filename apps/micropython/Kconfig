@@ -57,6 +57,14 @@ config APP_MP_PSRAM_HEAP_KB
 	  buffered here; the rest of the 8 MiB PSRAM is the Wi-Fi heap and the
 	  transmit ring.
 
+config APP_SCAN_FFT16
+	def_bool y
+	depends on ZDSP_CAP_PIE_S3
+	select ZDSP_FFT16
+	help
+	  The Scan app's 256 point 16 bit FFT (lib/dsp/fft16, cmod/zsdr_scan_pie.c); the other chips take the
+	  int32 FFT.
+
 endmenu # zsdr MicroPython
 
 rsource "../../lib/app_common/Kconfig"

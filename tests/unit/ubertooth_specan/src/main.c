@@ -16,9 +16,72 @@
 
 #include <zephyr/ztest.h>
 
+#include <zephyr/sys/crc.h>
+
+#include <zdsp/fft16.h>
 #include <zsdr/zsdr_dsp.h>
 
 #include "ubt_specan.h"
+#include "../../zdsp_fft16/src/golden.h"
+
+/* The transform of the analyser in C: esp-dsp's C version of the kernel (dsps_fft2r_sc16_ansi_), on the
+ * table of lib/dsp/fft16: a times 32767 plus or minus the twiddle products, 0x7fff added, shifted down 16
+ * once, not saturated. */
+static int16_t specan_w[UBT_SPECAN_N] __aligned(16);
+
+static void espdsp_c_fft(int16_t *data, uint32_t points, const int16_t *table)
+{
+	for (uint32_t half = points / 2U, groups = 1U; half > 0U; half >>= 1, groups <<= 1) {
+		for (uint32_t group = 0; group < groups; group++) {
+			const int64_t twiddle_cos = table[2U * group], twiddle_sin = table[2U * group + 1U];
+			int16_t *top = &data[2U * 2U * group * half];
+
+			for (uint32_t i = 0; i < half; i++, top += 2) {
+				int16_t *bottom = top + 2U * half;
+				const int64_t prod_re = twiddle_cos * bottom[0] + twiddle_sin * bottom[1];
+				const int64_t prod_im = twiddle_cos * bottom[1] - twiddle_sin * bottom[0];
+				const int64_t acc_re = (int64_t)top[0] * 0x7fff, acc_im = (int64_t)top[1] * 0x7fff;
+
+				bottom[0] = (int16_t)((acc_re - prod_re + 0x7fff) >> 16);
+				bottom[1] = (int16_t)((acc_im - prod_im + 0x7fff) >> 16);
+				top[0] = (int16_t)((acc_re + prod_re + 0x7fff) >> 16);
+				top[1] = (int16_t)((acc_im + prod_im + 0x7fff) >> 16);
+			}
+		}
+	}
+}
+
+static void ubt_specan_fft_ref(int16_t *iq_data)
+{
+	if (specan_w[0] == 0) {
+		zdsp_fft16_twiddles(specan_w, UBT_SPECAN_N);
+	}
+	espdsp_c_fft(iq_data, UBT_SPECAN_N, specan_w);
+}
+
+/* The model above gives every transform recorded from the analyser before lib/dsp/fft16 existed. */
+ZTEST(ubertooth_specan, test_espdsp_c_model_matches_the_recorded_transforms)
+{
+	static int16_t table[256] __aligned(16);
+	static int16_t data[2 * 256] __aligned(16);
+	uint32_t checked = 0;
+
+	for (uint32_t i = 0; i < ARRAY_SIZE(fft_recs); i++) {
+		const struct fft_rec *rec = &fft_recs[i];
+
+		if (rec->model != M_ESPDSP_C) {
+			continue;
+		}
+		zassert_equal(rec->n, 256U);
+		zdsp_fft16_twiddles(table, rec->n);
+		pattern_fill(data, rec->n, rec->pattern);
+		espdsp_c_fft(data, rec->n, table);
+		zassert_equal(crc32_ieee((const uint8_t *)data, rec->n * 2U * sizeof(int16_t)), rec->crc,
+			      "pattern %d", rec->pattern);
+		checked++;
+	}
+	zassert_true(checked > 0U);
+}
 
 #define CAP     UBT_SPECAN_CAPTURE
 #define FS_FULL 512.0
@@ -269,18 +332,6 @@ ZTEST(ubertooth_specan, test_reference_fft_contract)
 		}
 		zassert_within(hypot(buf[2U * r], buf[2U * r + 1U]), 8000.0, 80.0, "tone bin");
 	}
-	/* twiddle table: cos, sin of 2 pi rev7(i) / 256 */
-	for (unsigned int i = 0; i < 128U; i++) {
-		unsigned int r = 0;
-
-		for (unsigned int b = 0; b < 7U; b++) {
-			r |= ((i >> b) & 1U) << (6U - b);
-		}
-		zassert_within(ubt_specan_w256[2U * i], 32767.0 * cos(ZSDR_TAU * r / 256.0), 1.0);
-		zassert_within(ubt_specan_w256[2U * i + 1U], 32767.0 * sin(ZSDR_TAU * r / 256.0),
-			       1.0);
-	}
-	zassert_equal((uintptr_t)ubt_specan_w256 % 16U, 0U, "aligned for the vector kernel");
 }
 
 ZTEST(ubertooth_specan, test_decode_words)

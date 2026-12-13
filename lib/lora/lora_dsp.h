@@ -19,6 +19,7 @@
 
 #include <zdsp/copy.h>
 #include <zdsp/fe.h>
+#include <zdsp/fft16.h>
 #include <zdsp/pow.h>
 #include <zdsp/rs.h>
 #include <zdsp/zdsp.h>
@@ -45,8 +46,8 @@ void lora_prof_leave(void);
 /* The int16 FFT. Three kinds: the portable decimation in time FFT (input bit reversed by the
  * window, output natural; the host), the same algorithm as the esp-dsp S3 kernel in C (natural
  * in, bit reversed out, a table in its order; LORA_FFT_DIF_EMU, to test the data layout of the
- * kernel on the host), and the kernel itself (LORA_PHY_PIE_FFT: dsps_fft2r_sc16_aes3_ on the S3's
- * vector unit, lora_fft_pie.c). With LORA_FFT_DIF the spectrum is read through the bit reversal.
+ * kernel on the host), and the kernel itself (LORA_PHY_PIE_FFT: zdsp_fft16_run of lib/dsp/fft16,
+ * esp-dsp's dsps_fft2r_sc16_aes3_ on the S3's vector unit). With LORA_FFT_DIF the spectrum is read through the bit reversal.
  */
 #if defined(LORA_PHY_PIE_FFT) || defined(LORA_FFT_DIF_EMU)
 #define LORA_FFT_DIF 1
@@ -71,18 +72,10 @@ static inline __attribute__((always_inline)) uint32_t lora_bitrev(uint32_t value
 }
 
 #ifdef LORA_FFT_DIF
-/* The esp-dsp table: cos, sin of 2 pi r / n for entry i < n / 2, r = i bit reversed over
- * log2(n) - 1 bits (as apps/link/src/ofdm.c builds it); group g of a stage reads entry g. */
+/* The esp-dsp table (lib/dsp/fft16): group g of a stage reads entry g. */
 static inline void lora_tw_init(int16_t *twiddles, uint32_t point_count)
 {
-	uint32_t bits = 31U - (uint32_t)__builtin_clz(point_count);
-
-	for (uint32_t i = 0; i < point_count / 2; i++) {
-		uint32_t reversed_index = lora_bitrev(i, bits - 1U);
-
-		twiddles[2 * i] = (int16_t)lrint(32767.0 * cos(ZSDR_TAU * reversed_index / point_count));
-		twiddles[2 * i + 1] = (int16_t)lrint(32767.0 * sin(ZSDR_TAU * reversed_index / point_count));
-	}
+	zdsp_fft16_twiddles(twiddles, point_count);
 }
 #else
 static inline void lora_tw_init(int16_t *twiddles, uint32_t point_count)
@@ -143,7 +136,7 @@ static inline void lora_fft_i16(int16_t *data, uint32_t point_count, const int16
 #else
 #define LORA_FFT_RND 1
 #endif
-/* The esp-dsp kernel's algorithm in C: natural order in, bit reversed out, scaled by 1/2 per
+/* The kernel's data layout in C (lib/dsp/fft16): natural order in, bit reversed out, scaled by 1/2 per
  * stage, group g of a stage uses table entry g (forward transform: b times conj(w)). */
 static inline void lora_fft_dif_i16(int16_t *data, uint32_t point_count, const int16_t *twiddles)
 {
@@ -167,18 +160,15 @@ static inline void lora_fft_dif_i16(int16_t *data, uint32_t point_count, const i
 }
 #endif
 
-#if defined(LORA_PHY_PIE_FFT)
-/* lora_fft_pie.c: the vector unit enabled, interrupts off for the transform. data is 16 byte
- * aligned. */
-void lora_fft_pie(int16_t *x, uint32_t n, const int16_t *tw);
-/* The same inside zdsp_vec_begin()/zdsp_vec_end() (the vector unit is on and interrupts are off already). */
-void lora_fft_pie_held(int16_t *x, uint32_t n, const int16_t *tw);
-#endif
-
 static inline void lora_fft(int16_t *data, uint32_t point_count, const int16_t *twiddles)
 {
 #if defined(LORA_PHY_PIE_FFT)
-	lora_fft_pie(data, point_count, twiddles);
+	/* The vector registers are not part of the thread context: interrupts are off for the transform (4 us
+	 * at N 128, 50 us at N 4096). data is 16 byte aligned. */
+	unsigned int key = zdsp_vec_begin();
+
+	zdsp_fft16_run(data, point_count, twiddles);
+	zdsp_vec_end(key);
 #elif defined(LORA_FFT_DIF_EMU)
 	lora_fft_dif_i16(data, point_count, twiddles);
 #else
@@ -376,7 +366,7 @@ static ALWAYS_INLINE void lora_window_vector(const struct lora_win *win, uint32_
 			/* the last chunk: the FFT under the same lock (a lock and the unit's enable less) */
 			LORA_PROF_LEAVE();
 			LORA_PROF_ENTER(2); /* LORA_PROF_FFT */
-			lora_fft_pie_held(out, chip_count, win->tw);
+			zdsp_fft16_run(out, chip_count, win->tw);
 			zdsp_vec_end(key);
 			fft_done = true;
 			break;

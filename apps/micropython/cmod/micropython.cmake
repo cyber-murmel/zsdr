@@ -42,8 +42,8 @@ else()
     ${CMAKE_CURRENT_LIST_DIR}/zsdr_wf.c
     ${CMAKE_CURRENT_LIST_DIR}/zsdr_fsk.c
     ${CMAKE_CURRENT_LIST_DIR}/zsdr_link.c)
-  # The Scan app's FFT on the S3's vector unit: esp-dsp's kernel, which the app's build adds
-  # (lib/app_common/esp_dsp.cmake), and zsdr_xtensa.h.
+  # The Scan app's FFT on the S3's vector unit: the kernel of lib/dsp/fft16, which the app's build adds,
+  # and zsdr_xtensa.h.
   target_sources(usermod_zsdr INTERFACE ${CMAKE_CURRENT_LIST_DIR}/zsdr_scan_pie.c)
   target_include_directories(usermod_zsdr INTERFACE ${CMAKE_CURRENT_LIST_DIR}/../../../include)
 endif()

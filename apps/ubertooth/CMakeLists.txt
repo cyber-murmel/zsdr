@@ -26,7 +26,6 @@ target_sources(app PRIVATE
   src/ubt_le.c
   src/ubt_mode.c
   src/ubt_plat.c
-  src/ubt_pie.c
   src/ubt_pie_copy.S
   ${GFSK_ASM}
   src/ubt_pack8.S
@@ -57,17 +56,6 @@ target_sources_ifdef(CONFIG_APP_UBERTOOTH_GFSK_REF app PRIVATE ${GFSK_REF_SOURCE
 if(CONFIG_APP_UBERTOOTH_GFSK_PROF)
   target_compile_definitions(app PRIVATE GFSK_PROF)
 endif()
-
-# Only the ESP32-S3 16 bit FFT kernel of esp-dsp: its IDF scaffolding stays out (as in apps/link).
-set(ESP_DSP_DIR "${WEST_TOPDIR}/modules/lib/esp-dsp")
-set(ESP_DSP_FFT "${ESP_DSP_DIR}/modules/fft/fixed/dsps_fft2r_sc16_aes3.S")
-if(NOT EXISTS "${ESP_DSP_FFT}")
-  message(FATAL_ERROR "esp-dsp not found at ${ESP_DSP_DIR} (west project esp-dsp)")
-endif()
-target_sources(app PRIVATE "${ESP_DSP_FFT}")
-set_source_files_properties(${ESP_DSP_FFT} PROPERTIES
-  COMPILE_DEFINITIONS CONFIG_IDF_TARGET_ESP32S3=1
-  INCLUDE_DIRECTORIES "${ESP_DSP_DIR}/modules/fft/include")
 
 # CPU 0's hot flash code as one block at a fixed instruction cache position (CONFIG_ZSDR_HOT_TEXT,
 # lib/zsdr/place.cmake): the list of hot_text_s3.ld.

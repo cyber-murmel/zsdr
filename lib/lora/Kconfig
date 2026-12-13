@@ -13,10 +13,11 @@ config ZSDR_LORA
 
 config ZSDR_LORA_PIE_FFT
 	bool "Soft LoRa: FFT on the S3's vector unit (esp-dsp)"
-	depends on ZSDR_LORA && SOC_SERIES_ESP32S3
+	depends on ZSDR_LORA && ZDSP_CAP_PIE_S3
+	select ZDSP_FFT16
 	default y
 	help
-	  Uses esp-dsp's dsps_fft2r_sc16_aes3_ for the window FFT (natural order in, bit reversed
+	  Uses lib/dsp/fft16 (esp-dsp's dsps_fft2r_sc16_aes3_) for the window FFT (natural order in, bit reversed
 	  out; the peak search reads it through the bit reversal) and runs it with interrupts off.
 	  Off: the portable C FFT.
 
@@ -35,7 +36,7 @@ config ZSDR_LORA_PIE_KERN
 
 config ZSDR_LORA_IRAM
 	bool "Soft LoRa: hot code in IRAM"
-	depends on ZSDR_LORA && SOC_SERIES_ESP32S3
+	depends on ZSDR_LORA && ZDSP_CAP_PIE_S3
 	default y
 	help
 	  The front end, the resampler, the windows and the state machine run from IRAM, not through
@@ -43,7 +44,7 @@ config ZSDR_LORA_IRAM
 
 config ZSDR_LORA_PROF
 	bool "Soft LoRa: cycle profile (lora_phy_prof)"
-	depends on ZSDR_LORA && SOC_SERIES_ESP32S3
+	depends on ZSDR_LORA && ZDSP_CAP_PIE_S3
 	help
 	  CCOUNT hooks around the front end, the window, the FFT and the peak search, summed in
 	  lora_phy_prof (`slora bench`). They cost a call each, so the totals run slower than

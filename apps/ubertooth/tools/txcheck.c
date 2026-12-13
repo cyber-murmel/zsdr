@@ -306,17 +306,6 @@ static int cmd_tables(void)
 		values[i] = lround(65536.0 * log2(1.0 + i / 32.0));
 	}
 	print_table("ubt_specan.c log2_tab", values, 33, 11);
-	for (unsigned int i = 0; i < 128U; i++) {
-		unsigned int reversed = 0;
-
-		for (unsigned int bit = 0; bit < 7U; bit++) {
-			reversed |= ((i >> bit) & 1U) << (6U - bit);
-		}
-		values[2U * i] = lround(32767.0 * cos(2.0 * (ZSDR_TAU / 2.0) * reversed / 256.0));
-		values[2U * i + 1U] = lround(32767.0 * sin(2.0 * (ZSDR_TAU / 2.0) * reversed / 256.0));
-	}
-	print_table("ubt_specan.c ubt_specan_w256 (esp-dsp layout: cos, sin, bit reversed)", values, 256,
-		    13);
 	return 0;
 }
 

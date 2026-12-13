@@ -14,6 +14,7 @@
 #include <math.h>
 #include <string.h>
 
+#include <zdsp/fft16.h>
 #include <zsdr/zsdr_dsp.h>
 #include <zsdr/zsdr_tx.h>
 #include <zsdr/zsdr_xtensa.h>
@@ -220,15 +221,15 @@ static void fft_tables_init(struct ofdm_ctx *ctx, const struct ofdm_cfg *cfg)
 		/* Bit reversal over fewer bits: the top one of a smaller index is zero. */
 		ctx->binr[subcarrier] = (uint16_t)(ctx->rev[rx_bin] >> (cfg->rx_div - 1U));
 	}
-	/* esp-dsp radix-2 table: cos, sin of tau i / nfft for i < nfft / 2, bit reversed. */
+	/* esp-dsp radix-2 table: cos, sin of tau i / nfft for i < nfft / 2, bit reversed; the 16 bit one is the
+	 * module's. */
+	zdsp_fft16_twiddles(ctx->w16, nfft);
 	for (unsigned int i = 0; i < nfft / 2U; i++) {
 		unsigned int reversed = ctx->rev[i] >> 1;
 		float angle = ZSDR_TAU_F * (float)reversed / (float)nfft;
 
 		ctx->w[2U * i] = cosf(angle);
 		ctx->w[2U * i + 1U] = sinf(angle);
-		ctx->w16[2U * i] = (int16_t)lrintf(32767.0f * ctx->w[2U * i]);
-		ctx->w16[2U * i + 1U] = (int16_t)lrintf(32767.0f * ctx->w[2U * i + 1U]);
 	}
 }
 
@@ -294,19 +295,6 @@ int ofdm_init(struct ofdm_ctx *ctx, const struct ofdm_cfg *cfg)
 
 #if defined(CONFIG_APP_OFDM_ESP_DSP)
 extern int dsps_fft2r_fc32_aes3_(float *data, int N, float *w);
-extern int dsps_fft2r_sc16_aes3_(int16_t *data, int N, int16_t *w);
-
-/*
- * What the esp-dsp 16-bit kernel expects of its surroundings: it checks that the power of
- * two N is one and that its table (here ours, passed in) was initialised.
- */
-uint8_t dsps_fft2r_sc16_initialized = 1;
-
-/* Hidden: the kernel's call8 cannot take a dynamic symbol (multiapp's link extension). */
-__attribute__((visibility("hidden"))) int dsp_is_power_of_two(int value)
-{
-	return value > 0 && (value & (value - 1)) == 0;
-}
 
 /*
  * The receive FFT in 16 bit: the input is scaled by FFT16_GAIN (10 bit samples, so 16 bit
@@ -318,11 +306,10 @@ __attribute__((visibility("hidden"))) int dsp_is_power_of_two(int value)
  */
 static inline void fft16(const struct ofdm_ctx *ctx, int16_t *q, unsigned int size)
 {
-	unsigned int key = arch_irq_lock();
+	unsigned int key = zdsp_vec_begin();
 
-	zsdr_pie_enable();
-	(void)dsps_fft2r_sc16_aes3_(q, (int)size, (int16_t *)ctx->w16);
-	arch_irq_unlock(key);
+	zdsp_fft16_run(q, size, ctx->w16);
+	zdsp_vec_end(key);
 }
 
 static inline void fft(const struct ofdm_ctx *ctx, struct ofdm_cf *buf, unsigned int size)

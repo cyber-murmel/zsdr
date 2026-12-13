@@ -3,7 +3,7 @@
 # apps/micropython as an app of this host (doc/apps/multiapp-internals.md): the port, its C modules
 # and frozen Python, built as one extension. On the ESP32-S31 (doc/dev/network-services.md, "The
 # MicroPython REPL over SSH") the same, as a RISC-V relocatable object, without the S3's own USB disks,
-# its Xtensa assembly (esp-dsp's FFT, the Scan app's vector passes) and the display. The host stays CONFIG_MICROPYTHON=n, so the module's
+# its Xtensa assembly (the FFT of lib/dsp/fft16, the Scan app's vector passes) and the display. The host stays CONFIG_MICROPYTHON=n, so the module's
 # own build does not run; this builds the same sources with the same flags
 # (ports/zephyr/CMakeLists.txt) and the rules of MicroPython's py/mkrules.cmake into the extension's
 # target. ext/mp/ has what differs.
@@ -131,15 +131,15 @@ set(mp_defines
 set(mp_chip_sources)
 set(mp_chip_options)
 if(CONFIG_SOC_SERIES_ESP32S3)
-  # The Scan app's FFT kernel and frame passes (cmod/zsdr_scan_pie.c): assembly, so beside the C
-  # modules, whose sources MicroPython's qstr pass reads.
-  include(${apps_dir}/../lib/app_common/esp_dsp.cmake)
-  esp_dsp_s3_fft(mp_esp_dsp)
+  # The Scan app's FFT (lib/dsp/fft16, which an extension compiles by hand) and frame passes
+  # (cmod/zsdr_scan_pie.c): assembly, so beside the C modules, whose sources MicroPython's qstr pass reads.
+  include(${apps_dir}/../lib/dsp/zdsp.cmake)
+  zdsp_extension_sources(mp_zdsp BACKENDS fft16)
   list(APPEND mp_chip_sources
     ${mp_app}/src/boot.c
     ${mp_app}/src/setjmp.S
     ${mp_app}/src/usb_disks.c
-    ${mp_esp_dsp}
+    ${mp_zdsp}
     ${mp_app}/cmod/zsdr_scan_vec.S
     # zsdr.shell() on a dummy backend of its own (the S31's goes to the host's shell: mp_repl_s31.c)
     ${ZEPHYR_BASE}/subsys/shell/backends/shell_dummy.c)

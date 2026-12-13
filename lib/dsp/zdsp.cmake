@@ -16,10 +16,11 @@
 
 set(ZDSP_DIR ${CMAKE_CURRENT_LIST_DIR} CACHE INTERNAL "lib/dsp")
 
-# zdsp_module(<mod> C <src..> [OPTIONS <src> <compile option..>].. [BACKEND <NAME> CAP <KCONFIG_CAP> SOURCES <src..>]... [DEPENDS <mod..>])
+# zdsp_module(<mod> C <src..> [OPTIONS <src> <compile option..>].. [BACKEND <NAME> CAP <KCONFIG_CAP> SOURCES <src..> [INCLUDES <dir..>]]... [DEPENDS <mod..>])
 # The sources are relative to the calling file. Each OPTIONS group gives one C source its own compile
 # options (a file the old code built with other flags than its neighbours, as a bit exact move needs).
-# A backend NAME that ends in "PIE" of a RISC-V chip needs Espressif's assembler (see zdsp_add).
+# INCLUDES are absolute include directories of the backend's sources (a kernel that includes another
+# project's file). A backend NAME that ends in "PIE" of a RISC-V chip needs Espressif's assembler (see zdsp_add).
 function(zdsp_module mod)
   set(mode "")
   set(backends "")
@@ -35,7 +36,7 @@ function(zdsp_module mod)
       set(mode OPTIONS_SOURCE)
     elseif(arg STREQUAL "C" OR arg STREQUAL "DEPENDS" OR arg STREQUAL "BACKEND")
       set(mode ${arg})
-    elseif(arg STREQUAL "CAP" OR arg STREQUAL "SOURCES")
+    elseif(arg STREQUAL "CAP" OR arg STREQUAL "SOURCES" OR arg STREQUAL "INCLUDES")
       set(mode ${arg})
     elseif(mode STREQUAL "C")
       get_filename_component(abs ${arg} ABSOLUTE BASE_DIR ${CMAKE_CURRENT_LIST_DIR})
@@ -52,11 +53,14 @@ function(zdsp_module mod)
       set(name ${arg})
       list(APPEND backends ${name})
       set_property(GLOBAL PROPERTY ZDSP_${mod}_${name}_SOURCES "")
+      set_property(GLOBAL PROPERTY ZDSP_${mod}_${name}_INCLUDES "")
     elseif(mode STREQUAL "CAP")
       set_property(GLOBAL PROPERTY ZDSP_${mod}_${name}_CAP ${arg})
     elseif(mode STREQUAL "SOURCES")
       get_filename_component(abs ${arg} ABSOLUTE BASE_DIR ${CMAKE_CURRENT_LIST_DIR})
       set_property(GLOBAL APPEND PROPERTY ZDSP_${mod}_${name}_SOURCES ${abs})
+    elseif(mode STREQUAL "INCLUDES")
+      set_property(GLOBAL APPEND PROPERTY ZDSP_${mod}_${name}_INCLUDES ${arg})
     else()
       message(FATAL_ERROR "zdsp_module(${mod}): ${arg} outside C, OPTIONS, BACKEND or DEPENDS")
     endif()
@@ -197,25 +201,50 @@ function(zdsp_attach target mod)
     endif()
   endif()
   target_sources(${target} PRIVATE ${sources})
+  if(NOT backend STREQUAL "C")
+    get_property(includes GLOBAL PROPERTY ZDSP_${mod}_${backend}_INCLUDES)
+    if(includes)
+      set_source_files_properties(${backend_sources} TARGET_DIRECTORY ${target} PROPERTIES
+        INCLUDE_DIRECTORIES "${includes}")
+    endif()
+  endif()
   set_source_files_properties(${c_sources} TARGET_DIRECTORY ${target} PROPERTIES
     COMPILE_DEFINITIONS ZDSP_${MOD}_BACKEND_${backend})
   zdsp_apply_options(${mod} ${target})
   message(STATUS "zdsp ${mod}: ${backend} (${target})")
 endfunction()
 
-# The C models of the modules named (and their DEPENDS) as a list of sources in @p out, for a build that
-# compiles the library's sources by hand into another module: the extensions of apps/multiapp
-# (CONFIG_ZSDR_AS_EXTENSION, where lib/dsp builds nothing). Their compile options and the backend define
-# are set for the sources of the calling directory. No chip backend: an extension runs the C model.
+# The sources of the modules named (and their DEPENDS) as a list in @p out, for a build that compiles the
+# library's sources by hand into another module: the extensions of apps/multiapp (CONFIG_ZSDR_AS_EXTENSION,
+# where lib/dsp builds nothing). Their compile options and the backend define are set for the sources of the
+# calling directory. The C models, or with BACKENDS the backends the build picks (zdsp_add's rule), of the
+# S3 vector unit's only (ZDSP_CAP_PIE_S3): another chip's backend needs Espressif's assembler, which an extension does not get.
 function(zdsp_extension_sources out)
-  zdsp_resolve(order ${ARGN})
+  cmake_parse_arguments(ARG "BACKENDS" "" "" ${ARGN})
+  zdsp_resolve(order ${ARG_UNPARSED_ARGUMENTS})
   set(sources "")
   foreach(mod IN LISTS order)
     string(TOUPPER ${mod} MOD)
+    set(backend C)
+    if(ARG_BACKENDS)
+      zdsp_pick(backend ${mod})
+    endif()
     get_property(c_sources GLOBAL PROPERTY ZDSP_${mod}_C)
-    set_source_files_properties(${c_sources} PROPERTIES COMPILE_DEFINITIONS ZDSP_${MOD}_BACKEND_C)
+    set_source_files_properties(${c_sources} PROPERTIES COMPILE_DEFINITIONS ZDSP_${MOD}_BACKEND_${backend})
     zdsp_apply_options(${mod})
     list(APPEND sources ${c_sources})
+    if(NOT backend STREQUAL "C")
+      get_property(cap GLOBAL PROPERTY ZDSP_${mod}_${backend}_CAP)
+      if(NOT cap STREQUAL "ZDSP_CAP_PIE_S3")
+        message(FATAL_ERROR "zdsp ${mod}: backend ${backend} cannot be built into an extension")
+      endif()
+      get_property(backend_sources GLOBAL PROPERTY ZDSP_${mod}_${backend}_SOURCES)
+      get_property(includes GLOBAL PROPERTY ZDSP_${mod}_${backend}_INCLUDES)
+      if(includes)
+        set_source_files_properties(${backend_sources} PROPERTIES INCLUDE_DIRECTORIES "${includes}")
+      endif()
+      list(APPEND sources ${backend_sources})
+    endif()
   endforeach()
   set(${out} ${sources} PARENT_SCOPE)
 endfunction()

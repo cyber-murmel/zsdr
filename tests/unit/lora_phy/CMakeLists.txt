@@ -55,9 +55,14 @@ target_sources(app PRIVATE
   src/main.c
   ${PHY_DIR}/lora_phy.c
   ${PHY_DIR}/lora_pie_model.c)
+if(LORA_PHY_DIF_EMU)
+  # the emulated kernel against the transforms recorded before lib/dsp/fft16 (tests/unit/zdsp_fft16)
+  target_sources(app PRIVATE src/dif_golden.c)
+  set_source_files_properties(src/dif_golden.c PROPERTIES COMPILE_DEFINITIONS "${PHY_DEFS}")
+endif()
 # The generic kernels (lib/dsp) as their C models: the public names are aliases of them on the host.
 include(${CMAKE_CURRENT_LIST_DIR}/../../../lib/dsp/zdsp.cmake)
-zdsp_add(app MODULES rs fe copy pow)
+zdsp_add(app MODULES rs fe copy pow fft16)
 target_include_directories(app PRIVATE
   ${PHY_DIR}
   ${CMAKE_CURRENT_LIST_DIR}/../../../include

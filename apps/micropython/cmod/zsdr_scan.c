@@ -10,7 +10,7 @@
  *   raw LSB, the S3's at gain 0) reads half a dB high; the radios' floors at gain 48 (300 to 1200
  *   rms) are hundreds of times the rounding.
  * - int16 on the S3's vector unit (ZSDR_SCAN_FFT16: esp-dsp's dsps_fft2r_sc16_aes3_(), through
- *   zsdr_scan_fft16() in zsdr_scan_pie.c; the host tests build the same arithmetic in C, which
+ *   zsdr_scan_fft16() in zsdr_scan_pie.c, lib/dsp/fft16; the host tests build the same arithmetic in C, which
  *   the XIAO's kernel matches bit for bit). Each frame goes in at a gain of 2^e, the largest that
  *   keeps its values within FFT16_LIM (block floating point), and its power comes out divided by
  *   4^e, so the rounding scales with the frame's strongest component, not with full scale: a
@@ -29,6 +29,8 @@
 #include <math.h>
 #include <stddef.h>
 
+#include <zdsp/fft16.h>
+
 #include "zsdr_scan.h"
 
 #pragma GCC optimize("O3")
@@ -36,7 +38,7 @@
 #define N    ZSDR_SCAN_N
 #define LOGN 8U
 
-#if defined(CONFIG_SOC_SERIES_ESP32S3)
+#if defined(CONFIG_ZDSP_CAP_PIE_S3)
 #define ZSDR_SCAN_FFT16 1
 #endif
 
@@ -131,12 +133,7 @@ void zsdr_scan_init(struct zsdr_scan *scan)
 	}
 #if defined(ZSDR_SCAN_FFT16)
 	/* esp-dsp's table: cos, sin of tau r / N, r the bit reversal of k (7 bits), times 32767. */
-	for (uint32_t k = 0; k < N / 2U; k++) {
-		const float angle = tau * (float)(scan->rev[k] >> 1) / (float)N;
-
-		scan->tw[2U * k] = q15(cosf(angle), 32767.0f);
-		scan->tw[2U * k + 1U] = q15(sinf(angle), 32767.0f);
-	}
+	zdsp_fft16_twiddles(scan->tw, N);
 	scan_bias(scan);
 	/*
 	 * A full-scale tone at a bin's centre: 16384 times the window's mean (DFT / N), times
@@ -257,40 +254,10 @@ void zsdr_scan_window(const int16_t *frame, int16_t *dst, const int16_t *window_
 	zsdr_scan_window_c(frame, dst, window_pairs, centre, sar);
 }
 
-/*
- * esp-dsp's dsps_fft2r_sc16_aes3_() in C, step for step (the host tests): radix 2 in place,
- * natural order in, bit reversed out; per butterfly a times 32767 and b times the conjugate
- * twiddle, each shifted down 16 (halved) on its own, then added and subtracted saturating.
- */
+/* The kernel's arithmetic in C (lib/dsp/fft16, the host tests). */
 void zsdr_scan_fft16(int16_t *data, const int16_t *twiddles)
 {
-	for (uint32_t half = N / 2U, groups = 1U; half > 0U; half >>= 1, groups <<= 1) {
-		uint32_t upper_index = 0;
-
-		for (uint32_t j = 0; j < groups; j++) {
-			const int32_t twiddle_cos = twiddles[2U * j],
-				      twiddle_sin = twiddles[2U * j + 1U];
-
-			for (uint32_t i = 0; i < half; i++, upper_index++) {
-				const uint32_t lower_index = upper_index + half;
-				const int32_t upper_re = (data[2U * upper_index] * 32767) >> 16;
-				const int32_t upper_im =
-					(data[2U * upper_index + 1U] * 32767) >> 16;
-				const int32_t lower_re = data[2U * lower_index],
-					      lower_im = data[2U * lower_index + 1U];
-				const int32_t twiddled_re =
-					(lower_re * twiddle_cos + lower_im * twiddle_sin) >> 16;
-				const int32_t twiddled_im =
-					(lower_im * twiddle_cos - lower_re * twiddle_sin) >> 16;
-
-				data[2U * lower_index] = sat16(upper_re - twiddled_re);
-				data[2U * lower_index + 1U] = sat16(upper_im - twiddled_im);
-				data[2U * upper_index] = sat16(upper_re + twiddled_re);
-				data[2U * upper_index + 1U] = sat16(upper_im + twiddled_im);
-			}
-			upper_index += half;
-		}
-	}
+	zdsp_fft16_run_c(data, N, twiddles);
 }
 #endif
 

@@ -129,6 +129,13 @@ config APP_OFDM_ESP_DSP
 	help
 	  Else the same radix-2 algorithm in C, in IRAM.
 
+config APP_OFDM_FFT16
+	def_bool y
+	select ZDSP_FFT16
+	help
+	  The 16 bit FFT (lib/dsp/fft16) and its twiddle table: the receive path on the S3, and the table
+	  at start on every chip.
+
 config APP_RS_PARITY
 	int "Reed-Solomon parity bytes per 255-byte unit"
 	range 8 64

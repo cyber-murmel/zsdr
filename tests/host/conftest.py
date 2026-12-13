@@ -455,15 +455,17 @@ def hb_clib(tmp_path_factory):
 def scan_clib(request, tmp_path_factory):
     """The Scan app's measurement as the boards run it (apps/micropython/cmod/zsdr_scan.c), built
     once each way with the host compiler: the int32 FFT (the P4, the S31), and the S3's 16-bit
-    one with esp-dsp's kernel in C; None without a compiler. lib.kind tells which."""
+    one with the kernel of lib/dsp/fft16 in C; None without a compiler. lib.kind tells which."""
     cc = shutil.which("cc") or shutil.which("gcc")
     if cc is None:
         return None
     out = tmp_path_factory.mktemp("scan") / "libzsdr_scan_{}.so".format(request.param)
     src = REPO / "apps/micropython/cmod/zsdr_scan.c"
+    fft16 = REPO / "lib/dsp/fft16/fft16.c"
     defs = ["-DZSDR_SCAN_FFT16", "-DZSDR_SCAN_FFT16_MODEL"] if request.param == "int16" else []
-    subprocess.run([cc, "-O2", "-Wall", "-Wextra", "-Werror", "-shared", "-fPIC", *defs, "-o",
-                    str(out), str(src), "-lm"], check=True)
+    subprocess.run([cc, "-O2", "-Wall", "-Wextra", "-Werror", "-shared", "-fPIC", *defs,
+                    "-DZDSP_FFT16_BACKEND_C", "-I", str(REPO / "include"), "-o", str(out), str(src),
+                    str(fft16), "-lm"], check=True)
     lib = ctypes.CDLL(str(out))
     lib.kind = request.param
     lib.zsdr_scan_init.restype = None

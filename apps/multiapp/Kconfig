@@ -126,6 +126,13 @@ config MULTIAPP_WIFI
 	  network interface (src/wifi_netif.c), down in every other boot, and
 	  what the driver needs from the kernel and the network stack.
 
+config MULTIAPP_FFT16
+	def_bool y
+	select ZDSP_FFT16
+	help
+	  The 16 bit FFT (lib/dsp/fft16) that the link and micropython extensions carry, so that
+	  ZDSP_FFT16_FORCE_C reaches them.
+
 config MULTIAPP_MICROPYTHON
 	bool "MicroPython as an app"
 	depends on ZEPHYR_MICROPYTHON_MODULE
