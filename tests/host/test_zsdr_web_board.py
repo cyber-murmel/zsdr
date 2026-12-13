@@ -48,11 +48,12 @@ pytest.importorskip("websockets")
 from playwright.sync_api import Error as PlaywrightError  # noqa: E402
 from playwright.sync_api import sync_playwright  # noqa: E402
 
-sys.path.insert(0, str(REPO / "apps/websdr/tools"))
+sys.path.insert(0, str(REPO / "apps/zsdr-web/tools"))
 import install_www  # noqa: E402
 
 BOARD_URL = os.environ.get("ZSDR_BOARD_URL", "")
-PAGE_URL = os.environ.get("ZSDR_PAGE_URL", BOARD_URL)   # where the page is loaded from (apps/websdr/tools/board_proxy.py)
+PAGE_URL = os.environ.get("ZSDR_PAGE_URL", BOARD_URL)
+# ^ where the page is loaded from (apps/zsdr-web/tools/board_proxy.py)
 pytestmark = [pytest.mark.skipif(not BOARD_URL, reason="no board: set ZSDR_BOARD_URL=http://<board>/"),
               pytest.mark.usefixtures("dist_built")]
 

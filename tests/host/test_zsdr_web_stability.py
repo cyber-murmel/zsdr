@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Stability of zsdr-web against faults of the mock server: radio restart pauses after a change, shed
 messages, a board that goes silent or away, ops while disconnected, a broken core, a lost WebGL context.
-Each test runs its own mock server (apps/websdr/tools/mock_server.py options) and its own page.
+Each test runs its own mock server (apps/zsdr-web/tools/mock_server.py options) and its own page.
 
 Working command (NixOS, from the repository root, see test_zsdr_web_browser.py for the toolchain):
   PW=$(nix-build '<nixpkgs>' -A playwright-driver.browsers --no-out-link)
@@ -50,7 +50,7 @@ class Mock:
         self.proc = None
 
     def start(self):
-        command = [sys.executable, str(REPO / "apps/websdr/tools/mock_server.py"), *self.args]
+        command = [sys.executable, str(REPO / "apps/zsdr-web/tools/mock_server.py"), *self.args]
         for _ in range(START_TRIES):   # a port freed by stop() may be taken by another process meanwhile
             self.proc = subprocess.Popen(command, stdout=subprocess.PIPE, text=True)
             if self.proc.stdout.readline():

@@ -1,0 +1,13 @@
+common:
+  tags:
+    - zsdr
+    - stream
+  platform_allow:
+    - native_sim
+    - native_sim/native/64
+tests:
+  unit.zsdr.zsdr_web_ring:
+    integration_platforms:
+      - native_sim
+  unit.zsdr.zsdr_web_ring.shipped_pool:
+    extra_args: SHIPPED_POOL=1

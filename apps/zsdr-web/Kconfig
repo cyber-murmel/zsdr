@@ -1,0 +1,77 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+mainmenu "Browser SDR"
+
+config ZSDR_WEB_RING
+	bool "TCP ring sender"
+	default y
+	depends on NET_TCP_EXT_TX && ETH_DWMAC_TX_FAST && ETH_DWMAC_RX_FAST
+	help
+	  Send the stream as one WebSocket frame per TCP segment from a ring of slots through the MAC's fast
+	  path (src/ring.c), the segments' acknowledgments coming from the stack's hook. Without it, or when
+	  the peer's MSS is below 1388, the stream goes through websocket_send_msg() (src/stream.c).
+
+config ZSDR_WEB_STAGING
+	bool "Pack into cells in internal RAM instead of PSRAM slots"
+	default y
+	depends on ZSDR_WEB_RING
+	help
+	  The data slots of the ring are cells in internal RAM, which the CPU does not cache: the packer on CPU 1
+	  saves the 22 cache line write-back per packet that the PSRAM slots cost, and the MAC reads the segment
+	  from internal RAM. The cell is also the retransmit copy until the segment is acknowledged or spilled
+	  (ZSDR_WEB_SPILL), so the window is the cell count plus the spill slots. Without it the 252 data slots live in
+	  PSRAM (src/ring.c).
+
+config ZSDR_WEB_STAGING_CELLS
+	int "Cells of the staging pool"
+	default 36
+	range 8 44
+	depends on ZSDR_WEB_STAGING
+	help
+	  1408 bytes of internal RAM each; 36 cells leave 6016 bytes of what the 64 KB diag ring leaves of the libc
+	  heap area (14464 bytes before the cells, with spill slots' metadata and the shrunk pool).
+
+config ZSDR_WEB_SPILL
+	bool "Spill sent, unacknowledged cells to PSRAM when the cells run out"
+	default y
+	depends on ZSDR_WEB_STAGING
+	help
+	  A slow ACK path would turn the cell count (about one bandwidth delay product at 40 MS/s) into dropped
+	  nodes. With this, the radio core copies a sent segment that the MAC is done with to a PSRAM slot, the
+	  sender's window names that copy, and the cell is free again: the window grows to the spill slots plus
+	  the cells, and the copy (and its cache write back) is paid only under ACK pressure (src/ring.c).
+
+config ZSDR_WEB_SPILL_SLOTS
+	int "PSRAM slots for spilled segments"
+	default 64
+	range 8 64
+	depends on ZSDR_WEB_SPILL
+	help
+	  The sender keeps at most RT_MAX_INFLIGHT (64) segments in flight, so more than that is unused.
+
+config ZSDR_WEB_RING_ISR_ACK
+	bool "Claim the peer's pure ACKs in the MAC interrupt"
+	default y
+	depends on ZSDR_WEB_RING
+	help
+	  The receive hook of the MAC claims the pure, in sequence ACKs of the ring's connection (checksum verified,
+	  SACK parsed) and feeds the sender directly, in internal RAM code; the stack no longer sees them. Everything
+	  else goes to the stack as before. `ring israck on|off` switches it at run time (src/ring.c).
+
+config ZSDR_WEB_PIE
+	bool "Copy, sum and over-range check of the packer with PIE on CPU 1"
+	default y
+	depends on ZSDR_WEB_RING && SMP && SOC_SERIES_ESP32S31 && SCHED_CPU_MASK
+	depends on !ZSDR_DUMPRING && !ZSDR_TXS_PIE
+	help
+	  The radio thread, pinned to CPU 1 (the S31's only core with the PIE vector unit), copies a payload out of the
+	  radio's ring with 128 bit loads and takes the TCP sum and the over-range flag in the same pass (src/pack_pie.S).
+	  Needs riscv32-esp-elf-as (the dev shell has it).
+
+	  The thread checks the kernel against the C functions once at start and falls back to them if it differs or
+	  if it could not be pinned to CPU 1. ws_radio is the only PIE user: the PIE registers are not saved on a
+	  context switch, so the lib's dump ring and transmit sum (ZSDR_DUMPRING, ZSDR_TXS_PIE) exclude this option.
+
+	  The over-range flag of a PIE packet covers every byte of the payload; the C path looks at every fourth word.
+
+source "Kconfig.zephyr"

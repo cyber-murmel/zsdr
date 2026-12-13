@@ -1,0 +1,196 @@
+# Browser SDR (zsdr-web)
+
+<!-- nav-start -->
+Previous: [Code placement](code-placement.md) · Up: [Reference](index.md) · Next: [Chip notes](chips.md)
+<!-- nav-end -->
+
+Status: in development, measured on one CoreBoard on 2026-12-10. The app is not yet in a release.
+
+`apps/zsdr-web` turns the ESP32-S31 CoreBoard into a browser SDR. Read this page to build and install it, run the tests without a board, and follow the wire protocol and the throughput limits.
+
+## Overview
+
+The board runs an HTTP server on port 80. It serves the web page (spectrum, waterfall, tune, rate and gain controls) from a USB stick or from `/FLASH:`. The browser takes samples over the WebSocket `/iq`. Control goes the other way as JSON text frames on the same socket. `GET /info` lists what the radio can do.
+
+| Part | Where | Job |
+|---|---|---|
+| `radio.c` | `apps/zsdr-web/src` | settings, the thread that runs the `diag16` ring |
+| `stream.c`, `pack.c` | `apps/zsdr-web/src` | ring nodes to VRT packets and messages, sender thread, one client at a time |
+| `ctl.c` | `apps/zsdr-web/src` | parse control JSON, build ack, error and `/info` |
+| `usb_disk.c` | `apps/zsdr-web/src` | USB host MSC volume `/USB:`, the `zsdr_web` shell commands |
+| `netsvc.c` | `apps/zsdr-web/src` | the MCUmgr arm gate for file upload |
+| `web/zsdr-web/` | `web/zsdr-web` | the page (`www/`), the C core compiled to wasm (`core/`, built into `dist/` with `make`) |
+| `tools/` | `apps/zsdr-web` | `install_www.py`, `mock_server.py`, `vrt_build.py`, `board_proxy.py` |
+
+`pack.c` and `ctl.c` are pure C without Zephyr, so the unit tests cover them. The packet code comes from `apps/vrt_49_2` (`vrt_pkt.c`, `vrt_cmd.c`).
+
+The page is served from `/USB:/www` when a stick is mounted, else from `/FLASH:/www`. The USB host MSC class lives in the Zephyr fork (`subsys/usb/host/class/usbh_msc.c`). A stick may be formatted FAT32 with the shell command `zsdr_web mkfs yes`, which erases it.
+
+## Build, flash and install the page
+
+Run in the dev shell (`nix-shell shell.nix`) from the repository root. Use `.claude/coord/wt.sh` in a worktree.
+
+```
+west build -b esp32s31_function_coreboard/esp32s31/hpcore apps/zsdr-web -d build-clanker/esp32s31_function_coreboard/zsdr-web-app --sysbuild
+west flash -d build-clanker/esp32s31_function_coreboard/zsdr-web-app
+```
+
+`sample.yaml` has the build-only case `zsdr.zsdr-web.build`. Image setup lives in `prj.conf`, `socs/esp32s31_hpcore.conf` and `net_override.conf`, applied after the shared network and MCUmgr settings.
+
+`make` bundles the modules of `www/` into `dist/main.js`, `dist/dsp_worker.js` and `dist/rx_worker.js` (`web/zsdr-web/bundle.py`): a board has about eight free TCP connections, and a browser loading sixteen module files at once, or two tabs, was refused (ERR_CONNECTION_REFUSED). The sources stay plain modules.
+
+To install the page, copy `web/zsdr-web/dist/` (build it first: `nix-shell web/zsdr-web/shell.nix --run 'make -C web/zsdr-web'`) with `.gz` copies of the text files next to the originals. The Zephyr HTTP server picks a `.gz` by `Accept-Encoding`.
+
+```
+python3 apps/zsdr-web/tools/install_www.py /run/media/USB/www    # stick on the PC
+python3 apps/zsdr-web/tools/install_www.py /tmp/stage            # stage for MCUmgr
+```
+
+Without a stick, stage the files, arm MCUmgr on the board shell, upload and copy:
+
+```
+mcumgr arm 30                      # board shell: answer MCUmgr for 30 minutes
+west mcumgr -t 'fe80::...%enp2s0' fs put /tmp/stage/index.html /FLASH:/www/index.html   # per file, IPv6 only
+zsdr_web cp                          # board shell: /FLASH:/www to /USB:/www
+```
+
+`zsdr_web www` prints the directory in use, `zsdr_web ls [path]` lists a directory.
+
+## Run and test without a board
+
+The mock server stands in for the board: static files, `/info`, and `/iq` with a synthetic tone in noise, paced in real time. It needs `websockets` and `numpy`.
+
+```
+python3 apps/zsdr-web/tools/mock_server.py --port 8080 [--rate 1250000] [--tone 125000]
+pytest -q tests/host/test_zsdr_web_mock.py        # contract: files, /info, epoch, packets, install_www
+scripts/run-unit-tests.sh -s tests/unit/zsdr_web_pack   # pack.c and ctl.c on native_sim
+```
+
+`board_proxy.py` serves `web/zsdr-web/dist` from the host and forwards `/info` and the `/iq` WebSocket to a real board, so the page runs against hardware without a stick. It needs `aiohttp`: `nix-shell -p python3Packages.aiohttp --run 'python3 apps/zsdr-web/tools/board_proxy.py <board-ip> [--port 8080]'`.
+
+The browser test (`tests/host/test_zsdr_web_browser.py`) runs zsdr-web in headless Chromium against the mock server. It needs Playwright and clang with wasm-ld to build `dist/`, and is skipped without them. Its header holds the working NixOS command. It checks the tone bin, that a burst shorter than a row shows in the max row, the stream counters (no gaps, no dropped frames, books balanced), tune and rate with the epoch (also inside one measured window), `hashchange`, load shedding with an artificially slow worker, the DSP load in the status bar, the per-thread load figures (sane at mock rate, and a 300 ms DSP stall and a busy main thread show up in them).
+
+`tests/host/test_zsdr_web_stability.py` runs the page against mock faults, each with its own server: `--restart-ms N` (no samples for N ms after every ack, like the radio restart), `--loss-percent P` (shed messages with the loss bit and the counter and time stamp advancing), `--freeze-after-s S` (the first connection goes silent, TCP stays open), `--clock-ppm P` (time stamps run P ppm slow against wall time, like crystal drift) and `--refuse-tune` (every tune gets an err). It checks that a change does not freeze the waterfall, that upstream loss is not client lag, that ops while disconnected do not stall the next connection, that a silent board is dropped after 3 s and reconnected, that a broken core and a failing `/info` show up, that a lost WebGL context is rebuilt, that clock drift is not lag, that a stalled worker sheds its backlog and catches up, that a refused tune does not keep the stream from starting, that `--bad-every N` (a message with a stray tail) costs only that message when several messages share a batch, that an ack does not overtake older data in a batch, that a stalled DSP worker makes the rx worker discard instead of queue (and every message is then discarded or handled), and that reconnects leave no gap or parse error.
+
+The page runs two workers: `rx_worker.js` owns the WebSocket (connect, retry, 3 s silence check, close code 4001, ops to the board) and only receives and batches, `dsp_worker.js` owns the wasm core. The main thread joins them with a `MessageChannel`, so data does not pass through it. The rx worker appends binary messages to a batch and transfers it to the DSP worker at 64 KiB (about 0.8 ms at 80 MB/s, half the core's 128 KiB input buffer) or 2 ms after its first message, whichever comes first; a text message or a connection event flushes the batch first and follows it, so data, ack and context keep the board's order. The batch carries the length of every message and the DSP worker feeds the core one message at a time, so a message that does not parse (truncated, mis-sized) costs only itself; the mock's `--bad-every N` makes every Nth message such a one. This keeps socket reads going while the DSP worker runs an FFT (one thread did both before and lost data at 40 MS/s). The status bar shows the rx worker's load as `net`; `window.zsdr.rx_messages` and `rx_batches` count its messages and batches, `messages_handled` the messages the core was given, and `batches_dropped` (analysis skipped because the worker was more than 150 ms behind) and `batches_oversize` (a batch above the core's input buffer, refused whole) count batches; `messages_refused` counts the messages in the refused ones. The DSP worker answers every batch with the bytes it handled; the rx worker keeps at most 16 MiB (0.2 s at 80 MB/s, more than the 150 ms after which the DSP worker sheds data anyway) of sent and unanswered bytes and discards whole messages beyond that, so a stalled DSP worker cannot grow the queue until the tab dies. `rx_discarded_messages` and `rx_discarded_bytes` count them (their samples are unknown; they usually show as a gap, but the packet counter has only 4 bits), `rx_outstanding_bytes` and `rx_peak_outstanding_bytes` are the queue now and its peak since the connection opened (`set_rx_limit_bytes` restarts the peak), and the status bar shows `discarded`. `window.zsdr.set_rx_limit_bytes(n)` lowers the limit for tests. Every message received is either discarded or handled: `rx_messages == rx_discarded_messages + messages_handled + messages_refused` once the stream has stopped.
+
+GPU check (`www/gpu_check.js`): software WebGL (SwiftShader, the default of a Chromium without a usable GPU path) costs about 2.2 CPU cores at 1280x720 and takes them from the receive thread (loss per message at 40 MS/s, Chromium 158 without Playwright: 0.8 % with SwiftShader, 0.07 % with Vulkan on a GPU). After the page is up (not awaited, startup is not delayed) the page reads the WebGL2 renderer through `WEBGL_debug_renderer_info` (software if it matches `SwiftShader|llvmpipe|softpipe|software`; a lost context or missing debug info gives `null`, which is unknown, never hardware) and `isSecureContext`, publishes `window.zsdr.gpu = {webgl_renderer, webgl_software, secure_context, webgpu}` at once, and fills `webgpu` later: `true` for a non-fallback adapter from `navigator.gpu.requestAdapter()`, `false` for none, a fallback adapter, or no answer within 2 s (`null` until then). A banner appears under the status bar only for software WebGL, with one command line from `location.origin`: `chromium --enable-features=Vulkan '--unsafely-treat-insecure-origin-as-secure=<origin>'`. The origin flag (quoted, a bracketed IPv6 origin would glob in zsh) is added only when the page is not a secure context (a board page is plain `http://<ip>`, where `navigator.gpu` does not exist; `localhost` and `127.0.0.1` count as secure), since the same relaunch gets WebGPU working too. The banner says to quit all Chromium windows first (a running instance ignores the flags) and points at `chrome://gpu`. WebGPU is unused so far, so its absence is only in `window.zsdr.gpu`, never a banner. Dismiss is remembered in `localStorage` per hint content. A browser that is not Chromium-based (`userAgentData` brands, or the UA string on an insecure page, where `userAgentData` is missing) gets the note that zsdr-web supports Chromium instead of the command. Without WebGL2 the page cannot start: the status message says so and gives the same command. `tests/host/test_zsdr_web_browser.py` covers these with their own mock server (the newest client evicts the others): the software case, the quoted origin flag (the mock reached as `zsdr.test` through `--host-resolver-rules`), dismissal across a reload, a hanging `requestAdapter`, missing WebGL2, and a GPU launch with no banner at all (skipped when its renderer is still software).
+
+Per-thread load: the `busy` figures only add up the time inside our handlers, which misses what the browser spends per message to dispatch it. A Chromium thread handles about 26k messages/s at best (a bare worker; the page receives about 19k/s at 40 MS/s), so on the board `net` showed 7 % while that thread was near 75 % saturated. Each thread (rx worker, DSP worker, main) therefore also runs a chained 10 ms `setTimeout` (100 tiny tasks/s, `loop_load.js`) and measures how long after its due time it fires: it runs only after the loop has worked off what was queued before it. (A `setInterval` would not do: Chrome keeps it on a drift-free grid, so a steadily late loop would read about 0.) This is a responsiveness figure, not a CPU share: with many tiny tasks a thread can be 75 % busy and still run the timer promptly. The board measurement showed the rx worker thread at 76 % CPU (per-thread `/proc`) while `rx_busy` said 7.6 %; compare the lateness with that when judging saturation. `window.zsdr.load` holds, per 500 ms period of the DSP worker's report, `net`, `dsp` and `main`, each with `late_mean_ms` and `late_max_ms` (about 0 when idle, in the tens of ms when saturated; a hidden tab throttles the main thread's timer, so read `main` on a visible page). `main` also has `frame_mean_ms` and `frame_max_ms` (interval between animation frames) and `draw_mean_ms` and `draw_max_ms` (time in `draw_frame`). The status bar shows them as `net 7 % late 0.3/2 ms`, `DSP ...` and `main late m/M ms, frame f/F ms, draw d/D ms`; `rx_busy` and `busy` stay. The `net` figures merge the rx worker's reports since the last DSP report (mean weighted, max of max), so they are up to 500 ms old.
+
+The worker measures its lag from the time stamps of the data packets (the board stamps sample time from its own crystal): the offset of wall time minus stream time of a message, less the smallest such offset within the last 5 s of stream time (`web/zsdr-web/www/lag.js`). The minimum follows clock drift, a real backlog stays visible however long it lasts and is shed until the worker has caught up, and a new epoch or a stream that goes back in time starts the measure again. A radio restart pause or samples the board shed move both clocks, so neither counts. Batches are shed only when that lag exceeds 150 ms; `batches_dropped` counts them per connection (and is reset by a new configuration) and counts only batches that carried samples. The core counts no gap or loss bit on the first data packet after an epoch change, where the board drops its old buffers.
+
+## Wire protocol
+
+`/info` returns JSON: `board`, `fw`, `proto`, `rates` (samples per second), `formats` (`"8+8"`), `freq_min_hz`, `freq_max_hz` and `gains`. The tuning range is 2200 to 2900 MHz.
+
+### Data
+
+One WebSocket message holds whole VRT 49.2 packets back to back. The board packs one ring node of three data packets (4152 bytes) into each message and sends it fragmented as RFC 6455 allows: the first frame is binary without FIN (byte 0x02), the second a continuation without FIN (0x00), the third a continuation with FIN (0x80), each with its own 0x7e and 16 bit length of one packet. No other frame (a text reply, a context packet, the close) goes between the fragments. A browser delivers the three as one message, which cuts the message rate Chrome has to handle. The mock packs three per message too. A client reads packet sizes from the header and not from a constant.
+
+| Field | Value |
+|---|---|
+| Data packet | type 1 (data with stream ID), 20 byte header, payload, 4 byte trailer |
+| Payload | 4080 bytes of 8+8 bit items (signed I, then Q) |
+| Header | packet count (4 bit), stream ID 1, integer and fractional time stamp |
+| Trailer | bit 24 and bit 12: sample loss |
+
+The time stamp counts samples since boot at the current rate. The 4 bit packet count and the time stamp make a gap visible even when the loss bit is lost.
+
+### Context packets and the epoch
+
+A context packet (type 4) carries bandwidth, center frequency (Q44.20 Hz), gain (Q9.7), sample rate, the state and event word and the payload format. Its first fields hold the change indicator.
+
+The low 8 bits of the state and event word are the settings epoch. Every change of tune, rate, gain or start and stop starts a new generation of the settings, and the epoch is its low 8 bits. A context goes out first on connect, right after each change, and once a second. The page applies a context to the data that follow it, and ignores data of an older epoch.
+
+The board drops messages of an older generation instead of sending them, so no packet after a context carries the old settings.
+
+### Sample loss
+
+Two cases set the loss bit in the trailer of the next packet:
+
+- No buffer is free: the sink drops the ring node unpacked.
+- The sender skipped messages: it sees a gap in the message sequence number and marks the first packet after it (`ws_pack_mark_loss`).
+
+A gap in the sample index does the same inside `ws_pack_add`.
+
+### Control
+
+Control frames are JSON text on the same socket. Each valid frame is acknowledged with the epoch that holds the change. A bad frame gets an error.
+
+| Request | Answer |
+|---|---|
+| `{"op":"tune","hz":2437000000}` | `{"op":"ack","epoch":N}` |
+| `{"op":"rate","sps":1250000}` (a rate of `/info`) | ack |
+| `{"op":"gain","db":30}` or `{"op":"gain","db":"auto"}` | ack |
+| `{"op":"start"}`, `{"op":"stop"}` | ack |
+| anything out of range or unknown | `{"op":"err","msg":"..."}` |
+
+The ack is sent before the context of the new settings. Only one client holds the stream at a time: a second connection is refused.
+
+## Throughput
+
+Numbers are measured (M) on one CoreBoard on 2026-12-10 against a Linux host over Ethernet. The unit is delivered MS/s of complex samples.
+
+| Setting | Result |
+|---|---|
+| Default rate | 1.25 MS/s (M): 1.244 to 1.250 delivered, 0 to 5 loss flags per 60 s |
+| 1 MS/s | clean (M) |
+| 1.6 MS/s | nearly clean (M), 0 to 6 loss flags per 60 s |
+| 2.0 MS/s requested | 1.86 to 1.94 delivered with the tuning below (M) |
+| 2.5 MS/s requested | 1.58 delivered after the thread pinning (M) |
+
+The ceiling is the TCP send path, not the radio. The CPU is not saturated (cpu0 83 % idle, cpu1 36 % busy at 2.5 MS/s requested). The Zephyr TCP connection lock serializes about 400 us per segment (M): the sender takes about 307 us (copy into the send queue 51, copy for the segment 30, software checksum 43, Ethernet send 92, other about 74) and each ACK about 95 us. The receive thread waits about 416 us per ACK on that lock, so the MAC misses ACKs.
+
+### Rates up to 20 MS/s
+
+`/info` offers 640 kS/s to 5 MS/s (ten steps) and 8, 10, 16 and 20 MS/s. Measured (M) on the board cb1, 60 s each, link 1 Gbit/s full duplex:
+
+| Rate | Result |
+|---|---|
+| 8 and 10 MS/s | clean (M) |
+| 16 MS/s | clean (M), 0 to 1 loss flags per 60 s |
+| 20 MS/s | 99 % delivered, 54 to 72 loss flags per minute (M), accepted |
+| 40 MS/s requested | plateaus near 19 MS/s (M), both cores saturated: not offered |
+
+The link is not the limit: the CPU of the `ws_radio` thread is. At 20 MS/s the page's FFT sees the same frames per second as before, so its cost does not grow with the rate.
+
+### Acceptance margins
+
+The stream checks (`tests/host/test_zsdr_web_browser.py`, `tests/host/test_zsdr_web_stream.py`, constants in `tests/host/zsdr_web_margins.py`) pass a run when the delivered rate is within `max(rel * requested, abs)` and loss flags and counter gaps (counted separately) each stay within `abs + rel * packets`.
+
+| Check | Mock | Board | Reason |
+|---|---|---|---|
+| Rate, relative | 5 % | 1 % | Mock and browser measure a 5 s window with timer jitter; the board test runs 60 s. |
+| Rate, absolute floor | 0 | 10000 S/s | At low rates 1 % is only a few kS/s. |
+| Loss flags and gaps, absolute | 0 | 2 | One event per run is a stream startup effect; the second is headroom. |
+| Loss flags and gaps, per packet | 0 | 1e-5 | About 2 events per 184k packets, a 60 s run at 2 MS/s. |
+
+The mock is deterministic, so any loss or gap there is a bug. The browser page counts no packets, so only the absolute allowance applies to it. The board test runs with `ZSDR_WEB_URL=http://<board>/ [ZSDR_WEB_SECS=60] pytest -q tests/host/test_zsdr_web_stream.py` at 1.25, 2.0 and 2.5 MS/s; `apps/zsdr-web/tools/ws_probe.py ws://<board>/iq SECS RATE` prints the same numbers and the packet index and time of the first 10 loss flags and gaps.
+
+### Network tuning
+
+`apps/zsdr-web/net_override.conf` and `CMakeLists.txt` hold the settings, each measured by A/B on 2026-12-10:
+
+- `ETH_DWMAC_RX_FAST`, `ETH_DWMAC_TX_FAST` and `ETH_DWMAC_TX_RAMFUNC` put the driver fast paths in internal RAM, and `NET_TCP_WORKER_PRIO=8` raises the TCP worker. With `-O2` they lift 2.0 MS/s requested from about 1.6 to 1.86 to 1.94 delivered. `-O2` alone gave 1.63.
+- `-O2` applies to the `subsys__net__ip` and `drivers__ethernet` libraries only. The image stays `-Os`, because a `-O2` image does not fit below the sample ring.
+- TX network buffers and the message buffers sit in PSRAM. A larger RX ring (8 or 16 descriptors) and a 65535 window made it worse, because each extra ACK takes the lock the sender needs.
+- `NET_TCP_MAX_SEND_WINDOW_SIZE=24576` and `NET_TCP_INIT_RETRANSMISSION_TIMEOUT=100` set the window and the first timeout. Fast retransmit is active, and a shorter timeout did not help.
+- The Zephyr fork carries a fix in `subsys/net/ip/tcp.c`: the MSS option check reset the found MSS on every segment with options, so a Linux peer that sent timestamps dropped the MSS to 536 and capped the rate near 1 MS/s.
+- The radio thread runs on cpu1 and the network threads on cpu0 (pinning still being committed). It lifted the overload case at 2.5 MS/s requested from about 1.2 to 1.58 delivered.
+
+Open: the host counts many out-of-order segments (7 to 17 %), but the board resent only 69 segments in one run. The reordering is not retransmission and its cause is open (2026-12-10).
+
+### Planned: ring sender
+
+A TCP ring sender is being designed (2026-12-10). It keeps the frames in a ring for retransmission and sends them decoupled from ACK processing, so the connection lock no longer serializes sending and ACKs. It replaces the earlier plan to patch the copy and checksum in `tcp.c` and to open two parallel WebSockets, which stays a fallback. Nothing of it is in the tree yet.
+
+## See also
+
+- [Rate measurements](rate-measurements.md): the bench log behind the sample rates and transports.
+- [Code placement](code-placement.md): why the buffers sit in PSRAM and the hot paths in internal RAM.
+- [Testing](testing.md): the five test tiers.
+
+<!-- nav-start -->
+Previous: [Code placement](code-placement.md) · Up: [Reference](index.md) · Next: [Chip notes](chips.md)
+<!-- nav-end -->

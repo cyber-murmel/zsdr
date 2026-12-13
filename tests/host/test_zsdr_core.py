@@ -21,7 +21,7 @@ from conftest import REPO
 np = pytest.importorskip("numpy")
 
 WEB = REPO / "web/zsdr-web"
-sys.path.insert(0, str(REPO / "apps/websdr/tools"))
+sys.path.insert(0, str(REPO / "apps/zsdr-web/tools"))
 import vrt_build  # noqa: E402
 
 SIZES = [256, 512, 1024, 2048, 4096, 8192]

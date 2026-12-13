@@ -18,7 +18,7 @@ import time
 import pytest
 
 from conftest import REPO
-import websdr_margins as wm
+import zsdr_web_margins as wm
 
 pytest.importorskip("playwright")
 pytest.importorskip("websockets")
@@ -37,7 +37,7 @@ WINDOW_S = 10
 
 @pytest.fixture(scope="module")
 def mock_url():
-    proc = subprocess.Popen([sys.executable, str(REPO / "apps/websdr/tools/mock_server.py"), "--port", "0",
+    proc = subprocess.Popen([sys.executable, str(REPO / "apps/zsdr-web/tools/mock_server.py"), "--port", "0",
                              "--rate", str(RATE_SPS)], stdout=subprocess.PIPE, text=True)
     port = re.search(r":(\d+)/", proc.stdout.readline()).group(1)
     yield f"http://127.0.0.1:{port}/"
@@ -89,7 +89,7 @@ def test_page_loads_with_board_info(page):
     info = page.evaluate("window.zsdr.info")
     assert page.locator("#rate option").count() == len(info["rates"])
     assert page.locator("#gain option").count() == len(info["gains"])
-    assert "websdr-mock" in page.locator("#board").inner_text()
+    assert "zsdr-web-mock" in page.locator("#board").inner_text()
     assert not page.errors, page.errors
 
 
@@ -252,7 +252,7 @@ NO_WEBGL2 = "const get = HTMLCanvasElement.prototype.getContext; " \
 def gpu_mock_url(playwright_driver):
     """A mock of its own: the newest client evicts the others (close code 4001), so these tests must not share the
     mock of the module's page."""
-    proc = subprocess.Popen([sys.executable, str(REPO / "apps/websdr/tools/mock_server.py"), "--port", "0",
+    proc = subprocess.Popen([sys.executable, str(REPO / "apps/zsdr-web/tools/mock_server.py"), "--port", "0",
                              "--rate", str(RATE_SPS)], stdout=subprocess.PIPE, text=True)
     port = re.search(r":(\d+)/", proc.stdout.readline()).group(1)
     yield f"http://127.0.0.1:{port}/"

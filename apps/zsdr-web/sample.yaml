@@ -1,0 +1,11 @@
+sample:
+  name: Browser SDR (WebSocket and VITA 49.2)
+common:
+  tags: zsdr
+  sysbuild: true
+tests:
+  zsdr.zsdr-web.build:
+    build_only: true
+    platform_allow: esp32s31_function_coreboard/esp32s31/hpcore
+    integration_platforms:
+      - esp32s31_function_coreboard/esp32s31/hpcore
