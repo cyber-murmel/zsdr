@@ -220,16 +220,20 @@ static struct flrc_phy_cfg rx_cfg(const struct scen *s)
 	return cfg;
 }
 
-/* Render the frame of the payload into iq[], between noise; sets n_samples. */
-static void render(const struct scen *s, const uint8_t *payload)
+/* The bits on air of the frame of the payload (the transmitter's word in slot 0, or slot 1 with swap). */
+static int scen_bits(const struct scen *s, const uint8_t *payload, uint8_t *bits, size_t cap)
 {
 	struct flrc_phy_cfg cfg = rx_cfg(s);
-	int nb;
 
 	if (s->xlen != 0U && s->swap) { /* the transmitter sends the word the receiver has in slot 1 */
 		cfg.sync[0] = cfg.sync[1];
 	}
-	nb = flrc_phy_air_bits(&cfg, payload, s->len, txbits, sizeof(txbits));
+	return flrc_phy_air_bits(&cfg, payload, s->len, bits, cap);
+}
+
+/* Render the txbits[0..nb) into iq[], between noise; sets n_samples. */
+static void render_bits(const struct scen *s, int nb)
+{
 	struct gfsk_modx_cfg mc = {
 		.bit_rate_hz = s->rate,
 		.sample_rate_hz = (uint32_t)lrint(s->fs * (1.0 + s->ppm * 1e-6)),
@@ -269,6 +273,12 @@ static void render(const struct scen *s, const uint8_t *payload)
 		iq[2U * m] = (int16_t)CLAMP(lrint(vi), -32768L, 32767L);
 		iq[2U * m + 1U] = (int16_t)CLAMP(lrint(vq), -32768L, 32767L);
 	}
+}
+
+/* Render the frame of the payload into iq[], between noise; sets n_samples. */
+static void render(const struct scen *s, const uint8_t *payload)
+{
+	render_bits(s, scen_bits(s, payload, txbits, sizeof(txbits)));
 }
 
 static const uint8_t *test_payload(unsigned int len, unsigned int salt)
@@ -785,6 +795,132 @@ ZTEST(flrc_phy, test_sync_false_rate)
 	for (size_t w = 1; w < ARRAY_LEN(words); w++) {
 		zassert_true(extra[w] <= extra[0], "word %zu: %u extra syncs, default word %u", w, extra[w], extra[0]);
 	}
+}
+
+/* Two slots whose words differ by one bit: a frame of one is never credited to the other (the tolerance goes
+ * to 0), whatever the order of the slots; in FLRC the CRC covers the word, so a wrong slot also fails the CRC. */
+ZTEST(flrc_phy, test_sync_close_slots)
+{
+	static const uint8_t g[2][4] = {{0x2D, 0xD4, 0x2D, 0xD4}, {0x2D, 0xD4, 0x2D, 0xD5}};
+	static const uint8_t f[2][4] = {{0x8C, 0x43, 0x2E, 0x8C}, {0x8C, 0x43, 0x2E, 0x8D}};
+
+	for (unsigned int flrc = 0; flrc < 2U; flrc++) {
+		for (unsigned int send = 0; send < 2U; send++) {
+			for (unsigned int swap = 0; swap < 2U; swap++) {
+				struct scen s = flrc != 0U ?
+					(struct scen){.mode = FLRC_PHY_MODE_FLRC, .rate = 650000, .fs = 4000000, .bt = 0.5,
+						      .header = true, .crc = 2, .len = 20, .ebn0_db = 20, .slen = 4,
+						      .xlen = 4} :
+					(struct scen){GS(500000, .header = true, .crc = 2, .len = 20, .ebn0_db = 20,
+							 .slen = 4, .xlen = 4)};
+				const uint8_t(*w)[4] = flrc != 0U ? f : g;
+				const uint8_t *p = test_payload(s.len, 150U + send);
+				struct flrc_phy_cfg cfg;
+				char what[48];
+
+				memcpy(s.sw, w[send], 4); /* the transmitter's word, in slot 0 (swap: slot 1) */
+				memcpy(s.xw, w[1U - send], 4);
+				s.swap = swap != 0U;
+				snprintf(what, sizeof(what), "close %s send %u swap %u", flrc != 0U ? "flrc" : "gfsk", send, swap);
+				cfg = rx_cfg(&s);
+				zassert_equal(flrc_phy_init(&rx, &cfg, memory, sizeof(memory), NULL, NULL), 0);
+				zassert_equal(flrc_phy_sync_tol(&rx, 0), 0U, "%s: tol 0 %u", what, flrc_phy_sync_tol(&rx, 0));
+				zassert_equal(flrc_phy_sync_tol(&rx, 1), 0U, "%s: tol 1 %u", what, flrc_phy_sync_tol(&rx, 1));
+				expect_one(&s, receive(&s, p, 0), p, what);
+				zassert_equal(got[0].sync_slot, swap != 0U ? 1U : 0U, "%s: slot %u", what, got[0].sync_slot);
+				zassert_equal(got[0].sync_err, 0U, "%s: sync errors", what);
+			}
+		}
+	}
+}
+
+/* The frame of @p s with its payload @p p, and what a report of it should say. */
+static void expect_late(const struct scen *s, const uint8_t *p, const char *what, int *end_err, int32_t *cfo)
+{
+	uint8_t bits[MAXB];
+	int nb = scen_bits(s, p, bits, sizeof(bits));
+	double spb = (double)s->fs / (double)s->rate;
+	double lead = floor((double)LEAD * s->fs / s->rate);
+
+	expect_one(s, receive(s, p, 0), p, what);
+	*end_err = (int)lrint((double)got[0].end_sample - (lead + nb * spb));
+	*cfo = got[0].cfo_hz;
+}
+
+/*
+ * More candidates than the list holds: the alternation continues through the first payload bytes (0x55),
+ * behind the word 0x55 (and its preamble): the true end must be among the candidates kept. The frame is
+ * found, and a frame decoded again from the record reports the stamp and the offsets of its own end.
+ */
+ZTEST(flrc_phy, test_sync_cand_overflow)
+{
+	uint8_t p[255];
+	struct scen s = {GS(500000, .crc = 2, .len = 20, .ebn0_db = 20, .slen = 1, .sw = {0x55}, .pre = 32,
+			    .cfo = 30000)};
+	struct scen ref = {GS(500000, .crc = 2, .len = 20, .ebn0_db = 20, .pre = 32, .cfo = 30000)};
+	int e0, e1;
+	int32_t c0, c1;
+
+	memcpy(p, test_payload(20, 160U), 20);
+	memcpy(p, "\x55\x55", 2); /* the reviewer's case: 55 55 */
+	expect_one(&s, receive(&s, p, 0), p, "55 55 no header");
+	memset(p, 0x55, 20); /* the alternation runs through the whole payload */
+	expect_late(&s, p, "55 x20", &e0, &c0);
+	expect_late(&ref, p, "default word", &e1, &c1);
+	zassert_true(abs(e0 - e1) <= 12, "end sample off by %d against %d", e0, e1);
+	zassert_true(abs(c0 - 30000) < 6000 && abs(c0 - c1) < 6000, "cfo %d, default word %d", c0, c1);
+	{ /* a header (length 85 reads 0 1010 1010) and a payload of 0x55 */
+		struct scen h = {GS(500000, .header = true, .crc = 2, .len = 85, .ebn0_db = 20, .slen = 1,
+				    .sw = {0x55}, .pre = 32)};
+
+		memset(p, 0x55, sizeof(p));
+		expect_one(&h, receive(&h, p, 0), p, "55 header len 85");
+		h.crc = 1;
+		h.len = 20;
+		expect_one(&h, receive(&h, p, 0), p, "55 header len 20 payload 55");
+	}
+}
+
+/* A frame that fails its CRC from the first candidate, and the next frame in the same burst (no gap). */
+ZTEST(flrc_phy, test_sync_alt_two_frames)
+{
+	struct scen s = {GS(500000, .crc = 2, .len = 20, .ebn0_db = 20, .slen = 1, .sw = {0x55}, .pre = 32)};
+	uint8_t p1[20], p2[20];
+	int n1, n2;
+
+	memcpy(p1, test_payload(20, 170U), 20);
+	memcpy(p1, "\x55\x55", 2);
+	memcpy(p2, test_payload(20, 171U), 20);
+	memcpy(p2, "\x55\x55", 2);
+	n1 = scen_bits(&s, p1, txbits, sizeof(txbits));
+	n2 = scen_bits(&s, p2, txbits + n1, sizeof(txbits) - (size_t)n1);
+	zassert_true(n1 > 0 && n2 > 0);
+	test_rng_seed(0x7777ULL);
+	render_bits(&s, n1 + n2);
+	{
+		struct flrc_phy_cfg cfg = rx_cfg(&s);
+		size_t n;
+
+		zassert_equal(flrc_phy_init(&rx, &cfg, memory, sizeof(memory), NULL, NULL), 0);
+		n = flrc_phy_decode_buffer(&rx, iq, n_samples, 0, got, ARRAY_LEN(got));
+		zassert_equal(n, 2U, "%zu frames (syncs %u, aborted %u)", n, rx.stats.syncs, rx.stats.aborted);
+		zassert_true(got[0].crc_ok && got[1].crc_ok);
+		zassert_mem_equal(got[0].payload, p1, 20);
+		zassert_mem_equal(got[1].payload, p2, 20);
+		zassert_true(got[1].end_sample > got[0].end_sample);
+	}
+}
+
+/* A near word at the burst's end does not count a sync that is not one (a pending run of another slot). */
+ZTEST(flrc_phy, test_sync_forced_judge)
+{
+	struct scen s = {GS(500000, .header = true, .crc = 2, .len = 12, .ebn0_db = 20, .slen = 4,
+			    .sw = {0x2D, 0xD4, 0x2D, 0xD4}, .xlen = 1, .xw = {0x55})};
+	const uint8_t *p = test_payload(s.len, 190U);
+
+	expect_one(&s, receive(&s, p, 0), p, "near slot beside the default");
+	zassert_equal(rx.stats.syncs, 1U, "%u syncs", rx.stats.syncs);
+	zassert_equal(rx.stats.aborted, 0U, "%u aborted", rx.stats.aborted);
 }
 
 ZTEST(flrc_phy, test_fe_attach_checks)

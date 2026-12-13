@@ -182,19 +182,22 @@ enum flrc_phy_state {
 	FLRC_PHY_ST_PAYLOAD,
 	FLRC_PHY_ST_CRC,
 	/** The frame decoded from the first sync candidate failed its CRC while other candidates are
-	 * left: the bits keep being recorded and are decoded again from the others when the burst ends. */
+	 * left, and one of theirs (with a header, a longer length) is not all in the record yet: the bits
+	 * keep being recorded until it is, or the burst ends. */
 	FLRC_PHY_ST_ALT,
 };
 
 /** Sync candidates kept while the search waits for a sync word it cannot tell from the preamble. */
-#define FLRC_PHY_CANDS 8U
-/** Bits recorded for the second chance: 63 behind the earliest candidate and the longest frame (GFSK:
- * 9 + 255 * 8 + 16 bits), rounded up. */
+#define FLRC_PHY_CANDS 20U
+/** Bits recorded for the second chance, from the earliest candidate's end: the alternation that makes
+ * the candidates, and the longest frame (GFSK: 9 + 255 * 8 + 16 bits), rounded up. A run of alternation
+ * that fills it loses the frame. */
 #define FLRC_PHY_RAW_BITS 2176U
 
 struct flrc_phy_cand {
 	struct gfsk_sync_match m;
-	uint16_t off; /* bits behind the earliest candidate's end (in the raw record) */
+	uint16_t off;  /* the record bit its frame starts at (the earliest candidate's end is 0) */
+	uint16_t need; /* the record bits its frame needs, once a replay found it incomplete */
 };
 
 /**
@@ -237,6 +240,12 @@ struct flrc_phy {
 	uint8_t ncand;
 	bool rec;                           /* the bits since the earliest candidate are recorded (raw) */
 	uint16_t raw_n;
+	uint16_t end;                       /* the record bit behind the frame resolve() found */
+	uint16_t alt_at;                    /* record bits the waiting (ST_ALT) frames need at least */
+	uint64_t raw_end;                   /* stream index of the earliest candidate's end: record bit 0 follows */
+	uint32_t snap_t;                    /* stamp of the last recorded bit, and the estimates then (late reports) */
+	int32_t snap_cfo;
+	int32_t snap_ppm;
 	struct flrc_phy_cand cand[FLRC_PHY_CANDS];
 	uint8_t raw[(FLRC_PHY_RAW_BITS + 7U) / 8U];
 	uint32_t drop_syms_acc;             /* symbols dropped before the last flush */
@@ -312,17 +321,21 @@ int flrc_phy_air_bits(const struct flrc_phy_cfg *cfg, const uint8_t *payload, si
  * such words (0xD3, 0x55 ...), so this is no error: a word at distance d from the preamble searches with
  * tolerance (d - 1) / 2 at most (so that noise must flip more than half the distance to take the
  * preamble for the word). Words within cfg.sync_tol of the preamble, and every match while one is
- * pending, are not taken at once but kept as candidates (up to FLRC_PHY_CANDS, the newest ones): the
- * preamble can reproduce the word (distance 0: 0x55, 0xAAAAAA), and the header or payload can continue
- * the alternation (a candidate two bits later). The candidates are judged when no newer one has come
- * for the pattern's length and the header: with a header, those whose header is implausible (FLRC: a
- * RFU bit set or length 0; GFSK: the zero bit set or length 0) go, and the newest of the rest
- * is decoded; without one the newest. With a CRC the other candidates are decoded again from a record of
- * the bits when the first one fails its CRC (at the end of the burst), so the frame is found wherever the
- * word was: that is the guarantee. Without a CRC nothing tells the candidates apart past the header
- * check, and a word the header or payload continues the alternation after (0x55 with the first payload
- * byte 0x55, no header) can start the frame two bits late. Words that do not lie near the preamble are
- * taken at once, as before.
+ * pending, are not taken at once but kept as candidates (up to FLRC_PHY_CANDS: the first ones, the true
+ * end among them when a preamble of at most 32 bits made them, and the newest): the preamble can reproduce the word (distance 0: 0x55, 0xAAAAAA), and
+ * the header or payload can continue the alternation (a candidate two bits later). The bits behind the
+ * earliest candidate are recorded from there (FLRC_PHY_RAW_BITS) and the acquisition does not extend
+ * itself into the frame (gfsk_d2_hold()). The candidates are judged when no newer one has come for the
+ * pattern's length and the header: with a header, those whose header is implausible (FLRC: a RFU bit set or
+ * length 0; GFSK: the zero bit set or length 0) go, and the newest of the rest is decoded; without one the
+ * newest. With a CRC the other candidates are decoded again from the record when the first one fails its CRC
+ * (at once when their frames are complete, else when they are), so the frame is found wherever the word was
+ * if it is among the kept candidates and the record: that is the guarantee. Without a CRC nothing tells the
+ * candidates apart past the header check, and a word the header or payload continues the alternation after
+ * (0x55 with the first payload byte 0x55, no header) can start the frame two bits late. Words that do not
+ * lie near the preamble are taken at once, as before. The tolerance also stays below half the distance to
+ * the frames of the other slots (their words and the windows of their streams), so a word is never taken
+ * for the other's; of several matches at once the one with the fewest errors wins.
  */
 uint8_t flrc_phy_sync_tol(const struct flrc_phy *rx, unsigned int slot);
 

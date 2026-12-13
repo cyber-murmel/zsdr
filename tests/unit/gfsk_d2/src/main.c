@@ -1010,6 +1010,44 @@ ZTEST(gfsk_d2, test_init_limits)
 	zassert_equal(d2.cfg.acq_syms, 127U, "clamped");
 }
 
+/* Samples pushed from the acquisition's start until the state leaves ACQ (all bits alike: the extension runs). */
+static size_t acq_samples(bool hold)
+{
+	struct scen s = {.rb = 1.0e6, .fs = 4e6, .h = 0.5, .bt = 0.5, .ebn0_db = 99.0};
+	struct gfsk_d2_cfg cfg = cfg_of(&s, GFSK_D2_DET_SYMBOL);
+	size_t at;
+
+	cfg.flags = GFSK_D2_ACQ_MIXED;
+	cfg.acq_syms = 10U;
+	memset(txbits, 1, 120U);
+	render(&s, 120U);
+	zassert_equal(gfsk_d2_init(&d2, &cfg), 0);
+	(void)gfsk_d2_push(&d2, xi, xq, lead_n, syms, MAXBITS);
+	gfsk_d2_acquire(&d2);
+	if (hold) {
+		gfsk_d2_hold(&d2);
+	}
+	for (at = lead_n; at + 4U <= total_n; at += 4U) {
+		(void)gfsk_d2_push(&d2, &xi[at], &xq[at], 4U, syms, 8U);
+		if (d2.state == GFSK_D2_TRACK) {
+			return at + 4U - lead_n;
+		}
+	}
+	return 0;
+}
+
+/* The acquisition's extension (few differing pairs) ends with its window once the framer holds a candidate. */
+ZTEST(gfsk_d2, test_acq_hold)
+{
+	size_t extended = acq_samples(false), held = acq_samples(true);
+
+	zassert_true(held != 0U && extended != 0U, "no switch to TRACK: %zu, %zu", held, extended);
+	zassert_true(held + 10U * 4U <= extended, "held %zu samples, extended %zu", held, extended);
+	zassert_true(held <= 14U * 4U, "held: the window of 10 symbols, %zu samples", held);
+	gfsk_d2_acquire(&d2); /* the next burst starts afresh */
+	zassert_equal(d2.held, 0U);
+}
+
 /*
  * The modulator's symbol timing: the frequency pulse of one bit (the phase of a frame with the bit set
  * against one without) is centred on the bit's centre, burst start + (k + 1.5) symbols, so the

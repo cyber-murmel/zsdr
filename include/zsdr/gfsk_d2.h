@@ -127,8 +127,8 @@ enum gfsk_d2_det {
  * inside the ramp): the offset is estimated from the pairs of differing bits, taken from the angle
  * between consecutive d (the offset cancels in it), the window extended until two pairs differ, and
  * the sum of all pairs kept when a third of the pairs differ (its noise is lowest). The extension ends
- * at the latest when the framer has fitted the offset itself (gfsk_d2_refine_cfo()), so it does not
- * run on into the frame. The clean
+ * at the latest when the framer has found a sync word (gfsk_d2_hold()) or fitted the offset itself
+ * (gfsk_d2_refine_cfo()), so it does not run on into the frame. The clean
  * alternating preamble (default) always uses all pairs. */
 #define GFSK_D2_ACQ_MIXED 0x02U
 
@@ -193,6 +193,7 @@ struct gfsk_d2 {
 	uint32_t nsym;        /* symbols emitted */
 	uint8_t fresh;        /* GFSK_D2_SYM_FIRST for the next symbol emitted */
 	uint8_t retune;       /* GFSK_D2_SYM_RETUNE for the next symbol emitted */
+	uint8_t held;         /* gfsk_d2_hold(): a sync candidate is in, the acquisition's extension ends at its window */
 	uint8_t locked;       /* gfsk_d2_refine_cfo() applied an estimate: the acquisition's must not replace it */
 	uint32_t nsym0;       /* ... before this burst's acquisition began */
 	uint32_t dropped;     /* symbols that did not fit the output */
@@ -302,6 +303,14 @@ int32_t gfsk_d2_refine_cfo(struct gfsk_d2 *recv, uint32_t back, uint64_t pattern
  * offset); -1 when the symbol is out of the ring or the half symbol detector is selected (no d to
  * redo it from). */
 int gfsk_d2_ring_sym(const struct gfsk_d2 *recv, uint32_t back, int16_t *soft);
+
+/**
+ * The framer has a sync candidate (it is not sure yet which one is the word): the acquisition's
+ * extension (GFSK_D2_ACQ_MIXED) ends with its window of cfg.acq_syms symbols instead of running on into
+ * the frame. The offset estimate of that window is applied as usual; refining it from the chosen
+ * candidate (gfsk_d2_refine_cfo()) follows. Lasts until the next acquisition.
+ */
+void gfsk_d2_hold(struct gfsk_d2 *recv);
 
 /**
  * Run @p n input samples (planar int16) through the chain; the symbols written to @p out (at

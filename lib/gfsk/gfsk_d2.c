@@ -245,6 +245,7 @@ void gfsk_d2_reset(struct gfsk_d2 *recv)
 	recv->fresh = GFSK_D2_SYM_FIRST;
 	recv->retune = 0;
 	recv->locked = 0;
+	recv->held = 0;
 	recv->dropped = 0;
 	recv->ym_i = recv->ym_q = recv->yp_i = recv->yp_q = 0;
 	recv->dp_i = recv->dp_q = 0;
@@ -279,6 +280,7 @@ void gfsk_d2_acquire(struct gfsk_d2 *recv)
 	recv->fresh = GFSK_D2_SYM_FIRST;
 	recv->retune = 0;
 	recv->locked = 0;
+	recv->held = 0;
 	set_cfo_at(recv, recv->cfg.cfo_hz, recv->last_pos);
 	recv->ppk = 0;
 	recv->state = GFSK_D2_ACQ;
@@ -759,10 +761,11 @@ D2_HOT(acquisition_step) static void acquisition_step(struct gfsk_d2 *recv, int3
 	}
 	/* With fewer than three differing pairs (decisions mostly alike: the preamble is shorter than the window,
 	 * or the offset hides them) two of them can mislead the sum: the window is extended up to twice its length,
-	 * or until the framer has found the sync word and fitted the offset itself (locked): the extension must not
-	 * run on into the frame, where it would reset the clock estimate and the loop gains. */
+	 * or until the framer has found the sync word (gfsk_d2_hold(), held) or fitted the offset itself (locked): the
+	 * extension must not run on into the frame, where it would reset the clock estimate and the loop gains. */
 	if (++recv->cnt >= recv->cfg.acq_syms &&
-	    ((recv->cfg.flags & GFSK_D2_ACQ_MIXED) == 0U || recv->ndiff >= 3U || recv->locked != 0U ||
+	    ((recv->cfg.flags & GFSK_D2_ACQ_MIXED) == 0U || recv->ndiff >= 3U ||
+	     recv->locked != 0U || recv->held != 0U ||
 	     recv->cnt >= 2U * recv->cfg.acq_syms)) {
 		cfo_apply(recv);
 		recv->fr = 0; /* the symbols of the wide loop say nothing of the clock */
@@ -1040,6 +1043,11 @@ int32_t gfsk_d2_refine_cfo(struct gfsk_d2 *recv, uint32_t back, uint64_t pattern
 		}
 		return total;
 	}
+}
+
+void gfsk_d2_hold(struct gfsk_d2 *recv)
+{
+	recv->held = 1;
 }
 
 int gfsk_d2_ring_sym(const struct gfsk_d2 *recv, uint32_t back, int16_t *soft)
