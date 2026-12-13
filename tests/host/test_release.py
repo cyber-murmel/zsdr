@@ -44,6 +44,9 @@ tests:
   sample.zsdr.multiapp:
     platform_allow: [xiao_esp32s3/esp32s3/procpu, ues31s043h800v480c_u/esp32s31/hpcore,
                      esp32s31_function_coreboard/esp32s31/hpcore]
+  sample.zsdr.multiapp.web:
+    platform_allow: [esp32s31_function_coreboard/esp32s31/hpcore]
+    extra_args: SB_CONFIG_MULTIAPP_WEB=y
 """,
     "osmosdr": """
 sample: {name: osmosdr, description: USB SDR}
@@ -144,15 +147,15 @@ def loose(out):
 
 def test_only_the_front_runner_is_loose_and_the_zip_has_all(tmp_path, run_main):
     apps, result = tree(tmp_path, {"xiao_esp32s3": ["multiapp", "osmosdr", "capture"],
-                                   "esp32s31_function_coreboard": ["multiapp", "osmosdr", "vrt_49_2",
-                                                                   "vrt_49_2-onecore"]},
+                                   "esp32s31_function_coreboard": ["multiapp", "multiapp-web", "osmosdr",
+                                                                   "vrt_49_2", "vrt_49_2-onecore"]},
                         {"xiao_esp32s3": ["osmosdr"]},
                         {("xiao_esp32s3", "multiapp"): (b"mcuboot", "0x0")})
     out = tmp_path / "out"
     run_main(release, result, apps, "v1.2.3", out)
 
     assert loose(out) == ["zsdr-multiapp-v1.2.3-xiao_esp32s3-esp32s3.bin",
-                          "zsdr-vrt_49_2-v1.2.3-esp32s31_function_coreboard-esp32s31.bin"]
+                          "zsdr-multiapp-web-v1.2.3-esp32s31_function_coreboard-esp32s31.bin"]
     assert not list(out.glob("zsdr-mcuboot-*"))
     assert sorted(p.name for p in out.glob("*.json")) == [
         "firmware-esp32s31_function_coreboard.json", "firmware-xiao_esp32s3.json",
@@ -168,9 +171,15 @@ def test_only_the_front_runner_is_loose_and_the_zip_has_all(tmp_path, run_main):
     assert e["size"] == 8 and len(e["sha256"]) == 64
     assert e["flash"] == f"esptool --chip esp32s3 write-flash 0x0 {e['file']}"
 
-    # The CoreBoard's front runner is the plain vrt_49_2: not the dev key multiapp.
+    # The CoreBoard's front runner is the web build of multiapp, which signs with the dev key: not the plain
+    # multiapp and not the standalone vrt_49_2, which stay in the zip.
     core = entries(out, "esp32s31_function_coreboard")
-    assert list(core) == ["vrt_49_2"] and core["vrt_49_2"]["devKey"] is False
+    assert list(core) == ["multiapp-web"] and core["multiapp-web"]["devKey"] is True
+    assert "zsdr-usb-stick-v1.2.3.zip" in core["multiapp-web"]["note"]
+    assert (core["multiapp-web"]["app"], core["multiapp-web"]["chip"]) == ("multiapp", "esp32s31")
+    with zipfile.ZipFile(out / "zsdr-v1.2.3-esp32s31_function_coreboard.zip") as z:
+        in_zip = {n.split("/")[1] for n in z.namelist()}
+    assert {"multiapp", "multiapp-web", "vrt_49_2"} <= in_zip
 
     with zipfile.ZipFile(out / "zsdr-v1.2.3-xiao_esp32s3.zip") as z:
         names = set(z.namelist())
@@ -300,7 +309,8 @@ def dev_keys(apps):
 def test_dev_key_follows_the_signing_kconfig(tmp_path):
     apps = kconfig_tree(tmp_path / "a", SIGNING, OPTS_IN)
     assert images.signing_boards(apps) == {"esp32s31_function_coreboard", "other_board"}
-    assert dev_keys(apps) == {"esp32s31_function_coreboard/multiapp"}
+    assert dev_keys(apps) == {"esp32s31_function_coreboard/multiapp",
+                              "esp32s31_function_coreboard/multiapp-web"}
     # The app has to opt in, as multiapp's Kconfig.sysbuild does.
     assert dev_keys(kconfig_tree(tmp_path / "b", SIGNING, 'source "share/sysbuild/Kconfig"\n')) == set()
     assert dev_keys(kconfig_tree(tmp_path / "c", SIGNING, None)) == set()
@@ -312,8 +322,8 @@ def test_dev_key_follows_the_signing_kconfig(tmp_path):
     apps = kconfig_tree(tmp_path / "e", everywhere, OPTS_IN)
     assert images.signing_boards(apps) == {"*"}
     assert dev_keys(apps) == {
-        "esp32s31_function_coreboard/multiapp", "ues31s043h800v480c_u/multiapp",
-        "xiao_esp32s3/multiapp"}
+        "esp32s31_function_coreboard/multiapp", "esp32s31_function_coreboard/multiapp-web",
+        "ues31s043h800v480c_u/multiapp", "xiao_esp32s3/multiapp"}
 
 
 def test_a_default_it_cannot_read_stops_the_image_list(tmp_path):
@@ -343,11 +353,11 @@ def test_a_default_it_cannot_read_stops_the_image_list(tmp_path):
 
 
 def test_the_repository_signs_one_image_with_the_dev_key():
-    """The S31 CoreBoard's multiapp is the only image whose sysbuild signs with the own key:
+    """The S31 CoreBoard's multiapp and its web build are the only images whose sysbuild signs with the own key:
     another one needs a decision on how the release builds it."""
     listed = images.list_images(REPO / "apps")
     assert {f"{i['board']}/{i['name']}" for i in listed if i["devKey"]} == {
-        "esp32s31_function_coreboard/multiapp"}
+        "esp32s31_function_coreboard/multiapp", "esp32s31_function_coreboard/multiapp-web"}
     product = next(i for i in listed if i["name"] == "vrt_49_2-product")
     # Under sysbuild the app's options carry its name (apps/vrt_49_2/sample.yaml); not marked bench only
     assert product["extraArgs"] == ["vrt_49_2_EXTRA_CONF_FILE=product.conf"]
@@ -365,7 +375,7 @@ S31_BOARDS = {"esp32s31_function_coreboard", "ues31s043h800v480c_u"}
 # on purpose, with MCUboot (sysbuild: true in its sample.yaml) like the others.
 S31_IMAGES = {
     "esp32s31_function_coreboard": {
-        "multiapp", "vrt_49_2", "vrt_49_2-onecore", "vrt_49_2-product", "vrt_49_2-injector",
+        "multiapp", "multiapp-web", "vrt_49_2", "vrt_49_2-onecore", "vrt_49_2-product", "vrt_49_2-injector",
         "vrt_49_2-no_rx80", "vrt_49_2-no_verify", "osmosdr", "osmosdr-loadlog",
         "osmosdr-selftest", "zsdr-web"},
     "ues31s043h800v480c_u": {
@@ -375,16 +385,18 @@ S31_IMAGES = {
 
 def test_every_s31_image_boots_through_mcuboot():
     """v0.4.0-rc2: all S31 images are sysbuild images (MCUboot, merged.bin at 0), signed with MCUboot's
-    development key; only multiapp, whose sysbuild opts into the project's own key, is marked bench only."""
+    development key; only multiapp and its web build, whose sysbuild opts into the project's own key, are
+    marked bench only."""
     listed = [i for i in images.list_images(REPO / "apps") if i["board"] in S31_BOARDS]
     assert {b: {i["name"] for i in listed if i["board"] == b} for b in S31_BOARDS} == S31_IMAGES
     assert [f"{i['board']}/{i['name']}" for i in listed if not i["sysbuild"]] == []
     assert {f"{i['board']}/{i['name']}" for i in listed if i["devKey"]} == {
-        "esp32s31_function_coreboard/multiapp"}
-    # The variants' options carry their image's name under sysbuild (osmosdr_EXTRA_CONF_FILE=...)
+        "esp32s31_function_coreboard/multiapp", "esp32s31_function_coreboard/multiapp-web"}
+    # The variants' options carry their image's name under sysbuild (osmosdr_EXTRA_CONF_FILE=...); the
+    # sysbuild's own options (SB_CONFIG_MULTIAPP_WEB) do not
     for i in listed:
         for arg in i["extraArgs"]:
-            assert arg.startswith(i["app"] + "_"), (i["name"], arg)
+            assert arg.startswith((i["app"] + "_", "SB_CONFIG_")), (i["name"], arg)
     # The sample samples/capture (not a release image) keeps MCUboot on the S31 boards only
     capture = images.list_images(REPO / "samples")
     capture = [i for i in capture if i["app"] == "capture"]
@@ -523,3 +535,27 @@ NAMES = json.loads((Path(__file__).parent / "asset_names.json").read_text())
 @pytest.mark.parametrize("case", NAMES, ids=[c["file"] for c in NAMES])
 def test_parse_asset_name_table(case):
     assert release.parse_asset_name(case["file"]) == case["expect"]
+
+
+def test_the_web_build_is_an_image_of_the_coreboard_only():
+    web = {f"{i['board']}/{i['name']}": i for i in images.list_images(REPO / "apps")
+           if i["name"] == "multiapp-web"}
+    assert list(web) == ["esp32s31_function_coreboard/multiapp-web"]
+    image = web["esp32s31_function_coreboard/multiapp-web"]
+    assert image["extraArgs"] == ["SB_CONFIG_MULTIAPP_WEB=y"] and image["sysbuild"]
+    # Its own words, which say where the page is.
+    plain = next(i for i in images.list_images(REPO / "apps") if i["name"] == "multiapp")
+    assert image["description"] != plain["description"] and "stick" in image["description"]
+
+
+def test_the_coreboard_front_runner_is_the_web_build_and_the_viewe_board_keeps_micropython():
+    assert release.FRONT_RUNNERS["esp32s31_function_coreboard"] == ("multiapp-web",)
+    assert release.FRONT_RUNNERS["ues31s043h800v480c_u"] == ("micropython",)
+
+
+def test_the_note_of_the_web_build_names_the_stick_archive_and_others_do_not():
+    web = {"name": "multiapp-web", "chip": "esp32s31"}
+    note = release.note_text("esp32s31_function_coreboard", web, "v1.2.3")
+    assert "zsdr-usb-stick-v1.2.3.zip" in note and "FAT" in note and "J4" in note
+    assert release.note_text("esp32s31_function_coreboard", {"name": "multiapp", "chip": "esp32s31"}, "v1") is None
+    assert release.note_text("ues31s043h800v480c_u", web, "v1") is None

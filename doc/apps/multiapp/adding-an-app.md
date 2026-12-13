@@ -1,7 +1,7 @@
 # Adding an app
 
 <!-- nav-start -->
-Previous: [MicroPython and the Wi-Fi driver module](micropython-and-wifi.md) · Up: [multiapp reference](index.md) · Next: [multiapp internals](../multiapp-internals.md)
+Previous: [MicroPython and the Wi-Fi driver module](micropython-and-wifi.md) · Up: [multiapp reference](index.md) · Next: [The web build of multiapp](web-build.md)
 <!-- nav-end -->
 
 One CMake line adds an extension, a kernel or a module to the multiapp image. This page shows each line, the options it takes and what breaks when one is wrong. It is part of the reference of [multiapp](../../../apps/multiapp/README.rst); the others are [Hot-swapping a stage and apps as files](hot-swap-and-files.md) and [MicroPython and the Wi-Fi driver module](micropython-and-wifi.md).
@@ -81,5 +81,5 @@ multiapp_extension(hello REQUIRES hellolib SOURCES ${CMAKE_CURRENT_LIST_DIR}/ext
 - **Go deeper:** [Constraints and mechanism](../multiapp-internals-mechanism.md): how the loader places modules and unloads them.
 
 <!-- nav-start -->
-Previous: [MicroPython and the Wi-Fi driver module](micropython-and-wifi.md) · Up: [multiapp reference](index.md) · Next: [multiapp internals](../multiapp-internals.md)
+Previous: [MicroPython and the Wi-Fi driver module](micropython-and-wifi.md) · Up: [multiapp reference](index.md) · Next: [The web build of multiapp](web-build.md)
 <!-- nav-end -->

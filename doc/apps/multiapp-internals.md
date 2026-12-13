@@ -1,7 +1,7 @@
 # multiapp internals
 
 <!-- nav-start -->
-Previous: [Adding an app](multiapp/adding-an-app.md) · Up: [Apps](index.md) · Next: [multiapp internals: constraints and mechanism](multiapp-internals-mechanism.md)
+Previous: [The web build of multiapp](multiapp/web-build.md) · Up: [Apps](index.md) · Next: [multiapp internals: constraints and mechanism](multiapp-internals-mechanism.md)
 <!-- nav-end -->
 
 How the [multiapp](../../apps/multiapp/README.rst) loader runs the other apps as extensions from PSRAM. Read it to change the loader or to see why a limit exists; the README has the usage.
@@ -30,5 +30,5 @@ multiapp-internals-chips-bugs
 ```
 
 <!-- nav-start -->
-Previous: [Adding an app](multiapp/adding-an-app.md) · Up: [Apps](index.md) · Next: [multiapp internals: constraints and mechanism](multiapp-internals-mechanism.md)
+Previous: [The web build of multiapp](multiapp/web-build.md) · Up: [Apps](index.md) · Next: [multiapp internals: constraints and mechanism](multiapp-internals-mechanism.md)
 <!-- nav-end -->

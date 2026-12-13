@@ -115,6 +115,16 @@ RF stays off unless ``vrt_tx --rf`` is armed on the board with ``tx arm``.
 
 `Transmit <doc/transmit.rst>`__ describes the stream, the arming and the limits.
 
+In multiapp's web build
+=======================
+
+The CoreBoard's release front runner, ``multiapp-web``, carries the receive side of this app as an extension
+(`multiapp <../multiapp/README.rst>`__, "The web build"), started from the page ``/vrt_49_2/`` of the board's
+HTTP server.
+It is receive only and reaches 40 MS/s as above, where a loss of up to 0.5 % is accepted.
+It has no transmit mode and no 80 MS/s mode (``apps/multiapp/vrt_web.conf``): those need the standalone image of this app.
+The receivers and the UDP port are the same.
+
 Switching modes
 ===============
 

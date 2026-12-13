@@ -5,6 +5,10 @@
 # tag can read main's caches but not another tag's, so the cache is made here, on main, whenever
 # the Nix expressions or the pinned projects change. It also shows that default.nix still
 # evaluates. Older entries are purged: the repository's 10 GB hold ccache too.
+#
+# Qt for WebAssembly (the page of zsdr-web, default.nix usbStick) is cached apart, as one exported
+# store path of about 32 MB (qt_wasm_cache.sh), under a key of the pin and qt-wasm.nix only: the
+# build takes an hour or more, and the whole store would not fit twice into the 10 GB.
 
 name: Nix
 
@@ -24,7 +28,8 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # A push to main must not cancel the build of Qt: its cache is saved only when it ends.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # Whether a Nix input changed: against the pull request's base, or the push's previous head.
@@ -100,3 +105,46 @@ jobs:
 
       - name: Boards
         run: nix eval --json -f default.nix firmwareByBoard --apply builtins.attrNames
+
+  # Only on main: a tag cannot read what another tag saved, a pull request's cache nobody reads.
+  qt-wasm:
+    name: Qt for WebAssembly
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Same key as release.yml's usb-stick job restores.
+      - name: Look for the cache
+        id: lookup
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: qt-wasm.nar.zst
+          key: qt-wasm-${{ hashFiles('web/zsdr-qt/nix/nixpkgs.nix', 'web/zsdr-qt/nix/qt-wasm.nix') }}
+          lookup-only: true
+
+      - name: Install Nix
+        if: steps.lookup.outputs.cache-hit != 'true'
+        uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command
+
+      - name: Free disk space
+        if: steps.lookup.outputs.cache-hit != 'true'
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache
+
+      - name: Build Qt
+        if: steps.lookup.outputs.cache-hit != 'true'
+        run: nix/qt_wasm_cache.sh export qt-wasm.nar.zst
+
+      - name: Save the cache
+        if: steps.lookup.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: qt-wasm.nar.zst
+          key: qt-wasm-${{ hashFiles('web/zsdr-qt/nix/nixpkgs.nix', 'web/zsdr-qt/nix/qt-wasm.nix') }}

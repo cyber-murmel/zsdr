@@ -29,17 +29,18 @@ The page offers the release's front runners: one image per board and chip, the o
 The other images (every app on every board its `sample.yaml` allows) are in the board's zip.
 The zip has their ELF, map and RAM and ROM report files, and for the sysbuild images `mcuboot.bin` and `flash_args`.
 
-- The front runner is `multiapp` on the XIAO ESP32S3 and the Communicator, and `vrt_49_2` on the ESP32-S31 CoreBoard.
+- The front runner is `multiapp` on the XIAO ESP32S3 and the Communicator, and `multiapp-web` on the ESP32-S31 CoreBoard.
+- `multiapp-web` is multiapp's web build with `vrt_49_2` and `zsdr-web`. The page of `zsdr-web` is on a USB stick: the release's `zsdr-usb-stick` zip.
 - It is `micropython` on the VIEWE board, the WHY2025 badge's P4 and the MCH2022's ESP32, and `osmosdr` on the ESP32-P4-Function-EV-Board.
 - It is `osmosdr-serial` on the XIAO ESP32C6, the ESP32-C5 and the C6 of the WHY2025 badge and the EV board, and `lora` on the two LoRa boards.
 - A board with two chips (the WHY2025 badge, the ESP32-P4-Function-EV-Board) lists each chip's front runner apart, the P4's first and preselected.
 - The MCH2022 badge's RP2040 image is a `.uf2`, download only.
 
-An image marked **bench only** is signed with MCUboot's public development key, because the project's own key stays with the maintainer. The mark shows in the list and again beside the flash button. No front runner of this release has it (the ESP32-S31 CoreBoard's `multiapp`, which does, is in its zip only). Such an image is never preselected. For a board that needs trust, build with your own key.
+An image marked **bench only** is signed with MCUboot's public development key, because the project's own key stays with the maintainer. The mark shows in the list and again beside the flash button. The ESP32-S31 CoreBoard's front runner, `multiapp-web`, has it (plain `multiapp` too, in the board's zip only). Such an image is never preselected, unless it is the only one of the board, as the CoreBoard's is. For a board that needs trust, build with your own key.
 
 :::{dropdown} Which images are signed with the development key
-- The CoreBoard's `multiapp` sysbuild signs with the project's own key (`lib/app_common/sysbuild/Kconfig.signing`), which stays with the maintainer. So the release builds it without `ZSDR_SIGNING_KEY`, with MCUboot's development key, and anybody can sign an image that its MCUboot boots.
-- The other ESP32-S31 images boot through MCUboot too and are signed with the same public development key, as decided for release v0.4.0-rc2. They are `vrt_49_2` and its variants, `osmosdr` and its variants, and the VIEWE board's `micropython`. The `osmosdr` variants include `osmosdr-loadlog` and `osmosdr-selftest`.
+- The CoreBoard's `multiapp` and `multiapp-web` sysbuild signs with the project's own key (`lib/app_common/sysbuild/Kconfig.signing`), which stays with the maintainer. So the release builds them without `ZSDR_SIGNING_KEY`, with MCUboot's development key, and anybody can sign an image that its MCUboot boots.
+- The other ESP32-S31 images boot through MCUboot too and are signed with the same public development key, as decided for release v0.4.0-rc2. They are the standalone `vrt_49_2` and its variants, `osmosdr` and its variants, and the VIEWE board's `micropython`. The `osmosdr` variants include `osmosdr-loadlog` and `osmosdr-selftest`.
 - Their sysbuild does not use the project's own key, so they are not marked.
 :::
 

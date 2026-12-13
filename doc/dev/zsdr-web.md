@@ -43,8 +43,8 @@ west flash -d build-clanker/esp32s31_function_coreboard/zsdr-web-app
 To install the page, copy `web/zsdr-qt/dist/` (build it first: `nix-shell web/zsdr-qt/shell.nix --run 'make -C web/zsdr-qt'`) with `.gz` copies of the text files next to the originals. The Zephyr HTTP server picks a `.gz` by `Accept-Encoding`. `install_www.py` takes `web/zsdr-qt/dist` by default and refuses a dist that lacks `index.html` or `zsdr_core.wasm`.
 
 ```
-python3 apps/zsdr-web/tools/install_www.py /run/media/USB/www    # stick on the PC
-python3 apps/zsdr-web/tools/install_www.py /tmp/stage            # stage for MCUmgr
+python3 apps/zsdr-web/tools/install_www.py --standalone /run/media/USB/www    # stick on the PC
+python3 apps/zsdr-web/tools/install_www.py --standalone /tmp/stage            # stage for MCUmgr
 ```
 
 Without a stick, stage the files, arm MCUmgr on the board shell, upload and copy:
@@ -56,6 +56,19 @@ zsdr_web cp                          # board shell: /FLASH:/www to /USB:/www
 ```
 
 `zsdr_web www` prints the directory in use, `zsdr_web ls [path]` lists a directory.
+
+## Standalone and in multiapp's web build
+
+The page also runs in multiapp's web build ([The web build](../apps/multiapp/web-build.md)), where `zsdr_web` is one of two apps that the board runs one at a time.
+
+| | Standalone `apps/zsdr-web` | multiapp web build |
+|---|---|---|
+| Page URL | `/` | `/zsdr-web/` (`/` lists the apps) |
+| Page files | `<drive>/www/` | `<drive>/www/zsdr-web/` |
+| Start | at boot | `POST /apps/run` or the button on `/` |
+
+`install_www.py <target>` writes the multiapp layout (the files go into `<target>/zsdr-web/`, so give it the `www` folder of the drive); `--standalone` writes them into the target itself. A board without the page in multiapp answers `/zsdr-web/` with a note that it is not there.
+The `/apps` interface and the other URLs are in [The web build](../apps/multiapp/web-build.md). The running app serves `/NAME/info` and `/NAME/iq` (503 while it does not run). The release has the stick's content as `zsdr-usb-stick-<tag>.zip`: unpack it in the root of a FAT stick. `nix-build -A usbStick` builds it from `web/zsdr-qt` with the pinned toolchain of `web/zsdr-qt/nix/`, to the same page as `make`.
 
 ## Run and test without a board
 
@@ -266,7 +279,7 @@ The page does not choose the FFT size or Rows/s: the user does, and the page kee
 Install the dist (`install_www.py` and `board_proxy.py` take it by default; `--www` is shown for clarity), and serve it from the host against a real board:
 
 ```
-python3 apps/zsdr-web/tools/install_www.py --www web/zsdr-qt/dist /tmp/stage
+python3 apps/zsdr-web/tools/install_www.py --standalone --www web/zsdr-qt/dist /tmp/stage
 python3 apps/zsdr-web/tools/board_proxy.py 192.168.178.151 --port 8082 --www web/zsdr-qt/dist
 ```
 

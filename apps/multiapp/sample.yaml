@@ -20,6 +20,16 @@ tests:
     build_only: true
     integration_platforms:
       - xiao_esp32s3/esp32s3/procpu
+  # The web build (README, "The web build"): HTTP server, vrt_49_2 and zsdr-web as extensions, a USB stick as its drive.
+  # The CoreBoard's release front runner (nix/release.py). Its desk scenario is a later one (.web.hil).
+  sample.zsdr.multiapp.web:
+    platform_allow:
+      - esp32s31_function_coreboard/esp32s31/hpcore
+    build_only: true
+    extra_args:
+      - SB_CONFIG_MULTIAPP_WEB=y
+    integration_platforms:
+      - esp32s31_function_coreboard/esp32s31/hpcore
   # On the desk with the boards attached (pytest/test_multiapp.py): the image and
   # its FAT volume (scripts/twister-flash.py), booting into hello from its file.
   sample.zsdr.multiapp.hil:

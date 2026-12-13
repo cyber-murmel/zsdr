@@ -10,7 +10,8 @@
 #
 # Attributes: firmware, firmwareByBoard (one board's images in one result, as the release builds
 # them), gateware (the MCH2022 badge's FPGA bitstream), releaseExtras (the release's host tools
-# tarball for a Linux PC without Nix and the gateware's .bin files), tools, soapy-zsdr, soapysdr
+# tarball for a Linux PC without Nix and the gateware's .bin files), webPage (the Qt page of zsdr-web),
+# usbStick (zsdr-usb-stick-<tag>.zip with the page, for the web build of multiapp), tools, soapy-zsdr, soapysdr
 # (with the zsdr module), westWorkspace, ciDeps (what every image build shares, for CI's cache),
 # dev (the packages shell.nix has) and shell.
 
@@ -682,6 +683,26 @@ let
     install -m644 ${gateware}/link.bin $out/zsdr-gateware-v${version}-mch2022-link.bin
   '';
 
+  # The page of zsdr-web (web/zsdr-qt/dist) built in the sandbox with the toolchain of web/zsdr-qt/shell.nix: the
+  # pin of web/zsdr-qt/nix/nixpkgs.nix, not this file's. Qt for WebAssembly is built from source (about an hour,
+  # web/zsdr-qt/nix/qt-wasm.nix) unless the store has it: release.yml and nix.yml cache it.
+  webPage = import ./web/zsdr-qt/nix/page.nix { inherit libvrt; };
+
+  # zsdr-usb-stick-<tag>.zip: the page as www/zsdr-web/ of a FAT stick, for the web build of multiapp
+  # (apps/multiapp/README.rst), written by the tool a developer installs the page with (nix/stick_archive.py).
+  stickSources = lib.fileset.toSource {
+    root = ./.;
+    fileset = lib.fileset.unions [
+      ./nix/stick_archive.py ./nix/release.py ./nix/images.py ./nix/usb-stick-readme.txt
+      ./apps/zsdr-web/tools/install_www.py
+    ];
+  };
+  usbStick = pkgs.runCommand "zsdr-usb-stick-v${version}" { nativeBuildInputs = [ yamlPython ]; } ''
+    mkdir -p $out
+    sed s/@VERSION@/v${version}/ ${stickSources}/nix/usb-stick-readme.txt > $TMPDIR/readme.txt
+    python3 ${stickSources}/nix/stick_archive.py ${webPage} $TMPDIR/readme.txt $out/zsdr-usb-stick-v${version}.zip
+  '';
+
   tools = pkgs.symlinkJoin {
     name = "zsdr-tools-${version}";
     paths = [ host-tools soapysdr esptool pkgs.dfu-util ];
@@ -695,7 +716,7 @@ pkgs.symlinkJoin {
   name = "zsdr-${version}";
   paths = lib.concatMap lib.attrValues (lib.attrValues firmware) ++ [ tools ];
   passthru = {
-    inherit pkgs dev shell firmware firmwareByBoard ciDeps gateware releaseExtras tools host-tools
+    inherit pkgs dev shell firmware firmwareByBoard ciDeps gateware releaseExtras webPage usbStick tools host-tools
       host-programs-portable soapy-zsdr soapysdr westWorkspace riscv32-esp-binutils;
     west2nix = west2nix-update;
   };

@@ -24,6 +24,9 @@ publishes only these, so a new board or a missing image stops here. Per board, O
   built here without that key, so MCUboot's public development key signs it: anybody can sign
   what its bootloader boots, so it is marked for the bench only. An app that does not opt in
   (apps/vrt_49_2: the development key by decision) is signed with the same key and is not marked.
+  The CoreBoard's front runner is the web build of multiapp (apps/multiapp, sample.zsdr.multiapp.web): its
+  note points to the USB stick archive, zsdr-usb-stick-<tag>.zip, which default.nix's usbStick builds
+  (nix/stick_archive.py) and release.yml publishes next to these assets.
 - images-<board>.json: every image of the board (name, chip, app, description, devKey,
   whether it has an mcuboot.bin as "bootloader", the zip's directory of it), for the release notes.
   Not an asset.
@@ -41,11 +44,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from images import list_images  # noqa: E402
 
 # The images a release publishes loose, per board: one per chip (user decision, 2026-12-09). The rest
-# of a board's images are in its zip only. A board of two MCUs has one per MCU.
+# of a board's images are in its zip only. A board of two MCUs has one per MCU. The CoreBoard's is the web
+# build of multiapp (user decision, 2026-12-16): the standalone vrt_49_2 and zsdr-web are in its zip.
 FRONT_RUNNERS = {
     "xiao_esp32s3": ("multiapp",),
     "communicator_badge": ("multiapp",),
-    "esp32s31_function_coreboard": ("vrt_49_2",),
+    "esp32s31_function_coreboard": ("multiapp-web",),
     "ues31s043h800v480c_u": ("micropython",),
     "why2025_badge": ("micropython", "osmosdr-serial"),
     "mch2022": ("micropython",),
@@ -102,8 +106,16 @@ def flash_text(board, img, file):
     return f"esptool --chip {chip} write-flash 0x0 {file}"
 
 
-def note_text(board, img):
+def usb_stick_name(tag):
+    """The file name of the release's USB stick archive (default.nix usbStick, nix/stick_archive.py)."""
+    return f"zsdr-usb-stick-{tag}.zip"
+
+
+def note_text(board, img, tag):
     """What to know before the command, as prose (the command stays alone to paste), or None."""
+    if board == "esp32s31_function_coreboard" and img["name"] == "multiapp-web":
+        return (f"The page of zsdr-web is not in the image: unpack {usb_stick_name(tag)} of this release in the root "
+                "of a FAT USB stick and plug it into the USB-A socket J4. vrt_49_2 needs no stick.")
     if board == "why2025_badge" and img["chip"] == "esp32c6":
         return "Connect to USB-C port J8 after running zsdr.usb_to_c6() in the P4's MicroPython."
     return None
@@ -118,13 +130,14 @@ def sha256(path):
 
 
 def write_zip(board_dir, root, out):
-    """The board's result tree under ROOT/, the same bytes for the same input."""
+    """The board's result tree under ROOT/ (at the top of the zip when ROOT is empty), the same bytes for
+    the same input."""
     # A store tree of symlinks: walked following them.
     files = sorted(Path(d) / f for d, _, names in os.walk(board_dir, followlinks=True)
                    for f in names)
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         for path in files:
-            info = zipfile.ZipInfo(f"{root}/{path.relative_to(board_dir).as_posix()}")
+            info = zipfile.ZipInfo("/".join(filter(None, (root, path.relative_to(board_dir).as_posix()))))
             info.compress_type = zipfile.ZIP_DEFLATED
             mode = 0o755 if path.suffix == ".elf" else 0o644
             info.external_attr = (0o100000 | mode) << 16
@@ -163,7 +176,7 @@ def release_board(board_dir, images, tag, out):
             "size": asset.stat().st_size,
             "sha256": sha256(asset),
             "flash": flash_text(board, img, asset.name),
-            "note": note_text(board, img),
+            "note": note_text(board, img, tag),
             # The first of a board is its primary MCU: the flasher preselects rank 0.
             "rank": min(place, 1),
             "inMultiapp": False,

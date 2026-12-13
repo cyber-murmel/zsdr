@@ -9,7 +9,9 @@
 # web flasher. Besides them the SoapySDR module for osmosdr, Espressif's SVDs with this project's
 # radio registers, the host tools for a Linux PC without Nix and the MCH2022 badge's FPGA
 # bitstreams (default.nix releaseExtras), notes from release-notes.md. Then the documentation is
-# deployed again, with the flasher serving the new images.
+# deployed again, with the flasher serving the new images. The CoreBoard's front runner is the web
+# build of multiapp, whose page of zsdr-web is on a USB stick: the zip for it
+# (zsdr-usb-stick-<tag>.zip, default.nix usbStick) is built by its own job, from Qt for WebAssembly.
 #
 # Run by hand (workflow_dispatch) it builds everything and keeps it as artifacts, without a
 # release: a dry run for a branch.
@@ -179,9 +181,68 @@ jobs:
           path: extras/
           if-no-files-found: error
 
+  # The page of zsdr-web as the content of a FAT stick (default.nix usbStick). Qt for WebAssembly is
+  # built from source, about an hour or more on a runner, unless nix.yml's cache on main has it: a
+  # tag cannot save a cache another tag reads, so a miss builds it here (hence the long timeout).
+  usb-stick:
+    name: USB stick archive
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    env:
+      TAG: ${{ needs.check.outputs.tag }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command
+
+      # The build of Qt needs room (its build tree is several GB): the runner's own tools go.
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache
+
+      # Qt on its own, filled by nix.yml on main (key: the pin and qt-wasm.nix, nothing else).
+      - name: Restore Qt for WebAssembly
+        id: qt
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: qt-wasm.nar.zst
+          key: qt-wasm-${{ hashFiles('web/zsdr-qt/nix/nixpkgs.nix', 'web/zsdr-qt/nix/qt-wasm.nix') }}
+
+      # An import that fails is a miss: the build below makes Qt then.
+      - name: Import Qt for WebAssembly
+        if: steps.qt.outputs.cache-hit == 'true'
+        run: nix/qt_wasm_cache.sh import qt-wasm.nar.zst || echo "::warning::the cached Qt did not import, building it"
+
+      - name: Build
+        run: nix-build -A usbStick -o stick-result
+
+      - name: Assets
+        run: |
+          mkdir stick
+          cp stick-result/* stick/
+          ls -l stick
+          archive="stick/zsdr-usb-stick-$TAG.zip"
+          test -s "$archive"
+          unzip -Z1 "$archive" | grep -qx 'www/zsdr-web/index.html'
+          unzip -Z1 "$archive" | grep -qx 'www/zsdr-web/zsdr_qt.wasm.gz'
+
+      - name: Upload
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: usb-stick
+          path: stick/
+          if-no-files-found: error
+
   release:
     name: Release
-    needs: [check, firmware, extras, ci]
+    needs: [check, firmware, extras, usb-stick, ci]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -232,6 +293,12 @@ jobs:
           name: extras
           path: extras
 
+      - name: Download the USB stick archive
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: usb-stick
+          path: stick
+
       # The boards' lists in one file, for the web flasher (doc/_extra/flasher).
       - name: firmware.json
         run: |
@@ -257,6 +324,7 @@ jobs:
             ${{ env.PLUGIN }}
             *-zsdr-*.svd
             extras/*
+            stick/*
 
       - name: Release
         if: github.ref_type == 'tag'
@@ -265,7 +333,7 @@ jobs:
         run: |
           # shellcheck disable=SC2046 # --prerelease or nothing
           gh release create "$TAG" assets/*.bin assets/*.uf2 assets/*.zip firmware.json \
-            "$PLUGIN" ./*-zsdr-"$TAG".svd extras/* \
+            "$PLUGIN" ./*-zsdr-"$TAG".svd extras/* stick/* \
             --repo "$GITHUB_REPOSITORY" \
             --title "$TAG" --notes-file notes.md --generate-notes --verify-tag \
             $(case "$TAG" in *-*) echo --prerelease ;; esac)

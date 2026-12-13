@@ -17,6 +17,9 @@ board and chip; the rest is in the board's zip. Flash a front runner from Chrome
   boots, or to bring a board that was updated over USB DFU (`west dfu` writes the app's slot
   only) to this release's bootloader. It must be the MCUboot of the image on the board: the slot
   layout and the public key are part of it.
+- `zsdr-usb-stick-@TAG@.zip`: the page of zsdr-web (the browser side of the CoreBoard's web build, see
+  that board's section) as the content of a USB stick: format a stick with FAT, unpack the zip in its
+  root (it makes `www/zsdr-web/`) and plug it into the USB-A socket J4 of the board.
 - `firmware.json`: the list of front runners, as the web flasher reads it.
 - `zsdr-tools-@TAG@-x86_64-linux.tar.gz`: the host tools for a Linux PC without Nix (glibc 2.38
   or newer, as Ubuntu 24.04): the C programs `zsdr_usb`, `vrt_udp`, `vrt_tx`, `udp_tx` and the
@@ -72,7 +75,7 @@ what is bench apps or a code sample is built from `tests/bench/` or `samples/`.
   end list them), and the `esp-sdr-mcuboot-*` files are gone: every image's `mcuboot.bin` is in the
   board's zip with its offset in `flash_args`. The zip holds all of the board's images, with their
   `.map` files and RAM and ROM reports. The images that are not front runners (for example
-  `osmosdr` on the XIAO ESP32S3, or `multiapp` on the ESP32-S31 CoreBoard) are in the zip only.
+  `osmosdr` on the XIAO ESP32S3, or `vrt_49_2` or plain `multiapp` on the ESP32-S31 CoreBoard) are in the zip only.
 - The XIAO ESP32S3's multiapp starts `osmosdr` at every boot now, no longer MicroPython's
   launcher: `multiapp run micropython` starts it.
 
@@ -111,8 +114,8 @@ The other apps: `multiapp list` and `multiapp run <name>` on the board's USB she
 
 Flash through the UART bridge's USB-C port (a CP2102N, which esptool and the web flasher reset
 into download mode over RTS and DTR; hold BOOT while pressing RST when nothing answers):
-`esptool --chip esp32s31 write-flash 0x0 zsdr-vrt_49_2-@TAG@-esp32s31_function_coreboard-esp32s31.bin` (the front runner;
-the other images are in the zip as `<image>/merged.bin`).
+`esptool --chip esp32s31 write-flash 0x0 zsdr-multiapp-web-@TAG@-esp32s31_function_coreboard-esp32s31.bin` (the front runner,
+the web build of multiapp; the other images are in the zip as `<image>/merged.bin`).
 Its apps use the USB-A socket J4 (high speed) or the RJ45 for data.
 
 - `osmosdr` (in the zip only): the board as an osmosdr SDR over USB high speed on the
@@ -123,7 +126,15 @@ Its apps use the USB-A socket J4 (high speed) or the RJ45 for data.
   250000. J4's VBUS is always driven: use a cable with VBUS cut (a plain A-to-A cable ties the
   board's 5 V to the PC's) and power the board from a USB-C port
   ([osmosdr on the ESP32-S31](https://zsdr.computer-in.love/apps/osmosdr/s31.html)).
-- `vrt_49_2`: the receive and the transmit side in one image (it replaces `stream_eth` and `txstream_eth` of
+- `multiapp-web` (the front runner): multiapp's web build, with `vrt_49_2` (receive only) and `zsdr-web` as apps, started
+  from a page in the browser, one at a time. The board takes an address by DHCP or IPv6 autoconfiguration and logs it on
+  its UART (the shell is on UART0 in this build); open `http://<address>/` for the list. The page of `zsdr-web` is
+  not in the image: unpack `zsdr-usb-stick-@TAG@.zip` in the root of a FAT stick, plug the stick into the USB-A
+  socket J4 and the list links `/zsdr-web/`. Without the stick `vrt_49_2` works and `zsdr-web` answers that its page is
+  not on the board. This build has no SSH, no MicroPython and no `osmosdr`, and `vrt_49_2` receives only (up to 40 MS/s;
+  at 40 MS/s a loss of up to 0.5 % is accepted): for transmit and 80 MS/s flash the standalone `vrt_49_2` below. It is
+  bench only, like `multiapp` (below).
+- `vrt_49_2` (in the zip only, the standalone image): the receive and the transmit side in one image (it replaces `stream_eth` and `txstream_eth` of
   the earlier releases), **one at a time** on one UDP port with one subscriber. Receive: the gapless I/Q, 8 bit I and Q
   up to 40 MS/s, as VITA 49.2 signal data over UDP on the gigabit Ethernet; transmit: 20 or 40 MS/s from the PC to the
   DAC. `vrt_49_2-onecore` (receive only, one core), `vrt_49_2-product` and `vrt_49_2-injector` (plays a tone made
@@ -140,10 +151,10 @@ Its apps use the USB-A socket J4 (high speed) or the RJ45 for data.
 - `rxbench` (UDP to port 4993) and `ptp_chain` (the IEEE 1588 clock offset of two boards on one
   cable) are bench apps, no longer images of the release: build them from `tests/bench/`.
   `udp_tx` for `rxbench` stays in the tools tarball.
-- `multiapp` is **bench only**: its MCUboot is built with MCUboot's public development key, not
+- `multiapp` and `multiapp-web` are **bench only**: their MCUboot is built with MCUboot's public development key, not
   the project's own signing key, which stays with the maintainer. Anybody can sign an image that
-  this bootloader boots. It is in the board's zip only (the CoreBoard's front runner is `vrt_49_2`), and the web flasher
-  would mark it and never preselect it; the apps it carries are also images of their own. For a board that others can reach, build
+  this bootloader boots. Plain `multiapp` is in the board's zip only; `multiapp-web` is the CoreBoard's front runner, and the web flasher
+  marks it as bench only and shows a warning; the apps it carries are also images of their own. For a board that others can reach, build
   `apps/multiapp` with your own key (`ZSDR_SIGNING_KEY`, see
   [multiapp](https://zsdr.computer-in.love/apps/multiapp.html)).
 - Every other image of this board, and of the VIEWE board, boots through MCUboot too and is signed with the
