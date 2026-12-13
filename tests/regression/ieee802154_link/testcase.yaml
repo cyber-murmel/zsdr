@@ -31,6 +31,7 @@ tests:
     tags:
       - zsdr
       - regression
+      - variant
     platform_allow:
       - xiao_esp32s3/esp32s3/procpu
     sysbuild: true
@@ -45,6 +46,7 @@ tests:
       - zsdr
       - hardware
       - regression
+      - variant
     platform_allow:
       - esp32s3_devkitc/esp32s3/procpu
     sysbuild: true
@@ -57,6 +59,7 @@ tests:
       - zsdr
       - hardware
       - regression
+      - variant
     platform_allow:
       - xiao_esp32c6/esp32c6/hpcore
     extra_configs:

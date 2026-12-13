@@ -38,6 +38,7 @@ tests:
       - zsdr
       - hardware
       - regression
+      - variant
     platform_allow:
       - esp32s31_function_coreboard/esp32s31/hpcore
     sysbuild: true

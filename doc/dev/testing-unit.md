@@ -149,7 +149,9 @@ zsdr/scripts/run-unit-tests.sh -s unit.zsdr.link    # one test
 ```
 
 - The script runs twister on `native_sim/native/64` with `NSI_OPT=-O2`.
-- Plain `native_sim` is 32-bit, and this nix shell has no 32-bit glibc.
+- Plain `native_sim` is 32-bit, and this nix shell has no 32-bit glibc. `ILP32=1` (below) runs
+  the suites tagged `ilp32` there, on CI and other hosts that have it.
+- Scenarios marked `slow: true` are built but not run; see [Slow scenarios](#slow-scenarios).
 - Without an optimization level, glibc's `_FORTIFY_SOURCE` check warns inside native_sim's own
   runtime code, and `-Werror` makes that fatal.
 - `tests/unit/link` builds the link's sources with `-U__ZEPHYR__`, so their host branch is
@@ -168,6 +170,20 @@ UBSAN=1 zsdr/scripts/run-unit-tests.sh
 - It writes to `twister-out-ubsan`. CI runs it after the unit tests; pre-commit runs only the
   normal pass, to keep its run time.
 - Findings print `file:line: runtime error: ...` in the test's `handler_stderr.log`.
+
+### ILP32
+
+```
+ILP32=1 zsdr/scripts/run-unit-tests.sh
+```
+
+- Runs only the suites tagged `ilp32` on 32-bit `native_sim`, into `twister-out-ilp32`.
+- The ESP32 targets are ILP32 (`int`, `long` and pointers are 32 bit), the 64-bit host is not.
+  The tagged suites depend on that layout: struct sizes and offsets, wire formats, packed
+  structs, pointer and integer casts. See [CI](testing-ci.md#32-bit-unit-tests) for the list and
+  the rule that chooses it.
+- The nix shell has no 32-bit glibc, so run it where one is installed.
+- The address-sanitizer twins (tag `asan`) are native/64 only, and `UBSAN=1` leaves them out.
 
 ### Coverage
 
@@ -196,6 +212,16 @@ zsdr/scripts/coverage-summary.py zsdr/twister-out/coverage_summary.json
 - Coverage counts only the files some unit test compiles. The script lists the C sources under
   `lib/` and `apps/` that none does: the radio drivers and the app glue, which only the
   integration and regression tests reach on the boards.
+
+### Slow scenarios
+
+- `unit.zsdr.gfsk_d2.sweep`, `unit.zsdr.gfsk_d2.prof` and `unit.zsdr.flrc_phy.prof` carry
+  `slow: true`. They print tables (the sweep asserts only that it initializes), so a normal run
+  only builds them: twister runs a slow scenario only with `--enable-slow`.
+- Run them with `--enable-slow`, for example
+  `zsdr/scripts/run-unit-tests.sh --enable-slow -s unit.zsdr.gfsk_d2.sweep`.
+- The IEEE 802.15.4 tables below are not slow scenarios: they are test cases that wait for
+  `IEEE154_TABLES`.
 
 ### Sweep tables
 

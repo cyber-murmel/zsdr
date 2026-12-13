@@ -17,6 +17,7 @@ tests:
     build_only: true
   # The ring's profile of CPU 0 (zsdr_prof.h, the "prof" shell command).
   sample.zsdr.ubertooth.prof:
+    tags: variant
     build_only: true
     platform_allow:
       - xiao_esp32s3/esp32s3/procpu

@@ -1,6 +1,7 @@
 common:
   tags:
     - zsdr
+    - ilp32
   platform_allow:
     - native_sim
     - native_sim/native/64

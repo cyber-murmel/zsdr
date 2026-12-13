@@ -2,6 +2,7 @@ common:
   tags:
     - zsdr
     - stream
+    - ilp32
   platform_allow:
     - native_sim
     - native_sim/native/64
@@ -10,5 +11,11 @@ common:
 tests:
   unit.zsdr.vrt_49_2_s3: {}
   unit.zsdr.vrt_49_2_s3.asan:
+    tags:
+      - asan
+    platform_allow:
+      - native_sim/native/64
+    integration_platforms:
+      - native_sim/native/64
     extra_configs:
       - CONFIG_ASAN=y

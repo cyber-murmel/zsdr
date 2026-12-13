@@ -2,6 +2,7 @@ common:
   tags:
     - zsdr
     - gapless
+    - ilp32
   platform_allow:
     - native_sim
     - native_sim/native/64
@@ -11,6 +12,10 @@ tests:
       - native_sim
   # Reads past a block's end abort the test: the malformed blocks sit at the end of a buffer.
   unit.zsdr.zsdr_seg.asan:
+    tags:
+      - asan
+    platform_allow:
+      - native_sim/native/64
     extra_configs:
       - CONFIG_ASAN=y
       - CONFIG_ASAN_RECOVER=n

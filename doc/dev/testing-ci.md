@@ -99,7 +99,10 @@ entry (id `<USB serial>`, the board on this desk). The same command with
 
 ### Boards and jobs
 
-`.github/workflows/build.yml` runs on every push and pull request. It builds every app and test
+`.github/workflows/build.yml` runs on a push to main, on pull requests and by hand. `release.yml`
+also calls it as a `workflow_call` (its `ci` job, with `from-release: true`): that run builds
+everything, variants included, and the `release` job needs it.
+It builds every app and test
 for each board it allows, one job per board:
 
 | Board | Chip |
@@ -115,18 +118,58 @@ for each board it allows, one job per board:
 | `mch2022/esp32/procpu` | ESP32 |
 | `mch2022_rp2040/rp2040` | RP2040 |
 
-- It also builds and runs the unit tests on `native_sim` and `native_sim/native/64`.
+- `xiao_esp32s3` builds in three shards and `esp32s31_function_coreboard` in two (`twister --subset`),
+  as these two have the most images.
+- The unit tests run in three jobs: `native_sim/native/64` with all scenarios and coverage, 32-bit
+  `native_sim` with the suites tagged `ilp32` only ([32-bit unit tests](#32-bit-unit-tests)), and
+  `native_sim/native/64` under UBSan without the `asan` twins (`UBSAN=1` in `scripts/run-unit-tests.sh`).
+- Build variants (tag `variant`: the same app sources with only an extra configuration file, overlay
+  or Kconfig value) are built only on main and in releases; every app keeps at least one untagged scenario
+  per board, so each still builds everywhere.
+- Scenarios marked `slow: true` are only built unless twister gets `--enable-slow`; the address-sanitizer twins (tag `asan`) run
+  on `native_sim/native/64` only.
+
+#### 32-bit unit tests
+
+- The ESP32 targets are ILP32: `int`, `long`, `size_t` and pointers are 32 bit. A 64-bit host run
+  cannot see a layout bug there.
+- Only the suites tagged `ilp32` run on 32-bit `native_sim` (`-t ilp32`); the rest run on
+  `native_sim/native/64`.
+- A suite gets the tag when its test or the library sources it compiles use `sizeof` or `offsetof`
+  of wire structs, `BUILD_ASSERT` or `_Static_assert` on a layout, `__packed`, pointer to integer
+  casts (`uintptr_t`), or the width of `long` and `size_t`.
+- Pure DSP and decoder suites (zdsp, gfsk, flrc, lora, lte, ubertooth, zigbee_crypto) are not
+  tagged. When unsure, tag.
+- Locally: `ILP32=1 zsdr/scripts/run-unit-tests.sh` (needs 32-bit glibc, which the nix shell lacks).
 - A GitHub runner has no boards, so the integration and regression tests and the console smoke
   test are only built there; run them on the desk as above.
-- The "SoapySDR module" job also runs the host side of the transmit stream, all on the loopback: the
-  module's `loopback_test.sh` (the VRT link against `vrt_sim`, the transmit stream against `tx_fake`,
-  about 11 minutes, most of it fixed waits and run times; it also runs the half duplex image's cases, `vrt_sim -H` with `soapy_hdx`: detection, receive, the two streams in one device, simultaneous activation, bursts, the subscription let go of, busy) and `make -C tests/host/vrt_49_2 test`
-  (the sender's unit test under AddressSanitizer and UBSan, and `vrt_tx` against `tx_fake`, about 2 minutes).
-  `vrt_sim` compiles libvrt in, fetched at the revision `west.yml` pins. `MS40=info` is set there: the 40 MS/s
+- The SoapySDR jobs run the host side of the transmit stream on the loopback. The `soapy-build`
+  job builds the module and the test tools once and keeps them as the `soapy-build` artifact.
+  A matrix of four jobs then uses it, one per group of `loopback_test.sh` (`LOOPBACK_GROUP` in
+  `apps/osmosdr/soapy/tests/loopback_test.sh`): `rx` (the VRT link against `vrt_sim`), `tx` (the
+  transmit stream against `tx_fake`), `hdx` (the half duplex image's cases, `vrt_sim -H` with
+  `soapy_hdx`: detection, receive, the two streams in one device, simultaneous activation, bursts,
+  the subscription let go of, busy) and `txtools` (`make -C tests/host/vrt_49_2 test`: the sender's
+  unit test under AddressSanitizer and UBSan, and `vrt_tx` against `tx_fake`). On a pull request
+  they run only when the `changes` job sees SoapySDR paths in the diff; on main and in releases
+  they always run.
+- `vrt_sim` compiles libvrt in, fetched at the revision `west.yml` pins. `MS40=info` is set there: the 40 MS/s
   cases (receive and transmit) are run and reported but never fail the job, since a shared runner stalls
   a thread for milliseconds now and then and such a case fails about one run in 30 even on a quiet host.
-  Run locally without it, they are strict. The job's limit is 30 minutes.
+  Run locally without it, they are strict.
+- The "Host tools" job always runs. It runs pytest in parallel with pytest-xdist, which takes
+  about 1 minute.
 - The twister reports of each job are kept as artifacts.
+
+### Gate and required check
+
+- The `gate` job skips a push to main when a `v*` tag already points at the commit: the tag's
+  release run builds the same commit. If the tag arrives after the push, the `check` job of
+  `release.yml` cancels the running main build of that commit. That cancelled run shows a red
+  `ci-ok` on the commit, which is harmless.
+- `ci-ok` is the one check that branch protection needs. It fails if any job failed or was
+  cancelled; a job skipped on purpose passes. Branch protection must be switched to `ci-ok` by
+  hand in the repository settings.
 
 ### Workspace and caches
 
@@ -163,7 +206,7 @@ files are staged or pushed:
 | --- | --- | --- |
 | `svd2md` | the register pages match `doc/registers/*.svd` | commit |
 | `svdmerge` | those SVDs merge into Espressif's | commit |
-| `docs-generated` | the figures and the page links (nav blocks) are up to date | commit |
+| `docs-generated` | the page links (nav blocks) are up to date (the figures are checked by `docs-lint`) | commit |
 | `docs-lint` | the documentation size limits, terms, style and figure tests | commit |
 | `host-tests` | the host tests of the Python tools, with coverage | commit |
 | `gateware-sim` | the gateware simulations (Amaranth) | commit |

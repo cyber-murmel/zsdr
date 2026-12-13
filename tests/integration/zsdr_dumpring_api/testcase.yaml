@@ -13,5 +13,6 @@ tests:
   integration.zsdr.dumpring_api.s31: {}
   # Both cores: the turns park the other one, whose work this measures too.
   integration.zsdr.dumpring_api.s31.smp:
+    tags: variant
     extra_configs:
       - CONFIG_SMP=y

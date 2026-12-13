@@ -2,6 +2,7 @@ common:
   tags:
     - zsdr
     - txs
+    - ilp32
   platform_allow:
     - native_sim
     - native_sim/native/64
@@ -15,5 +16,11 @@ tests:
   # The same under the address sanitizer: the exact-size array tests of the expansion kernels and
   # the parser can fail there.
   unit.zsdr.txs.asan:
+    tags:
+      - asan
+    platform_allow:
+      - native_sim/native/64
+    integration_platforms:
+      - native_sim/native/64
     extra_configs:
       - CONFIG_ASAN=y

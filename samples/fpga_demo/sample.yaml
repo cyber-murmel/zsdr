@@ -16,4 +16,5 @@ tests:
   sample.zsdr.fpga_demo: {}
   # The badge's own radio for fpga radio and fpga dump.
   sample.zsdr.fpga_demo.radio:
+    tags: variant
     extra_args: EXTRA_CONF_FILE=radio.conf

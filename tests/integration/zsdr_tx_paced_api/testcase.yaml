@@ -15,6 +15,7 @@ tests:
   # The block path: the DAC words computed by a thread pinned to the other core (CPU 0 stores,
   # CPU 1 fills; every thread starts on CPU 0 with PIN_ONLY).
   integration.zsdr.tx_paced_api.s31.smp:
+    tags: variant
     extra_configs:
       - CONFIG_SMP=y
       - CONFIG_SCHED_CPU_MASK_PIN_ONLY=y
@@ -24,6 +25,7 @@ tests:
       - ues31s043h800v480c_u/esp32s31/hpcore
   # SMP on, the per-word path as before: the poll alone on CPU 0 with the second core running.
   integration.zsdr.tx_paced_api.s31.smp_word:
+    tags: variant
     extra_configs:
       - CONFIG_SMP=y
       - CONFIG_SCHED_CPU_MASK_PIN_ONLY=y

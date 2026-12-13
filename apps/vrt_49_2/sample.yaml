@@ -26,6 +26,7 @@ tests:
     integration_platforms:
       - esp32s31_function_coreboard/esp32s31/hpcore
   sample.zsdr.vrt_49_2.onecore:
+    tags: variant
     build_only: true
     platform_allow:
       - esp32s31_function_coreboard/esp32s31/hpcore
@@ -33,6 +34,7 @@ tests:
       - esp32s31_function_coreboard/esp32s31/hpcore
     extra_args: vrt_49_2_EXTRA_CONF_FILE=onecore.conf
   sample.zsdr.vrt_49_2.product:
+    tags: variant
     build_only: true
     platform_allow:
       - esp32s31_function_coreboard/esp32s31/hpcore
@@ -40,6 +42,7 @@ tests:
       - esp32s31_function_coreboard/esp32s31/hpcore
     extra_args: vrt_49_2_EXTRA_CONF_FILE=product.conf
   sample.zsdr.vrt_49_2.injector:
+    tags: variant
     build_only: true
     platform_allow:
       - esp32s31_function_coreboard/esp32s31/hpcore
@@ -47,6 +50,7 @@ tests:
       - esp32s31_function_coreboard/esp32s31/hpcore
     extra_args: vrt_49_2_EXTRA_CONF_FILE=injector.conf
   sample.zsdr.vrt_49_2.no_rx80:
+    tags: variant
     build_only: true
     platform_allow:
       - esp32s31_function_coreboard/esp32s31/hpcore
@@ -54,6 +58,7 @@ tests:
       - esp32s31_function_coreboard/esp32s31/hpcore
     extra_args: vrt_49_2_CONFIG_APP_VRT_RX80=n
   sample.zsdr.vrt_49_2.no_verify:
+    tags: variant
     build_only: true
     platform_allow:
       - esp32s31_function_coreboard/esp32s31/hpcore

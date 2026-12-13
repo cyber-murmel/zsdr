@@ -18,6 +18,7 @@ tests:
     platform_allow:
       - native_sim/native/64
     timeout: 900
+    slow: true
   unit.zsdr.gfsk_d2.prof:
     tags:
       - zsdr
@@ -26,3 +27,4 @@ tests:
       - CONFIG_ZSDR_FLRC_PROF=y
     platform_allow:
       - native_sim/native/64
+    slow: true

@@ -11,6 +11,7 @@ tests:
     platform_allow:
       - why2025_badge/esp32p4/hpcore
   integration.display.transpose.cpu:
+    tags: variant
     platform_allow:
       - why2025_badge/esp32p4/hpcore
     extra_configs:

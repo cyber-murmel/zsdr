@@ -12,6 +12,7 @@ tests:
       - esp32s31_function_coreboard/esp32s31/hpcore
       - ues31s043h800v480c_u/esp32s31/hpcore
   integration.zsdr.diag16_api.s31.zerocopy:
+    tags: variant
     extra_configs:
       - CONFIG_ZSDR_DIAG16_ZEROCOPY=y
     platform_allow:
@@ -19,6 +20,7 @@ tests:
   # The half duplex layout (CONFIG_ZSDR_S31_HDX): the ring in TCM group 2, its descriptors and slab pool in the
   # receive mode's data in group 1, the stacks in group 3. The layout is checked after the link (CMakeLists.txt).
   integration.zsdr.diag16_api.s31.hdx:
+    tags: variant
     extra_configs:
       - CONFIG_ZSDR_S31_TXMEM=y
       - CONFIG_ZSDR_S31_HDX=y
@@ -28,11 +30,13 @@ tests:
   # stopped for it), in the capture bank layout and the half duplex one, and, in test_80_msps_with_the_other_core_busy,
   # with a loop through memory on CPU 1.
   integration.zsdr.diag16_api.s31.smp:
+    tags: variant
     extra_configs:
       - CONFIG_SMP=y
     platform_allow:
       - esp32s31_function_coreboard/esp32s31/hpcore
   integration.zsdr.diag16_api.s31.hdx.smp:
+    tags: variant
     extra_configs:
       - CONFIG_ZSDR_S31_TXMEM=y
       - CONFIG_ZSDR_S31_HDX=y

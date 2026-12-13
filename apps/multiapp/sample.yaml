@@ -23,6 +23,7 @@ tests:
   # On the desk with the boards attached (pytest/test_multiapp.py): the image and
   # its FAT volume (scripts/twister-flash.py), booting into hello from its file.
   sample.zsdr.multiapp.hil:
+    tags: variant
     platform_allow:
       - xiao_esp32s3/esp32s3/procpu
       - communicator_badge/esp32s3/procpu
@@ -38,6 +39,7 @@ tests:
     timeout: 600
   # The same, booting into wifitest (pytest/test_wifi.py). Needs an access point in range.
   sample.zsdr.multiapp.wifi.hil:
+    tags: variant
     platform_allow:
       - xiao_esp32s3/esp32s3/procpu
       - communicator_badge/esp32s3/procpu
@@ -53,6 +55,7 @@ tests:
     timeout: 600
   # The same, booting into micropython (pytest/test_micropython.py), which then has the REPL.
   sample.zsdr.multiapp.micropython.hil:
+    tags: variant
     platform_allow:
       - xiao_esp32s3/esp32s3/procpu
       - communicator_badge/esp32s3/procpu

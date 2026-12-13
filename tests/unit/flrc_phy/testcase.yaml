@@ -20,3 +20,4 @@ tests:
       - CONFIG_ZSDR_FLRC_PROF=y
     platform_allow:
       - native_sim/native/64
+    slow: true

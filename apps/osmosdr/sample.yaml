@@ -26,6 +26,7 @@ tests:
     integration_platforms:
       - esp32s31_function_coreboard/esp32s31/hpcore
   sample.zsdr.osmosdr.s31.loadlog:
+    tags: variant
     build_only: true
     platform_allow:
       - esp32s31_function_coreboard/esp32s31/hpcore
@@ -34,6 +35,7 @@ tests:
       - esp32s31_function_coreboard/esp32s31/hpcore
     extra_args: osmosdr_EXTRA_CONF_FILE=loadlog.conf
   sample.zsdr.osmosdr.s31.selftest:
+    tags: variant
     build_only: true
     platform_allow:
       - esp32s31_function_coreboard/esp32s31/hpcore
@@ -71,6 +73,7 @@ tests:
   # The WHY2025 badge's fallback link (uart.conf): UART0 to the P4 at 5 Mbaud instead of SDIO,
   # the image as before the gapless receiver, which needs SDIO.
   sample.zsdr.osmosdr.serial.uart_link:
+    tags: variant
     sysbuild: false
     platform_allow:
       - why2025_badge/esp32c6/hpcore
@@ -95,6 +98,7 @@ tests:
   # Receive from the C5's diagnostic-bus ring instead of the CPU-paced IQ estimator
   # (diag.conf); exercised by tests/regression/stream_gapless.
   sample.zsdr.osmosdr.serial.diag:
+    tags: variant
     sysbuild: false
     platform_allow:
       - waveshare_esp32c5_zero/esp32c5/hpcore
