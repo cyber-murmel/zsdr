@@ -164,7 +164,9 @@ Configuration
 *************
 
 The Kconfig options are ``APP_SX_POWER_DBM`` and ``APP_SX_FREQ_MHZ``. Also ``APP_RX_FREQ_MHZ``,
-``APP_RX_GAIN`` and ``APP_CAP_KB``. Per board settings are in ``boards/``.
+``APP_RX_GAIN`` and ``APP_CAP_KB``. Per board settings are in ``boards/``. ``rx.conf`` (``-DEXTRA_CONF_FILE=rx.conf``)
+builds the DevKitC as a receiver only: no transmitter, no DAC ring, about 12 KB more DRAM for the receiver's
+hot code and state. ``prof.conf`` adds the per-stage cycle profile (``sflrc rx prof``).
 
 Not built yet
 *************
