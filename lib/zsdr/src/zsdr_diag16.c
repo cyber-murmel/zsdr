@@ -210,7 +210,7 @@ struct diag16_run {
 	unsigned int div;
 };
 
-static inline uint64_t prod_get(void)
+static ALWAYS_INLINE uint64_t prod_get(void)
 {
 	uint32_t seq, high_word, low_word;
 
@@ -224,7 +224,7 @@ static inline uint64_t prod_get(void)
 	return ((uint64_t)high_word << 32) | low_word;
 }
 
-static inline void prod_set(uint64_t produced_bytes)
+static ALWAYS_INLINE void prod_set(uint64_t produced_bytes)
 {
 	st.prod_seq = st.prod_seq + 1U;
 	barrier_dmem_fence_full();

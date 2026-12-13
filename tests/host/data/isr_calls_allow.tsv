@@ -2,8 +2,3 @@
 # tests/host/test_isr_calls.py and, for the converted apps, by the build. Columns, tab separated: root, caller,
 # callee, reason. The entry covers the edge as reached from that root only. An entry whose root is in the image but
 # that no path from the root reaches fails. Each entry is a debt or a deliberate exception.
-#
-# ring_isr is the DMA ring interrupt of lib/zsdr/src/zsdr_diag16.c; its helpers prod_get() and prod_set() are plain
-# static inline functions, which the compiler may clone out of line, into the flash (a cache miss, no crash).
-ring_isr	ring_isr	prod_get	Debt: a static inline of zsdr_diag16.c the compiler cloned into the flash; fix: ALWAYS_INLINE
-ring_isr	ring_isr	prod_set	Debt: the same, prod_set()
