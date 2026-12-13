@@ -47,6 +47,9 @@ void sdrdsp_class_window(struct sdrdsp_class_cfg *cfg, uint32_t fs_hz, uint32_t 
 			 uint32_t bits_min, uint32_t bits_max, uint32_t tol_pct,
 			 uint32_t tol_samples);
 
+/** Samples @p bits take at @p rate_hz seen at @p fs_hz, rounded up (the lead-in a span needs). */
+uint32_t sdrdsp_class_lead_samples(uint32_t fs_hz, uint32_t rate_hz, uint32_t bits);
+
 /** var(p) / mean(p)^2 over the span's envelope samples, Q8 (0 when there are none). */
 uint32_t sdrdsp_span_env_q8(const struct sdrdsp_span *span);
 

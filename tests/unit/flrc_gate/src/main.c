@@ -453,6 +453,22 @@ ZTEST(flrc_gate, test_noise_at_a_low_level_does_not_look_constant)
 	}
 }
 
+ZTEST(flrc_gate, test_lead_in_and_window_follow_the_configured_preamble)
+{
+	struct sdrdsp_class_cfg short_pre = {0}, long_pre = {0};
+	const uint32_t fixed_bits = 21U + 32U + 16U;
+
+	/* 1 Mb/s at 2 MS/s: two samples a bit; the lead-in of 16 and of 32 preamble bits */
+	zassert_equal(sdrdsp_class_lead_samples(FS_HZ, 1000000, fixed_bits + 16U), 2U * 85U);
+	zassert_equal(sdrdsp_class_lead_samples(FS_HZ, 1000000, fixed_bits + 32U), 2U * 101U);
+	zassert_equal(sdrdsp_class_lead_samples(FS_HZ, 300000, 1), 7U, "rounded up");
+	/* the same payload behind a 32 bit preamble is 32 samples longer on air */
+	sdrdsp_class_window(&short_pre, FS_HZ, 1000000, 400U + 16U, 400U + 16U, 0, 0);
+	sdrdsp_class_window(&long_pre, FS_HZ, 1000000, 400U + 32U, 400U + 32U, 0, 0);
+	zassert_equal(long_pre.max_samples - short_pre.max_samples, 32U);
+	zassert_equal(long_pre.min_samples - short_pre.min_samples, 32U);
+}
+
 ZTEST(flrc_gate, test_resync_keeps_the_floor_and_drops_the_open_span)
 {
 	struct sdrdsp_gate gate;

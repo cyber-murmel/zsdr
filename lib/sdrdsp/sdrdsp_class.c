@@ -26,6 +26,11 @@ void sdrdsp_class_window(struct sdrdsp_class_cfg *cfg, uint32_t fs_hz, uint32_t 
 	cfg->max_samples = (uint32_t)high;
 }
 
+uint32_t sdrdsp_class_lead_samples(uint32_t fs_hz, uint32_t rate_hz, uint32_t bits)
+{
+	return (uint32_t)(((uint64_t)bits * fs_hz + rate_hz - 1U) / rate_hz);
+}
+
 /* Mean of the squares in the units of mean_sq: scaled before it is divided, so that a small
  * mean keeps its fraction. A sum too large to scale (a saturated one) is divided first. */
 static uint64_t mean_of_squares_scaled(uint64_t sum_p2, uint32_t samples)

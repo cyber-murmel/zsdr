@@ -89,8 +89,11 @@ config APP_FLRC_TX_PRERENDER_KB
 
 config APP_RX_FRAMES
 	int "Live receiver: frames queued for `sflrc rx frames`"
-	default 128
+	default 512
 	range 8 1024
+	help
+	  About 44 bytes a frame, in PSRAM. When the queue is full the oldest frame goes and
+	  `rx frames` says how many.
 
 config APP_RX_BURST_KB
 	int "Live receiver: burst FIFO in PSRAM, KiB"

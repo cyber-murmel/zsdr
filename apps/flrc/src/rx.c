@@ -46,6 +46,11 @@
 
 #define U(x) ((unsigned int)(x))
 
+/* The AGC preamble `rx start pre=` accepts, bits. */
+#define PRE_BITS_MIN_FLRC 8U
+#define PRE_BITS_MIN_GFSK 4U
+#define PRE_BITS_MAX      32U
+
 #if defined(CONFIG_SCHED_CPU_MASK)
 #define PIN_CPU(t, c) (void)k_thread_cpu_pin((t), (c))
 #else
@@ -150,7 +155,8 @@ static struct {
 	bool span_open; /* burst path: the framer is inside a span */
 	bool first, gap_pending;
 	uint32_t gaps, lost, lapped, full, fill_max;
-	uint32_t frames, ok, crc_bad, q_drop, seq, ring_ended;
+	uint32_t frames, ok, crc_bad, q_drop, q_drop_read, seq, ring_ended;
+	uint32_t t_start_ms, t_end_ms; /* uptime at the start of the loop, and at its end (0: running) */
 	uint64_t work_cyc, drain_cyc;
 	uint64_t burst_cyc, burst_samples, burst_mark;
 	bool in_burst; /* feeds that began or ended inside a burst */
@@ -481,8 +487,10 @@ static void phy_run(void)
 	if (ret == 0) {
 		trace_buf[0].wr = 0;
 		rx_state = RX_RUNNING;
+		rx.t_start_ms = k_uptime_get_32();
 		k_sem_give(&phy_ready);
 		rx_loop();
+		rx.t_end_ms = k_uptime_get_32();
 		rx_burst_stop();
 	}
 	ring_stop_wait();
@@ -557,7 +565,14 @@ static int parse_options(const struct shell *sh, size_t argc, char **argv, size_
 			shell_error(sh, "for %s", argv[idx]);
 			return -EINVAL;
 		}
-		if (strcmp(argv[idx], "tol") == 0) {
+		if (strcmp(argv[idx], "pre") == 0) {
+			if (num < (gfsk ? PRE_BITS_MIN_GFSK : PRE_BITS_MIN_FLRC) || num > PRE_BITS_MAX) {
+				shell_error(sh, "pre: AGC preamble bits, %u to %u", gfsk ?
+					    PRE_BITS_MIN_GFSK : PRE_BITS_MIN_FLRC, PRE_BITS_MAX);
+				return -EINVAL;
+			}
+			cfg->pre_bits = (uint8_t)num;
+		} else if (strcmp(argv[idx], "tol") == 0) {
 			cfg->sync_tol = (uint8_t)num;
 		} else if (strcmp(argv[idx], "fs") == 0) {
 			*fs_msps = num;
@@ -566,7 +581,7 @@ static int parse_options(const struct shell *sh, size_t argc, char **argv, size_
 		} else if (strcmp(argv[idx], "trig") == 0) {
 			cfg->trig_db = (uint8_t)num;
 		} else {
-			shell_error(sh, "unknown option: %s (sync nosync tol crc len hdr fs inv trig"
+			shell_error(sh, "unknown option: %s (sync nosync tol crc len hdr fs inv trig pre"
 					"%s)", argv[idx], gfsk ? " white" : "");
 			return -EINVAL;
 		}
@@ -617,11 +632,11 @@ static void print_started(const struct shell *sh, const struct flrc_phy_cfg *cfg
 			  size_t ring)
 {
 	shell_print(sh, "rx: running mode=%s rate_hz=%u fs=%u h_q12=%u bt_q8=%u hdr=%u len=%u crc=%u "
-			"white=%u inv=%u ring=%u hot=%u ringmem=%u",
+			"white=%u inv=%u pre=%u ring=%u hot=%u ringmem=%u",
 		    cfg->mode == FLRC_PHY_MODE_GFSK ? "gfsk" : "flrc", U(cfg->rate_hz), U(cfg->fs_hz),
 		    U(cfg->h_q12), U(cfg->bt_q8),
 		    cfg->header, U(cfg->length), U(cfg->crc), cfg->whiten, cfg->invert,
-		    U(cfg->ring_samples), U(hot), U(ring));
+		    U(cfg->pre_bits), U(cfg->ring_samples), U(hot), U(ring));
 }
 
 /*
@@ -727,9 +742,28 @@ static int cmd_stop(const struct shell *sh, size_t argc, char **argv)
 	return flrc_rx_stop(sh);
 }
 
+/* The trigger's counters, and the false starts a second over the time the loop has run. */
+static void print_d2_stats(const struct shell *sh, bool valid)
+{
+	struct gfsk_d2_stats trigger = {0};
+	const uint32_t end_ms = rx.t_end_ms != 0U ? rx.t_end_ms : k_uptime_get_32();
+	const uint32_t run_ms = rx.t_start_ms != 0U ? end_ms - rx.t_start_ms : 0U;
+
+	if (valid) {
+		gfsk_d2_get_stats(&phy.d2, &trigger);
+	}
+	shell_print(sh, "stats: d2_bursts=%u d2_false_starts=%u d2_false_samples=%u "
+			"d2_frame_ends=%u d2_tail_samples=%u d2_false_per_s_x100=%u",
+		    U(trigger.bursts), U(trigger.false_starts), U(trigger.false_samples),
+		    U(trigger.frame_ends), U(trigger.tail_samples),
+		    U(run_ms != 0U ? (uint32_t)((uint64_t)trigger.false_starts * 100000U / run_ms) : 0U));
+}
+
 /*
  * stats: lines of key=value pairs, the numbers in decimal.
- *  stats: running= mode= rate_hz= fs= ring= hot=
+ *  stats: running= mode= rate_hz= fs= pre= ring= hot=
+ *  stats: d2_bursts= d2_false_starts= d2_false_samples= d2_frame_ends= d2_tail_samples=
+ *         d2_false_per_s_x100= (the trigger, see gfsk_d2_get_stats())
  *  stats: frames= ok= crc_bad= syncs= aborted= overrun= dropped_syms= q_drop=
  *  stats: gaps= lost= lapped= ring_full= fill_max= ring_runs= ring_abandoned= ring_lost_pairs=
  *         ring_late_max= ring_stalls= ring_ended= err=
@@ -760,9 +794,11 @@ static int cmd_stats(const struct shell *sh, size_t argc, char **argv)
 		dps_x100 = drain_cyc * 100U / samples;
 		rt_x10 = (cps_x100 + dps_x100) * phy_cfg.fs_hz * 10U / sys_clock_hw_cycles_per_sec();
 	}
-	shell_print(sh, "stats: running=%u mode=%s rate_hz=%u fs=%u ring=%u hot=%u",
+	shell_print(sh, "stats: running=%u mode=%s rate_hz=%u fs=%u pre=%u ring=%u hot=%u",
 		    rx_state == RX_RUNNING, phy_cfg.mode == FLRC_PHY_MODE_GFSK ? "gfsk" : "flrc",
-		    U(phy_cfg.rate_hz), U(phy_cfg.fs_hz), U(phy_cfg.ring_samples), U(sizeof(hot_mem)));
+		    U(phy_cfg.rate_hz), U(phy_cfg.fs_hz), U(phy_cfg.pre_bits),
+		    U(phy_cfg.ring_samples), U(sizeof(hot_mem)));
+	print_d2_stats(sh, phy_valid);
 	shell_print(sh, "stats: frames=%u ok=%u crc_bad=%u syncs=%u aborted=%u overrun=%u "
 			"dropped_syms=%u q_drop=%u",
 		    U(phy_st->frames), U(rx.ok), U(rx.crc_bad), U(phy_st->syncs), U(phy_st->aborted),
@@ -792,7 +828,7 @@ static int cmd_stats(const struct shell *sh, size_t argc, char **argv)
  * frames [clear]: the queued frames, oldest first, one line each, then a summary.
  *  FRAME n=<seq> len=<bytes> crc=<ok|bad|none> rssi_cdb=<int> cfo_hz=<int> ppm=<int> slot=<u>
  *        serr=<u> chk=<crc32 of the whole payload, 8 hex> data=<first 16 bytes, hex>
- *  frames: printed=<n> q_drop=<n>
+ *  frames: printed=<n> q_drop=<n> dropped=<n> (dropped: since the last frames)
  */
 static int cmd_frames(const struct shell *sh, size_t argc, char **argv)
 {
@@ -815,7 +851,9 @@ static int cmd_frames(const struct shell *sh, size_t argc, char **argv)
 			    (int)rec.cfo_hz, (int)rec.ppm, U(rec.slot), U(rec.serr), U(rec.chk), hex);
 		printed++;
 	}
-	shell_print(sh, "frames: printed=%u q_drop=%u", U(printed), U(rx.q_drop));
+	shell_print(sh, "frames: printed=%u q_drop=%u dropped=%u", U(printed), U(rx.q_drop),
+		    U(rx.q_drop - rx.q_drop_read));
+	rx.q_drop_read = rx.q_drop;
 	return 0;
 }
 
@@ -866,8 +904,8 @@ static int cmd_trace(const struct shell *sh, size_t argc, char **argv)
 static const struct shell_static_entry rx_entries[] = {
 	SHELL_CMD_ARG(start, NULL,
 		      "flrc <kb/s> <bt|auto> | gfsk <kb/s> <h> <bt|auto> [white] [sync=hex] [nosync] "
-		      "[tol=n] [crc=n] [hdr=var|fixed] [len=n] [fs=2|4] [inv=0|1] [trig=dB]",
-		      cmd_start, 4, 12),
+		      "[tol=n] [crc=n] [hdr=var|fixed] [len=n] [fs=2|4] [inv=0|1] [trig=dB] [pre=bits]",
+		      cmd_start, 4, 13),
 	SHELL_CMD(stop, NULL, "Stop the receiver", cmd_stop),
 	SHELL_CMD(stats, NULL, "PHY, ring and CPU statistics", cmd_stats),
 	SHELL_CMD_ARG(frames, NULL, "[clear]: the queued frames, one line each", cmd_frames, 1, 1),

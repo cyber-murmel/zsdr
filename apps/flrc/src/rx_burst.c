@@ -39,9 +39,10 @@
 #define COPY_CHUNK 4096U
 #define BITS_CAP   2560U
 #define US_PER_S   1000000U
-/* The pre-roll covers the longest AGC preamble (32 bits), the FLRC preamble and sync word
- * (21 + 32), and the framer's warm-up (16 bits); the gate's own latency is at most two blocks. */
-#define PREROLL_BITS   (32U + 21U + 32U + 16U)
+/* The pre-roll covers the configured AGC preamble, the FLRC preamble and sync word (21 + 32),
+ * and the framer's warm-up (16 bits); the gate's own latency is at most two blocks. */
+#define PREROLL_FIXED_BITS (21U + 32U + 16U)
+#define AGC_BITS_DEFAULT   16U /* flrc_phy_cfg.pre_bits 0 */
 #define PREROLL_BLOCKS 3U
 #define MAX_LAG_SAMPLES (ZSDR_STAGE_WORDS / 4U) /* the trailing reader should not be lapped */
 #define FLRC_PRE_BITS  21U
@@ -50,9 +51,6 @@
 #define MIN_PAYLOAD_FLRC 6U
 #define MAX_PAYLOAD_FLRC 127U
 #define MAX_PAYLOAD_GFSK 255U
-#define PREAMBLE_MIN_FLRC 8U
-#define PREAMBLE_MIN_GFSK 4U
-#define PREAMBLE_MAX      32U
 #define WINDOW_TOL_PCT    10U
 #define RAMP_US           60U
 #define ENV_MAX_Q8        154U /* 0.6 */
@@ -195,8 +193,14 @@ static int count_air_bits_coded(const struct flrc_phy_cfg *cfg, uint8_t pre_bits
 	return (int)(start_bits + coded);
 }
 
-/* The window of the time on air: shortest frame (shortest preamble, shortest payload) to longest
- * (longest preamble, longest payload). */
+/* The AGC preamble the receiver is set for. */
+static uint8_t agc_bits(const struct flrc_phy_cfg *cfg)
+{
+	return cfg->pre_bits != 0U ? cfg->pre_bits : AGC_BITS_DEFAULT;
+}
+
+/* The window of the time on air: shortest frame (shortest payload) to longest (longest payload),
+ * both with the configured preamble. */
 static void derive_window(struct sdrdsp_class_cfg *cls, const struct flrc_phy_cfg *cfg,
 			  uint32_t block_samples)
 {
@@ -204,9 +208,8 @@ static void derive_window(struct sdrdsp_class_cfg *cls, const struct flrc_phy_cf
 	const uint8_t len_min = cfg->header ? (flrc ? MIN_PAYLOAD_FLRC : 1U) : cfg->length;
 	const uint8_t len_max = cfg->header ? (flrc ? MAX_PAYLOAD_FLRC : MAX_PAYLOAD_GFSK) :
 					      cfg->length;
-	const int bits_min =
-		count_air_bits_coded(cfg, flrc ? PREAMBLE_MIN_FLRC : PREAMBLE_MIN_GFSK, len_min);
-	const int bits_max = count_air_bits_coded(cfg, PREAMBLE_MAX, len_max);
+	const int bits_min = count_air_bits_coded(cfg, agc_bits(cfg), len_min);
+	const int bits_max = count_air_bits_coded(cfg, agc_bits(cfg), len_max);
 
 	bs.class_window = bits_min > 0 && bits_max > 0;
 	cls->min_samples = 0;
@@ -226,7 +229,8 @@ static uint32_t derive_preroll(const struct flrc_phy_cfg *cfg, uint32_t block_sa
 	if (bx->live.preroll_us != 0U) {
 		return us_to_samples(cfg->fs_hz, bx->live.preroll_us);
 	}
-	return (uint32_t)(((uint64_t)PREROLL_BITS * cfg->fs_hz + cfg->rate_hz - 1U) / cfg->rate_hz) +
+	return sdrdsp_class_lead_samples(cfg->fs_hz, cfg->rate_hz,
+					 PREROLL_FIXED_BITS + agc_bits(cfg)) +
 	       PREROLL_BLOCKS * block_samples;
 }
 
