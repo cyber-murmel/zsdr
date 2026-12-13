@@ -68,7 +68,6 @@ struct rs_slot {
 	uint16_t len;
 	uint8_t kind;
 	uint8_t state;
-	bool more; /* data slot: a further segment of the same node (one WebSocket message) follows */
 };
 
 struct rs_item {
@@ -86,7 +85,13 @@ struct rs_pool {
 	uint16_t rd_head, rd_n, rd[RS_MAX_SLOTS];   /* FIFO of ready data slots */
 	uint16_t ctl_head, ctl_n, ctl[RS_MAX_SLOTS]; /* FIFO of ready control slots */
 	uint32_t gen;      /* the generation the producer's slots must have */
-	bool node_open;    /* a segment with `more` went out, the node's last has not: nothing else may be sent between */
+	bool node_open;    /* a WebSocket message is open: its last segment (FIN) has not gone out, nothing else may be sent */
+	uint8_t msg_segs;  /* segments of the open message sent so far */
+	uint8_t msg_max;   /* a message ends after this many segments (1: every segment is a message) */
+	/** Writes the first byte of the segment's WebSocket header (RS_WS_PLACEHOLDER until now), set by the glue; when
+	 * set, rs_pop() also corrects the slot's sum by the byte's word. */
+	void (*ws_patch)(void *arg, uint16_t id, uint8_t byte0);
+	void *ws_patch_arg;
 	bool have_prod;    /* last_prod is valid */
 	uint32_t last_prod; /* prod_seq of the last data slot handed out */
 	/* counters */
@@ -117,17 +122,9 @@ int rs_take(struct rs_pool *pool);
 /** The producer filled the slot: `len` payload bytes, their sum, the generation and a count of its packets. */
 void rs_ready(struct rs_pool *pool, uint16_t id, uint16_t len, uint64_t sum, uint32_t gen, uint32_t prod_seq);
 
-/** As rs_ready() for a segment of a node: `more` is set on all but the node's last. The node goes out whole and
- * uninterrupted (rs_peek() serves no control slot and drops no stale slot between its segments). */
-void rs_ready_node(struct rs_pool *pool, uint16_t id, uint16_t len, uint64_t sum, uint32_t gen, uint32_t prod_seq,
-		   bool more);
-
-/** The first byte of the WebSocket frame header of segment `k` of a node of `n` segments, sent as one message
- * fragmented by RFC 6455: binary (FIN=0), continuations (FIN=0), the last continuation (FIN=1). */
-static inline uint8_t rs_ws_byte0(unsigned int k, unsigned int n)
-{
-	return (uint8_t)((k == 0U ? 0x02U : 0x00U) | (k + 1U == n ? 0x80U : 0x00U));
-}
+/** The first byte of every data segment's WebSocket header when the producer builds it: a whole binary message.
+ * rs_pop() decides the real one (see there) and has pool->ws_patch write it. */
+#define RS_WS_PLACEHOLDER 0x82U
 
 /** A control slot, or -1. */
 int rs_ctl_take(struct rs_pool *pool);
@@ -136,12 +133,13 @@ void rs_ctl_ready(struct rs_pool *pool, uint16_t id, uint16_t len, uint64_t sum)
 /** A taken slot that is not used after all. */
 void rs_put_back(struct rs_pool *pool, uint16_t id);
 
-/** The next slot to send (control before data, stale generations are recycled on the way), or false. While a node is
- * open only its next data slot is served, stale or not: all slots of a node share one generation, so a stale head
- * means a stale node, which is dropped whole. */
+/** The next slot to send (control before data, stale generations are recycled on the way), or false. While a message is
+ * open only the next data slot is served, stale or not: no control frame and no drop splits a message. */
 bool rs_peek(struct rs_pool *pool, struct rs_item *item);
 
-/** The item rs_peek() showed goes on the wire: it is in flight now. */
+/** The item rs_peek() showed goes on the wire: it is in flight now. A data slot becomes a segment of a WebSocket
+ * message: binary if none is open, else a continuation, with FIN unless the next ready slot (of the current
+ * generation) follows at once and fewer than msg_max segments are in the message. The byte goes through ws_patch. */
 void rs_pop(struct rs_pool *pool);
 
 /** The slot is acknowledged: free it once the MAC is done with it. */

@@ -44,7 +44,7 @@ RATES = [640000, 800000, 1000000, 1250000, 1600000, 2000000, 2500000, 3200000, 4
 FMIN, FMAX = 2200000000, 2900000000
 GAINS = ["auto", 0, 10, 20, 30, 40, 50, 60, 71]
 PKT_BYTES = 1360           # payload bytes of a data packet: one TCP segment of 20 + 1360 + 4 + 4 (WebSocket header) = 1388
-PKTS_PER_MSG = 3           # as the board: one ring node of three packets is one WebSocket message (the board sends it fragmented)
+PKTS_PER_MSG = 12          # as the board's cap (CONFIG_WEBSDR_WS_MSG_SEGMENTS): up to twelve packets are one WebSocket message
 PS = 10**12
 DEFAULT_WWW = Path(__file__).resolve().parents[3] / "web" / "zsdr-web" / "dist"
 BURST_MEAN_GAP_S = 0.25
