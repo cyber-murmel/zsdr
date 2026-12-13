@@ -8,8 +8,8 @@
 // or before the display rate is known. A change of the settings, or of activity, starts the window again and drops
 // the period it falls in: that period is partly the old state (the rows of the old FFT size are thrown away undrawn,
 // the first frame after a hidden tab records the whole gap). A real board answers a change or a reconnect after a
-// while, so the window also waits for the first rows of the new state (at most MAX_WAIT_FOR_ROWS_S) and drops the
-// period they come in. No Quick here: unit tested.
+// while, so the window also waits for the first rows of the new state, counted from the period after the change (at
+// most MAX_WAIT_FOR_ROWS_S), and drops the period they come in. No Quick here: unit tested.
 #pragma once
 
 #include <QString>
@@ -62,6 +62,7 @@ private:
     QString describe(const Rates &rates) const;
 
     Settings m_settings;
+    bool m_straddling_period = false;
     bool m_waiting_for_rows = false;
     double m_waited_s = 0;
     double m_window_s = 0;

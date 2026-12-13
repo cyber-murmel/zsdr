@@ -21,6 +21,7 @@ void PerfWarning::reset()
 void PerfWarning::restart(const Settings &settings)
 {
     m_settings = settings;
+    m_straddling_period = settings.active;
     m_waiting_for_rows = settings.active;
     m_waited_s = 0;
     m_window.clear();
@@ -38,6 +39,12 @@ void PerfWarning::note(const Settings &given, const Period &period)
     m_settings.display_hz = settings.display_hz;
     if (!settings.active || period.seconds <= 0)
         return;
+    if (m_straddling_period) {
+        // The period of the change holds rows of the old state and, after a wasm load or a throttled tab, a gap of
+        // any length: it neither ends the wait nor counts into it.
+        m_straddling_period = false;
+        return;
+    }
     if (m_waiting_for_rows) {
         // The first rows of the new state come when the board has answered; the period they come in is partly the
         // old state, so it is dropped too.

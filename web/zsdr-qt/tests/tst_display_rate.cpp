@@ -9,7 +9,9 @@ class TstDisplayRate : public QObject
 
 private slots:
     void isZeroBeforeTheFirstProbe();
-    void aBusyProbeDoesNotLowerTheRate();
+    void aProbeOfAnIdleLoopLowersTheRate();
+    void probesOfABusyLoopDoNotLowerTheRate();
+    void aBusyFirstProbeIsTakenAndLaterProbesRaiseIt();
     void aSlowerDisplayIsFollowedOnceTheOldProbesAreGone();
     void probesThatAreNotPositiveAreIgnored();
 };
@@ -19,21 +21,40 @@ void TstDisplayRate::isZeroBeforeTheFirstProbe()
     QCOMPARE(DisplayRate().hz(), 0.0);
 }
 
-void TstDisplayRate::aBusyProbeDoesNotLowerTheRate()
+void TstDisplayRate::aProbeOfAnIdleLoopLowersTheRate()
 {
     DisplayRate rate;
-    rate.note(59.8);
-    rate.note(41);
+    rate.note(60, 1);
+    for (int i = 0; i < DisplayRate::PROBES_KEPT; i++)
+        rate.note(30, 2);   // Energy Saver: 30 Hz with an idle loop
+    QCOMPARE(rate.hz(), 30.0);
+}
+
+void TstDisplayRate::probesOfABusyLoopDoNotLowerTheRate()
+{
+    DisplayRate rate;
+    rate.note(60, 1);
+    for (int i = 0; i < 2 * DisplayRate::PROBES_KEPT; i++)
+        rate.note(30, 25);   // 25 ms draws: every probe reads 30 Hz, the display still is 60 Hz
+    QCOMPARE(rate.hz(), 60.0);
+}
+
+void TstDisplayRate::aBusyFirstProbeIsTakenAndLaterProbesRaiseIt()
+{
+    DisplayRate rate;
+    rate.note(30, 25);
+    QCOMPARE(rate.hz(), 30.0);
+    rate.note(60, 1);
     QCOMPARE(rate.hz(), 60.0);
 }
 
 void TstDisplayRate::aSlowerDisplayIsFollowedOnceTheOldProbesAreGone()
 {
     DisplayRate rate;
-    rate.note(144);
+    rate.note(144, 1);
     for (int i = 0; i < DisplayRate::PROBES_KEPT; i++) {
         QCOMPARE(rate.hz(), 144.0);
-        rate.note(60);
+        rate.note(60, 1);
     }
     QCOMPARE(rate.hz(), 60.0);
 }
@@ -41,8 +62,8 @@ void TstDisplayRate::aSlowerDisplayIsFollowedOnceTheOldProbesAreGone()
 void TstDisplayRate::probesThatAreNotPositiveAreIgnored()
 {
     DisplayRate rate;
-    rate.note(0);
-    rate.note(-5);
+    rate.note(0, 1);
+    rate.note(-5, 1);
     QCOMPARE(rate.hz(), 0.0);
 }
 

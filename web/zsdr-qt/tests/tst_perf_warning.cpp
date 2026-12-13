@@ -15,6 +15,8 @@ private slots:
     void judgesAfterAWindowOfSecondsWhateverThePeriodLength();
     void theFirstPeriodAfterAStartIsDropped();
     void waitsForTheFirstRowsOfTheNewState();
+    void aLongFirstPeriodNeitherEndsNorCountsIntoTheWait();
+    void rowsOfTheOldStateInThePeriodOfAChangeDoNotEndTheWait();
     void aBoardThatSendsNothingIsJudgedAfterTheWait();
     void namesTheStageThatLosesMoreWhenBothFallShort();
     void hysteresisKeepsTheWarningUntilTheRateIsNearlyBack();
@@ -40,11 +42,22 @@ void feed(PerfWarning &perf, const PerfWarning::Settings &settings, int periods,
                              frame_ms});
 }
 
-// Past the first, dropped period and the window.
+// Past the dropped period of the start, the dropped period of the first rows and the window.
 void settle(PerfWarning &perf, const PerfWarning::Settings &settings, double drawn, double frame_ms,
             double received = -1)
 {
-    feed(perf, settings, 1 + int(PerfWarning::WINDOW_S), drawn, frame_ms, received);
+    feed(perf, settings, 2 + int(PerfWarning::WINDOW_S), drawn, frame_ms, received);
+}
+
+// Periods that must not raise a warning, checked after every one of them: a warning that comes and goes between two
+// checks of the end state is no better.
+void feedQuiet(PerfWarning &perf, const PerfWarning::Settings &settings, int periods, double drawn, double frame_ms,
+               double received = -1, double period_s = 1.0)
+{
+    for (int i = 0; i < periods; i++) {
+        feed(perf, settings, 1, drawn, frame_ms, received, period_s);
+        QVERIFY2(perf.text().isEmpty(), qPrintable(perf.text()));
+    }
 }
 
 }   // namespace
@@ -81,7 +94,7 @@ void TstPerfWarning::namesTheBoardWhenTheRowsDoNotArrive()
 void TstPerfWarning::judgesAfterAWindowOfSecondsWhateverThePeriodLength()
 {
     PerfWarning perf;
-    feed(perf, RUNNING, 1, 5, 16.7, 5, 0.5);   // dropped
+    feed(perf, RUNNING, 2, 5, 16.7, 5, 0.5);   // dropped: the start, the first rows
     feed(perf, RUNNING, 5, 5, 16.7, 5, 0.5);   // 2.5 s: not yet
     QVERIFY(perf.text().isEmpty());
     feed(perf, RUNNING, 1, 5, 16.7, 5, 0.5);   // 3 s of 10 rows/s
@@ -101,21 +114,37 @@ void TstPerfWarning::theFirstPeriodAfterAStartIsDropped()
 void TstPerfWarning::waitsForTheFirstRowsOfTheNewState()
 {
     PerfWarning perf;
-    feed(perf, RUNNING, 3, 0, 16.7, 0);   // nothing arrives yet
-    feed(perf, RUNNING, 1, 60, 16.7, 20, 0.5);   // the first rows of a partial period: dropped
-    feed(perf, RUNNING, 3, 60, 16.7);
-    QVERIFY(perf.text().isEmpty());
-    perf.note({1024, 60, true, 60}, {1.0, 0, 0, 16.7});   // a change: the wait starts again
-    feed(perf, {1024, 60, true, 60}, 2, 0, 16.7, 0);
-    feed(perf, {1024, 60, true, 60}, 4, 60, 16.7);
-    QVERIFY(perf.text().isEmpty());
+    feedQuiet(perf, RUNNING, 4, 0, 16.7, 0);   // the start, then nothing arrives yet
+    feedQuiet(perf, RUNNING, 1, 60, 16.7, 20, 0.5);   // the first rows of a partial period: dropped
+    feedQuiet(perf, RUNNING, 3, 60, 16.7);
+    const PerfWarning::Settings lowered{1024, 60, true, 60};
+    feedQuiet(perf, lowered, 1, 0, 16.7, 0);   // a change: the wait starts again
+    feedQuiet(perf, lowered, 2, 0, 16.7, 0);
+    feedQuiet(perf, lowered, 5, 60, 16.7);
+}
+
+void TstPerfWarning::aLongFirstPeriodNeitherEndsNorCountsIntoTheWait()
+{
+    PerfWarning perf;
+    feedQuiet(perf, RUNNING, 1, 0, 0, 0, 30.0);   // the wasm load: 30 s without rows
+    feedQuiet(perf, RUNNING, 2, 0, 16.7, 0);   // the board is still silent: the wait has only begun
+    feedQuiet(perf, RUNNING, 6, 60, 16.7);
+}
+
+void TstPerfWarning::rowsOfTheOldStateInThePeriodOfAChangeDoNotEndTheWait()
+{
+    PerfWarning perf;
+    feedQuiet(perf, RUNNING, 5, 60, 16.7);
+    const PerfWarning::Settings lowered{1024, 60, true, 60};
+    feedQuiet(perf, lowered, 1, 0, 16.7);   // the old rows still arriving in the period of the change
+    feedQuiet(perf, lowered, 2, 0, 16.7, 0);   // the new state is not there yet
+    feedQuiet(perf, lowered, 5, 60, 16.7);
 }
 
 void TstPerfWarning::aBoardThatSendsNothingIsJudgedAfterTheWait()
 {
     PerfWarning perf;
-    feed(perf, RUNNING, int(PerfWarning::MAX_WAIT_FOR_ROWS_S), 0, 16.7, 0);
-    QVERIFY(perf.text().isEmpty());
+    feedQuiet(perf, RUNNING, 1 + int(PerfWarning::MAX_WAIT_FOR_ROWS_S), 0, 16.7, 0);
     feed(perf, RUNNING, int(PerfWarning::WINDOW_S), 0, 16.7, 0);
     QCOMPARE(perf.text(), QString("60 rows/s set, 0 of 60 rows/s received: the board, link or DSP is the limit"));
 }

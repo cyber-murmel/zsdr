@@ -955,7 +955,6 @@ PERF_QUIET_MS = 8000   # more than the 3 s window and the dropped first period
 PERF_WARNING_TEXT = re.compile(
     rf"^{PERF_ROWS_PER_S} rows/s set, \d+ of {PERF_ROWS_PER_S} rows/s drawn: lower FFT size or Rows/s$")
 PERF_BOARD_ANSWER_MS = 700   # a real board answers a reconnect or a change after 0.5 s and more
-PERF_FAST_ROWS_PER_S = 240   # more rows than any display has frames: the display rate is the limit of the frames
 # Remembers every warning the page shows from the first moment on.
 PERF_SEEN_INIT = """
 window.perf_seen = [];
@@ -988,15 +987,25 @@ def test_rows_the_machine_cannot_draw_warn_with_the_limit_and_lowering_the_rate_
     assert errors == []
 
 
-def test_the_display_rate_is_measured_and_is_the_frame_limit(mock_url, open_page, alone):
-    page, errors = open_running(open_page, mock_url)
+# A display of 30 Hz: every callback of requestAnimationFrame comes on every other refresh.
+SLOW_DISPLAY_INIT = """
+{
+  const raf = window.requestAnimationFrame.bind(window);
+  window.requestAnimationFrame = (callback) => setTimeout(() => raf(callback), 25);
+}
+"""
+SLOW_DISPLAY_HZ = (20, 40)
+
+
+def test_the_measured_display_rate_is_the_frame_limit(mock_url, open_page, alone):
+    page, errors = open_page(mock_url, init_script=PERF_SEEN_INIT + SLOW_DISPLAY_INIT)
+    page.wait_for_function(f"window.zsdr && window.zsdr.qt_rows >= {ROWS_WANTED}", timeout=LOAD_TIMEOUT_MS)
     page.wait_for_function("window.zsdr.qt_display_hz > 0", timeout=PERF_WARNING_TIMEOUT_MS)
-    assert 20 <= page.evaluate("window.zsdr.qt_display_hz") <= 500
-    page.evaluate("window.zsdr.configure({ rows_per_s: %d })" % PERF_FAST_ROWS_PER_S)
+    low, high = SLOW_DISPLAY_HZ
+    assert low <= page.evaluate("window.zsdr.qt_display_hz") <= high
     page.wait_for_timeout(PERF_QUIET_MS * 2)
-    # The frames wanted are the rows/s or the display rate, whichever is less: a page that draws a frame per refresh
-    # is not short of 240 frames/s.
-    assert not re.search(r"frames/s", page.evaluate("window.zsdr.qt_perf_warning"))
+    # 60 rows/s on a display of 30 Hz draw 30 frames/s: all that there is. A limit of a fixed 60 would warn.
+    assert perf_seen(page) == []
     assert errors == []
 
 

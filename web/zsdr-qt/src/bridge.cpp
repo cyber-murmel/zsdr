@@ -422,7 +422,7 @@ void Bridge::onVisibility(bool hidden)
 
 void Bridge::onDisplayHz(double hertz)
 {
-    m_display_rate.note(hertz);
+    m_display_rate.note(hertz, m_main_load.value("draw_mean_ms").toDouble());
     hook().set("qt_display_hz", m_display_rate.hz());
 }
 
