@@ -11,6 +11,7 @@ project(flrc_gate_unit)
 
 set(SDRDSP_LIB ${CMAKE_CURRENT_LIST_DIR}/../../../lib/sdrdsp)
 
-target_sources(app PRIVATE src/main.c ${SDRDSP_LIB}/sdrdsp_gate.c ${SDRDSP_LIB}/sdrdsp_class.c)
+target_sources(app PRIVATE src/main.c ${SDRDSP_LIB}/sdrdsp_gate.c ${SDRDSP_LIB}/sdrdsp_class.c
+  ${SDRDSP_LIB}/sdrdsp_servo.c)
 target_include_directories(app PRIVATE
   ${CMAKE_CURRENT_LIST_DIR}/../../../include ${CMAKE_CURRENT_LIST_DIR}/../../common/include)

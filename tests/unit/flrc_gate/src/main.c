@@ -1,11 +1,11 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * Unit test of the burst gate and the span classifier (lib/sdrdsp): open and
+ * Unit test of the burst gate, the span classifier and the gate servo (lib/sdrdsp): open and
  * close thresholds, hysteresis, hang, pre-roll at the start of the stream, a floor that freezes
  * while a span is open, the same events whatever the size of the feeds, the length window, the
- * envelope metric of FM, noise and multi tone bursts, and overlong spans with the floor
- * re-baselined.
+ * envelope metric of FM, noise and multi tone bursts, overlong spans with the floor re-baselined,
+ * and the servo on counts and on a synthetic stream.
  */
 
 #include <math.h>
@@ -378,4 +378,184 @@ ZTEST(flrc_gate, test_overlong_span_is_reported_once_and_the_floor_rebaselined)
 	zassert_true(nth(&log, SDRDSP_GATE_CLOSE, 0)->span.overlong);
 	zassert_true(nth(&log, SDRDSP_GATE_CLOSE, 0)->span.end <= 4000U + 20000U + HANG + 4U * BLOCK);
 	zassert_equal(count_kind(&log, SDRDSP_GATE_OPEN), 1U, "the carrier does not reopen it");
+}
+
+/* ------------------------------------------------------------------ servo */
+
+static struct sdrdsp_servo_cfg servo_cfg(void)
+{
+	struct sdrdsp_servo_cfg cfg;
+
+	sdrdsp_servo_cfg_default(&cfg);
+	return cfg;
+}
+
+static void servo_second(struct sdrdsp_servo *servo, uint32_t *now_ms, uint32_t ok,
+			 uint32_t shorts, uint32_t longs)
+{
+	for (uint32_t k = 0; k < ok; k++) {
+		sdrdsp_servo_note(servo, SDRDSP_CLASS_OK);
+	}
+	for (uint32_t k = 0; k < shorts; k++) {
+		sdrdsp_servo_note(servo, SDRDSP_CLASS_SHORT);
+	}
+	for (uint32_t k = 0; k < longs; k++) {
+		sdrdsp_servo_note(servo, SDRDSP_CLASS_LONG);
+	}
+	*now_ms += 1000U;
+	(void)sdrdsp_servo_tick(servo, *now_ms);
+}
+
+ZTEST(flrc_gate, test_servo_stays_at_the_floor_on_noise_and_sparse_frames)
+{
+	struct sdrdsp_servo servo;
+	const struct sdrdsp_servo_cfg cfg = servo_cfg();
+	uint32_t now = 0;
+
+	sdrdsp_servo_init(&servo, &cfg, now);
+	for (unsigned int s = 0; s < 60U; s++) {
+		servo_second(&servo, &now, 0, 0, 0); /* pure noise: no spans */
+	}
+	zassert_equal(servo.open_mdb, cfg.min_mdb);
+	for (unsigned int s = 0; s < 60U; s++) {
+		servo_second(&servo, &now, 3, 0, 0); /* sparse good frames: ratio of rejects 0 */
+	}
+	zassert_equal(servo.open_mdb, cfg.min_mdb, "ratcheted to %u", servo.open_mdb);
+	/* a lone reject now and then is under the target */
+	for (unsigned int s = 0; s < 60U; s++) {
+		servo_second(&servo, &now, 1, 5, 0);
+	}
+	zassert_equal(servo.open_mdb, cfg.min_mdb);
+}
+
+ZTEST(flrc_gate, test_servo_rises_clamps_and_recovers_slowly)
+{
+	struct sdrdsp_servo servo;
+	const struct sdrdsp_servo_cfg cfg = servo_cfg();
+	uint32_t now = 0, previous;
+
+	sdrdsp_servo_init(&servo, &cfg, now);
+	for (unsigned int s = 0; s < 4U; s++) {
+		previous = servo.open_mdb;
+		servo_second(&servo, &now, 0, 200, 0);
+		zassert_equal(servo.open_mdb, previous + cfg.up_mdb, "up a window");
+	}
+	for (unsigned int s = 0; s < 20U; s++) {
+		servo_second(&servo, &now, 0, 200, 0);
+	}
+	zassert_equal(servo.open_mdb, cfg.max_mdb, "clamped at the maximum");
+	for (unsigned int s = 0; s < 4U; s++) {
+		servo_second(&servo, &now, 0, 0, 0);
+	}
+	zassert_equal(servo.open_mdb, cfg.max_mdb - 4U * cfg.down_mdb_per_s, "slow fall");
+	for (unsigned int s = 0; s < 60U; s++) {
+		servo_second(&servo, &now, 0, 0, 0);
+	}
+	zassert_equal(servo.open_mdb, cfg.min_mdb, "recovered to the minimum");
+	zassert_equal(sdrdsp_servo_close_q8(&servo) < sdrdsp_servo_open_q8(&servo), true);
+}
+
+ZTEST(flrc_gate, test_servo_raises_on_long_rejects_and_overruns_under_the_target)
+{
+	struct sdrdsp_servo servo;
+	const struct sdrdsp_servo_cfg cfg = servo_cfg();
+	uint32_t now = 0;
+
+	sdrdsp_servo_init(&servo, &cfg, now);
+	servo_second(&servo, &now, 4, 0, 6); /* 6 rejects a second, long ones dominate */
+	zassert_equal(servo.open_mdb, cfg.min_mdb + cfg.up_mdb);
+	servo_second(&servo, &now, 6, 0, 4); /* long ones a minority: falls */
+	zassert_true(servo.open_mdb < cfg.min_mdb + cfg.up_mdb);
+	sdrdsp_servo_note_overrun(&servo);
+	now += 1000U;
+	zassert_true(sdrdsp_servo_tick(&servo, now));
+	zassert_true(servo.open_mdb > cfg.min_mdb + cfg.up_mdb - cfg.down_mdb_per_s);
+}
+
+static void synth_chunk(int16_t *out, uint64_t pos, uint32_t count, bool interference)
+{
+	const double amp = sqrt(7.0 * NOISE_P);
+
+	for (uint32_t k = 0; k < count; k++) {
+		const uint64_t at = pos + k;
+		double re = SIGMA * test_rng_gauss(), im = SIGMA * test_rng_gauss();
+
+		if (interference && at % 5000U < 200U) {
+			re += amp * cos(ZSDR_TAU * 0.1 * (double)(at % 5000U));
+			im += amp * sin(ZSDR_TAU * 0.1 * (double)(at % 5000U));
+		}
+		out[2U * k] = clip16(re);
+		out[2U * k + 1U] = clip16(im);
+	}
+}
+
+struct servo_run {
+	struct sdrdsp_class_cfg class_cfg;
+	struct sdrdsp_servo servo;
+	uint32_t verdicts[SDRDSP_CLASS_N];
+};
+
+static void on_span(void *ctx, const struct sdrdsp_gate_event *event)
+{
+	struct servo_run *run = ctx;
+	enum sdrdsp_class_verdict verdict;
+
+	if (event->kind != SDRDSP_GATE_CLOSE) {
+		return;
+	}
+	verdict = sdrdsp_class_judge(&run->class_cfg, &event->span, NULL);
+	run->verdicts[verdict]++;
+	sdrdsp_servo_note(&run->servo, verdict);
+}
+
+/* Runs @p seconds of the synthetic stream through gate, classifier and servo. */
+static void run_stream(struct sdrdsp_gate *gate, struct servo_run *run, uint64_t *pos,
+		       uint32_t seconds, bool interference)
+{
+	static int16_t chunk[2U * 4096U];
+	const uint64_t end = *pos + (uint64_t)seconds * FS_HZ;
+
+	while (*pos < end) {
+		const uint32_t ms = (uint32_t)(*pos / (FS_HZ / 1000U));
+
+		synth_chunk(chunk, *pos, 4096, interference);
+		sdrdsp_gate_feed(gate, chunk, 4096, on_span, run);
+		*pos += 4096U;
+		if (sdrdsp_servo_tick(&run->servo, ms)) {
+			sdrdsp_gate_set_levels(gate, sdrdsp_servo_open_q8(&run->servo),
+					       sdrdsp_servo_close_q8(&run->servo));
+		}
+	}
+}
+
+ZTEST(flrc_gate, test_servo_on_a_stream_with_interference)
+{
+	struct sdrdsp_gate gate;
+	struct servo_run run = {0};
+	struct sdrdsp_servo_cfg cfg = servo_cfg();
+	uint64_t pos = 0;
+	uint32_t shorts_before;
+
+	/* frames of 200 to 1000 bits at 500 kb/s: pulses of 200 samples are too short */
+	sdrdsp_class_window(&run.class_cfg, FS_HZ, 500000, 200, 1000, 10, 2U * BLOCK);
+	cfg.window_ms = 100;
+	sdrdsp_servo_init(&run.servo, &cfg, 0);
+	gate_setup(&gate, 0, 0);
+	sdrdsp_gate_set_levels(&gate, sdrdsp_servo_open_q8(&run.servo),
+			       sdrdsp_servo_close_q8(&run.servo));
+
+	run_stream(&gate, &run, &pos, 1, false); /* noise alone: nothing opens */
+	zassert_equal(run.verdicts[SDRDSP_CLASS_SHORT], 0U, "noise opened the gate");
+	zassert_equal(run.servo.open_mdb, cfg.min_mdb);
+
+	run_stream(&gate, &run, &pos, 1, true); /* 400 pulses a second at 9 dB */
+	zassert_true(run.verdicts[SDRDSP_CLASS_SHORT] > 20U, "pulses were not rejected");
+	zassert_true(run.servo.open_mdb > 9000U && run.servo.open_mdb <= cfg.max_mdb,
+		     "threshold at %u mdB", run.servo.open_mdb);
+	shorts_before = run.verdicts[SDRDSP_CLASS_SHORT];
+
+	run_stream(&gate, &run, &pos, 1, true); /* settled: few get through */
+	zassert_true(run.verdicts[SDRDSP_CLASS_SHORT] - shorts_before < 120U,
+		     "still %u rejects", run.verdicts[SDRDSP_CLASS_SHORT] - shorts_before);
+	zassert_true(run.servo.open_mdb <= cfg.max_mdb);
 }

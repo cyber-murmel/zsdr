@@ -12,9 +12,10 @@ set(SDRDSP_PIE_SOURCES
   ${CMAKE_CURRENT_LIST_DIR}/sdrdsp_pie_run.c
 )
 set(SDRDSP_PIE_ASM ${CMAKE_CURRENT_LIST_DIR}/sdrdsp_pie.S)
-# The burst gate and the span classifier (sdrdsp_gate.h, sdrdsp_class.h): plain C, built
+# The burst gate, the span classifier and the servo (sdrdsp_gate.h, sdrdsp_class.h): plain C, built
 # with CONFIG_ZSDR_SDRDSP_GATE.
 set(SDRDSP_GATE_SOURCES
   ${CMAKE_CURRENT_LIST_DIR}/sdrdsp_gate.c
   ${CMAKE_CURRENT_LIST_DIR}/sdrdsp_class.c
+  ${CMAKE_CURRENT_LIST_DIR}/sdrdsp_servo.c
 )
