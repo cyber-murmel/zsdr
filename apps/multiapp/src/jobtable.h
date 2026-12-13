@@ -199,7 +199,8 @@ static inline int jobs_state(const struct jobs_table *table, int app, int loaded
 	if (slot->stopping || (slot->queued_stop > 0U && app == loaded)) {
 		return JOBS_STOPPING;
 	}
-	if (app == loaded) {
+	/* The app is loaded before its main() has started: it runs once the start job is done. */
+	if (app == loaded && !slot->starting) {
 		return JOBS_RUNNING;
 	}
 	if (slot->starting || slot->queued_run > 0U) {

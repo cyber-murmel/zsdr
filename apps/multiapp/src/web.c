@@ -603,7 +603,7 @@ static void act_run(struct http_response_ctx *rsp, const struct webproto_request
 		reply_error(rsp, 409, "in use", who);
 		return;
 	}
-	if (other[0] != '\0' && multiapp_web_unload_gate(false) != 0) {
+	if (multiapp_web_unload_gate(false) != 0) {
 		reply_error(rsp, 409, "busy: a command of the running app is not finished", NULL);
 		return;
 	}

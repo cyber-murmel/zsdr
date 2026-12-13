@@ -135,7 +135,7 @@ def test_a_shell_run_of_the_loaded_app_restarts_it(driver):
         fin 2 0
         state 2 2
     """)
-    assert out == ["ann 0", "plan RUN", "state running", "state running"]
+    assert out == ["ann 0", "plan RUN", "state starting", "state running"]
 
 
 def test_a_restart_of_an_app_in_use_without_force_is_refused(driver):
@@ -237,6 +237,17 @@ def test_the_state_follows_the_job_before_it_runs(driver):
         err 1
     """)
     assert out == ["ann 0", "state starting", "state running", "plan RUN", "state starting", "state stopped", "err -12"]
+
+
+def test_the_app_that_is_loaded_still_starts_until_its_start_job_is_done(driver):
+    out = driver("""
+        ann run 1 0
+        begin run 1 0 0 0
+        state 1 1
+        fin 1 0
+        state 1 1
+    """)
+    assert out == ["ann 0", "plan RUN", "state starting", "state running"]
 
 
 def test_a_run_clears_the_old_error_and_a_failed_boot_start_is_remembered(driver):

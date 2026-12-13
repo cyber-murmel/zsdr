@@ -2,6 +2,7 @@
 """apps/multiapp/src/webproto.h: the wire format of the web build's list of apps. The header is pure C, so a
 small driver is compiled with gcc and its output is checked here. Also static checks of web/index.html."""
 
+import errno
 import json
 import re
 import shutil
@@ -71,6 +72,8 @@ PROGRAM = textwrap.dedent("""\
         } else if (argv[1][0] == 's') {
             printf("%d %d %d %d\\n", webproto_stop_has_work(0), webproto_stop_has_work(1), webproto_stop_has_work(2),
                    webproto_stop_has_work(3));
+        } else if (argv[1][0] == 't') {
+            printf("%s\\n", webproto_error_text(atoi(argv[2])));
         } else if (argv[1][0] == 'r') {
             printf("%d %d %d %d\\n", webproto_run_status(0, 0), webproto_run_status(1, 0),
                    webproto_run_status(1, 1), webproto_run_status(0, 1));
@@ -115,6 +118,12 @@ def driver(tmp_path_factory):
 def test_parse_request(driver, body, expect):
     ret, app, force = driver("p", body).split("|")
     assert (int(ret), app, int(force)) == expect
+
+
+def test_a_start_refused_by_the_disk_gate_has_its_own_text(driver):
+    text = driver("t", str(-errno.ETXTBSY))
+    assert text != driver("t", "-9999")
+    assert "disk" in text and EM_DASH not in text
 
 
 def test_run_status(driver):

@@ -795,7 +795,7 @@ cd75f756	apps/ubertooth	#include "../../../tests/unit/ubertooth/src/txref.h"	The
 73c4c5180342	apps/multiapp	"%s: log messages are still queued, not unloaded"	Message of the web host's stop, unload or start path of loadable apps, new with the web build
 73c4c5180342	apps/multiapp	"%s: the app that had this command is gone"	Message of the web host's stop, unload or start path of loadable apps, new with the web build
 73c4c5180342	apps/multiapp	"%s: the board is about to reboot, try again after it"	Message of the web host's stop, unload or start path of loadable apps, new with the web build
-73c4c5180342	apps/multiapp	"%s: the failed start could not be unloaded (%d)"	Message of the web host's stop, unload or start path of loadable apps, new with the web build
+73c4c5180342	apps/multiapp	"%s: the failed start (%d) could not be unloaded (%d)"	Message of the web host's stop, unload or start path of loadable apps, new with the web build
 73c4c5180342	apps/multiapp	"%s: threads keep appearing, not unloaded"	Message of the web host's stop, unload or start path of loadable apps, new with the web build
 73c4c5180342	apps/multiapp	",\"description\":"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
 73c4c5180342	apps/multiapp	",\"error\":"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
@@ -838,6 +838,7 @@ cd75f756	apps/ubertooth	#include "../../../tests/unit/ubertooth/src/txref.h"	The
 73c4c5180342	apps/multiapp	"\\u%04x"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
 73c4c5180342	apps/multiapp	"]}"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
 73c4c5180342	apps/multiapp	"a client began to use the app while the change waited, nothing was changed"	Message of the web host's stop, unload or start path of loadable apps, new with the web build
+73c4c5180342	apps/multiapp	"a disk command (copy, remove, format) is not finished, try again after it"	Message of the web host's stop, unload or start path of loadable apps, new with the web build
 73c4c5180342	apps/multiapp	"a shell command of the app does not return"	Message of the web host's stop, unload or start path of loadable apps, new with the web build
 73c4c5180342	apps/multiapp	"app"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
 73c4c5180342	apps/multiapp	"application/json"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build

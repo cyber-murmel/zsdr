@@ -71,6 +71,8 @@ static inline const char *webproto_error_text(int err)
 		return "the app did not start";
 	case -ETIMEDOUT:
 		return "the app did not end in time";
+	case -ETXTBSY:
+		return "a disk command (copy, remove, format) is not finished, try again after it";
 	case -EADDRINUSE:
 		return "a client began to use the app while the change waited, nothing was changed";
 	default:

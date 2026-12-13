@@ -744,6 +744,19 @@ def test_a_failed_start_that_cannot_be_unloaded_says_so():
     assert "return start_unload(" in function_body(apps, "int multiapp_start(")
 
 
+def test_a_failed_start_that_cannot_be_unloaded_logs_the_error_of_the_start_too():
+    body = function_body((MULTIAPP / "src/apps.c").read_text(), "static int start_unload(")
+    failed = body[body.index("if (unload_ret != 0)"):body.index("return start_ret")]
+    assert "LOG_ERR" in failed and "start_ret" in failed
+
+
+def test_the_log_drain_is_for_the_web_build_only():
+    body = function_body((MULTIAPP / "src/apps.c").read_text(), "static int ext_unload(")
+    before = body[:body.index("ret = multiapp_log_drain(")]
+    assert before.rstrip().endswith("if (IS_ENABLED(CONFIG_MULTIAPP_WEB)) {"), "the other images unload as before"
+    assert body.index("llext_unload(ext)") > body.index("multiapp_log_drain(")
+
+
 def test_the_app_stop_closes_the_ways_in_before_its_stop_hook():
     apps = (MULTIAPP / "src/apps.c").read_text()
     entrances = function_body(apps, "static int app_close_entrances(")

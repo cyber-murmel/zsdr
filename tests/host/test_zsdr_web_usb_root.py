@@ -255,6 +255,8 @@ RUN_JOB_PROGRAM = textwrap.dedent("""\
         try("run failed", JOBS_PLAN_RUN, -5, 1);
         try("start none running", JOBS_PLAN_RUN, 0, 0);
         try("reboot", JOBS_PLAN_RUN, 1, 1);
+        try("start failed none running", JOBS_PLAN_RUN, -5, 0);
+        try("reboot none running", JOBS_PLAN_RUN, 1, 0);
         /* a command runs: nothing is stopped, whatever the app, and the command is not disturbed */
         loaded_def = &some_app;
         next_plan = JOBS_PLAN_STOP;
@@ -266,6 +268,18 @@ RUN_JOB_PROGRAM = textwrap.dedent("""\
         }
         usb_disk_command_end();
         printf("after busy %d\\n", usb_disk_unload_check(true));
+        usb_disk_unload_reopen();
+        /* a command runs and no app does: a start that could end in a reboot waits too */
+        loaded_def = NULL;
+        next_plan = JOBS_PLAN_RUN;
+        next_ret = 1;
+        (void)usb_disk_command_begin();
+        {
+            struct job job = { JOB_RUN, "other" };
+            printf("busy start ret %d\\n", run_app_job(&job));
+        }
+        usb_disk_command_end();
+        printf("after busy start %d\\n", usb_disk_unload_check(false));
         return 0;
     }
 """)
@@ -284,7 +298,8 @@ def test_the_host_opens_the_gate_after_every_job_but_a_reboot_and_refuses_a_busy
     out = subprocess.run([str(exe)], check=True, capture_output=True, text=True).stdout.splitlines()
     assert out == ["stop ok ret 0 gate 0", "stop failed ret -5 gate 0", "switch ok ret 0 gate 0",
                    "run failed ret -5 gate 0", "start none running ret 0 gate 0", "reboot ret 1 gate -16",
-                   "busy ret -26", "after busy 0"]
+                   "start failed none running ret -5 gate 0", "reboot none running ret 1 gate -16",
+                   "busy ret -26", "after busy 0", "busy start ret -26", "after busy start 0"]
 
 
 def test_force_does_not_override_the_gate_and_the_early_checks_ask_it_first():
@@ -292,13 +307,16 @@ def test_force_does_not_override_the_gate_and_the_early_checks_ask_it_first():
     run = apps[apps.index("static int run_app_job"):]
     run = run[:run.index("\n}\n")]
     assert run.index("multiapp_web_unload_gate(true)") < run.index("request_now(") and "-ETXTBSY" in run
-    gate_if = run[run.index("if (old != NULL"):run.index("-ETXTBSY")]
-    assert "force" not in gate_if, "force does not override the gate"
+    gate_if = run[run.index("if (multiapp_web_unload_gate(true)"):run.index("-ETXTBSY")]
+    assert "force" not in gate_if and "old" not in gate_if, "force does not override the gate, and every run takes it"
     web = (REPO / "apps/multiapp/src/web.c").read_text()
     for act in ("static void act_run", "static void act_stop"):
         body = web[web.index(act):]
         body = body[:body.index("\n}\n")]
         assert body.index("multiapp_web_unload_gate(false)") < body.index("_async(") and "409" in body
+    run_gate = web[web.index("static void act_run"):]
+    run_gate = run_gate[:run_gate.index("\n}\n")]
+    assert "other[0] != '\\0' && multiapp_web_unload_gate" not in run_gate, "a start with none running asks too"
 
 
 def test_the_gate_belongs_to_the_host_not_to_an_app():

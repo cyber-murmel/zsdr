@@ -1054,11 +1054,17 @@ static int ext_unload(const char *name, struct llext **ext, bool constructors_ra
 	work_barrier();
 	roots_drop(target);
 	stages_drop(target);
-	/* Last of all: nothing of the extension runs now, so no message that points into it can be added. */
-	ret = multiapp_log_drain(thread_waits_for_unload, MULTIAPP_LOG_DRAIN_MS);
-	if (ret != 0) {
-		LOG_ERR("%s: log messages are still queued, not unloaded", name);
-		return ret;
+	/*
+	 * Last of all: nothing of the extension runs now, so no message that points into it can be added. Only the
+	 * web build waits: on an image whose shell is on USB a failed start at boot, before USB is up, would wait
+	 * for the full bound and then not unload.
+	 */
+	if (IS_ENABLED(CONFIG_MULTIAPP_WEB)) {
+		ret = multiapp_log_drain(thread_waits_for_unload, MULTIAPP_LOG_DRAIN_MS);
+		if (ret != 0) {
+			LOG_ERR("%s: log messages are still queued, not unloaded", name);
+			return ret;
+		}
 	}
 	return llext_unload(ext);
 }
@@ -1384,7 +1390,7 @@ static int start_unload(const struct multiapp_embedded *app, bool constructors_r
 	unload_ret = ext_unload(app->name, &loaded, constructors_ran);
 	loaded = NULL;
 	if (unload_ret != 0) {
-		LOG_ERR("%s: the failed start could not be unloaded (%d)", app->name, unload_ret);
+		LOG_ERR("%s: the failed start (%d) could not be unloaded (%d)", app->name, start_ret, unload_ret);
 		return unload_ret;
 	}
 	return start_ret;
@@ -1975,7 +1981,6 @@ static int run_app_job(const struct job *job)
 	char who[MULTIAPP_WEB_WHO_BYTES];
 	/* The app a stop names, or the one that runs when it names none (the worker alone changes it). */
 	int target = job->operation == JOB_STOP && job->name[0] == '\0' ? app_index(loaded_def) : job_app(job);
-	const struct multiapp_embedded *old = loaded_def;
 	bool in_use = loaded_def != NULL && multiapp_web_app_in_use(loaded_def->name, who, sizeof(who));
 	enum jobs_plan plan = job_begin(job, in_use);
 	int ret;
@@ -1990,9 +1995,9 @@ static int run_app_job(const struct job *job)
 	if (plan == JOBS_PLAN_REFUSE_CLOSED) {
 		return -ESHUTDOWN;
 	}
-	/* A disk command holds the unload of a running app off, whatever `force` says; a start with none running
-	 * unloads nothing and needs no gate. */
-	if (old != NULL && multiapp_web_unload_gate(true) != 0) {
+	/* A disk command holds off the unload of a running app and the reboot that a failed start ends in,
+	 * whatever `force` says. */
+	if (multiapp_web_unload_gate(true) != 0) {
 		job_end(target, -ETXTBSY);
 		return -ETXTBSY;
 	}
