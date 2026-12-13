@@ -2,6 +2,7 @@
 
 add_subdirectory_ifdef(CONFIG_ZSDR zsdr)
 add_subdirectory_ifdef(CONFIG_ZSDR_IEEE802154 ieee802154)
+add_subdirectory_ifdef(CONFIG_ZSDR_SDRDSP sdrdsp)
 add_subdirectory_ifdef(CONFIG_ZSDR_LORA lora)
 add_subdirectory_ifdef(CONFIG_ZIGBEE_ZNP zigbee)
 add_subdirectory_ifdef(CONFIG_ZSDR_BOOT_SELECT boot_select)

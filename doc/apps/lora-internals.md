@@ -184,8 +184,8 @@ feeds synthetic noise (or one frame) through the receiver with the CCOUNT profil
 and by part (front end, window, FFT, peak search, rest), the share of real time and the budget (60 cycles
 per sample at 4 MS/s, 120 at 2 MS/s), and windows per symbol by state (1 in DETECT). `front_parts`
 splits the front end into the conditioning (`fe`: DC, gain, carrier offset, I/Q) and the resampler
-(`rs`). `slora pietest` runs the vector kernels of `lib/lora/lora_pie.S` against their C
-models (`lib/lora/lora_pie_model.c`, which the host build runs too) and prints PASS or FAIL (all
+(`rs`). `slora pietest` runs the vector kernels (`lib/lora/lora_pie.S`, the generic `sdr_pie_*` in `lib/sdrdsp/sdrdsp_pie.S`) against their C
+models (`lora_pie_model.c`, `sdrdsp_pie_model.c`, which the host build runs too) and prints PASS or FAIL (all
 diffs 0) and the cycles of each.
 
 The S3 build runs the hot loops on the vector unit (PIE; `CONFIG_ZSDR_LORA_PIE_FFT` for the FFT,

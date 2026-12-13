@@ -13,6 +13,7 @@ if(NOT CONFIG_ZSDR_AS_EXTENSION)
   endif()
   if(CONFIG_ZSDR_LORA_PIE_KERN)
     zephyr_library_sources(${CMAKE_CURRENT_LIST_DIR}/lora_pie.S ${CMAKE_CURRENT_LIST_DIR}/lora_pie_model.c)
+    # The generic kernels are the library lib/sdrdsp (ZSDR_SDRDSP_PIE_KERN, selected by this option).
     zephyr_library_compile_definitions(LORA_PHY_PIE_KERN)
   endif()
   zephyr_library_compile_definitions_ifdef(CONFIG_ZSDR_LORA_IRAM LORA_PHY_IRAM)

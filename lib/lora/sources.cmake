@@ -2,9 +2,13 @@
 #
 # The soft LoRa receiver's sources, for its own build and for apps that compile it in.
 
+# The generic int16 DSP it uses (its C sources; none without the S3 kernels, which extensions do not use).
+include(${CMAKE_CURRENT_LIST_DIR}/../sdrdsp/sources.cmake)
+
 set(LORA_SOURCES
   ${CMAKE_CURRENT_LIST_DIR}/lora_phy.c
   ${CMAKE_CURRENT_LIST_DIR}/lora_tx.c
+  ${SDRDSP_SOURCES}
 )
 # One pass over every input sample: the resampler and the FFT are the hot path.
 set_source_files_properties(${CMAKE_CURRENT_LIST_DIR}/lora_phy.c PROPERTIES COMPILE_OPTIONS -O3)

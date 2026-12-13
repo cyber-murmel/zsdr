@@ -182,7 +182,7 @@ struct lora_phy_cfg {
 	uint8_t fe_decim;
 };
 
-/* The halfband decimator (lib/lora/lora_phy.c, kernel lora_pie_hb): 23 taps, Q15, 12 nonzero ones at
+/* The halfband decimator (lib/lora/lora_phy.c, kernel sdr_pie_hb): 23 taps, Q15, 12 nonzero ones at
  * the even indices and the centre. It works on blocks of at most LORA_HB_BLK input samples. */
 #define LORA_HB_BLK  128U
 #define LORA_HB_SCR  96U /* samples (complex) of each of the two scratch streams: even and odd input samples */

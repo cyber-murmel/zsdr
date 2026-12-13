@@ -117,3 +117,15 @@
 602aa72029c6	apps/lora	#include <zsdr/zsdr_cal.h>	Header for the new crystal calibration code (cal.c, cal_math.c, main.c); no message
 602aa72029c6	apps/lora	#include <stddef.h>	Header for the new crystal calibration code (cal.c, cal_math.c, main.c); no message
 602aa72029c6	apps/lora	"SXFEI seq=%ld hz=%d"	Output line parsed by the host tool lora_cap.py txcal (frequency error of the frame just received); the format is the contract, so it stays a literal
+25f7c167	include	"=a"	The clamps asm of lora_sat16 moved to sdr_sat16 in include/zsdr/sdrdsp.h (lib/sdrdsp extraction), the same instruction; not a message
+25f7c167	include	"a"	The clamps asm of lora_sat16 moved to sdr_sat16 in include/zsdr/sdrdsp.h (lib/sdrdsp extraction), the same instruction; not a message
+25f7c167	include	"clamps %0, %1, 15"	The clamps asm of lora_sat16 moved to sdr_sat16 in include/zsdr/sdrdsp.h (lib/sdrdsp extraction), the same instruction; not a message
+25f7c167	lib/lora	"=a"	The clamps asm of lora_sat16 moved to sdr_sat16 in include/zsdr/sdrdsp.h (lib/sdrdsp extraction), the same instruction; not a message
+25f7c167	lib/lora	"a"	The clamps asm of lora_sat16 moved to sdr_sat16 in include/zsdr/sdrdsp.h (lib/sdrdsp extraction), the same instruction; not a message
+25f7c167	lib/lora	"clamps %0, %1, 15"	The clamps asm of lora_sat16 moved to sdr_sat16 in include/zsdr/sdrdsp.h (lib/sdrdsp extraction), the same instruction; not a message
+25f7c167	include	#include <math.h>	The generic DSP header include/zsdr/sdrdsp.h (moved from lora_dsp.h) needs the math functions of its inline helpers
+25f7c167	include	#include <string.h>	The generic DSP header include/zsdr/sdrdsp.h keeps the includes lora_dsp.h had for the helpers it took over
+25f7c167	include	#include <zsdr/zsdr_dsp.h>	sdr_taps_init in sdrdsp.h uses zsdr_bessel_i0f and zsdr_sinc, as lora_dsp.h did
+25f7c167	lib/lora	#include <zsdr/sdrdsp.h>	lora_dsp.h includes the generic DSP header it took the helpers from
+25f7c167	lib/lora	"lora_pie_rs_g's history index"	Static assert message; the kernel is now sdr_pie_rs_g (lib/sdrdsp), a rename
+25f7c167	lib/lora	"sdr_pie_rs_g's history index"	Static assert message; the kernel is now sdr_pie_rs_g (lib/sdrdsp), a rename
