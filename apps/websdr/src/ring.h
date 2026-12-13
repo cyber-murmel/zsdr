@@ -37,11 +37,22 @@ void ring_kick(void);
 
 #else
 
-static inline int ring_attach(int s) { (void)s; return -ENOTSUP; }
+static inline int ring_attach(int ws_sock) { (void)ws_sock; return -ENOTSUP; }
 static inline void ring_detach(void) {}
 static inline bool ring_active(void) { return false; }
-static inline void ring_run_start(const struct radio_state *s, uint64_t b, uint64_t r) { (void)s; (void)b; (void)r; }
-static inline void ring_node(const uint8_t *p, uint64_t i, bool (*v)(void *), void *a) { (void)p; (void)i; (void)v; (void)a; }
+static inline void ring_run_start(const struct radio_state *state, uint64_t boot_index, uint64_t ring_index)
+{
+	(void)state;
+	(void)boot_index;
+	(void)ring_index;
+}
+static inline void ring_node(const uint8_t *payload, uint64_t index, bool (*valid)(void *), void *arg)
+{
+	(void)payload;
+	(void)index;
+	(void)valid;
+	(void)arg;
+}
 static inline void ring_run_end(void) {}
 static inline void ring_kick(void) {}
 

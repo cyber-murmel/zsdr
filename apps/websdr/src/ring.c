@@ -156,38 +156,38 @@ static struct peer peers[NPEERS];
 static unsigned int peer_next;
 static struct k_spinlock peer_lock;
 
-static void peer_learn(const uint8_t *ip, bool v6, const uint8_t *mac)
+static void peer_learn(const uint8_t *address, bool is_v6, const uint8_t *mac)
 {
-	const size_t n = v6 ? 16U : 4U;
+	const size_t address_bytes = is_v6 ? 16U : 4U;
 	k_spinlock_key_t key = k_spin_lock(&peer_lock);
-	struct peer *p = NULL;
+	struct peer *peer = NULL;
 
 	for (unsigned int i = 0; i < NPEERS; i++) {
-		if (peers[i].valid && peers[i].v6 == v6 && memcmp(peers[i].ip, ip, n) == 0) {
-			p = &peers[i];
+		if (peers[i].valid && peers[i].v6 == is_v6 && memcmp(peers[i].ip, address, address_bytes) == 0) {
+			peer = &peers[i];
 			break;
 		}
 	}
-	if (p == NULL) {
-		p = &peers[peer_next];
+	if (peer == NULL) {
+		peer = &peers[peer_next];
 		peer_next = (peer_next + 1U) % NPEERS;
-		memset(p->ip, 0, sizeof(p->ip));
-		memcpy(p->ip, ip, n);
-		p->v6 = v6;
-		p->valid = true;
+		memset(peer->ip, 0, sizeof(peer->ip));
+		memcpy(peer->ip, address, address_bytes);
+		peer->v6 = is_v6;
+		peer->valid = true;
 	}
-	memcpy(p->mac, mac, 6);
+	memcpy(peer->mac, mac, 6);
 	k_spin_unlock(&peer_lock, key);
 }
 
-static bool peer_find(const uint8_t *ip, bool v6, uint8_t *mac)
+static bool peer_find(const uint8_t *address, bool is_v6, uint8_t *mac)
 {
-	const size_t n = v6 ? 16U : 4U;
+	const size_t address_bytes = is_v6 ? 16U : 4U;
 	k_spinlock_key_t key = k_spin_lock(&peer_lock);
 	bool found = false;
 
 	for (unsigned int i = 0; i < NPEERS; i++) {
-		if (peers[i].valid && peers[i].v6 == v6 && memcmp(peers[i].ip, ip, n) == 0) {
+		if (peers[i].valid && peers[i].v6 == is_v6 && memcmp(peers[i].ip, address, address_bytes) == 0) {
 			memcpy(mac, peers[i].mac, 6);
 			found = true;
 			break;
@@ -199,17 +199,17 @@ static bool peer_find(const uint8_t *ip, bool v6, uint8_t *mac)
 
 #if defined(CONFIG_WEBSDR_RING_ISR_ACK)
 /* A pure in sequence ACK of the attached connection: into the sender, the frame is ours. Interrupt context, CPU0. */
-WS_ISR_FN static bool isr_ack(const struct dwmac_rx_frame *f)
+WS_ISR_FN static bool isr_ack(const struct dwmac_rx_frame *frame)
 {
-	struct rt_ack a;
+	struct rt_ack peer_ack;
 	k_spinlock_key_t key;
-	const uint32_t t0 = k_cycle_get_32();
+	const uint32_t start_cycles = k_cycle_get_32();
 	int32_t since;
 	enum rt_ack_res res;
-	uint32_t dt;
+	uint32_t cycles;
 
 	apc.rcv_nxt = (uint32_t)atomic_get(&ext.rcv_nxt);
-	switch (ap_parse(f->data, f->len, &apc, &a)) {
+	switch (ap_parse(frame->data, frame->len, &apc, &peer_ack)) {
 	case AP_ACK:
 		break;
 	case AP_FLAGS:
@@ -231,9 +231,9 @@ WS_ISR_FN static bool isr_ack(const struct dwmac_rx_frame *f)
 		isr_st.rej_state++;
 		return false;
 	}
-	/* t0 was read before the lock: a refresh of the pair on another CPU can put clk_cyc after it */
-	since = (int32_t)(t0 - clk_cyc);
-	res = rt_ack_in(&rt, &a, clk_ms + k_cyc_to_ms_floor32(since > 0 ? (uint32_t)since : 0U));
+	/* start_cycles was read before the lock: a refresh of the pair on another CPU can put clk_cyc after it */
+	since = (int32_t)(start_cycles - clk_cyc);
+	res = rt_ack_in(&rt, &peer_ack, clk_ms + k_cyc_to_ms_floor32(since > 0 ? (uint32_t)since : 0U));
 	if (res == RT_ACK_IGNORED) {
 		/* old, from the future or not an ACK: the stack sees it as before */
 		k_spin_unlock(&lock, key);
@@ -243,13 +243,13 @@ WS_ISR_FN static bool isr_ack(const struct dwmac_rx_frame *f)
 	atomic_set(&ext.snd_una, (atomic_val_t)rt.una);
 	k_spin_unlock(&lock, key);
 	isr_woke = true;
-	net_buf_unref(f->buf);
-	dt = k_cycle_get_32() - t0;
+	net_buf_unref(frame->buf);
+	cycles = k_cycle_get_32() - start_cycles;
 	isr_st.claimed++;
-	isr_st.cyc_sum += dt;
+	isr_st.cyc_sum += cycles;
 	isr_st.cyc_n++;
-	if (dt > isr_st.cyc_max) {
-		isr_st.cyc_max = dt;
+	if (cycles > isr_st.cyc_max) {
+		isr_st.cyc_max = cycles;
 	}
 	return true;
 }
@@ -272,41 +272,41 @@ WS_ISR_FN static void rx_batch(const struct device *dev, unsigned int claimed, v
 
 /* The frames to port 80 (the page and the stream): the source MAC of the peer or of the router in front of it. Claims
  * the pure ACKs of the attached connection (isr_ack()), nothing else. */
-WS_ISR_FN static bool rx_hook(const struct device *dev, const struct dwmac_rx_frame *f, void *user)
+WS_ISR_FN static bool rx_hook(const struct device *dev, const struct dwmac_rx_frame *frame, void *user)
 {
-	const uint8_t *d = f->data;
-	const uint8_t *ip, *tcp;
+	const uint8_t *bytes = frame->data;
+	const uint8_t *ip_header, *tcp;
 	uint16_t type;
 
 	ARG_UNUSED(dev);
 	ARG_UNUSED(user);
 #if defined(CONFIG_WEBSDR_RING_ISR_ACK)
-	if (isr_on && atomic_get(&isr_armed) != 0 && isr_ack(f)) {
+	if (isr_on && atomic_get(&isr_armed) != 0 && isr_ack(frame)) {
 		return true;
 	}
 #endif
-	if (f->len < TF_HDR4_LEN) {
+	if (frame->len < TF_HDR4_LEN) {
 		return false;
 	}
-	type = (uint16_t)((d[12] << 8) | d[13]);
-	ip = d + TF_ETH_LEN;
+	type = (uint16_t)((bytes[12] << 8) | bytes[13]);
+	ip_header = bytes + TF_ETH_LEN;
 	if (type == 0x0800U) {
-		const unsigned int ihl = (ip[0] & 0xfU) * 4U;
+		const unsigned int ihl = (ip_header[0] & 0xfU) * 4U;
 
-		if ((ip[0] >> 4) != 4U || ip[9] != 6U || f->len < TF_ETH_LEN + ihl + TF_TCP_LEN) {
+		if ((ip_header[0] >> 4) != 4U || ip_header[9] != 6U || frame->len < TF_ETH_LEN + ihl + TF_TCP_LEN) {
 			return false;
 		}
-		tcp = ip + ihl;
+		tcp = ip_header + ihl;
 		if (((tcp[2] << 8) | tcp[3]) == 80) {
-			peer_learn(ip + 12, false, d + 6);
+			peer_learn(ip_header + 12, false, bytes + 6);
 		}
-	} else if (type == 0x86ddU && f->len >= TF_HDR6_LEN) {
-		if (ip[6] != 6U) {
+	} else if (type == 0x86ddU && frame->len >= TF_HDR6_LEN) {
+		if (ip_header[6] != 6U) {
 			return false;
 		}
-		tcp = ip + TF_IP6_LEN;
+		tcp = ip_header + TF_IP6_LEN;
 		if (((tcp[2] << 8) | tcp[3]) == 80) {
-			peer_learn(ip + 8, true, d + 6);
+			peer_learn(ip_header + 8, true, bytes + 6);
 		}
 	}
 	return false;
@@ -339,7 +339,7 @@ static void hdr_put(uint8_t id)
 /* ---- the control slots ---- */
 
 /* The bytes `d` of the stream, whole, for the control path. Under the caller's care of the order. */
-static int ctl_put(const void *a, size_t alen, const void *b, size_t blen)
+static int ctl_put(const void *first, size_t alen, const void *second, size_t blen)
 {
 	const size_t total = alen + blen;
 	k_spinlock_key_t key;
@@ -363,9 +363,9 @@ static int ctl_put(const void *a, size_t alen, const void *b, size_t blen)
 		return -EAGAIN;
 	}
 	seg = seg_of((uint16_t)id);
-	memcpy(seg, a, alen);
+	memcpy(seg, first, alen);
 	if (blen != 0U) {
-		memcpy(seg + alen, b, blen);
+		memcpy(seg + alen, second, blen);
 	}
 	sys_cache_data_flush_range(seg, total);
 	key = k_spin_lock(&lock);
@@ -377,26 +377,26 @@ static int ctl_put(const void *a, size_t alen, const void *b, size_t blen)
 
 /* ---- the stack's hook ---- */
 
-static void ops_ack(void *user, const struct net_tcp_ext_ack *a)
+static void ops_ack(void *user, const struct net_tcp_ext_ack *ext_ack)
 {
-	struct rt_ack ra;
+	struct rt_ack ack;
 	k_spinlock_key_t key;
 
 	ARG_UNUSED(user);
-	ra.seq = a->seq;
-	ra.ack = a->ack;
-	ra.win = a->win;
-	ra.len = a->len;
-	ra.flags = a->flags & (RT_FIN | RT_SYN | RT_RST); /* the same bits as the TCP header */
-	ra.nsack = a->nsack;
-	memcpy(ra.sack, a->sack, sizeof(ra.sack));
+	ack.seq = ext_ack->seq;
+	ack.ack = ext_ack->ack;
+	ack.win = ext_ack->win;
+	ack.len = ext_ack->len;
+	ack.flags = ext_ack->flags & (RT_FIN | RT_SYN | RT_RST); /* the same bits as the TCP header */
+	ack.nsack = ext_ack->nsack;
+	memcpy(ack.sack, ext_ack->sack, sizeof(ack.sack));
 	key = k_spin_lock(&lock);
 	if (rt_ready && !detached) {
-		(void)rt_ack_in(&rt, &ra, k_uptime_get_32());
+		(void)rt_ack_in(&rt, &ack, k_uptime_get_32());
 		atomic_set(&ext.snd_una, (atomic_val_t)rt.una);
 	} else if (!rt_ready) {
 		/* between the attach and rt_init: the latest one is applied when rt is ready */
-		pend_ack = ra;
+		pend_ack = ack;
 		pend_valid = true;
 	}
 	k_spin_unlock(&lock, key);
@@ -455,9 +455,9 @@ static const struct net_tcp_ext_ops ops = {
 
 static void tx_done(void *arg)
 {
-	const uint32_t v = (uint32_t)(uintptr_t)arg;
-	const uint16_t slot = (uint16_t)(v & 0xffffU);
-	const uint8_t hid = (uint8_t)(v >> 16);
+	const uint32_t packed = (uint32_t)(uintptr_t)arg;
+	const uint16_t slot = (uint16_t)(packed & 0xffffU);
+	const uint8_t hid = (uint8_t)(packed >> 16);
 	k_spinlock_key_t key = k_spin_lock(&lock);
 	const bool blocked = ctl_blocked;
 
@@ -473,73 +473,81 @@ static void tx_done(void *arg)
 }
 
 /* one frame of the batch: the header stamped, the descriptor of the MAC filled in */
-static void build_frame(struct dwmac_tx_frame *fr, const struct rt_tx *tx, uint8_t hid)
+static void build_frame(struct dwmac_tx_frame *frame, const struct rt_tx *plan, uint8_t hid)
 {
-	uint8_t *h = hdr_buf[hid];
+	uint8_t *header = hdr_buf[hid];
 	uint16_t slot = NO_SLOT;
 	uint64_t sum = 0U;
 	uint16_t paylen = 0U;
 	uint8_t flags = TF_ACK;
 	uint32_t win = (uint32_t)atomic_get(&ext.rcv_wnd);
 
-	if (tx->kind == RT_TX_NEW || tx->kind == RT_TX_RETX) {
-		struct rs_slot *s = &slot_meta[tx->slot];
+	if (plan->kind == RT_TX_NEW || plan->kind == RT_TX_RETX) {
+		struct rs_slot *meta = &slot_meta[plan->slot];
 
-		slot = tx->slot;
-		paylen = tx->len;
-		if (tx->kind == RT_TX_NEW && tx->loss && s->kind == RS_DATA) {
+		slot = plan->slot;
+		paylen = plan->len;
+		if (plan->kind == RT_TX_NEW && plan->loss && meta->kind == RS_DATA) {
 			/* this core never read the slot's last line since its producer wrote it, but be sure */
 			const uintptr_t end = (uintptr_t)seg_of(slot) + paylen;
 			const uintptr_t first = ROUND_DOWN(end - 1U, 64U) - 64U;
 
 			sys_cache_data_invd_range((void *)first, ROUND_UP(end, 64U) - first);
-			(void)tf_mark_loss(seg_of(slot), paylen, &s->sum);
+			(void)tf_mark_loss(seg_of(slot), paylen, &meta->sum);
 		}
-		sum = s->sum;
+		sum = meta->sum;
 		flags |= TF_PSH;
 	}
-	(void)tf_stamp(&tmpl, h, tx->seq, (uint32_t)atomic_get(&ext.rcv_nxt), (uint16_t)MIN(win, 65535U), flags, paylen,
+	(void)tf_stamp(&tmpl, header, plan->seq, (uint32_t)atomic_get(&ext.rcv_nxt), (uint16_t)MIN(win, 65535U), flags, paylen,
 		       sum, ip_id++);
-	fr->b1 = h;
-	fr->l1 = tmpl.len;
-	fr->b2 = slot == NO_SLOT ? NULL : seg_of(slot);
-	fr->l2 = paylen;
-	fr->done = tx_done;
-	fr->arg = (void *)(uintptr_t)(((uint32_t)hid << 16) | slot);
-	fr->stamp = NULL;
+	frame->b1 = header;
+	frame->l1 = tmpl.len;
+	frame->b2 = slot == NO_SLOT ? NULL : seg_of(slot);
+	frame->l2 = paylen;
+	frame->done = tx_done;
+	frame->arg = (void *)(uintptr_t)(((uint32_t)hid << 16) | slot);
+	frame->stamp = NULL;
 }
 
 /* A context packet or nothing, ordered behind the control path's replies (stream.c control()). */
 /* fault injection (`ring drop`): frames the MAC never gets are released as a sent one is; returns what is left */
-static unsigned int drop_filter(struct dwmac_tx_frame *fr, unsigned int n)
+static unsigned int drop_filter(struct dwmac_tx_frame *frames, unsigned int frame_count)
 {
 	unsigned int kept = 0U;
 
 	if (drop_inj.permille == 0U) {
-		return n;
+		return frame_count;
 	}
-	for (unsigned int i = 0; i < n; i++) {
+	for (unsigned int i = 0; i < frame_count; i++) {
 		if (rt_drop_hit(&drop_inj)) {
 			dropped_frames++;
-			tx_done(fr[i].arg);
+			tx_done(frames[i].arg);
 		} else {
-			fr[kept++] = fr[i];
+			frames[kept++] = frames[i];
 		}
 	}
 	return kept;
 }
 
-static void context_tick(struct radio_state *rs, bool *ctx_valid, uint8_t *epoch, int64_t *last_ctx, uint8_t *count)
+/* what the sender thread remembers of the context packets it queued */
+struct ctx_progress {
+	bool valid;      /* a context went out on this connection */
+	uint8_t epoch;   /* the settings generation of the last context */
+	int64_t last_ms; /* uptime of the last context */
+	uint8_t count;   /* the context packet counter */
+};
+
+static void context_tick(struct radio_state *state, struct ctx_progress *ctx)
 {
 	static uint32_t words[STREAM_CTX_WORDS];
 	static uint8_t frame[4 + STREAM_CTX_WORDS * 4U];
-	size_t hl;
+	size_t header_bytes;
 	const int64_t now = k_uptime_get();
 	bool changed;
-	int n;
+	int word_count;
 
-	changed = !*ctx_valid || (uint8_t)rs->gen != *epoch;
-	if (!(changed || atomic_get(&stream_ctx_req) != 0 || now - *last_ctx >= STREAM_CTX_PERIOD_MS)) {
+	changed = !ctx->valid || (uint8_t)state->gen != ctx->epoch;
+	if (!(changed || atomic_get(&stream_ctx_req) != 0 || now - ctx->last_ms >= STREAM_CTX_PERIOD_MS)) {
 		return;
 	}
 	k_spinlock_key_t key = k_spin_lock(&lock);
@@ -549,40 +557,165 @@ static void context_tick(struct radio_state *rs, bool *ctx_valid, uint8_t *epoch
 	if (!room) {
 		return;
 	}
-	n = stream_context(rs, changed, count, words, STREAM_CTX_WORDS);
-	if (n < 0) {
+	word_count = stream_context(state, changed, &ctx->count, words, STREAM_CTX_WORDS);
+	if (word_count < 0) {
 		return;
 	}
 	/* RFC 6455: the shortest length encoding */
 	frame[0] = 0x82U;
-	if (n * 4 < 126) {
-		frame[1] = (uint8_t)(n * 4);
-		hl = 2U;
+	if (word_count * 4 < 126) {
+		frame[1] = (uint8_t)(word_count * 4);
+		header_bytes = 2U;
 	} else {
 		frame[1] = 126U;
-		frame[2] = (uint8_t)((n * 4) >> 8);
-		frame[3] = (uint8_t)(n * 4);
-		hl = 4U;
+		frame[2] = (uint8_t)((word_count * 4) >> 8);
+		frame[3] = (uint8_t)(word_count * 4);
+		header_bytes = 4U;
 	}
-	memcpy(frame + hl, words, (size_t)n * 4U);
-	if (ctl_put(frame, hl + (size_t)n * 4U, NULL, 0) < 0) {
+	memcpy(frame + header_bytes, words, (size_t)word_count * 4U);
+	if (ctl_put(frame, header_bytes + (size_t)word_count * 4U, NULL, 0) < 0) {
 		return;
 	}
 	(void)atomic_set(&stream_ctx_req, 0);
-	*ctx_valid = true;
-	*epoch = (uint8_t)rs->gen;
-	*last_ctx = now;
+	ctx->valid = true;
+	ctx->epoch = (uint8_t)state->gen;
+	ctx->last_ms = now;
 	st.ctxs++;
+}
+
+/* the settings and the context under the lock that the control path's replies take. Never waited for: control()
+ * holds it across a reply whose send may block on this thread (the control slots are freed here). Busy means a
+ * change and its ack are under way: the generation of the pool and the context wait for the next round, the data
+ * of the old generation goes on, so no data of new settings overtakes the ack. */
+static void refresh_settings(struct ctx_progress *ctx, bool *draining)
+{
+	struct radio_state state;
+	k_spinlock_key_t key;
+
+	if (k_mutex_lock(&stream_tx_lock, K_NO_WAIT) != 0) {
+		return;
+	}
+	radio_get(&state);
+	key = k_spin_lock(&lock);
+	/* checked again under the lock: ring_detach() sets drain before it changes the generation */
+	*draining = atomic_get(&drain) != 0;
+	if (!*draining && pool.gen != state.gen) {
+		rs_set_gen(&pool, state.gen);
+	}
+	k_spin_unlock(&lock, key);
+	if (!*draining) {
+		context_tick(&state, ctx);
+	}
+	k_mutex_unlock(&stream_tx_lock);
+}
+
+/* the frames the MAC had no descriptor for */
+static void release_frames_if_detached(struct dwmac_tx_frame *frames, unsigned int *frame_count)
+{
+	k_spinlock_key_t key;
+	bool gone;
+
+	if (*frame_count == 0U) {
+		return;
+	}
+	key = k_spin_lock(&lock);
+	gone = detached;
+	k_spin_unlock(&lock, key);
+	if (!gone) {
+		return;
+	}
+	/* the stack has the transmit side back: these never go out; release them as a sent frame is */
+	atomic_add(&outstanding, (atomic_val_t)*frame_count);
+	for (unsigned int i = 0; i < *frame_count; i++) {
+		tx_done(frames[i].arg);
+	}
+	*frame_count = 0U;
+}
+
+/* hands the frames to the MAC, keeps the ones it took no descriptor for; returns how many went out */
+static int send_frames(struct dwmac_tx_frame *frames, unsigned int *frame_count)
+{
+	int sent;
+
+	atomic_add(&outstanding, (atomic_val_t)*frame_count);
+	*frame_count = drop_filter(frames, *frame_count);
+	sent = *frame_count != 0U ? dwmac_send_frames(eth, frames, *frame_count) : 0;
+	if (sent < (int)*frame_count) {
+		atomic_sub(&outstanding, (atomic_val_t)(*frame_count - (unsigned int)sent));
+		memmove(frames, frames + sent, (*frame_count - (unsigned int)sent) * sizeof(frames[0]));
+		st.short_sends++;
+	}
+	*frame_count -= (unsigned int)sent;
+	st.frames += (unsigned int)sent;
+	return sent;
+}
+
+/* new frames, while the MAC has descriptors and we have headers; a dead peer aborts the connection */
+static void build_burst(struct dwmac_tx_frame *frames, unsigned int *frame_count)
+{
+	for (unsigned int burst = 0U; burst < BATCH; burst++) {
+		const uint32_t now_ms = k_uptime_get_32();
+		k_spinlock_key_t key;
+		struct rt_tx plan;
+		uint8_t hid;
+
+		if (dwmac_tx_free(eth) <= burst) {
+			st.desc_waits++;
+			break;
+		}
+		key = k_spin_lock(&lock);
+		if (hdr_n == 0U || detached) {
+			k_spin_unlock(&lock, key);
+			break;
+		}
+		rt_set_rcv(&rt, (uint32_t)atomic_get(&ext.rcv_nxt), (uint16_t)atomic_get(&ext.rcv_wnd));
+		rt_poll(&rt, now_ms, &plan);
+		/* published before the frame can reach the MAC */
+		atomic_set(&ext.snd_nxt, (atomic_val_t)rt.nxt);
+		hid = plan.kind == RT_TX_NONE || plan.kind == RT_TX_ABORT ? 0U : hdr_free[--hdr_n];
+		k_spin_unlock(&lock, key);
+		if (plan.kind == RT_TX_NONE) {
+			break;
+		}
+		if (plan.kind == RT_TX_ABORT) {
+			LOG_WRN("peer gone: abort");
+			thread_aborted = true;
+			(void)net_tcp_ext_abort(conn, -ETIMEDOUT);
+			atomic_set(&stop, 1);
+			break;
+		}
+		build_frame(&frames[*frame_count], &plan, hid);
+		(*frame_count)++;
+	}
+}
+
+/* room in the control slots again: the blocked send may go on (without our lock, the stack's comes first). Returns the
+ * wait the timers allow, in ms; idle is set when nothing is unacknowledged and no control bytes wait. */
+static uint32_t close_round(unsigned int frame_count, bool *idle)
+{
+	k_spinlock_key_t key = k_spin_lock(&lock);
+	const bool ctl_unblocked = ctl_blocked && pool.free_n[RS_CTL] != 0U;
+	uint32_t wait_ms;
+
+	if (ctl_unblocked) {
+		ctl_blocked = false;
+	}
+	*idle = rt.cnt == 0U && pool.ctl_n == 0U && frame_count == 0U && atomic_get(&outstanding) == 0;
+	clk_cyc = k_cycle_get_32();
+	clk_ms = k_uptime_get_32();
+	wait_ms = rt_wait_ms(&rt, clk_ms);
+	k_spin_unlock(&lock, key);
+	if (ctl_unblocked) {
+		net_tcp_ext_tx_ready(conn);
+	}
+	return wait_ms;
 }
 
 static void ring_entry(void *p1, void *p2, void *p3)
 {
-	static struct dwmac_tx_frame fr[BATCH];
-	unsigned int nfr = 0U;
-	struct radio_state rs;
-	uint8_t count = 0U, epoch = 0U;
-	bool ctx_valid = false;
-	int64_t last_ctx = 0;
+	static struct dwmac_tx_frame frames[BATCH];
+	unsigned int frame_count = 0U;
+	struct ctx_progress ctx = {0};
 
 	ARG_UNUSED(p1);
 	ARG_UNUSED(p2);
@@ -590,144 +723,36 @@ static void ring_entry(void *p1, void *p2, void *p3)
 	while (atomic_get(&stop) == 0 && atomic_get(&closed) == 0) {
 		bool draining = atomic_get(&drain) != 0;
 		bool did = false;
-		k_spinlock_key_t key;
-		uint32_t wait;
-		bool dt;
+		bool idle;
+		uint32_t wait_ms;
 
 		if (draining && k_uptime_get() >= drain_until) {
 			break;
 		}
-		/*
-		 * The settings and the context under the lock that the control path's replies take. Never waited for: control()
-		 * holds it across a reply whose send may block on this thread (the control slots are freed here). Busy means a
-		 * change and its ack are under way: the generation of the pool and the context wait for the next round, the data
-		 * of the old generation goes on, so no data of new settings overtakes the ack.
-		 */
-		if (k_mutex_lock(&stream_tx_lock, K_NO_WAIT) == 0) {
-			radio_get(&rs);
-			key = k_spin_lock(&lock);
-			/* checked again under the lock: ring_detach() sets drain before it changes the generation */
-			draining = atomic_get(&drain) != 0;
-			if (!draining && pool.gen != rs.gen) {
-				rs_set_gen(&pool, rs.gen);
-			}
-			k_spin_unlock(&lock, key);
-			if (!draining) {
-				context_tick(&rs, &ctx_valid, &epoch, &last_ctx, &count);
-			}
-			k_mutex_unlock(&stream_tx_lock);
+		refresh_settings(&ctx, &draining);
+		release_frames_if_detached(frames, &frame_count);
+		if (frame_count != 0U) {
+			did = send_frames(frames, &frame_count) > 0;
 		}
-
-		/* the frames the MAC had no descriptor for */
-		if (nfr != 0U) {
-			key = k_spin_lock(&lock);
-			const bool gone = detached;
-
-			k_spin_unlock(&lock, key);
-			if (gone) {
-				/* the stack has the transmit side back: these never go out; release them as a sent frame is */
-				atomic_add(&outstanding, (atomic_val_t)nfr);
-				for (unsigned int i = 0; i < nfr; i++) {
-					tx_done(fr[i].arg);
-				}
-				nfr = 0U;
-			}
-		}
-		if (nfr != 0U) {
-			atomic_add(&outstanding, (atomic_val_t)nfr);
-			nfr = drop_filter(fr, nfr);
-			const int n = nfr != 0U ? dwmac_send_frames(eth, fr, nfr) : 0;
-
-			if (n < (int)nfr) {
-				atomic_sub(&outstanding, (atomic_val_t)(nfr - (unsigned int)n));
-				memmove(fr, fr + n, (nfr - (unsigned int)n) * sizeof(fr[0]));
-				st.short_sends++;
-			}
-			nfr -= (unsigned int)n;
-			did = n > 0;
-			st.frames += (unsigned int)n;
-		}
-
-		/* new frames, while the MAC has descriptors and we have headers */
-		while (nfr == 0U) {
-			unsigned int burst = 0U;
-
-			for (; burst < BATCH; burst++) {
-				const uint32_t now = k_uptime_get_32();
-				struct rt_tx tx;
-				uint8_t hid;
-
-				if (dwmac_tx_free(eth) <= burst) {
-					st.desc_waits++;
-					break;
-				}
-				key = k_spin_lock(&lock);
-				if (hdr_n == 0U || detached) {
-					k_spin_unlock(&lock, key);
-					break;
-				}
-				rt_set_rcv(&rt, (uint32_t)atomic_get(&ext.rcv_nxt), (uint16_t)atomic_get(&ext.rcv_wnd));
-				rt_poll(&rt, now, &tx);
-				/* published before the frame can reach the MAC */
-				atomic_set(&ext.snd_nxt, (atomic_val_t)rt.nxt);
-				hid = tx.kind == RT_TX_NONE || tx.kind == RT_TX_ABORT ? 0U : hdr_free[--hdr_n];
-				k_spin_unlock(&lock, key);
-				if (tx.kind == RT_TX_NONE) {
-					break;
-				}
-				if (tx.kind == RT_TX_ABORT) {
-					LOG_WRN("peer gone: abort");
-					thread_aborted = true;
-					(void)net_tcp_ext_abort(conn, -ETIMEDOUT);
-					atomic_set(&stop, 1);
-					break;
-				}
-				build_frame(&fr[nfr], &tx, hid);
-				nfr++;
-			}
-			if (nfr == 0U) {
+		while (frame_count == 0U) {
+			build_burst(frames, &frame_count);
+			if (frame_count == 0U) {
 				break;
 			}
-			atomic_add(&outstanding, (atomic_val_t)nfr);
-			nfr = drop_filter(fr, nfr);
-			const int n = nfr != 0U ? dwmac_send_frames(eth, fr, nfr) : 0;
-
-			if (n < (int)nfr) {
-				atomic_sub(&outstanding, (atomic_val_t)(nfr - (unsigned int)n));
-				memmove(fr, fr + n, (nfr - (unsigned int)n) * sizeof(fr[0]));
-				st.short_sends++;
-			}
-			nfr -= (unsigned int)n;
-			st.frames += (unsigned int)n;
-			did = did || n > 0;
-			if (nfr != 0U) {
+			did = send_frames(frames, &frame_count) > 0 || did;
+			if (frame_count != 0U) {
 				break;
 			}
 		}
-
-		/* room in the control slots again: the blocked send may go on (without our lock, the stack's comes first) */
-		key = k_spin_lock(&lock);
-		dt = ctl_blocked && pool.free_n[RS_CTL] != 0U;
-		if (dt) {
-			ctl_blocked = false;
-		}
-		/* drained: nothing unacknowledged and no control bytes waiting */
-		const bool idle = rt.cnt == 0U && pool.ctl_n == 0U && nfr == 0U && atomic_get(&outstanding) == 0;
-		clk_cyc = k_cycle_get_32();
-		clk_ms = k_uptime_get_32();
-		wait = rt_wait_ms(&rt, clk_ms);
-		k_spin_unlock(&lock, key);
-		if (dt) {
-			net_tcp_ext_tx_ready(conn);
-		}
+		wait_ms = close_round(frame_count, &idle);
 		if (draining && idle) {
 			break;
 		}
 		if (!did) {
 			/* at least 1 ms: wait is 0 while something is due that this round could not send (no descriptor or header) */
-			const uint32_t ms = nfr != 0U ? 1U : MIN(wait, POLL_MS);
+			const uint32_t sleep_ms = frame_count != 0U ? 1U : MIN(wait_ms, POLL_MS);
 
-			(void)k_sem_take(&wake, K_MSEC(MAX(ms, 1U)));
+			(void)k_sem_take(&wake, K_MSEC(MAX(sleep_ms, 1U)));
 		}
 	}
 }
@@ -746,24 +771,17 @@ void ring_kick(void)
 
 static struct net_context *context_of(int ws_sock)
 {
-	struct websocket_context *w = zvfs_get_fd_obj(ws_sock, NULL, 0);
+	struct websocket_context *ws_context = zvfs_get_fd_obj(ws_sock, NULL, 0);
 
-	if (w == NULL || w->real_sock < 0) {
+	if (ws_context == NULL || ws_context->real_sock < 0) {
 		return NULL;
 	}
-	return zvfs_get_fd_obj(w->real_sock, NULL, 0);
+	return zvfs_get_fd_obj(ws_context->real_sock, NULL, 0);
 }
 
-int ring_attach(int ws_sock)
+/* the connection is free to take and has a net_context; sets conn */
+static int find_attachable_connection(int ws_sock)
 {
-	struct net_tcp_ext_info info;
-	uint8_t peer_mac[6];
-	const uint8_t *src_ip, *dst_ip;
-	uint16_t sport, dport;
-	struct net_linkaddr *lladdr;
-	bool v6;
-	int ret = -EBUSY;
-
 	if (eth == NULL) {
 		return -ENODEV;
 	}
@@ -781,6 +799,11 @@ int ring_attach(int ws_sock)
 	if (conn == NULL) {
 		return -ENOENT;
 	}
+	return 0;
+}
+
+static void reset_attach_state(void)
+{
 	rs_init(&pool, slot_meta, NSLOT, NCTL);
 	rs_set_gen(&pool, radio_gen());
 	hdr_n = 0U;
@@ -802,72 +825,80 @@ int ring_attach(int ws_sock)
 	thread_aborted = false;
 	memset(&ext, 0, sizeof(ext));
 	ext.ops = &ops;
+}
 
-	/* the 101 response may be unacknowledged still: -EBUSY for a moment */
+/* the 101 response may be unacknowledged still: -EBUSY for a moment */
+static int attach_to_stack(struct net_tcp_ext_info *info)
+{
+	int ret = -EBUSY;
+
 	for (int i = 0; i < 100; i++) {
-		ret = net_tcp_ext_attach(conn, &ext, &info);
+		ret = net_tcp_ext_attach(conn, &ext, info);
 		if (ret != -EBUSY) {
 			break;
 		}
 		k_msleep(10);
 	}
-	if (ret != 0) {
-		LOG_INF("no ring sender: attach %d", ret);
-		return ret;
-	}
-	v6 = info.remote.ss_family == NET_AF_INET6;
-	if (v6) {
-		const struct net_sockaddr_in6 *l = (const struct net_sockaddr_in6 *)&info.local;
-		const struct net_sockaddr_in6 *r = (const struct net_sockaddr_in6 *)&info.remote;
+	return ret;
+}
 
-		src_ip = l->sin6_addr.s6_addr;
-		dst_ip = r->sin6_addr.s6_addr;
-		sport = net_ntohs(l->sin6_port);
-		dport = net_ntohs(r->sin6_port);
+struct tcp_endpoints {
+	const uint8_t *src_ip, *dst_ip;
+	uint16_t sport, dport;
+};
+
+static struct tcp_endpoints read_endpoints(const struct net_tcp_ext_info *info, bool is_v6)
+{
+	struct tcp_endpoints endpoints;
+
+	if (is_v6) {
+		const struct net_sockaddr_in6 *local = (const struct net_sockaddr_in6 *)&info->local;
+		const struct net_sockaddr_in6 *remote = (const struct net_sockaddr_in6 *)&info->remote;
+
+		endpoints.src_ip = local->sin6_addr.s6_addr;
+		endpoints.dst_ip = remote->sin6_addr.s6_addr;
+		endpoints.sport = net_ntohs(local->sin6_port);
+		endpoints.dport = net_ntohs(remote->sin6_port);
 	} else {
-		const struct net_sockaddr_in *l = (const struct net_sockaddr_in *)&info.local;
-		const struct net_sockaddr_in *r = (const struct net_sockaddr_in *)&info.remote;
+		const struct net_sockaddr_in *local = (const struct net_sockaddr_in *)&info->local;
+		const struct net_sockaddr_in *remote = (const struct net_sockaddr_in *)&info->remote;
 
-		src_ip = l->sin_addr.s4_addr;
-		dst_ip = r->sin_addr.s4_addr;
-		sport = net_ntohs(l->sin_port);
-		dport = net_ntohs(r->sin_port);
+		endpoints.src_ip = local->sin_addr.s4_addr;
+		endpoints.dst_ip = remote->sin_addr.s4_addr;
+		endpoints.sport = net_ntohs(local->sin_port);
+		endpoints.dport = net_ntohs(remote->sin_port);
 	}
-	lladdr = net_if_get_link_addr(info.iface);
-	if (info.mss < MSS_MIN || lladdr == NULL || lladdr->len != 6U || !peer_find(dst_ip, v6, peer_mac) ||
-	    net_if_get_device(info.iface) != eth) {
-		LOG_INF("no ring sender: mss %u, peer mac %s", info.mss, lladdr == NULL ? "?" : "unknown");
-		/* nothing was sent: hand the connection back as it was */
-		(void)net_tcp_ext_detach(conn, info.peer_win);
-		return -ENOTSUP;
-	}
-	tf_tmpl_init(&tmpl, peer_mac, lladdr->addr, v6, src_ip, dst_ip, sport, dport);
-	ip_id = (uint16_t)(k_cycle_get_32() & 0xffffU);
-	memset(&st, 0, sizeof(st));
-	dropped_frames = 0U; /* the drop rate stays: `ring drop` is set before a client connects */
-	{
-		k_spinlock_key_t key = k_spin_lock(&lock);
+	return endpoints;
+}
 
-		rt_init(&rt, &rs_rt_ops, &pool, (uint32_t)atomic_get(&ext.snd_nxt), info.peer_win,
-			(uint32_t)atomic_get(&ext.rcv_nxt), info.sack_perm, k_uptime_get_32());
-		clk_cyc = k_cycle_get_32();
-		clk_ms = k_uptime_get_32();
-		rt_ready = true;
-		rt_inited = true;
-		apc = (struct ap_conn){.v6 = v6, .local_port = sport, .remote_port = dport};
-		memcpy(apc.local_ip, src_ip, v6 ? 16U : 4U);
-		memcpy(apc.remote_ip, dst_ip, v6 ? 16U : 4U);
-		memset(&isr_st, 0, sizeof(isr_st));
-		atomic_set(&isr_armed, 1);
-		if (pend_valid) {
-			pend_valid = false;
-			if (!detached) {
-				(void)rt_ack_in(&rt, &pend_ack, k_uptime_get_32());
-				atomic_set(&ext.snd_una, (atomic_val_t)rt.una);
-			}
+/* the sender and the ISR ACK path go live under the lock; an ACK that came before rt was ready is applied */
+static void arm_sender(const struct net_tcp_ext_info *info, const struct tcp_endpoints *endpoints, bool is_v6)
+{
+	k_spinlock_key_t key = k_spin_lock(&lock);
+
+	rt_init(&rt, &rs_rt_ops, &pool, (uint32_t)atomic_get(&ext.snd_nxt), info->peer_win,
+		(uint32_t)atomic_get(&ext.rcv_nxt), info->sack_perm, k_uptime_get_32());
+	clk_cyc = k_cycle_get_32();
+	clk_ms = k_uptime_get_32();
+	rt_ready = true;
+	rt_inited = true;
+	apc = (struct ap_conn){.v6 = is_v6, .local_port = endpoints->sport, .remote_port = endpoints->dport};
+	memcpy(apc.local_ip, endpoints->src_ip, is_v6 ? 16U : 4U);
+	memcpy(apc.remote_ip, endpoints->dst_ip, is_v6 ? 16U : 4U);
+	memset(&isr_st, 0, sizeof(isr_st));
+	atomic_set(&isr_armed, 1);
+	if (pend_valid) {
+		pend_valid = false;
+		if (!detached) {
+			(void)rt_ack_in(&rt, &pend_ack, k_uptime_get_32());
+			atomic_set(&ext.snd_una, (atomic_val_t)rt.una);
 		}
-		k_spin_unlock(&lock, key);
 	}
+	k_spin_unlock(&lock, key);
+}
+
+static void start_sender_thread(void)
+{
 	atomic_set(&is_active, 1);
 	thread_started = true;
 	k_thread_create(&thread, stack, K_THREAD_STACK_SIZEOF(stack), ring_entry, NULL, NULL, NULL, K_PRIO_PREEMPT(PRIO), 0,
@@ -875,7 +906,44 @@ int ring_attach(int ws_sock)
 	k_thread_name_set(&thread, "ws_ring");
 	(void)k_thread_cpu_pin(&thread, 0);
 	k_thread_start(&thread);
-	LOG_INF("ring sender: mss %u, peer window %u, sack %d, %s", info.mss, info.peer_win, info.sack_perm, v6 ? "IPv6" : "IPv4");
+}
+
+int ring_attach(int ws_sock)
+{
+	struct net_tcp_ext_info info;
+	struct tcp_endpoints endpoints;
+	uint8_t peer_mac[6];
+	struct net_linkaddr *lladdr;
+	bool is_v6;
+	int ret = find_attachable_connection(ws_sock);
+
+	if (ret != 0) {
+		return ret;
+	}
+	reset_attach_state();
+	ret = attach_to_stack(&info);
+	if (ret != 0) {
+		LOG_INF("no ring sender: attach %d", ret);
+		return ret;
+	}
+	is_v6 = info.remote.ss_family == NET_AF_INET6;
+	endpoints = read_endpoints(&info, is_v6);
+	lladdr = net_if_get_link_addr(info.iface);
+	if (info.mss < MSS_MIN || lladdr == NULL || lladdr->len != 6U || !peer_find(endpoints.dst_ip, is_v6, peer_mac) ||
+	    net_if_get_device(info.iface) != eth) {
+		LOG_INF("no ring sender: mss %u, peer mac %s", info.mss, lladdr == NULL ? "?" : "unknown");
+		/* nothing was sent: hand the connection back as it was */
+		(void)net_tcp_ext_detach(conn, info.peer_win);
+		return -ENOTSUP;
+	}
+	tf_tmpl_init(&tmpl, peer_mac, lladdr->addr, is_v6, endpoints.src_ip, endpoints.dst_ip, endpoints.sport,
+		     endpoints.dport);
+	ip_id = (uint16_t)(k_cycle_get_32() & 0xffffU);
+	memset(&st, 0, sizeof(st));
+	dropped_frames = 0U; /* the drop rate stays: `ring drop` is set before a client connects */
+	arm_sender(&info, &endpoints, is_v6);
+	start_sender_thread();
+	LOG_INF("ring sender: mss %u, peer window %u, sack %d, %s", info.mss, info.peer_win, info.sack_perm, is_v6 ? "IPv6" : "IPv4");
 	return 0;
 }
 
@@ -1036,21 +1104,21 @@ void ring_node(const uint8_t *payload, uint64_t index, bool (*valid)(void *arg),
 
 static void print_isr(const struct shell *sh)
 {
-	const uint32_t hz = sys_clock_hw_cycles_per_sec();
-	struct isr_stats is;
+	const uint32_t cycles_per_sec = sys_clock_hw_cycles_per_sec();
+	struct isr_stats isr_copy;
 	k_spinlock_key_t key = k_spin_lock(&lock);
 	uint32_t avg;
 
-	is = isr_st;
+	isr_copy = isr_st;
 	k_spin_unlock(&lock, key);
-	avg = is.cyc_n != 0U ? (uint32_t)(is.cyc_sum / is.cyc_n) : 0U;
+	avg = isr_copy.cyc_n != 0U ? (uint32_t)(isr_copy.cyc_sum / isr_copy.cyc_n) : 0U;
 
 	shell_print(sh, "isr ack %s%s: claimed %u, rejected tuple %u flags %u seq %u csum %u state %u", isr_on ? "on" : "off",
-		    IS_ENABLED(CONFIG_WEBSDR_RING_ISR_ACK) ? "" : " (not built)", is.claimed, is.rej_tuple, is.rej_flags,
-		    is.rej_seq, is.rej_csum, is.rej_state);
+		    IS_ENABLED(CONFIG_WEBSDR_RING_ISR_ACK) ? "" : " (not built)", isr_copy.claimed, isr_copy.rej_tuple, isr_copy.rej_flags,
+		    isr_copy.rej_seq, isr_copy.rej_csum, isr_copy.rej_state);
 	shell_print(sh, "isr ack time per claimed ACK: max %u cycles (%u ns), avg %u cycles (%u ns), %u Hz",
-		    is.cyc_max, (uint32_t)((uint64_t)is.cyc_max * 1000000000ULL / hz), avg,
-		    (uint32_t)((uint64_t)avg * 1000000000ULL / hz), hz);
+		    isr_copy.cyc_max, (uint32_t)((uint64_t)isr_copy.cyc_max * 1000000000ULL / cycles_per_sec), avg,
+		    (uint32_t)((uint64_t)avg * 1000000000ULL / cycles_per_sec), cycles_per_sec);
 }
 
 static int cmd_ring(const struct shell *sh, size_t argc, char **argv)
