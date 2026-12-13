@@ -212,3 +212,19 @@ def test_a_slow_worker_sheds_frames_and_the_stream_keeps_flowing(page):
     grown = after["samples"] - before["samples"]
     assert grown > 0.5 * 4 * after["rate_hz"], (before, after)   # the stream was not stalled
     assert_books_balance(after)
+
+
+def test_a_stalled_dsp_worker_shows_in_its_lateness(page):
+    page.evaluate("window.zsdr.stall_worker_ms(300)")
+    page.wait_for_function("window.zsdr.load.dsp.late_max_ms >= 250", polling=50, timeout=5000)
+
+
+BUSY_MAIN_SCRIPT = """() => {
+  const timer = setInterval(() => { const until = performance.now() + 8; while (performance.now() < until); }, 4);
+  setTimeout(() => clearInterval(timer), 2500);
+}"""
+
+
+def test_a_busy_main_thread_shows_in_its_lateness(page):
+    page.evaluate(BUSY_MAIN_SCRIPT)   # 8 ms of work queued every 4 ms: a saturated loop
+    page.wait_for_function("window.zsdr.load.main.late_mean_ms >= 2", polling=50, timeout=5000)

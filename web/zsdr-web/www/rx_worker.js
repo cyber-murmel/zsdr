@@ -162,6 +162,7 @@ function handle_command(command) {
       break;
     case "limit":
       max_outstanding_bytes = command.bytes;
+      peak_outstanding_bytes = outstanding_bytes;   // what queued up under the old limit does not count
       break;
     case "send":
       // The page rejects ops while it is not connected; one that races a close is rejected by the "closed" message.

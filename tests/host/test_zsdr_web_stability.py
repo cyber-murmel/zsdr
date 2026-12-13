@@ -359,11 +359,15 @@ BAD_EVERY = 10
 
 
 def test_a_bad_message_in_a_batch_costs_only_itself(mock_factory, open_page):
-    mock = mock_factory("--bad-every", str(BAD_EVERY))
-    page = open_page(mock)
+    # small messages, several per batch: a bad message sits in the middle of a batch
+    mock = mock_factory("--bad-every", str(BAD_EVERY), "--pkts-per-msg", "1", "--pkt-bytes", "400", "--rate", "640000")
+    page = open_page(mock, hash_text="#rate=640000&fft=1024&rps=60&window=1&running=1")
     wait_for_stream(page)
     time.sleep(SETTLE_S)
-    s, handled = page.evaluate("[JSON.parse(JSON.stringify(window.zsdr.stats)), window.zsdr.messages_handled]")
+    s, handled, messages, batches = page.evaluate("[JSON.parse(JSON.stringify(window.zsdr.stats)), "
+                                                  "window.zsdr.messages_handled, window.zsdr.rx_messages, "
+                                                  "window.zsdr.rx_batches]")
+    assert messages > 1.5 * batches, (messages, batches)
     assert s["parse_errors"] == pytest.approx(handled / BAD_EVERY, rel=0.15, abs=3), (s, handled)
     # every packet of a bad message is good and the next message is not damaged: nothing is lost
     assert s["gaps"] == 0 and s["loss"] == 0 and s["frames_dropped"] == 0, s
@@ -397,6 +401,7 @@ def test_a_stalled_dsp_worker_makes_the_rx_worker_discard_not_queue(mock_factory
     page.evaluate(f"window.zsdr.stall_worker_ms({STALL_MS})")
     page.wait_for_function("window.zsdr.rx_discarded_messages > 100", timeout=int(CATCH_UP_S * 1000) + STALL_MS)
     page.wait_for_function(f"window.zsdr.lag_ms < {LAG_LIMIT_MS} && window.zsdr.busy < 0.9", timeout=CATCH_UP_S * 1000)
+    time.sleep(1.2)   # the rx worker's counter reaches the page in reports up to 500 ms apart: let the last ones in
     discarded = page.evaluate("window.zsdr.rx_discarded_messages")
     time.sleep(1.5)
     assert page.evaluate("window.zsdr.rx_discarded_messages") == discarded, "still discarding after the catch up"
@@ -407,9 +412,10 @@ def test_a_stalled_dsp_worker_makes_the_rx_worker_discard_not_queue(mock_factory
     # stop the stream: every message received is either handled by the core or counted as discarded
     page.click("#startstop")
     time.sleep(1.5)
-    received, discarded, handled = page.evaluate(
-        "[window.zsdr.rx_messages, window.zsdr.rx_discarded_messages, window.zsdr.messages_handled]")
-    assert received == discarded + handled, (received, discarded, handled)
+    # the two sides report separately (the rx worker's figures arrive up to 500 ms late, a context still comes
+    # every second), so wait for the books to agree instead of reading them once
+    page.wait_for_function("window.zsdr.rx_messages === window.zsdr.rx_discarded_messages + "
+                           "window.zsdr.messages_handled + window.zsdr.messages_refused", timeout=5000)
     s = stats(page)
     assert 0 <= s["samples"] - (s["frames_analysed"] + s["frames_dropped"]) * FFT_SIZE - s["samples_discarded"] < FFT_SIZE, s
     # no assertion on gaps: the packet counter has 4 bits, so a discard of a multiple of 16 packets is invisible

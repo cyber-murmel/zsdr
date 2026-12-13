@@ -53,14 +53,14 @@ export class StatusBar {
       `${load.main.draw_max_ms.toFixed(1)} ms`);
     this.set_field("dropped", `${stats.frames_dropped} frames, ${state.batches_dropped} batches`);
     this.set_field("rows_lost", String(stats.rows_lost));
-    this.set_field("oversize", `${state.messages_oversize} batches`);
+    this.set_field("oversize", `${state.batches_oversize} batches`);
     this.set_field("discarded", `${state.rx_discarded_messages} msgs, ${(state.rx_discarded_bytes / 1e6).toFixed(1)} MB`);
     this.set_field("context", `${(stats.freq_hz / 1e6).toFixed(3)} MHz, ${(stats.rate_hz / 1e6).toFixed(3)} MS/s, ` +
       `gain ${stats.gain_db < 0 ? "auto" : stats.gain_db + " dB"}${stats.failed ? " (FAILED)" : ""}`);
     this.fields.dropped.classList.toggle("err", stats.frames_dropped > 0 || state.batches_dropped > 0);
     this.fields.gaps.classList.toggle("err", stats.gaps > 0);
     this.fields.rows_lost.classList.toggle("err", stats.rows_lost > 0);
-    this.fields.oversize.classList.toggle("err", state.messages_oversize > 0);
+    this.fields.oversize.classList.toggle("err", state.batches_oversize > 0);
     this.fields.discarded.classList.toggle("err", state.rx_discarded_messages > 0);
   }
 }

@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// How saturated a thread's event loop is, in a way that includes the browser's dispatch cost per message. The time
-// spent in our own handlers (the "busy" figures) misses that cost: a Chromium thread handles about 26k messages/s at
-// best, so at 19k/s it is near 75 % saturated while the handlers add up to 7 %. A timer that is late tells the
-// truth: it runs only when the loop has worked off the tasks queued before it.
+// How late a thread's event loop runs a timer, as a responsiveness figure. Each timer is armed for TICK_MS ahead and
+// its lateness is how long after that time it ran: it runs only after the loop has worked off the tasks queued
+// before it, and that wait includes the browser's dispatch cost per message, which the "busy" figures (time in our
+// own handlers) miss. It is not a CPU share: with many tiny tasks a thread can be 75 % busy and still run the timer
+// promptly (the board's rx worker thread used 76 % CPU while rx_busy said 7.6 %). Timers are chained setTimeouts,
+// because setInterval runs on a drift-free grid and a steadily late loop would read about 0 (the change of the
+// lateness only). TICK_MS is above Chromium's 4 ms clamp for nested timers.
 export const TICK_MS = 10;
 
-// Lateness of a periodic timer: mean and maximum over the period since the last report.
+// Lateness of a chained timer: mean and maximum over the period since the last report.
 export class LoopLoad {
   constructor() {
     this.expected_ms = 0;
@@ -18,10 +21,24 @@ export class LoopLoad {
     this.ticks = 0;
   }
 
+  // Folds in a report taken elsewhere (the rx worker's, which arrives in pieces): the mean is weighted by ticks.
+  add_report(report) {
+    this.sum_ms += report.late_mean_ms * report.ticks;
+    this.max_ms = Math.max(this.max_ms, report.late_max_ms);
+    this.ticks += report.ticks;
+  }
+
   // Starts the timer. Cost: 100 tiny tasks per second.
   start() {
+    this.arm();
+  }
+
+  arm() {
     this.expected_ms = performance.now() + TICK_MS;
-    setInterval(() => this.tick(performance.now()), TICK_MS);
+    setTimeout(() => {
+      this.tick(performance.now());
+      this.arm();
+    }, TICK_MS);
   }
 
   tick(now_ms) {
@@ -29,12 +46,12 @@ export class LoopLoad {
     this.sum_ms += late_ms;
     this.max_ms = Math.max(this.max_ms, late_ms);
     this.ticks++;
-    this.expected_ms = now_ms + TICK_MS;   // a late tick must not make the next one look late too
   }
 
   // Returns {late_mean_ms, late_max_ms} and starts a new period.
   take() {
-    const report = { late_mean_ms: this.ticks ? this.sum_ms / this.ticks : 0, late_max_ms: this.max_ms };
+    const report = { late_mean_ms: this.ticks ? this.sum_ms / this.ticks : 0, late_max_ms: this.max_ms,
+      ticks: this.ticks };
     this.reset();
     return report;
   }

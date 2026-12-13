@@ -20,7 +20,7 @@ const $ = (id) => document.getElementById(id);
 
 // What a browser test can look at; nothing in the page reads it.
 const hook = { ready: false, stats: null, info: null, bins: 0, batches: 0, rows: 0, last_max: null,
-  last_mean: null, row_listeners: [], batches_dropped: 0, busy: 0, rx_busy: 0, rx_messages: 0, rx_batches: 0, messages_handled: 0,
+  last_mean: null, row_listeners: [], batches_dropped: 0, busy: 0, rx_busy: 0, rx_messages: 0, rx_batches: 0, messages_handled: 0, messages_refused: 0,
   rx_discarded_messages: 0, rx_discarded_bytes: 0, rx_outstanding_bytes: 0,
   rx_peak_outstanding_bytes: 0,
   // Event loop saturation per thread (see loop_load.js): timer lateness and, for main, frame interval and draw time.
@@ -117,12 +117,13 @@ function handle_stats(message) {
   const stats = message.stats;
   hook.stats = stats;
   hook.batches_dropped = message.batches_dropped;
-  hook.messages_oversize = message.messages_oversize;
+  hook.batches_oversize = message.batches_oversize;
   hook.busy = message.busy;
   hook.rx_busy = message.rx_busy;
   hook.rx_messages = message.rx_messages;
   hook.rx_batches = message.rx_batches;
   hook.messages_handled = message.messages_handled;
+  hook.messages_refused = message.messages_refused;
   hook.rx_discarded_messages = message.rx_discarded_messages;
   hook.rx_discarded_bytes = message.rx_discarded_bytes;
   hook.rx_outstanding_bytes = message.rx_outstanding_bytes;
@@ -131,7 +132,7 @@ function handle_stats(message) {
   hook.lag_ms = message.lag_ms;
   hook.msps = message.msps;
   status_bar.update({ stats, connection, msps: message.msps, busy: message.busy, rx_busy: message.rx_busy,
-    batches_dropped: message.batches_dropped, messages_oversize: message.messages_oversize,
+    batches_dropped: message.batches_dropped, batches_oversize: message.batches_oversize,
     load: hook.load, rx_discarded_messages: message.rx_discarded_messages, rx_discarded_bytes: message.rx_discarded_bytes });
   if (stats.contexts === 0 || stats.epoch === last_epoch) return;
   last_epoch = stats.epoch;

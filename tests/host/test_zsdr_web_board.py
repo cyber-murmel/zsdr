@@ -298,7 +298,7 @@ class Tab:
                 "rows_lost", "epoch", "rate_hz", "contexts", "failed")
         data = {k: s.get(k) for k in keys}
         data.update(self.page.evaluate("""window.zsdr ? ({rows: window.zsdr.rows, busy: window.zsdr.busy,
-            msps: window.zsdr.msps, dropped: window.zsdr.batches_dropped, oversize: window.zsdr.messages_oversize,
+            msps: window.zsdr.msps, dropped: window.zsdr.batches_dropped, oversize: window.zsdr.batches_oversize,
             status: document.getElementById('status').innerText.replace(/\\s+/g, ' ').slice(0, 200)}) : ({page: 'no window.zsdr'})"""))
         return data
 

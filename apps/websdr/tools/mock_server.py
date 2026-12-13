@@ -81,6 +81,7 @@ class Session:
         self.epoch, self.running = 0, False
         self.dcount = self.ccount = 0
         self.messages_built = 0
+        self.send_lock = asyncio.Lock()   # an ack and its context go out with no data message between them
         self.rng = np.random.default_rng(1)
         self.restart()
 
@@ -197,8 +198,9 @@ class Session:
         else:
             return await self.err("unknown op")
         self.epoch = (self.epoch + 1) & 0xFF
-        await self.ws.send(json.dumps({"op": "ack", "epoch": self.epoch}))
-        await self.ws.send(self.context(True))
+        async with self.send_lock:
+            await self.ws.send(json.dumps({"op": "ack", "epoch": self.epoch}))
+            await self.ws.send(self.context(True))
         self.paused_until = time.monotonic() + self.a.restart_ms / 1e3
 
     async def err(self, msg):
@@ -220,7 +222,8 @@ class Session:
                 continue
             if now - last_ctx >= 1.0:
                 last_ctx = now
-                await self.ws.send(self.context(False))
+                async with self.send_lock:
+                    await self.ws.send(self.context(False))
             is_paused = now < self.paused_until
             if was_paused and not is_paused:
                 self.restart()   # the stream starts again in real time, with no catch up
@@ -231,7 +234,8 @@ class Session:
                 if self.is_shedding():
                     self.skip_message()
                 else:
-                    await self.ws.send(self.message())
+                    async with self.send_lock:
+                        await self.ws.send(self.message())
                 await asyncio.sleep(0)
             else:
                 await asyncio.sleep(min(0.01, spp_msg / self.rate / 4))

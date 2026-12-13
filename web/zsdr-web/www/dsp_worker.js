@@ -15,15 +15,17 @@ const STAT_NAMES = ["packets", "bytes", "samples", "gaps", "loss", "parse_errors
 
 let core = null;
 let settings = { fft_size: 1024, window: 1, rows_per_s: 30 };
-let rx = { loop: { late_mean_ms: 0, late_max_ms: 0 }, busy: 0, messages: 0, batches: 0, discarded_messages: 0, discarded_bytes: 0, outstanding_bytes: 0, peak_outstanding_bytes: 0,
+let rx = { busy: 0, messages: 0, batches: 0, discarded_messages: 0, discarded_bytes: 0, outstanding_bytes: 0, peak_outstanding_bytes: 0,
   buffered_bytes: 0, open: false };   // the rx worker's last report
 let busy_ms = 0;
 let last_stats_ms = performance.now();
 let last_samples = 0;
 let batches_dropped = 0;
+let messages_refused = 0;     // messages in batches too big for the core
 let messages_handled = 0;     // messages given to the core, so the rx worker's count balances against it
 let rx_port = null;
-let messages_oversize = 0;
+let batches_oversize = 0;
+const rx_loop = new LoopLoad();     // the rx worker's reports since the last stats, merged (never started here)
 const loop_load = new LoopLoad();   // how late a timer runs: the thread's saturation, dispatch cost included
 const lag = new LagMeter();    // how far behind the board's stream the last message was handled
 let stall_ms = 0;              // test only, see the "stall" command
@@ -106,7 +108,8 @@ function push_messages(lengths, analyse) {
 // A batch is one or more messages back to back; `lengths` says where each one ends.
 function handle_binary(buffer, lengths) {
   if (buffer.byteLength > core.capacity) {
-    messages_oversize++;
+    batches_oversize++;
+    messages_refused += lengths.length;
     return;
   }
   new Uint8Array(core.memory.buffer, core.input_ptr, buffer.byteLength).set(new Uint8Array(buffer));
@@ -143,12 +146,12 @@ function handle_text(text) {
 function post_stats(now_ms) {
   const stats = read_stats();
   const elapsed_ms = now_ms - last_stats_ms;
-  postMessage({ type: "stats", stats, batches_dropped, messages_oversize,
+  postMessage({ type: "stats", stats, batches_dropped, batches_oversize,
     lag_ms: lag.lag_ms, busy: Math.min(1, busy_ms / elapsed_ms), msps: (stats.samples - last_samples) / elapsed_ms / 1e3,
-    messages_handled, rx_busy: rx.busy, rx_messages: rx.messages, rx_batches: rx.batches,
+    messages_handled, messages_refused, rx_busy: rx.busy, rx_messages: rx.messages, rx_batches: rx.batches,
     rx_discarded_messages: rx.discarded_messages, rx_discarded_bytes: rx.discarded_bytes,
     rx_outstanding_bytes: rx.outstanding_bytes, rx_peak_outstanding_bytes: rx.peak_outstanding_bytes,
-    load: { net: rx.loop, dsp: loop_load.take() },
+    load: { net: rx_loop.take(), dsp: loop_load.take() },
     buffered_bytes: rx.buffered_bytes, open: rx.open });
   busy_ms = 0;
   last_stats_ms = now_ms;
@@ -160,17 +163,25 @@ function handle_rx_message({ data: message }) {
   if (core === null) return;   // the page connects only after "ready"
   switch (message.type) {
     case "data":
-      handle_binary(message.buffer, message.lengths);
-      rx_port.postMessage({ type: "handled", bytes: message.buffer.byteLength });   // also when it was refused
+      try {
+        handle_binary(message.buffer, message.lengths);
+      } finally {   // a throw must not leak the batch's bytes from the rx worker's count
+        stall_ms = 0;
+        rx_port.postMessage({ type: "handled", bytes: message.buffer.byteLength });   // also when it was refused
+      }
       break;
     case "text": handle_text(message.text); break;
-    case "rx_stats": rx = message; break;
+    case "rx_stats":
+      rx = message;
+      rx_loop.add_report(message.loop);
+      break;
     case "open":
       core.exports.zsdr_reset_stream();
       restart_lag_measure();
       batches_dropped = 0;
-      messages_oversize = 0;
+      batches_oversize = 0;
       messages_handled = 0;
+      messages_refused = 0;
       postMessage({ type: "open" });
       break;
     case "closed": postMessage({ type: "closed", replaced: message.replaced }); break;
