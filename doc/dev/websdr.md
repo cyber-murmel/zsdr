@@ -143,7 +143,7 @@ The link is not the limit: the CPU of the `ws_radio` thread is. At 20 MS/s the p
 
 ### Acceptance margins
 
-The stream checks (`tests/host/test_websdr_browser.py`, `tests/host/test_websdr_stream.py`, constants in `tests/host/websdr_margins.py`) pass a run when the delivered rate is within `max(rel * requested, abs)` and loss flags and counter gaps (counted separately) each stay within `abs + rel * packets`.
+The stream checks (`tests/host/test_zsdr_web_browser.py`, `tests/host/test_websdr_stream.py`, constants in `tests/host/websdr_margins.py`) pass a run when the delivered rate is within `max(rel * requested, abs)` and loss flags and counter gaps (counted separately) each stay within `abs + rel * packets`.
 
 | Check | Mock | Board | Reason |
 |---|---|---|---|
