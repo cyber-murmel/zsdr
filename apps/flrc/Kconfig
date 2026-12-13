@@ -85,14 +85,6 @@ config APP_FLRC_TX_PRERENDER_KB
 	  0.125 Mb/s, is 86000 samples (344 KiB); FLRC 127 bytes at 0.26 Mb/s is 22000 (86 KiB).
 	  0 refuses every frame.
 
-config APP_RX_RING_KB
-	int "Live receiver: the framer's ring of samples in PSRAM, KiB"
-	default 1024
-	range 64 4096
-	help
-	  4 bytes a sample: 1024 KiB are 64 ms at 4 MS/s, the most the receiver uses (it takes the
-	  power of two that holds 64 ms, at most this).
-
 config APP_RX_FRAMES
 	int "Live receiver: frames queued for `sflrc rx frames`"
 	default 128

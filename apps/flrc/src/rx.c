@@ -6,11 +6,11 @@
  * CPU 1 runs zsdr_ring_run() (thread flrc_ring, cooperative): 16 MS/s box 4 filtered to 4 MS/s,
  * halved to 2 MS/s for the slow FLRC rates, the band mixed to 0 Hz (the LO sits 4 MHz below the
  * centre), written into SRAM bank 2 by zsdr_stage_sink(). That stage holds 16240 samples (8 ms at
- * 2 MS/s), too little for the framer, so CPU 0 (thread flrc_phy, below the shell) moves what the
- * stage holds into the ring of lib/flrc (flrc_phy_fe_produce(), 64 ms in PSRAM) at every turn and,
- * through the PHY's yield hook, after every block of the framer: the stage is drained while the
- * framer works. A hole in the stage's stream ends the frame in progress (the ring is run empty,
- * then flrc_phy_flush()). Frames go through a queue to `frames`; the carrier offset of every frame
+ * 2 MS/s): CPU 0 (thread flrc_phy, below the shell) feeds what it holds straight to the framer,
+ * flrc_phy_feed(), at every turn, with no copy through a ring of its own. The framer's cost a sample
+ * is below the sample period on average, and its longest call (a burst's sync search) is far
+ * below 8 ms. A hole in the stage's stream ends the frame in progress (flrc_phy_flush()). Frames go
+ * through a queue to `frames`; the carrier offset of every frame
  * with a good CRC goes to the crystal calibration (app_cal_feed()).
  */
 
@@ -49,13 +49,9 @@
 /* The ring's unit (zsdr_ring_cfg::unit_pairs): the stage's bank 2 needs at most about 3000. */
 #define RING_UNIT_PAIRS 2048U
 #define RING_RESTARTS   16U
-/* Samples one drain takes at most, and one pump (the yield drains in between). */
-#define DRAIN_MAX 512U
-#define PUMP_MAX  2048U
-/* The FLRC / GFSK ring holds this much time. */
-#define RING_MS 64U
+/* Samples one turn of the receive loop feeds the framer at most (the stage holds 16240). */
+#define FEED_MAX 512U
 #define WORK_BYTES 6144U
-#define RING_MEM_BYTES ((size_t)CONFIG_APP_RX_RING_KB * 1024U + 64U)
 #define FRAME_HEAD 16U
 #define TRACE_N    128U
 
@@ -64,9 +60,9 @@
 #define TX_PSRAM_KB                                                                                \
 	COND_CODE_1(CONFIG_APP_FLRC_TX,                                                            \
 		    (CONFIG_ZSDR_TX_DAC_RING_SAMPLES / 256 + CONFIG_APP_FLRC_TX_PRERENDER_KB), (0))
-BUILD_ASSERT(CONFIG_APP_CAP_KB + CONFIG_APP_RX_RING_KB + TX_PSRAM_KB + 32 +
+BUILD_ASSERT(CONFIG_APP_CAP_KB + TX_PSRAM_KB + 32 +
 		     CONFIG_ESP_SPIRAM_HEAP_SIZE / 1024 <= CONFIG_ESP_SPIRAM_SIZE / 1024 - 16,
-	     "capture buffer, receiver ring and PSRAM heap do not fit the PSRAM");
+	     "capture buffer, transmitter and PSRAM heap do not fit the PSRAM");
 
 enum rx_state {
 	RX_IDLE = 0,
@@ -108,7 +104,6 @@ ZSDR_STACK_DEFINE(phy_stack, 4096);
 static struct k_thread ring_thread, phy_thread;
 
 /* Frame queue, the PHY's ring and the trace live in PSRAM; the framer's symbol buffer is hot. */
-ZSDR_BUF_DEFINE(BULK, uint8_t, ring_mem, [RING_MEM_BYTES], 16, NONE);
 ZSDR_BUF_DEFINE(BULK, struct rx_frame, frame_q_buf, [CONFIG_APP_RX_FRAMES], 4, NONE);
 ZSDR_BUF_DEFINE(BULK, struct trace_buf, trace_buf, [1], 8, NONE);
 static uint8_t hot_mem[WORK_BYTES] __aligned(16);
@@ -117,7 +112,6 @@ static struct k_msgq frame_q;
 static struct flrc_phy phy;
 static struct flrc_phy_cfg phy_cfg;
 static bool phy_valid, phy_half;
-static uint32_t ring_bytes;
 
 static K_SEM_DEFINE(ring_go, 0, 1);
 static K_SEM_DEFINE(ring_done, 0, 1);
@@ -141,7 +135,7 @@ static struct {
 	bool first, gap_pending;
 	uint32_t gaps, lost, lapped, full, fill_max;
 	uint32_t frames, ok, crc_bad, q_drop, seq, ring_ended;
-	uint64_t work_cyc, drain_cyc, yield_cyc;
+	uint64_t work_cyc, drain_cyc;
 	uint64_t samples;
 	uint32_t work_max;
 	int32_t cfo_hz, rssi_cdb;
@@ -262,21 +256,18 @@ static void frame_cb(const struct flrc_phy_frame *frame, void *user)
 	}
 }
 
-/* Stage into the PHY's ring. A hole in the stream (or a reader the sink lapped) is noted; the
- * main loop then finishes what the ring holds and flushes. */
-static void drain(void)
+/* What the stage holds, at most FEED_MAX samples, through the framer. A hole in the stream (or a
+ * reader the sink lapped) is noted; the main loop then flushes. Returns the samples fed. */
+static uint32_t feed(void)
 {
 	const uint32_t *words;
 	uint64_t index;
-	uint32_t got, took, fill;
+	uint32_t got, t_feed, t_done;
 	const uint32_t t_start = zsdr_ccount();
 
-	if (rx.gap_pending) {
-		return;
-	}
-	got = zsdr_stage_peek(&rx.rd, &words, &index, DRAIN_MAX);
+	got = zsdr_stage_peek(&rx.rd, &words, &index, FEED_MAX);
 	if (got == 0U) {
-		return;
+		return 0;
 	}
 	if (!rx.first && index != rx.expect) {
 		const uint32_t lost = (uint32_t)(index - rx.expect);
@@ -287,41 +278,31 @@ static void drain(void)
 		rx.gap_pending = true;
 		rx.expect = index;
 		trace_add(EV_GAP, rx.produced, (int32_t)lost, 0);
-		return;
+		return 0;
 	}
 	rx.first = false;
-	took = flrc_phy_fe_produce(&phy, (const int16_t *)(const void *)words, got);
-	if (took < got) {
-		rx.full++;
-		trace_add(EV_FULL, rx.produced, (int32_t)(got - took), 0);
-	}
-	rx.produced += took;
-	rx.expect = index + took;
-	if (took != 0U && !zsdr_stage_advance(&rx.rd, took)) {
+	t_feed = zsdr_ccount();
+	flrc_phy_feed(&phy, (const int16_t *)(const void *)words, got);
+	t_done = zsdr_ccount();
+	rx.work_cyc += t_done - t_feed;
+	rx.work_max = MAX(rx.work_max, t_done - t_feed);
+	rx.samples += got;
+	rx.produced += got;
+	rx.expect = index + got;
+	if (!zsdr_stage_advance(&rx.rd, got)) {
 		rx.gaps++;
 		rx.lapped = rx.rd.lapped;
 		rx.gap_pending = true;
 		trace_add(EV_GAP, rx.produced, 0, 1);
 	}
-	fill = flrc_phy_fe_avail(&phy);
-	rx.fill_max = MAX(rx.fill_max, fill);
-	rx.drain_cyc += zsdr_ccount() - t_start;
-}
-
-static void yield_fn(void *ctx)
-{
-	const uint32_t t_start = zsdr_ccount();
-
-	ARG_UNUSED(ctx);
-	drain();
-	rx.yield_cyc += zsdr_ccount() - t_start;
+	/* the bookkeeping around the framer: the stats' drain cost */
+	rx.drain_cyc += (t_feed - t_start) + (zsdr_ccount() - t_done);
+	return got;
 }
 
 static void rx_loop(void)
 {
 	while (!atomic_get(&rx_stop_req)) {
-		uint32_t avail;
-
 		if (k_sem_count_get(&ring_done) != 0U) {
 			rx.ring_ended = 1;
 			rx.err = ring_tot.ret;
@@ -329,29 +310,14 @@ static void rx_loop(void)
 		}
 		if (rx.gap_pending) {
 			/* the frames before the hole, then the receiver starts over */
-			while (flrc_phy_fe_avail(&phy) != 0U && flrc_phy_pump(&phy, PUMP_MAX) != 0U) {
-			}
 			flrc_phy_flush(&phy);
 			trace_add(EV_FLUSH, rx.produced, 0, 0);
 			rx.gap_pending = false;
 			continue;
 		}
-		drain();
-		avail = flrc_phy_fe_avail(&phy);
-		if (avail != 0U) {
-			const uint32_t t_start = zsdr_ccount();
-			const uint64_t yield_before = rx.yield_cyc;
-			size_t done = flrc_phy_pump(&phy, MIN(avail, PUMP_MAX));
-			const uint32_t delta = zsdr_ccount() - t_start - (uint32_t)(rx.yield_cyc - yield_before);
-
-			rx.work_cyc += delta;
-			rx.work_max = MAX(rx.work_max, delta);
-			rx.samples += done;
-			if (done != 0U) {
-				continue;
-			}
+		if (feed() == 0U) {
+			k_usleep(100);
 		}
-		k_usleep(100);
 	}
 }
 
@@ -363,8 +329,8 @@ static void phy_run(void)
 	memset(&rx, 0, sizeof(rx));
 	rx.first = true;
 	k_msgq_purge(&frame_q);
-	ret = flrc_phy_init_split(&phy, &phy_cfg, hot_mem, sizeof(hot_mem), ring_mem, ring_bytes,
-				  frame_cb, NULL);
+	ret = flrc_phy_init_split(&phy, &phy_cfg, hot_mem, sizeof(hot_mem), NULL, 0, frame_cb,
+				  NULL);
 	phy_valid = ret == 0;
 	if (ret == 0) {
 		zsdr_stage_init(phy_half);
@@ -382,12 +348,10 @@ static void phy_run(void)
 	}
 	rx.err = ret;
 	if (ret == 0) {
-		flrc_phy_set_yield(&phy, yield_fn, NULL);
 		trace_buf[0].wr = 0;
 		rx_state = RX_RUNNING;
 		k_sem_give(&phy_ready);
 		rx_loop();
-		flrc_phy_set_yield(&phy, NULL, NULL);
 	}
 	ring_stop_wait();
 	if (ret != 0) {
@@ -476,19 +440,6 @@ static int parse_options(const struct shell *sh, size_t argc, char **argv, size_
 		}
 	}
 	return 0;
-}
-
-/* The ring's samples: a power of two holding RING_MS at fs, within the buffer. */
-static uint32_t ring_samples_for(uint32_t fs_hz)
-{
-	uint32_t want = (uint32_t)((uint64_t)fs_hz * RING_MS / 1000U);
-	uint32_t cap = (uint32_t)CONFIG_APP_RX_RING_KB * 256U;
-	uint32_t samples = 1024U;
-
-	while (samples < want && samples < cap) {
-		samples <<= 1;
-	}
-	return MIN(samples, cap);
 }
 
 /* The receive filter's BT of `rx start`: auto (0) or 0.1 to 4. */
@@ -584,15 +535,15 @@ static int cmd_start(const struct shell *sh, size_t argc, char **argv)
 		return ret;
 	}
 	cfg.fs_hz = (uint32_t)fs_msps * 1000000U;
-	cfg.ring_samples = ring_samples_for(cfg.fs_hz);
+	cfg.ring_samples = 0; /* the framer reads the stage's samples as they come: no ring of its own */
 	ret = flrc_phy_cfg_check(&cfg);
 	if (ret != 0 || flrc_phy_mem_split(&cfg, &hot, &ring) != 0) {
 		shell_error(sh, "configuration refused (%d): rate/fs/h/sync/crc/len out of range", ret);
 		return ret != 0 ? ret : -EINVAL;
 	}
-	if (hot > sizeof(hot_mem) || ring > RING_MEM_BYTES) {
-		shell_error(sh, "the receiver needs %u+%u bytes, there are %u+%u", U(hot), U(ring),
-			    U(sizeof(hot_mem)), U(RING_MEM_BYTES));
+	if (hot > sizeof(hot_mem)) {
+		shell_error(sh, "the receiver needs %u bytes, there are %u", U(hot),
+			    U(sizeof(hot_mem)));
 		return -ENOMEM;
 	}
 	ret = app_rx_up(sh);
@@ -601,7 +552,6 @@ static int cmd_start(const struct shell *sh, size_t argc, char **argv)
 	}
 	phy_cfg = cfg;
 	phy_half = fs_msps == 2;
-	ring_bytes = (uint32_t)ring;
 	atomic_set(&rx_stop_req, 0);
 	rx_state = RX_STARTING;
 	k_sem_reset(&phy_ready);
