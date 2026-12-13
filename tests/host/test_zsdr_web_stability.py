@@ -306,19 +306,25 @@ def counting_script(kinds):
 """ for kind in kinds) + "})();"
 
 
-GL_SETTLE_TRIES = 10
+GL_SETTLE_MS = 500          # for what the last change still creates and releases
+GL_WATCH_MS = 2500         # more than two updates of the status text, which come once a second
+GL_SAMPLE_MS = 20
 
 
 def settled_gl_counts(page):
-    """The counts once two reads a second apart agree: Qt releases what a frame gave up with a later frame."""
-    counts = page.evaluate("window.__gl")
-    for _ in range(GL_SETTLE_TRIES):
-        time.sleep(1)
-        latest = page.evaluate("window.__gl")
-        if latest == counts:
-            break
-        counts = latest
-    return counts
+    """The lowest count of each kind over GL_WATCH_MS. Each update of the status text takes an extra buffer or two for
+    one frame, so single reads can hit that peak. An object that leaks never goes away and raises the lowest count."""
+    return page.evaluate("""async ([settle_ms, watch_ms, sample_ms]) => {
+      const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      await sleep(settle_ms);
+      const lowest = { ...window.__gl };
+      const end = performance.now() + watch_ms;
+      while (performance.now() < end) {
+        await sleep(sample_ms);
+        for (const kind in lowest) lowest[kind] = Math.min(lowest[kind], window.__gl[kind]);
+      }
+      return lowest;
+    }""", [GL_SETTLE_MS, GL_WATCH_MS, GL_SAMPLE_MS])
 
 
 def test_a_new_fft_size_does_not_leak_gl_objects(mock_factory, open_page):
