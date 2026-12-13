@@ -47,7 +47,7 @@ Hardware
      - receiver of the bench
    * - ESP32-S3-DevKitC N16R8
      - ``esp32s3_devkitc/esp32s3/procpu``
-     - receiver
+     - soft receiver and transmitter
 
 The SX1280 code is built only where the board has the ``lora0`` alias.
 
@@ -99,11 +99,11 @@ Shell
      - the signal level gate before the decoder, see Receiver options
    * - ``sflrc rx prof``
      - cycles per receiver stage (``prof.conf`` build)
-   * - ``sflrc tx cfg gfsk <kb/s> <h> <bt> [white] [opt]``
-     - as ``tx cfg flrc``, for the SX1280 GFSK packet signal
    * - ``sflrc tx cfg flrc <kb/s> <bt> [opt]``
      - S3 transmitter signal (``CONFIG_APP_FLRC_TX``, DevKitC); takes ``cr=``; refuses
        GFSK 2 Mb/s and long frames
+   * - ``sflrc tx cfg gfsk <kb/s> <h> <bt> [white] [opt]``
+     - as ``tx cfg flrc``, for the SX1280 GFSK packet signal
    * - ``sflrc tx show|bench|dac``
      - settings, renderer cycle count, DAC statistics
    * - ``sflrc tx opt <gain> <cfo_hz> <amp>``
@@ -118,12 +118,12 @@ Shell
      - mean and peak power in dBFS, maximum ``|I|`` and ``|Q|``, clipping
    * - ``sflrc cap <n_samples> <16|40|80> [dump]``
      - one raw burst, 256 to 16380 samples, at 16, 40 or 80 MS/s
-   * - ``sflrc cal show|set|clear``
-     - crystal correction in ppb, from ``lib/app_common``
+   * - ``sflrc cal show|run|set|clear``
+     - crystal correction in ppb; ``cal run <n> <timeout_s>`` measures ``n`` (3 to 64) frames
 
 The SX1280 commands print ``not configured`` until ``sx cfg`` has run. ``cap`` uses
 ``zsdr_rx_capture_iq``. With ``dump`` it prints the samples as hex words, Q then I, 16 bit each.
-``cal run`` needs a live receiver and is not built.
+``cal run`` needs the live receiver (``rx start``) and stops it when done: restart it.
 
 Mode keys
 *********
@@ -149,7 +149,7 @@ Keys of ``gfsk``:
 
 - ``rate`` is ``<kb/s>_<bandwidth kHz>``, as in ``1000_1200``.
 - ``mi`` is the modulation index: 0.35, then 0.5 to 4.0 in steps of 0.25.
-- The keys ``pre``, ``sync`` and ``len`` work as in FLRC. So does ``tol``.
+- The keys ``sync``, ``len`` and ``tol`` work as in FLRC. ``pre`` is 4 to 32 bits, any number.
 - The GFSK sync word is 1 to 5 hex bytes.
 - ``crc`` is 0 to 2 bytes. ``wh`` is whitening, 0 or 1.
 
@@ -198,11 +198,11 @@ Receiver options
 - ``sync=<hex>``, ``nosync`` and ``tol=<bit errors>``.
 - The keys crc, hdr and len are those of ``sx cfg``.
 - ``fs=2|4`` is the capture rate in MS/s, ``inv=0|1`` swaps the I/Q order.
-- ``trig=<dB>`` is the burst trigger, ``pre=<bits>`` the transmitter's AGC preamble.
+- ``trig=<dB>`` is the burst trigger, ``pre=<bits>`` the AGC preamble.
 
 The gate keeps the decoder off noise. It opens at 6 dB over a slow noise floor and closes at 3 dB,
 with a hang of 200 us and a pre-roll of the preamble. The burst goes through a 256 KiB PSRAM FIFO.
-The decoder may lag and the 8 ms sample stage is not lapped. ``rx gate class`` drops bursts of the
+The stage (8 ms at 2 MS/s, 4 ms at 4 MS/s) is not lapped. ``rx gate class`` drops bursts of the
 wrong length or a non-constant envelope, and by default only logs. ``rx gate servo`` moves the open
 threshold with the reject rate, and is off by default.
 
@@ -237,9 +237,9 @@ it runs 250 kb/s, 1 and 2 Mb/s by h and whitening. ``per`` also takes ``--fs --i
 Results
 *******
 
-Measured on air (M), 100 frames per cell, frames received, CRC errors 0 in every cell. The sender
-sends at its lowest power (-18 dBm, the SX1280 into a load board). A range spans the header, BT and
-length rows of the matrix. Misses never synchronised. Details and the CPU
+Measured on air (M), 100 frames per cell, frames received, CRC errors 0 in every cell. Where the
+SX1280 sends, it sends at -18 dBm into a load board. Where the S3 sends, it uses gain step 0. A
+range spans the header, BT and length rows of the matrix. Misses never synchronised. Details and the CPU
 figures are in `flrc internals <../../doc/apps/flrc-internals.md>`__.
 
 Uncoded, S3 receives from the SX1280, frames ok of 100:
@@ -266,12 +266,12 @@ Coded FLRC, S3 receives from the SX1280, payload 6 / 64 / 117 bytes:
    "CR 1/2", "100/100/99", "96/96/97", "95/96/87", "95/94/92", "95/96/92", "95/90/97"
    "CR 3/4", "98/99/99", "97/99/98", "94/91/93", "99/96/94", "97/92/95", "98/91/95"
 
-Coded FLRC, S3 sends and the SX1280 receives: all 36 cells (CR 1/2 and 3/4, six rates, 6, 64 and 117
-bytes) 100 of 100.
+Coded FLRC, S3 to SX1280: all 36 cells (CR 1/2 and 3/4, six rates, 6, 64, 117 bytes) 100 of 100.
 
-The S3 transmitter on the uncoded matrix (86 rows of 50 frames, about -43 dBm received) lost one to
-three frames in some FLRC rows. They were SX1280 false syncs on noise, which ``rxn`` counts as a
-separate ``noise`` class since; the S3 frames were bit-exact (148 of 148 at 1.3 Mb/s, M).
+The S3 transmitter ran 86 uncoded rows of 50 frames (4 GFSK 2 Mb/s rows refused), 4249 of 4300
+arrived, about -43 dBm received. Some FLRC rows lost one to three frames. They were SX1280 false
+syncs on noise, which ``rxn`` now counts as a separate ``noise`` class. The S3 frames were
+bit-exact (148 of 148 at 1.3 Mb/s, M).
 
 CPU (M): ``sflrc rx fec`` decodes one 117 byte frame in 267k cycles at CR 1/2 and 239k at CR 3/4.
 Plain C needed 1.17M. Demodulation costs about 400 cycles per sample in a burst and 80 to 140 in
@@ -285,7 +285,7 @@ Limitations
 - GFSK h 0.5 receives 86 to 92 percent: the one-symbol detector loses the ISI of BT 0.5.
 - The coded CRC bit at the first CRC pair that reads 0 for a CRC MSB of 1 is unexplained, see
   internals. The Viterbi decoder absorbs it.
-- ``cal run`` is not built. BLE is the SX1280's only; ubertooth does not decode its adverts yet.
+- BLE is the SX1280's only; ubertooth does not decode its adverts yet.
 
 See also
 ********

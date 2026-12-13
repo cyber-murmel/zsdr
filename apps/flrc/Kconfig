@@ -61,10 +61,10 @@ config APP_FLRC_TX
 	select ZSDR_TX
 	select ZSDR_FLRC
 	help
-	  Renders FLRC (uncoded) and SX1280 GFSK frames with lib/flrc's transmitter into the zsdr
-	  gapless ring (5 MS/s, PSRAM) and sends them from the XIAO's U.FL port: one transmission per
-	  frame, the radio back to receive between frames. The T3-S3 has no RF path to use for it (off
-	  there). Every frame is rendered whole before the radio is on; one that does not fit
+	  Renders FLRC (all coding rates) and SX1280 GFSK frames with lib/flrc's transmitter into
+	  the zsdr gapless ring (5 MS/s, PSRAM) and sends them from the S3's own radio: one
+	  transmission per frame, the radio back to receive between frames. On by default on the
+	  DevKitC. The T3-S3 has no RF path to use for it (off there). Every frame is rendered whole before the radio is on; one that does not fit
 	  APP_FLRC_TX_PRERENDER_KB, or whose spectrum does not fit 5 MS/s, is refused.
 
 config APP_FLRC_TX_GAIN_MAX

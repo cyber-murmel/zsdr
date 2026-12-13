@@ -68,7 +68,7 @@ The soft receiver decodes the coded stream at the frame's end with a hard decisi
 - **C twin.** `trellis_steps_model()` is the reference trellis step. `tests/unit/flrc_fec` checks the decoder against a separate reference Viterbi and against the encoder.
 - **PIE kernel.** With `CONFIG_ZSDR_FLRC_PIE` (default on) the step runs on the S3 vector unit (`lib/flrc/flrc_fec_pie.S`). The 64 path metrics are int16, eight states per vector, kept as the even and the odd states apart so that butterfly j joins E[j] and O[j] to the next states j and j + 32. A step is four chunks of eight butterflies: add the branch costs from a table of nine received-pair cases, minimum, compare, and pack the 64 survivor decisions to bits through the ACCX accumulator (`ee.vmulas` with lane weights). `ee.vunzip.16` restores the even and odd order for the next step.
 - **Saturation.** The kernel saturates (`ee.vadds`) where the twin would wrap. They agree while a metric stays below 0x7FFF: an unreachable state starts at 0x4000 and every step adds at most 2, so a frame is bounded to 8191 steps (`MAX_STEPS`, a 127 byte frame is about 1050 steps) and a longer one is refused.
-- **Self test, fail closed.** `sflrc rx fec` runs both on 200 random pieces of trellis and requires the same metrics and survivor bits, and prints the cycles. `rx start` runs the same check first; on a mismatch the receiver uses the C twin, and `sflrc rx stats` shows `fec_pie=c_twin selftest_bad=<n>`. A cycle cost table is registered at boot (`SYS_INIT`).
+- **Self test, fail closed.** `sflrc rx fec` runs both on 200 random pieces of trellis and requires the same metrics and survivor bits, and prints the cycles. `rx start` runs the same check first (`flrc_fec_pie_check`, 20 trials); on a mismatch the receiver uses the C twin, and `sflrc rx stats` shows `fec_pie=c_twin selftest_bad=<n>`. A `SYS_INIT` hook builds the branch cost table at boot.
 
 ### MSK precoding
 
@@ -123,7 +123,7 @@ The C framers are `lib/flrc/flrc_phy.c` (`include/zsdr/flrc_phy.h`). They put th
 
 ### Signal gate
 
-The app puts a level gate of `lib/sdrdsp` in front of the decoder (`apps/flrc/src/rx_burst.c`). It opens 6 dB over a slow noise floor, closes at 3 dB with a hang of 200 us and passes a pre-roll of the preamble. The burst goes through a 256 KiB PSRAM FIFO, so that the decoder lags without lapping the 8 ms sample stage. An optional classifier drops bursts of the wrong length or a non-constant envelope (default: log only), and a servo can move the open threshold with the reject rate (default off). Without the gate the decoder starts on noise: about 4400 false starts in a run in which the gate leaves 700.
+The app puts a level gate of `lib/sdrdsp` in front of the decoder (`apps/flrc/src/rx_burst.c`). It opens 6 dB over a slow noise floor, closes at 3 dB with a hang of 200 us and passes a pre-roll of the preamble. The burst goes through a 256 KiB PSRAM FIFO, so that the decoder lags without lapping the sample stage (`ZSDR_STAGE_WORDS`, 16240 words: 8 ms at 2 MS/s, 4 ms at 4 MS/s). An optional classifier drops bursts of the wrong length or a non-constant envelope (default: log only), and a servo can move the open threshold with the reject rate (default off). Without the gate the decoder starts on noise: about 4400 false starts in a bench run in which the gate leaves about 700 (measured on the bench, 2026-12-10).
 
 ### Cost
 
@@ -134,14 +134,16 @@ Measured with `sflrc rx fec` (the Viterbi) and the profile build (`prof.conf`, `
 | Viterbi, one 117 byte frame (968 data bits), CR 1/2, vector kernel | 267k |
 | the same at CR 3/4 | 239k |
 | the same, scalar C | 1.17M |
-| demodulation in a burst, per input sample | about 400 |
-| demodulation in idle with the gate's slice skip, per input sample | 80 to 140 |
+| demodulation in a burst, per input sample, bench 2026-12-10 | about 400 |
+| idle, per input sample, bench 2026-12-10 | 80 to 140 |
 
-The decoder runs at the frame's end in 1.1 ms of CPU time at 240 MHz for the largest frame. The demodulator is the limit, not the decoder: at 1.3 Mb/s the budget is 185 cycles per symbol at 4 MS/s and a burst costs about 800, so the decoder lags the air and the gate and the FIFO carry it over the pauses between frames.
+The idle row is the receiver's work with the gate on: the framer does not run until the gate opens, so it covers only the stage scan and the gate.
+
+The decoder runs at the frame's end in 1.1 ms of CPU time at 240 MHz for a 117 byte frame. The demodulator is the limit, not the decoder. At 4 MS/s the budget is 60 cycles per input sample (120 at 2 MS/s). At 1.3 Mb/s a symbol is 3.08 samples and 185 cycles, and a burst costs about 400 per sample, about 1230 per symbol. So the decoder lags the air and the gate and the FIFO carry it over the pauses between frames.
 
 ## Results
 
-The matrices are run by `flrc_cap.py per` and `txper` (100 frames per cell, -18 dBm, the SX1280 into a load board) (M). CRC errors are 0 in every cell, a miss is a frame the receiver never synchronised to. The summary tables are in the [flrc](../../apps/flrc/README.rst) README; here the reading.
+The matrices are run by `flrc_cap.py per` and `txper` (100 frames per cell for the receive tables and the coded transmit cells, 50 for the uncoded transmit rows; the SX1280 sends at -18 dBm into a load board, the S3 at gain step 0) (M). The `--matrix` option does not set the coding rate: the coded cells need `--cr` on each run. CRC errors are 0 in every cell, a miss is a frame the receiver never synchronised to. The summary tables are in the [flrc](../../apps/flrc/README.rst) README; here the reading.
 
 - **Uncoded FLRC**, S3 receives: 92 to 100 of 100 at all six rates, the worst cell at 520 kb/s (92).
 - **GFSK**, S3 receives: h 1.0 at 250 and 1000 kb/s gets 98 to 100. h 0.5 gets 86 to 92: a one symbol differential detector loses about 2 dB to the ISI of a Gaussian pulse at h 0.5 BT 0.5, which a multi symbol or coherent detector would recover (deferred). 2 Mb/s h 1.0 needs 8 MS/s and is not supported.
@@ -162,7 +164,7 @@ The S3 sends the same frames. `lib/flrc/flrc_tx.c` (`include/zsdr/flrc_tx.h`) en
 Measured on air with `flrc_cap.py txper` (the S3 sends at -18 dBm gain step 0, the SX1280 receives at about -43 dBm, 50 frames per row):
 
 - 650 kb/s, BT 0.5, 64 bytes: 50 of 50 frames, no CRC error (M).
-- The matrix of 86 rows (FLRC six rates, BT off, 0.5 and 1.0, header, 6, 64 and 117 bytes; GFSK 250, 1000 and 2000 kb/s) sent 4300 frames; 4249 arrived (M). Four rows (GFSK at 2 Mb/s) were refused.
+- The matrix of 90 rows (FLRC six rates, BT off, 0.5 and 1.0, header, 6, 64 and 117 bytes; GFSK 250, 1000 and 2000 kb/s) ran 86 rows of 50 frames: 4300 frames sent, 4249 arrived (M). Four rows (GFSK at 2 Mb/s) were refused.
 - Every GFSK row was clean (M). The FLRC rows lost one to three frames each. The cause is SX1280 false syncs on noise at -89 to -101 dBm, with about 50 percent bit errors, which a fixed-length receive counted as a CRC error. The app counts them as a separate noise class now. The real frames were bit-exact, 148 of 148 at 1.3 Mb/s with BT 0.5 (M).
 
 ## Open items

@@ -943,7 +943,7 @@ SHELL_STATIC_SUBCMD_SET_CREATE(
 	SHELL_CMD(tx, &flrc_s3tx_cmds,
 		  "S3 FLRC and GFSK transmitter: cfg, opt, show, send, sendn, bench", NULL),
 #endif
-	SHELL_CMD(cal, &app_cal_cmds, "Crystal correction: show, set, clear", NULL),
+	SHELL_CMD(cal, &app_cal_cmds, "Crystal correction: show, run, set, clear", NULL),
 	SHELL_SUBCMD_SET_END);
 
 SHELL_CMD_REGISTER(sflrc, &sflrc_cmds, "SX1280 FLRC, GFSK and BLE and S3 recorder", NULL);

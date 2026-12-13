@@ -25,7 +25,7 @@ The decoders of the pcap app, with their Bluetooth LE gates, are in [Burst gatin
 
 ## The software modem library
 
-The modem lives in `lib/gfsk`, and its public headers are `include/zsdr/gfsk_*.h`. Three users share it: the Ubertooth app, the FLRC framers of `lib/flrc` and the SX1280 GFSK packet mode. The library has two paths that share a few files.
+The modem lives in `lib/gfsk`, and its public headers are `include/zsdr/gfsk_*.h`. Two users share it: the Ubertooth app and `lib/flrc`, whose framers cover FLRC and the SX1280 GFSK packet mode. The library has two paths that share a few files.
 
 **Frozen 1 Msym/s path.** The Ubertooth app uses it, and its behaviour is unchanged.
 
@@ -60,7 +60,7 @@ The modem lives in `lib/gfsk`, and its public headers are `include/zsdr/gfsk_*.h
 - The preamble sets the timing and the carrier offset in about 10 symbols. The sync word refines the offset.
 - `gfsk_sync` searches words of 8 to 64 bits with a tolerance. It queues matches across pushes. `gfsk_sync_take` drains them and `dropped` counts overflow.
 - A word close to the alternating preamble or to a second slot can match at a wrong place. The framer verifies each candidate by header and CRC.
-- On the ESP32-S3 the plain C receiver takes about 400 cycles per input sample in a burst. The budget is 120 to 185. The app gates it, see [flrc internals](../apps/flrc-internals.md#signal-gate).
+- On the ESP32-S3 the receiver (filter on the vector unit) took about 400 cycles per input sample in a burst, measured on the bench. The budget at 240 MHz is 120 per input sample at 2 MS/s and 60 at 4 MS/s, which 1.04 and 1.3 Mb/s need. The app gates it, see [flrc internals](../apps/flrc-internals.md#signal-gate).
 - `gfsk_modx` keeps its phase error against the ideal below 0.004 rad over rates and indexes. It renders chunk invariantly.
 
 The frame error rates and cycles of the FLRC receiver are in [flrc internals](../apps/flrc-internals.md#results).
