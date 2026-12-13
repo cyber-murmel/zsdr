@@ -510,6 +510,30 @@ ZTEST(websdr_ring, test_rt_window_limit)
 	zassert_equal(rt.wnd, 3U * SEGLEN);
 }
 
+/* the interrupt's clock can be 1 ms behind the time the segment was sent at: the RTT is 0, not 2^32 - 1 */
+ZTEST(websdr_ring, test_rt_ack_clock_behind_time_start)
+{
+	rt_setup(1000, 65535, false);
+	feed(4);
+	zassert_equal(drain(100), 4U);
+	zassert_equal(rt_ack_in(&rt, &(struct rt_ack){.seq = 5000, .ack = seq_of(4), .win = 65535, .flags = 0x10}, 99),
+		      RT_ACK_ADVANCED);
+	zassert_true(rt.have_rtt);
+	zassert_true(rt.srtt < 10U, "srtt %u", rt.srtt);
+	zassert_true(rt.rto < RT_RTO_MAX_MS, "rto %u", rt.rto);
+}
+
+/* an ACK above snd_nxt is not consumed: the interrupt must give the frame to the stack */
+ZTEST(websdr_ring, test_rt_high_ack_is_ignored)
+{
+	rt_setup(1000, 65535, false);
+	feed(2);
+	zassert_equal(drain(0), 2U);
+	zassert_equal(rt_ack_in(&rt, &(struct rt_ack){.seq = 5000, .ack = rt.nxt + 1U, .win = 65535, .flags = 0x10}, 1),
+		      RT_ACK_IGNORED);
+	zassert_equal(rt.una, 1000U);
+}
+
 ZTEST(websdr_ring, test_rt_zero_window_and_probe)
 {
 	rt_setup(1000, 0, false);

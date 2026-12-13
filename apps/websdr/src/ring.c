@@ -204,6 +204,8 @@ WS_ISR_FN static bool isr_ack(const struct dwmac_rx_frame *f)
 	struct rt_ack a;
 	k_spinlock_key_t key;
 	const uint32_t t0 = k_cycle_get_32();
+	int32_t since;
+	enum rt_ack_res res;
 	uint32_t dt;
 
 	apc.rcv_nxt = (uint32_t)atomic_get(&ext.rcv_nxt);
@@ -229,7 +231,15 @@ WS_ISR_FN static bool isr_ack(const struct dwmac_rx_frame *f)
 		isr_st.rej_state++;
 		return false;
 	}
-	(void)rt_ack_in(&rt, &a, clk_ms + k_cyc_to_ms_floor32(t0 - clk_cyc));
+	/* t0 was read before the lock: a refresh of the pair on another CPU can put clk_cyc after it */
+	since = (int32_t)(t0 - clk_cyc);
+	res = rt_ack_in(&rt, &a, clk_ms + k_cyc_to_ms_floor32(since > 0 ? (uint32_t)since : 0U));
+	if (res == RT_ACK_IGNORED) {
+		/* old, from the future or not an ACK: the stack sees it as before */
+		k_spin_unlock(&lock, key);
+		isr_st.rej_state++;
+		return false;
+	}
 	atomic_set(&ext.snd_una, (atomic_val_t)rt.una);
 	k_spin_unlock(&lock, key);
 	isr_woke = true;
@@ -882,6 +892,7 @@ static void print_stats(void)
 void ring_detach(void)
 {
 	bool by_stack;
+	uint16_t wnd;
 
 	if (atomic_get(&is_active) == 0 || !thread_started) {
 		return;
@@ -910,19 +921,20 @@ void ring_detach(void)
 		by_stack = by_stack || detached;
 		k_spin_unlock(&lock, key);
 	}
-	if (!by_stack) {
-		/* una == nxt: the stack goes on at snd_nxt (the FIN of the close); else the peer is not keeping up: reset */
-		if (net_tcp_ext_detach(conn, (uint16_t)MIN(rt.wnd, 65535U)) != 0) {
-			(void)net_tcp_ext_abort(conn, -ECONNABORTED);
-		}
-	}
-	/* no more ops after the detach: a late ack finds rt_ready false */
 	{
+		/* the stack needs the ACKs from here on: the interrupt lets them pass before the ext is detached */
 		k_spinlock_key_t key = k_spin_lock(&lock);
 
 		atomic_clear(&isr_armed);
 		rt_ready = false;
+		wnd = (uint16_t)MIN(rt.wnd, 65535U);
 		k_spin_unlock(&lock, key);
+	}
+	if (!by_stack) {
+		/* una == nxt: the stack goes on at snd_nxt (the FIN of the close); else the peer is not keeping up: reset */
+		if (net_tcp_ext_detach(conn, wnd) != 0) {
+			(void)net_tcp_ext_abort(conn, -ECONNABORTED);
+		}
 	}
 	/* a peer that did not acknowledge everything (reset): its segments count as acknowledged, the slots go back */
 	if (rt_inited) {
@@ -1025,8 +1037,13 @@ void ring_node(const uint8_t *payload, uint64_t index, bool (*valid)(void *arg),
 static void print_isr(const struct shell *sh)
 {
 	const uint32_t hz = sys_clock_hw_cycles_per_sec();
-	const struct isr_stats is = isr_st;
-	const uint32_t avg = is.cyc_n != 0U ? (uint32_t)(is.cyc_sum / is.cyc_n) : 0U;
+	struct isr_stats is;
+	k_spinlock_key_t key = k_spin_lock(&lock);
+	uint32_t avg;
+
+	is = isr_st;
+	k_spin_unlock(&lock, key);
+	avg = is.cyc_n != 0U ? (uint32_t)(is.cyc_sum / is.cyc_n) : 0U;
 
 	shell_print(sh, "isr ack %s%s: claimed %u, rejected tuple %u flags %u seq %u csum %u state %u", isr_on ? "on" : "off",
 		    IS_ENABLED(CONFIG_WEBSDR_RING_ISR_ACK) ? "" : " (not built)", is.claimed, is.rej_tuple, is.rej_flags,

@@ -271,6 +271,14 @@ void rt_set_rcv(struct rt *r, uint32_t rcv_nxt, uint16_t rcv_wnd)
 	r->rcv_wnd = rcv_wnd;
 }
 
+/* ms from start to now; the interrupt's clock can be 1 ms behind the thread's, so a negative span is 0 */
+WS_ISR_FN static uint32_t elapsed_ms(uint32_t now_ms, uint32_t start_ms)
+{
+	const int32_t d = (int32_t)(now_ms - start_ms);
+
+	return d > 0 ? (uint32_t)d : 0U;
+}
+
 WS_ISR_FN static void rtt_sample(struct rt *r, uint32_t rtt)
 {
 	uint32_t var;
@@ -401,7 +409,7 @@ WS_ISR_FN enum rt_ack_res rt_ack_in(struct rt *r, const struct rt_ack *a, uint32
 			r->cnt--;
 		}
 		if (r->timing && sdiff(a->ack, r->time_end) >= 0) {
-			rtt_sample(r, now_ms - r->time_start);
+			rtt_sample(r, elapsed_ms(now_ms, r->time_start));
 			r->timing = false;
 		}
 		r->una = a->ack;
@@ -459,7 +467,7 @@ void rt_poll(struct rt *r, uint32_t now_ms, struct rt_tx *tx)
 	if (r->cnt != 0U && r->rto_armed && sdiff(now_ms, r->rto_at) >= 0) {
 		struct rt_seg *h = seg_at(r, 0);
 
-		if (r->rto_count >= RT_MAX_RTOS || (uint32_t)(now_ms - r->stall_start) >= RT_STALL_MS) {
+		if (r->rto_count >= RT_MAX_RTOS || elapsed_ms(now_ms, r->stall_start) >= RT_STALL_MS) {
 			r->aborted = true;
 			r->st.aborts++;
 			tx->kind = RT_TX_ABORT;
