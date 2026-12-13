@@ -21,6 +21,7 @@ import zlib
 import pytest
 
 from conftest import REPO
+from host_load_probe import HOST_PROBE_INIT, describe, host_slowdown_between, is_loaded, skip_unless_host_idle
 from zsdr_web_dist import build_dist
 
 pytest.importorskip("playwright")
@@ -797,6 +798,7 @@ def test_the_hooks_name_the_board_and_list_rates_and_gains(mock_url, open_page):
 
 def test_reconnect_is_visible_once_replaced_and_the_hook_presses_it(mock_url, open_page):
     first, _ = open_running(open_page, mock_url)
+    first.wait_for_function("window.zsdr.qt_rates.length > 0", timeout=LOAD_TIMEOUT_MS)   # published by C++
     assert not first.evaluate("window.zsdr.qt_reconnect_visible")
     second, _ = open_running(open_page, mock_url)   # the newest client evicts the first
     first.wait_for_function("window.zsdr.qt_reconnect_visible", timeout=LOAD_TIMEOUT_MS)
@@ -851,13 +853,15 @@ def test_a_qt_app_that_does_not_load_shows_the_error_and_queues_nothing(mock_url
 
 def test_the_load_figures_of_the_frame_stay_at_the_display_interval_while_paused(mock_url, open_page):
     """main.js draws every requestAnimationFrame, so load.main.frame_* is the display interval also when paused."""
-    page, errors = open_running(open_page, mock_url)
+    page, errors = open_page(mock_url, init_script=HOST_PROBE_INIT)
+    page.wait_for_function(f"window.zsdr && window.zsdr.qt_rows >= {ROWS_WANTED}", timeout=LOAD_TIMEOUT_MS)
     page.evaluate("window.zsdr.set_paused(true)")
     page.wait_for_function("window.zsdr.qt_paused === true", timeout=5000)
     page.wait_for_timeout(PAUSED_SETTLE_MS)   # the reports are one second apart: the last one is all paused time
     load = page.evaluate("JSON.parse(JSON.stringify(window.zsdr.load.main))")
-    assert PAUSED_FRAME_MEAN_MS[0] < load["frame_mean_ms"] < PAUSED_FRAME_MEAN_MS[1], load
-    assert load["frame_max_ms"] < PAUSED_FRAME_MAX_MS, load
+    if not (PAUSED_FRAME_MEAN_MS[0] < load["frame_mean_ms"] < PAUSED_FRAME_MEAN_MS[1]
+            and load["frame_max_ms"] < PAUSED_FRAME_MAX_MS):
+        skip_unless_host_idle(page, PAUSED_SETTLE_MS, f"load.main {load}")
     assert errors == []
 
 
@@ -975,38 +979,55 @@ PERF_BOARD_ANSWER_MS = 700   # a real board answers a reconnect or a change afte
 # Remembers every warning the page shows from the first moment on.
 PERF_SEEN_INIT = """
 window.perf_seen = [];
-window.perf_seen_at = [];   // performance.now() of each entry of perf_seen
-window.frame_times = [];    // performance.now() of every requestAnimationFrame callback: the display's own count
+window.perf_onsets = [];    // {text, wall}: a warning that came while there was none, wall = Date.now()
+window.frame_times = [];    // Date.now() of every requestAnimationFrame callback: the display's own count
+let before = "";
 setInterval(() => {
-  const text = window.zsdr && window.zsdr.qt_perf_warning;
-  if (text) {
-    window.perf_seen.push(text);
-    window.perf_seen_at.push(performance.now());
-  }
+  const text = (window.zsdr && window.zsdr.qt_perf_warning) || "";
+  if (text && !before) window.perf_onsets.push({ text, wall: Date.now() });
+  before = text;
+  window.perf_seen.push(text);
 }, 50);
-const count_frame = (now) => { window.frame_times.push(now); requestAnimationFrame(count_frame); };
+const count_frame = () => { window.frame_times.push(Date.now()); requestAnimationFrame(count_frame); };
 requestAnimationFrame(count_frame);
-"""
-PERF_CLEAR_RATIO = 0.95   # PerfWarning::CLEAR_RATIO
+""" + HOST_PROBE_INIT
 PERF_BACKING_WINDOW_MS = 4000   # the 3 s judging window of PerfWarning and a period
-HEADLESS_DISPLAY_HZ = 60
+DISPLAY_HZ_ASSUMED = 60         # when the page has not measured the display (qt_display_hz is 0)
+FULL_RATE_TOLERANCE = 0.05      # frames within this share of the rate the page needs count as the full rate
+FRAMES_WARNING = "frames/s drawn"
+ROWS_SET = re.compile(r"^(\d+) rows/s set")
 
 
-def frames_short_before_warning(page):
-    """Rate (frames/s) of the page's own requestAnimationFrame count in the PERF_BACKING_WINDOW_MS before the first
-    warning, when that is below what PerfWarning clears at (the machine did not deliver the frames the warning says
-    it missed); None when there was no warning or the display delivered them (the warning is then false)."""
-    first_ms = page.evaluate("window.perf_seen_at[0] ?? null")
-    if first_ms is None:
-        return None
-    frames = page.evaluate(f"window.frame_times.filter((t) => t > {first_ms} - {PERF_BACKING_WINDOW_MS} "
-                           f"&& t <= {first_ms}).length")
-    rate = frames / (PERF_BACKING_WINDOW_MS / 1000)
-    return rate if rate < PERF_CLEAR_RATIO * HEADLESS_DISPLAY_HZ else None
+def drawn_frames_per_s(page, until_wall_ms):
+    """The page's own requestAnimationFrame rate in the PERF_BACKING_WINDOW_MS before `until_wall_ms`."""
+    frames = page.evaluate(f"window.frame_times.filter((t) => t > {until_wall_ms} - {PERF_BACKING_WINDOW_MS} "
+                           f"&& t <= {until_wall_ms}).length")
+    return frames / (PERF_BACKING_WINDOW_MS / 1000)
+
+
+def skip_if_the_warnings_are_the_loaded_host(page):
+    """For a test that expects no performance warning. A warning of the frames term is true when the host was too
+    loaded to draw the frames the display allows (the host-load probe, which does not depend on the page, shows it):
+    that run says nothing about the settings, so it skips. Every other warning fails: one about rows received or
+    drawn, one while the page's own frame count was on rate, one while the host was idle."""
+    onsets = page.evaluate("window.perf_onsets")
+    if not onsets:
+        return
+    display_hz = page.evaluate("window.zsdr.qt_display_hz") or DISPLAY_HZ_ASSUMED
+    for onset in onsets:
+        text, wall = onset["text"], onset["wall"]
+        assert FRAMES_WARNING in text, f"a warning about rows, not frames: {text}"
+        needed_hz = min(int(ROWS_SET.match(text).group(1)), display_hz)
+        drawn_hz = drawn_frames_per_s(page, wall)
+        assert drawn_hz < needed_hz * (1 - FULL_RATE_TOLERANCE), f"warned at the full rate ({drawn_hz} Hz): {text}"
+        slowdown = host_slowdown_between(page, wall - PERF_BACKING_WINDOW_MS, wall)
+        assert is_loaded(slowdown), f"warned on an idle host ({describe(slowdown)}): {text}"
+    pytest.skip(f"the host was loaded, the frames warning is true: {onsets[0]['text']}")
 
 
 def perf_seen(page):
-    return page.evaluate("window.perf_seen")
+    """The warnings the page showed, in order, without the empty samples."""
+    return [text for text in page.evaluate("window.perf_seen") if text]
 
 
 def capped_warning(page):
@@ -1099,15 +1120,8 @@ def test_the_default_settings_never_warn_through_start_reconnect_pause_and_a_cha
     page.wait_for_timeout(PERF_QUIET_MS)
     page.evaluate("window.zsdr.configure({ fft_size: 2048, rows_per_s: 30 })")
     page.wait_for_timeout(PERF_QUIET_MS)
-    # A warning is true when the machine itself drew fewer frames than the display rate (a loaded host: the warning
-    # says "51 of 60 frames/s" and the browser really drew 51): that run says nothing about the settings. A warning
-    # while the page's own frame count is on rate is a defect.
     assert errors == []
-    if perf_seen(page):
-        short = frames_short_before_warning(page)
-        assert short is not None, perf_seen(page)
-        pytest.skip(f"the machine drew {short:.0f} frames/s, below the display rate: the warning is true: "
-                    f"{perf_seen(page)[0]}")
+    skip_if_the_warnings_are_the_loaded_host(page)
 
 
 ZOOM_STEP = 1.25
@@ -1312,5 +1326,5 @@ def test_a_board_that_answers_late_does_not_warn(dist, open_page, alone):
         page.wait_for_timeout(PERF_QUIET_MS)
         page.evaluate("window.zsdr.configure({ fft_size: 2048, rows_per_s: 30 })")
         page.wait_for_timeout(PERF_QUIET_MS)
-        assert perf_seen(page) == []
         assert errors == []
+        skip_if_the_warnings_are_the_loaded_host(page)

@@ -99,6 +99,8 @@ def page(mock_url, playwright_driver, app):
     page.goto(f"{mock_url}#rate={RATE_SPS}&fft={FFT_SIZE}&rps=60&window=1&running=1")
     page.wait_for_function("window.zsdr && window.zsdr.stats && window.zsdr.stats.contexts > 0",
                            timeout=LOAD_TIMEOUT_MS)
+    if app == "zsdr-qt":   # /info is applied in C++ once the Qt module is up, which can be after the first stats
+        page.wait_for_function("window.zsdr.qt_rates.length > 0", timeout=LOAD_TIMEOUT_MS)
     yield page
     browser.close()
 
@@ -139,14 +141,18 @@ def status_fields(page):
     return page.evaluate("Array.from(document.querySelectorAll('#status .status-field')).map((e) => e.innerText)")
 
 
+STATUS_FIELD_TIMEOUT_S = 10
+STATUS_FIELD_POLL_S = 0.1
+
+
 def wait_for_status_field(page, pattern):
     """The text of the first status field that matches `pattern`, once there is one."""
-    deadline = time.time() + 10
+    deadline = time.time() + STATUS_FIELD_TIMEOUT_S
     while time.time() < deadline:
         for text in status_fields(page):
             if re.search(pattern, text):
                 return text
-        time.sleep(0.1)
+        time.sleep(STATUS_FIELD_POLL_S)
     raise AssertionError(f"no status field matches {pattern!r}: {status_fields(page)}")
 
 
@@ -281,17 +287,21 @@ def test_status_bar_shows_oversize_and_rows_lost(page):
     assert "oversize" in text and "rows lost" in text
 
 
+SLOW_WORKER_WINDOW_S = 4
+SLOW_WORKER_MIN_STREAM_SHARE = 0.5   # of the samples the rate says: the stream was not stalled
+
+
 def test_a_slow_worker_sheds_frames_and_the_stream_keeps_flowing(page):
     # the page is module scoped; the delay is reset below, so the following tests see a normal worker
     page.evaluate("window.zsdr.set_analysis_delay_ms(10)")   # per batch of about 2 ms of stream
     before = stats(page)
-    time.sleep(4)
+    time.sleep(SLOW_WORKER_WINDOW_S)
     after = stats(page)
     page.evaluate("window.zsdr.set_analysis_delay_ms(0)")
     assert after["frames_dropped"] > before["frames_dropped"], (before, after)
     assert page.evaluate("window.zsdr.batches_dropped") > 0
     grown = after["samples"] - before["samples"]
-    assert grown > 0.5 * 4 * after["rate_hz"], (before, after)   # the stream was not stalled
+    assert grown > SLOW_WORKER_MIN_STREAM_SHARE * SLOW_WORKER_WINDOW_S * after["rate_hz"], (before, after)
     assert_books_balance(after)
 
 
@@ -370,12 +380,24 @@ def hint_command(page):
     return command.inner_text() if command.count() else None
 
 
+def hint_shown(page):
+    return page.locator("#gpu-hint").count() > 0
+
+
+def hint_text(page):
+    return page.locator("#gpu-hint").inner_text()
+
+
+def dismiss_hint(page):
+    page.click("#gpu-hint-dismiss")
+
+
 def test_gpu_hint_software_webgl_shows_the_vulkan_flag_and_no_origin_flag(open_gpu_page):
     page = open_gpu_page(GL_ARGS)
     gpu = page.evaluate("window.zsdr.gpu")
     assert gpu["webgl_software"] and gpu["secure_context"], gpu   # 127.0.0.1 is a secure origin
     assert hint_command(page) == f"chromium {VULKAN_FLAG}"
-    text = page.locator("#gpu-hint").inner_text()
+    text = hint_text(page)
     assert "chrome://gpu" in text and "costs samples" in text and "Quit all Chromium windows" in text
 
 
@@ -388,11 +410,11 @@ def test_gpu_hint_a_plain_http_origin_adds_the_quoted_origin_flag(open_gpu_page)
 
 def test_gpu_hint_dismissed_stays_away_after_a_reload(open_gpu_page):
     page = open_gpu_page(GL_ARGS)
-    page.click("#gpu-hint-dismiss")
-    assert page.locator("#gpu-hint").count() == 0
+    dismiss_hint(page)
+    assert not hint_shown(page)
     page.reload()
     page.wait_for_function("window.zsdr && window.zsdr.gpu", timeout=LOAD_TIMEOUT_MS)
-    assert page.locator("#gpu-hint").count() == 0
+    assert not hint_shown(page)
 
 
 def test_gpu_hint_absent_for_a_gpu_renderer_even_without_webgpu(open_gpu_page, app):
@@ -400,7 +422,7 @@ def test_gpu_hint_absent_for_a_gpu_renderer_even_without_webgpu(open_gpu_page, a
                          ready=f"(window.zsdr && window.zsdr.gpu) || {webgl2_message(app)}")
     if page.evaluate("window.zsdr.gpu === null || window.zsdr.gpu.webgl_software"):
         pytest.skip("no GPU on this host: no WebGL2 or only a software renderer")
-    assert page.locator("#gpu-hint").count() == 0
+    assert not hint_shown(page)
     page.wait_for_function("window.zsdr.gpu.webgpu === false", timeout=5000)   # reported, not shown
 
 
