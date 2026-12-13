@@ -149,7 +149,12 @@ elseif(CONFIG_SOC_SERIES_ESP32S31)
   # (bursts through the sdr module; the C modules' list is cmod/micropython.cmake's) and the crystal
   # calibration requests it answers (the host has zsdr_req_cal.c only inside osmosdr: this is its own copy).
   # No esp-dsp FFT: the Scan app's spectra use the portable code (cmod/zsdr_scan.c) here.
+  # The reciprocal table of the binary angle (include/zdsp/atan2.h, inline in cmod/zsdr_fsk.c): the host has
+  # none, and lib/dsp builds nothing in an extension (the standalone app gets it from APP_MP_ATAN2).
+  include(${apps_dir}/../lib/dsp/zdsp.cmake)
+  zdsp_extension_sources(mp_zdsp atan2)
   list(APPEND mp_chip_sources
+    ${mp_zdsp}
     ${mp_ext}/mp_repl_s31.c
     ${mp_app}/cmod/zsdr_local.c
     ${mp_app}/cmod/zsdr_mon.c
