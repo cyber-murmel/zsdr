@@ -1,0 +1,84 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * Transmitter of the SX1280's FLRC (coding rate 1) and GFSK packet modes: a frame to complex
+ * baseband. The bits on air come from the framers of flrc_phy.h (flrc_phy_air_bits(): AGC
+ * preamble, sync word, header, payload, CRC, whitening, the MSK precoding of FLRC), the samples
+ * from the generalised modulator of gfsk_modx.h (any bit rate and sample rate, any h, Gaussian BT
+ * off or 0.5 and more). A frame is one carrier symbol of lead, the bits and one of tail (more
+ * with a ramp), see gfsk_modx.h.
+ *
+ * The functions have the signatures of the sample source of the shared S3 transmit engine
+ * (struct app_s3tx_source of app_s3tx.h): flrc_tx_source_init() with cfg a struct flrc_tx_cfg, and
+ * flrc_tx_source_render(). flrc_tx_init() encodes the frame into the state (about 1.9 kB) and
+ * needs about 2.2 kB of stack for the bit buffer; the payload is copied, so it may go away
+ * after. Rendering in chunks of any size gives the same samples. The output is Q15 int16 IQ.
+ */
+#ifndef ZSDR_FLRC_TX_H_
+#define ZSDR_FLRC_TX_H_
+
+#include <stddef.h>
+#include <stdint.h>
+#include <zsdr/flrc_phy.h>
+#include <zsdr/gfsk_modx.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/** Most bits of a frame: GFSK, 32 preamble, 5 sync bytes, 9 header, 255 payload, 2 CRC bytes. */
+#define FLRC_TX_MAX_BITS 2144U
+
+/** Transmit BT in Q8 (the modulator's Gaussian filter, not the receiver's bt_q8). */
+#define FLRC_TX_BT_OFF 0U
+#define FLRC_TX_BT_0_5 128U
+#define FLRC_TX_BT_1_0 256U
+
+struct flrc_tx_cfg {
+	/**
+	 * The frame: mode, cr (FLRC: only coding rate 1), rate_hz (bit rate), h_q12 (GFSK; 0: 0.5,
+	 * FLRC is always 0.5), sync[0] (len 0 in FLRC: the 21 bit preamble alone), header, length
+	 * (without a header the payload length), crc, whiten (GFSK), pre_bits (0: 16). fs_hz and
+	 * the receive-only fields are ignored.
+	 */
+	struct flrc_phy_cfg phy;
+	/** Output sample rate in Hz, at least twice the bit rate. */
+	uint32_t out_hz;
+	/** Transmit BT in Q8: FLRC_TX_BT_OFF, FLRC_TX_BT_0_5, FLRC_TX_BT_1_0 or any value from 128. */
+	uint16_t bt_q8;
+	/** Added to the carrier (IF plus offset), Hz. */
+	int32_t if_hz;
+	/** Peak of each component (0: 16000). */
+	int16_t amp;
+	/** Raised cosine ramp at each end, in samples (0: none), see gfsk_modx.h. */
+	uint16_t ramp_samples;
+};
+
+/** The frame's state. */
+struct flrc_tx {
+	struct gfsk_modx mod;
+	/** The bits on air, MSB first, and their number. */
+	uint8_t packed[(FLRC_TX_MAX_BITS + 7U) / 8U];
+	uint32_t nbits;
+};
+
+/**
+ * Encode a frame and plan its samples.
+ * @return the number of samples of the frame, or a negative errno (-EINVAL for a configuration
+ *         or payload length the framers or the modulator refuse, -ENOTSUP for FLRC coding rates
+ *         1/2 and 3/4, -E2BIG)
+ */
+int flrc_tx_init(struct flrc_tx *tx, const struct flrc_tx_cfg *cfg, const uint8_t *payload, size_t len);
+
+/** Up to n samples of the frame into out, fewer at its end, then 0. */
+size_t flrc_tx_render(struct flrc_tx *tx, struct zsdr_iq16 *out, size_t n);
+
+/** The same with the engine's types (state a struct flrc_tx, cfg a struct flrc_tx_cfg). */
+int flrc_tx_source_init(void *state, const void *cfg, const uint8_t *payload, size_t len);
+size_t flrc_tx_source_render(void *state, struct zsdr_iq16 *out, size_t n);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* ZSDR_FLRC_TX_H_ */
