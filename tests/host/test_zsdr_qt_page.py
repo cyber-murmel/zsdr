@@ -786,6 +786,25 @@ def test_status_bar_shows_the_fields_of_the_js_page(mock_url, open_page):
         > LABEL_PIXEL_MIN
 
 
+def test_the_hooks_name_the_board_and_list_rates_and_gains(mock_url, open_page):
+    page, _ = open_running(open_page, mock_url)
+    page.wait_for_function("window.zsdr.qt_rates.length > 0", timeout=LOAD_TIMEOUT_MS)
+    info = page.evaluate("window.zsdr.info")
+    assert page.evaluate("window.zsdr.qt_rates") == info["rates"]
+    assert page.evaluate("window.zsdr.qt_gains") == [str(gain) for gain in info["gains"]]
+    assert "zsdr-web-mock" in page.evaluate("window.zsdr.qt_board_name")
+
+
+def test_reconnect_is_visible_once_replaced_and_the_hook_presses_it(mock_url, open_page):
+    first, _ = open_running(open_page, mock_url)
+    assert not first.evaluate("window.zsdr.qt_reconnect_visible")
+    second, _ = open_running(open_page, mock_url)   # the newest client evicts the first
+    first.wait_for_function("window.zsdr.qt_reconnect_visible", timeout=LOAD_TIMEOUT_MS)
+    first.evaluate("window.zsdr.reconnect()")
+    first.wait_for_function("!window.zsdr.qt_reconnect_visible", timeout=LOAD_TIMEOUT_MS)
+    second.wait_for_function("window.zsdr.qt_reconnect_visible", timeout=LOAD_TIMEOUT_MS)   # evicted in turn
+
+
 def test_gpu_check_fills_the_hook_and_the_banner_sits_above_the_canvas(mock_url, open_page):
     page, _ = open_running(open_page, mock_url)
     page.wait_for_function("window.zsdr.gpu !== null", timeout=10000)

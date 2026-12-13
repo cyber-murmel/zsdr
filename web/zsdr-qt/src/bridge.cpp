@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <cmath>
 #include <utility>
+#include <vector>
 
 using emscripten::val;
 
@@ -127,6 +128,8 @@ Bridge::Bridge()
     connect(&m_controls, &ControlsModel::reconnectRequested, this,
             [this] { command("rx", QJsonObject{{"cmd", "connect"}}); });
     connect(&m_controls, &ControlsModel::stateChanged, this, &Bridge::publishControls);
+    connect(&m_controls, &ControlsModel::infoChanged, this, &Bridge::publishControls);
+    connect(&m_controls, &ControlsModel::reconnectVisibleChanged, this, &Bridge::publishControls);
     connect(&m_controls, &ControlsModel::stateChanged, this, &Bridge::writeHash);
     connect(&m_controls, &ControlsModel::displayChanged, this, &Bridge::sendDisplaySettings);
     connect(&m_controls, &ControlsModel::displayRejected, this,
@@ -185,6 +188,20 @@ bool Bridge::displayDiffers(const QVariantMap &settings) const
         || settings.value("rows_per_s").toInt() != m_controls.rowsPerS();
 }
 
+namespace {
+
+// The "value" of every {value, text} option of a control, as a JS array.
+template <typename T, typename Convert>
+val optionValues(const QVariantList &options, Convert convert)
+{
+    std::vector<T> values;
+    for (const QVariant &option : options)
+        values.push_back(convert(option.toMap().value("value")));
+    return val::array(values);
+}
+
+}   // namespace
+
 // The controls as window.zsdr.qt_* fields, for the browser tests.
 void Bridge::publishControls()
 {
@@ -202,6 +219,11 @@ void Bridge::publishControls()
     zsdr.set("qt_band_wifi", m_controls.bandWifi());
     zsdr.set("qt_band_ble", m_controls.bandBle());
     zsdr.set("qt_band_zigbee", m_controls.bandZigbee());
+    zsdr.set("qt_reconnect_visible", m_controls.reconnectVisible());
+    zsdr.set("qt_board_name", m_controls.boardName().toStdString());
+    zsdr.set("qt_rates", optionValues<int>(m_controls.rates(), [](const QVariant &v) { return v.toInt(); }));
+    zsdr.set("qt_gains", optionValues<std::string>(m_controls.gains(),
+                                                   [](const QVariant &v) { return v.toString().toStdString(); }));
 }
 
 Bridge *Bridge::instance()
@@ -657,6 +679,7 @@ void zsdr_on_error(const std::string &text) { Bridge::instance()->onError(QStrin
 void zsdr_set_freq_mhz(double mhz) { Bridge::instance()->controls()->tuneTo(mhz); }
 void zsdr_select_rate(int sps) { Bridge::instance()->controls()->selectRate(sps); }
 void zsdr_select_gain(const std::string &db) { Bridge::instance()->controls()->selectGain(QString::fromStdString(db)); }
+void zsdr_reconnect() { Bridge::instance()->controls()->reconnect(); }
 void zsdr_set_running(bool running) { Bridge::instance()->controls()->setRunning(running); }
 void zsdr_set_view(double start, double end) { Bridge::instance()->axis()->setView(start, end); }
 void zsdr_set_db(double low, double high) { Bridge::instance()->controls()->setDbRange(low, high); }
@@ -695,6 +718,7 @@ EMSCRIPTEN_BINDINGS(zsdr_bridge)
     emscripten::function("zsdr_select_rate", &zsdr_select_rate);
     emscripten::function("zsdr_select_gain", &zsdr_select_gain);
     emscripten::function("zsdr_set_running", &zsdr_set_running);
+    emscripten::function("zsdr_reconnect", &zsdr_reconnect);
     emscripten::function("zsdr_set_db", &zsdr_set_db);
     emscripten::function("zsdr_on_hash_changed", &zsdr_on_hash_changed);
     emscripten::function("zsdr_select_fft_size", &zsdr_select_fft_size);

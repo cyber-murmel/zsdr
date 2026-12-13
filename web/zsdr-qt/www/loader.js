@@ -20,7 +20,7 @@ const hook = { ready: false, stats: null, info: null, bins: 0, batches: 0, rows:
   lag_ms: 0, qt_status: "", qt_freq_mhz: 0, qt_rate: 0, qt_gain: "", qt_running: false, qt_db_min: 0,
   qt_db_max: 0, qt_fft_size: 0, qt_window: 0, qt_rows_per_s: 0, qt_reduction: "", qt_band_wifi: true, qt_band_ble: true,
   qt_band_zigbee: true, qt_colormap: "turbo", qt_x_ticks: "", qt_view: "0,1", qt_y_ticks: "", qt_readout: "",
-  qt_status_fields: "", qt_band_tip: "",
+  qt_status_fields: "", qt_band_tip: "", qt_reconnect_visible: false, qt_board_name: "", qt_rates: [], qt_gains: [],
   get qt_failed() { return qt_failed; },   // the Qt app did not load: show_load_failure() ran
   get qt_pending() { return pending.length; },   // messages that wait for the Qt app
   qt_perf_warning: "", qt_display_hz: 0, perf_draw_cap: 0, qt_rows: 0, qt_drawn_rows: 0, qt_bins: 0,
@@ -38,6 +38,7 @@ const hook = { ready: false, stats: null, info: null, bins: 0, batches: 0, rows:
   set_reduction: (name) => void call_qt("zsdr_select_reduction", String(name)),
   set_band: (group, enabled) => void call_qt("zsdr_set_band", String(group), Boolean(enabled)),
   auto_db: () => void call_qt("zsdr_auto_db"),
+  reconnect: () => void call_qt("zsdr_reconnect"),   // the Reconnect button
   configure: (options) => configure(options) };
 window.zsdr = hook;
 
