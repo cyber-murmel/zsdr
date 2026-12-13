@@ -321,6 +321,24 @@ def test_arrow_keys_and_the_wheel_step_the_number_boxes(mock_url, open_page):
     assert errors == [], item
 
 
+NARROW_WIDTH_PX = 600
+
+
+def test_controls_and_status_wrap_in_a_narrow_window(mock_url, open_page):
+    page, errors = open_page(mock_url)
+    wait_for_stream(page)
+    page.set_viewport_size({"width": NARROW_WIDTH_PX, "height": VIEWPORT["height"]})
+    page.wait_for_function(f"window.zsdr.qt_layout().some((item) => item.name === 'plots' "
+                           f"&& item.width < {NARROW_WIDTH_PX})", timeout=10000)
+    page.wait_for_timeout(500)
+    items = page.evaluate("window.zsdr.qt_layout()")
+    names = {item["name"] for item in items}
+    assert {"freq", "dbMax", "bandZigbee", "statusField", "statusMessage"} <= names
+    outside = [item for item in items if item["x"] < 0 or item["x"] + item["width"] > NARROW_WIDTH_PX + 0.5]
+    assert outside == []
+    assert errors == []
+
+
 def test_stop_and_start_reach_the_board(mock_url, open_page):
     page, _ = open_page(mock_url)
     wait_for_stream(page)
@@ -732,8 +750,14 @@ def test_axes_follow_the_tuned_frequency_and_the_db_range(mock_url, open_page):
     assert errors == []
 
 
-def lane_mean(png, group):
-    return mean_color(png, SPECTRUM_TOP_PX + BAND_LANES[group] * LANE_HEIGHT_PX + 2, LANE_ROWS_PX)
+def lane_mean(png, group, top_px=SPECTRUM_TOP_PX):
+    return mean_color(png, top_px + BAND_LANES[group] * LANE_HEIGHT_PX + 2, LANE_ROWS_PX)
+
+
+def spectrum_top_px(page):
+    """Where the spectrum starts: lower than SPECTRUM_TOP_PX when the controls wrap (a page that lost its link shows
+    Reconnect, which no longer fits the first row)."""
+    return next(item["y"] for item in page.evaluate("window.zsdr.qt_layout()") if item["name"] == "spectrum")
 
 
 def test_band_toggles_change_the_overlay_pixels(mock_url, open_page):
@@ -935,9 +959,12 @@ def test_overlay_follows_the_hash_that_switches_groups_off(mock_url, open_page):
                                  timeout=10000)
         freeze(opened)
     shown, hashed = screenshot(shown_page), screenshot(page)
+    shown_top, hashed_top = spectrum_top_px(shown_page), spectrum_top_px(page)
     for group in ("wifi", "ble"):
-        assert color_distance(lane_mean(shown, group), lane_mean(hashed, group)) > BAND_CHANGE_MIN, group
-    assert color_distance(lane_mean(shown, "zigbee"), lane_mean(hashed, "zigbee")) < BAND_CHANGE_MIN
+        distance = color_distance(lane_mean(shown, group, shown_top), lane_mean(hashed, group, hashed_top))
+        assert distance > BAND_CHANGE_MIN, group
+    assert color_distance(lane_mean(shown, "zigbee", shown_top),
+                          lane_mean(hashed, "zigbee", hashed_top)) < BAND_CHANGE_MIN
     assert errors == []
 
 

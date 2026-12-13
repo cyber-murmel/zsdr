@@ -17,44 +17,50 @@ Column {
         return box.indexOfValue(value);
     }
 
-    Row {
+    // The groups wrap as the flex-wrap of style.css does: a control never falls off the edge of a narrow window.
+    Flow {
+        width: root.width
         spacing: 6
-        height: root.rowHeight
 
-        Label { text: "Frequency"; color: "#dddddd"; anchors.verticalCenter: parent.verticalCenter }
-        RowField {
-            id: freq
-            objectName: "freq"
-            width: 104
-            // No validator: tuneTo() clamps an out of range value, as controls.js does.
-            // parseFloat reads "." as the decimal point in every locale.
-            text: root.model.freqMhz.toFixed(3)
-            onStepped: (direction) => root.model.tuneTo(root.model.steppedFreqMhz(parseFloat(text), direction))
-            onEditingFinished: {
-                root.model.tuneTo(parseFloat(text));
-                text = root.model.freqMhz.toFixed(3);   // text that is no number goes back to the frequency
+        Row {
+            spacing: 6
+            height: root.rowHeight
+
+            Label { text: "Frequency"; color: "#dddddd"; anchors.verticalCenter: parent.verticalCenter }
+            RowField {
+                id: freq
+                objectName: "freq"
+                width: 104
+                // No validator: tuneTo() clamps an out of range value, as controls.js does.
+                // parseFloat reads "." as the decimal point in every locale.
+                text: root.model.freqMhz.toFixed(3)
+                onStepped: (direction) => root.model.tuneTo(root.model.steppedFreqMhz(parseFloat(text), direction))
+                onEditingFinished: {
+                    root.model.tuneTo(parseFloat(text));
+                    text = root.model.freqMhz.toFixed(3);   // text that is no number goes back to the frequency
+                }
+                Connections {
+                    target: root.model
+                    function onFreqChanged() { freq.text = root.model.freqMhz.toFixed(3); }
+                }
             }
-            Connections {
-                target: root.model
-                function onFreqChanged() { freq.text = root.model.freqMhz.toFixed(3); }
+            Label { text: "MHz"; color: "#dddddd"; anchors.verticalCenter: parent.verticalCenter }
+            RowButton {
+                objectName: "freqDown"
+                leftPadding: 0   // a 32 px button: the default padding would elide the sign
+                rightPadding: 0
+                text: "-"
+                width: 32
+                onClicked: root.model.stepTune(-1)
             }
-        }
-        Label { text: "MHz"; color: "#dddddd"; anchors.verticalCenter: parent.verticalCenter }
-        RowButton {
-            objectName: "freqDown"
-            leftPadding: 0   // a 32 px button: the default padding would elide the sign
-            rightPadding: 0
-            text: "-"
-            width: 32
-            onClicked: root.model.stepTune(-1)
-        }
-        RowButton {
-            objectName: "freqUp"
-            leftPadding: 0   // a 32 px button: the default padding would elide the sign
-            rightPadding: 0
-            text: "+"
-            width: 32
-            onClicked: root.model.stepTune(1)
+            RowButton {
+                objectName: "freqUp"
+                leftPadding: 0   // a 32 px button: the default padding would elide the sign
+                rightPadding: 0
+                text: "+"
+                width: 32
+                onClicked: root.model.stepTune(1)
+            }
         }
         ComboBox {
             objectName: "step"
@@ -152,9 +158,9 @@ Column {
     Column {
         spacing: 4
 
-        Row {
+        Flow {
+            width: root.width
             spacing: 6
-            height: root.rowHeight
 
             Row {
                 height: root.rowHeight
@@ -226,9 +232,9 @@ Column {
             }
         }
 
-        Row {
+        Flow {
+            width: root.width
             spacing: 6
-            height: root.rowHeight
 
             Row {
                 id: dbRow

@@ -5,10 +5,11 @@ import ZsdrQt
 // The status line of the JS page: one field per figure (red when it signals loss), then the message of the page.
 Item {
     id: root
-    height: 48
-    clip: true   // three lines at most, as the layout of Main.qml is fixed
+    // Three lines at most keep the plots where the page tests expect them; more fields push the plots down.
+    height: Math.max(48, fields.height)
 
     Flow {
+        id: fields
         width: parent.width
         spacing: 0   // the fields carry their own right padding: a Flow has one spacing for both directions
         // First: what the user can act on must not fall into the clipped part of the 48 px.
