@@ -10,13 +10,13 @@
 WS_ISR_FN static void rs_free(struct rs_pool *pool, uint16_t id)
 {
 	struct rs_slot *slot = &pool->s[id];
-	const unsigned int k = slot->kind;
+	const unsigned int kind = slot->kind;
 
 	assert(slot->state != RS_FREE); /* a double free */
-	assert(pool->free_n[k] < RS_MAX_SLOTS);
+	assert(pool->free_n[kind] < RS_MAX_SLOTS);
 	slot->state = RS_FREE;
 	slot->tx_pending = 0;
-	pool->free_[k][pool->free_n[k]++] = id;
+	pool->free_[kind][pool->free_n[kind]++] = id;
 }
 
 void rs_init(struct rs_pool *pool, struct rs_slot *slots, uint16_t slot_count, uint16_t nctl)

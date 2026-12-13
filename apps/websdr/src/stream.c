@@ -265,7 +265,7 @@ struct sender_state {
 };
 
 /* the caller holds stream_tx_lock: the context goes out when the settings changed, was asked for or is a period old */
-static int send_context_if_due(struct sender_state *sender, const struct radio_state *state, int64_t now_ms)
+static ALWAYS_INLINE int send_context_if_due(struct sender_state *sender, const struct radio_state *state, int64_t now_ms)
 {
 	bool changed = !sender->ctx_valid || (uint8_t)state->gen != sender->last_epoch;
 	int ret;
@@ -284,7 +284,7 @@ static int send_context_if_due(struct sender_state *sender, const struct radio_s
 }
 
 /* sends the message of buffer idx, marks a gap in the sequence, counts a slow send, gives the buffer back */
-static int send_ready_message(struct sender_state *sender, uint8_t idx)
+static ALWAYS_INLINE int send_ready_message(struct sender_state *sender, uint8_t idx)
 {
 	int64_t started_ms = k_uptime_get();
 	int64_t took_ms;

@@ -338,10 +338,10 @@ static void hdr_put(uint8_t id)
 
 /* ---- the control slots ---- */
 
-/* The bytes `d` of the stream, whole, for the control path. Under the caller's care of the order. */
-static int ctl_put(const void *first, size_t alen, const void *second, size_t blen)
+/* The bytes of `first` then `second`, whole, for the control path. Under the caller's care of the order. */
+static int ctl_put(const void *first, size_t first_bytes, const void *second, size_t second_bytes)
 {
-	const size_t total = alen + blen;
+	const size_t total = first_bytes + second_bytes;
 	k_spinlock_key_t key;
 	uint8_t *seg;
 	int id;
@@ -363,9 +363,9 @@ static int ctl_put(const void *first, size_t alen, const void *second, size_t bl
 		return -EAGAIN;
 	}
 	seg = seg_of((uint16_t)id);
-	memcpy(seg, first, alen);
-	if (blen != 0U) {
-		memcpy(seg + alen, second, blen);
+	memcpy(seg, first, first_bytes);
+	if (second_bytes != 0U) {
+		memcpy(seg + first_bytes, second, second_bytes);
 	}
 	sys_cache_data_flush_range(seg, total);
 	key = k_spin_lock(&lock);
@@ -509,7 +509,6 @@ static void build_frame(struct dwmac_tx_frame *frame, const struct rt_tx *plan, 
 	frame->stamp = NULL;
 }
 
-/* A context packet or nothing, ordered behind the control path's replies (stream.c control()). */
 /* fault injection (`ring drop`): frames the MAC never gets are released as a sent one is; returns what is left */
 static unsigned int drop_filter(struct dwmac_tx_frame *frames, unsigned int frame_count)
 {
@@ -537,17 +536,18 @@ struct ctx_progress {
 	uint8_t count;   /* the context packet counter */
 };
 
+/* A context packet or nothing, ordered behind the control path's replies (stream.c control()). */
 static void context_tick(struct radio_state *state, struct ctx_progress *ctx)
 {
 	static uint32_t words[STREAM_CTX_WORDS];
 	static uint8_t frame[4 + STREAM_CTX_WORDS * 4U];
 	size_t header_bytes;
-	const int64_t now = k_uptime_get();
+	const int64_t now_ms = k_uptime_get();
 	bool changed;
 	int word_count;
 
 	changed = !ctx->valid || (uint8_t)state->gen != ctx->epoch;
-	if (!(changed || atomic_get(&stream_ctx_req) != 0 || now - ctx->last_ms >= STREAM_CTX_PERIOD_MS)) {
+	if (!(changed || atomic_get(&stream_ctx_req) != 0 || now_ms - ctx->last_ms >= STREAM_CTX_PERIOD_MS)) {
 		return;
 	}
 	k_spinlock_key_t key = k_spin_lock(&lock);
@@ -579,7 +579,7 @@ static void context_tick(struct radio_state *state, struct ctx_progress *ctx)
 	(void)atomic_set(&stream_ctx_req, 0);
 	ctx->valid = true;
 	ctx->epoch = (uint8_t)state->gen;
-	ctx->last_ms = now;
+	ctx->last_ms = now_ms;
 	st.ctxs++;
 }
 
@@ -587,7 +587,7 @@ static void context_tick(struct radio_state *state, struct ctx_progress *ctx)
  * holds it across a reply whose send may block on this thread (the control slots are freed here). Busy means a
  * change and its ack are under way: the generation of the pool and the context wait for the next round, the data
  * of the old generation goes on, so no data of new settings overtakes the ack. */
-static void refresh_settings(struct ctx_progress *ctx, bool *draining)
+static ALWAYS_INLINE void refresh_settings(struct ctx_progress *ctx, bool *draining)
 {
 	struct radio_state state;
 	k_spinlock_key_t key;
@@ -610,7 +610,7 @@ static void refresh_settings(struct ctx_progress *ctx, bool *draining)
 }
 
 /* the frames the MAC had no descriptor for */
-static void release_frames_if_detached(struct dwmac_tx_frame *frames, unsigned int *frame_count)
+static ALWAYS_INLINE void release_frames_if_detached(struct dwmac_tx_frame *frames, unsigned int *frame_count)
 {
 	k_spinlock_key_t key;
 	bool gone;
@@ -633,7 +633,7 @@ static void release_frames_if_detached(struct dwmac_tx_frame *frames, unsigned i
 }
 
 /* hands the frames to the MAC, keeps the ones it took no descriptor for; returns how many went out */
-static int send_frames(struct dwmac_tx_frame *frames, unsigned int *frame_count)
+static ALWAYS_INLINE int send_frames(struct dwmac_tx_frame *frames, unsigned int *frame_count)
 {
 	int sent;
 
@@ -651,7 +651,7 @@ static int send_frames(struct dwmac_tx_frame *frames, unsigned int *frame_count)
 }
 
 /* new frames, while the MAC has descriptors and we have headers; a dead peer aborts the connection */
-static void build_burst(struct dwmac_tx_frame *frames, unsigned int *frame_count)
+static ALWAYS_INLINE void build_burst(struct dwmac_tx_frame *frames, unsigned int *frame_count)
 {
 	for (unsigned int burst = 0U; burst < BATCH; burst++) {
 		const uint32_t now_ms = k_uptime_get_32();
@@ -691,7 +691,7 @@ static void build_burst(struct dwmac_tx_frame *frames, unsigned int *frame_count
 
 /* room in the control slots again: the blocked send may go on (without our lock, the stack's comes first). Returns the
  * wait the timers allow, in ms; idle is set when nothing is unacknowledged and no control bytes wait. */
-static uint32_t close_round(unsigned int frame_count, bool *idle)
+static ALWAYS_INLINE uint32_t close_round(unsigned int frame_count, bool *idle)
 {
 	k_spinlock_key_t key = k_spin_lock(&lock);
 	const bool ctl_unblocked = ctl_blocked && pool.free_n[RS_CTL] != 0U;
