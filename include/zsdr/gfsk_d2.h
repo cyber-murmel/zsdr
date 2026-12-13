@@ -222,7 +222,7 @@ struct gfsk_d2 {
 	uint8_t quiet;        /* symbols below the end of burst threshold */
 	uint16_t trig_thr;    /* trigger threshold as a power ratio, Q2 (not dB) */
 	/* Taps, real and imaginary parts (the imaginary ones are used only with an IF). */
-	int16_t taps_i[(GFSK_D2_PH + 1U) * GFSK_D2_NT_MAX];
+	int16_t taps_i[(GFSK_D2_PH + 1U) * GFSK_D2_NT_MAX] __attribute__((aligned(16))); /* vector kernel: 16 byte rows, zero past nt */
 	int16_t taps_q[(GFSK_D2_PH + 1U) * GFSK_D2_NT_MAX];
 	uint32_t ps;          /* (if_hz + cfo_hz) / in_rate, turns per input sample, Q32 */
 	uint32_t ph_off;      /* the output rotator's phase offset, turns Q32 (keeps it continuous) */

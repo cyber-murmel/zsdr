@@ -20,3 +20,8 @@ if(CONFIG_ZSDR_FLRC_SPEED)
   set_source_files_properties(${FLRC_SOURCES} ${FLRC_GFSK_SOURCES}
     PROPERTIES COMPILE_OPTIONS "-O2;-fno-tree-loop-distribute-patterns")
 endif()
+if(CONFIG_ZSDR_FLRC_PIE)
+  # gfsk_d2.c's filter on the vector kernel (the declarations need SDRDSP_PIE_KERN where sdrdsp.h is read).
+  set_source_files_properties(${CMAKE_CURRENT_LIST_DIR}/../gfsk/gfsk_d2.c
+    PROPERTIES COMPILE_DEFINITIONS "GFSK_D2_PIE;SDRDSP_PIE_KERN")
+endif()

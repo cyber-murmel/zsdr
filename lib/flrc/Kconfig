@@ -28,6 +28,16 @@ config ZSDR_FLRC_SPEED
 	  to memcpy rewriting: the ROM's memcpy copies a byte at a time. The per sample code is
 	  about a third faster, for about 2 KB more IRAM with ZSDR_FLRC_IRAM.
 
+config ZSDR_FLRC_PIE
+	bool "Soft FLRC: the receiver's filter on the S3's vector unit"
+	depends on ZSDR_FLRC && SOC_SERIES_ESP32S3
+	default y
+	select ZSDR_SDRDSP
+	select ZSDR_SDRDSP_PIE_KERN
+	help
+	  The 2 samples per symbol receiver's matched filter sum (real taps) runs as lib/sdrdsp's
+	  sdr_pie_rs, bit for bit the scalar sum, with interrupts off for the few cycles of a call.
+
 config ZSDR_FLRC_PROF
 	bool "Soft FLRC: per-stage cycle profile"
 	help

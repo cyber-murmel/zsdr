@@ -32,6 +32,15 @@ void flrc_prof_reset(void)
 #endif
 
 #define FE_SLICE     64U
+/* The vector unit for the filter sums over a slice's events (interrupts off for that time). */
+#ifdef GFSK_D2_PIE
+#define D2_PIE_BEGIN(key) unsigned int key = sdr_pie_begin()
+#define D2_PIE_END(key)   sdr_pie_end(key)
+#else
+#define D2_PIE_BEGIN(key)
+#define D2_PIE_END(key)
+#endif
+#define DC_INT32_MAX_SHIFT 14U /* the single pole's accumulator fits 32 bits up to here */
 #define EV_MID       0U
 #define EV_EDGE      1U
 /* Filter outputs are limited so that the products of two of them (and two of those) fit int32. */
@@ -127,6 +136,27 @@ static inline int32_t seed_remove(const struct gfsk_fe *front, int32_t *sum, int
 	return value - est;
 }
 
+/* The single pole alone (no mixer, the seed done): int32 accumulators, as acc stays below 2^(15 + shift). */
+static inline void dc_run_plain(struct gfsk_fe *front, const int16_t *in_i, const int16_t *in_q, size_t count,
+				int16_t *out_i, int16_t *out_q)
+{
+	const uint32_t dc_sh = front->dc_shift;
+	const int32_t half = (int32_t)(1U << (dc_sh - 1U));
+	int32_t acc_i = (int32_t)front->dc_i, acc_q = (int32_t)front->dc_q;
+
+	for (size_t idx = 0; idx < count; idx++) {
+		int32_t diff_i = in_i[idx] - ((acc_i + half) >> dc_sh);
+		int32_t diff_q = in_q[idx] - ((acc_q + half) >> dc_sh);
+
+		acc_i += diff_i;
+		acc_q += diff_q;
+		out_i[idx] = (int16_t)sdr_sat16(diff_i);
+		out_q[idx] = (int16_t)sdr_sat16(diff_q);
+	}
+	front->dc_i = acc_i;
+	front->dc_q = acc_q;
+}
+
 D2_HOT(gfsk_fe_run) void gfsk_fe_run(struct gfsk_fe *front, const int16_t *in_i, const int16_t *in_q, size_t count,
 		 int16_t *out_i, int16_t *out_q)
 {
@@ -135,6 +165,10 @@ D2_HOT(gfsk_fe_run) void gfsk_fe_run(struct gfsk_fe *front, const int16_t *in_i,
 	for (size_t idx = 0; idx < count; idx++) {
 		int32_t val_i = in_i[idx], val_q = in_q[idx];
 
+		if (dc_sh != 0U && dc_sh <= DC_INT32_MAX_SHIFT && !front->mix && front->dc_seed_n >= GFSK_FE_DC_SEED) {
+			dc_run_plain(front, &in_i[idx], &in_q[idx], count - idx, &out_i[idx], &out_q[idx]);
+			return;
+		}
 		if (dc_sh != 0U) {
 			if (front->dc_seed_n < GFSK_FE_DC_SEED) {
 				/* The first samples: the estimate is their running mean, not yet the pole. */
@@ -485,6 +519,8 @@ int gfsk_d2_init(struct gfsk_d2 *recv, const struct gfsk_d2_cfg *cfg)
 	if (check_cfg(cfg, &ntaps) != 0 || gfsk_fe_init(&recv->fe, cfg->in_rate_hz, cfg->dc_shift, 0) != 0) {
 		return -EINVAL;
 	}
+	memset(recv->taps_i, 0, sizeof(recv->taps_i));
+	memset(recv->taps_q, 0, sizeof(recv->taps_q));
 	recv->cfg = *cfg;
 	apply_defaults(&recv->cfg);
 	recv->nt = ntaps;
@@ -515,14 +551,17 @@ int gfsk_d2_init(struct gfsk_d2 *recv, const struct gfsk_d2_cfg *cfg)
 	return 0;
 }
 
-/* One input sample (already through the front end) into the history. */
-static inline void history_put(struct gfsk_d2 *recv, int16_t in_i, int16_t in_q)
+/* @p count input samples (already through the front end) into the history, each plane mirrored. */
+static inline void history_put(struct gfsk_d2 *recv, const int16_t *in_i, const int16_t *in_q, size_t count)
 {
 	uint32_t slot = recv->nin & (GFSK_D2_RS - 1U);
 
-	recv->hi[slot] = recv->hi[slot + GFSK_D2_RS] = in_i;
-	recv->hq[slot] = recv->hq[slot + GFSK_D2_RS] = in_q;
-	recv->nin++;
+	for (size_t idx = 0; idx < count; idx++) {
+		recv->hi[slot] = recv->hi[slot + GFSK_D2_RS] = in_i[idx];
+		recv->hq[slot] = recv->hq[slot + GFSK_D2_RS] = in_q[idx];
+		slot = (slot + 1U) & (GFSK_D2_RS - 1U);
+	}
+	recv->nin += (uint32_t)count;
 }
 
 /* Both components down by the same shift when one is above Y_LIM: the angle is kept. */
@@ -537,6 +576,43 @@ static inline void limit_magnitude(int32_t *out_i, int32_t *out_q)
 	}
 }
 
+/* The filter's sums for an IF (complex taps), Q15 results saturated to 16 bits. */
+static inline void taps_complex(const struct gfsk_d2 *recv, const int16_t *tap_i, const int16_t *tap_q,
+				const int16_t *win_i, const int16_t *win_q, int32_t *raw_i, int32_t *raw_q)
+{
+	int32_t acc_i = 0, acc_q = 0;
+
+	for (uint32_t k = 0; k < recv->nt; k++) {
+		acc_i += tap_i[k] * (int32_t)win_i[k] - tap_q[k] * (int32_t)win_q[k];
+		acc_q += tap_i[k] * (int32_t)win_q[k] + tap_q[k] * (int32_t)win_i[k];
+	}
+	*raw_i = sdr_sat16(acc_i >> 15);
+	*raw_q = sdr_sat16(acc_q >> 15);
+}
+
+/* The same for real taps: the vector kernel (taps 16 byte aligned and zero past nt; the caller has the
+ * vector unit, gfsk_d2_push()) or its C loop. */
+static inline void taps_real(const struct gfsk_d2 *recv, const int16_t *tap_i, const int16_t *win_i,
+			     const int16_t *win_q, int32_t *raw_i, int32_t *raw_q)
+{
+#ifdef GFSK_D2_PIE
+	int16_t out_i, out_q;
+
+	sdr_pie_rs(win_i, win_q, tap_i, (recv->nt + 7U) / 8U, &out_i, &out_q);
+	*raw_i = out_i;
+	*raw_q = out_q;
+#else
+	int32_t acc_i = 0, acc_q = 0;
+
+	for (uint32_t k = 0; k < recv->nt; k++) {
+		acc_i += tap_i[k] * (int32_t)win_i[k];
+		acc_q += tap_i[k] * (int32_t)win_q[k];
+	}
+	*raw_i = sdr_sat16(acc_i >> 15);
+	*raw_q = sdr_sat16(acc_q >> 15);
+#endif
+}
+
 /* The filter output at @p pos (input samples, Q32), rotated to baseband. */
 D2_PLACE(filt) static inline void filt(const struct gfsk_d2 *recv, uint64_t pos, int32_t *out_i, int32_t *out_q,
 			uint32_t *pwr)
@@ -548,24 +624,16 @@ D2_PLACE(filt) static inline void filt(const struct gfsk_d2 *recv, uint64_t pos,
 	const int16_t *tap_i = &recv->taps_i[row * GFSK_D2_NT_MAX];
 	const int16_t *tap_q = &recv->taps_q[row * GFSK_D2_NT_MAX];
 	const int16_t *win_i = &recv->hi[start], *win_q = &recv->hq[start];
-	int32_t acc_i = 0, acc_q = 0, raw_i, raw_q;
+	int32_t raw_i, raw_q;
 
 	FLRC_PROF_BEGIN(t_taps);
 	if (recv->lowif) {
-		for (uint32_t k = 0; k < recv->nt; k++) {
-			acc_i += tap_i[k] * (int32_t)win_i[k] - tap_q[k] * (int32_t)win_q[k];
-			acc_q += tap_i[k] * (int32_t)win_q[k] + tap_q[k] * (int32_t)win_i[k];
-		}
+		taps_complex(recv, tap_i, tap_q, win_i, win_q, &raw_i, &raw_q);
 	} else {
-		for (uint32_t k = 0; k < recv->nt; k++) {
-			acc_i += tap_i[k] * (int32_t)win_i[k];
-			acc_q += tap_i[k] * (int32_t)win_q[k];
-		}
+		taps_real(recv, tap_i, win_i, win_q, &raw_i, &raw_q);
 	}
 	FLRC_PROF_END(t_taps, FLRC_PROF_FILT_TAPS);
 	FLRC_PROF_BEGIN(t_rot);
-	raw_i = sdr_sat16(acc_i >> 15);
-	raw_q = sdr_sat16(acc_q >> 15);
 	if (recv->ps != 0U) {
 		int32_t cosv, sinv;
 
@@ -951,16 +1019,23 @@ D2_HOT(gfsk_d2_push) size_t gfsk_d2_push(struct gfsk_d2 *recv, const int16_t *in
 			src_i = tmp_i;
 			src_q = tmp_q;
 		}
-		/* summed over the slice: one add per slice, not per sample */
+		/* The events fall due at known sample counts: the samples up to one go in as a run. */
 		FLRC_PROF_DO(uint32_t cyc_hist = 0, cyc_ev = 0;)
-		for (size_t idx = 0; idx < len; idx++) {
+		D2_PIE_BEGIN(key);
+		for (size_t idx = 0; idx < len;) {
+			int32_t gap = (int32_t)(recv->due - recv->nin);
+			size_t run = gap < 1 ? 1U : (size_t)gap;
+
+			run = run > len - idx ? len - idx : run;
 			FLRC_PROF_BEGIN(t_hist);
-			history_put(recv, src_i[idx], src_q[idx]);
+			history_put(recv, &src_i[idx], &src_q[idx], run);
 			FLRC_PROF_BEGIN(t_ev);
 			FLRC_PROF_DO(cyc_hist += t_ev - t_hist;)
 			run_events(recv, out, out_cap, &nout);
 			FLRC_PROF_DO(cyc_ev += flrc_prof_now() - t_ev;)
+			idx += run;
 		}
+		D2_PIE_END(key);
 		FLRC_PROF_DO(flrc_prof_add(FLRC_PROF_HIST_PUT, cyc_hist, (uint32_t)len);)
 		FLRC_PROF_DO(flrc_prof_add(FLRC_PROF_RUN_EVENTS, cyc_ev, (uint32_t)len);)
 	}
