@@ -3,21 +3,22 @@
 
 - C4: no commented-out code (comment lines that read as C statements);
 - C5: no private copy of a helper that include/zsdr/ owns (ALWAYS_INLINE, HOT, GL_HOT, LORA_HOT, a cycle
-  counter reader in inline assembly);
+  counter reader in inline assembly), a statement macro that is not a do-while block, a goto in a function body
+  (and, only with --names, a macro name that is not UPPER_CASE);
 - C6: a callee of a hot function in the same translation unit is ALWAYS_INLINE or hot itself;
 - C7: no #if on CONFIG_SOC_* inside a function body.
 
 Only the paths in test_code_style.CONVERTED are checked. Findings that must stay are listed with a reason in
 tests/host/data/code_rules_allow.tsv (rule, path, symbol, reason); an entry that no longer matches fails too.
 
-Tool mode: python3 tests/host/test_code_rules.py [--summary] <files or directories...> prints the findings of
+Tool mode: python3 tests/host/test_code_rules.py [--summary] [--names] <files or directories...> prints the findings of
 any path, to measure a module before it is added to CONVERTED."""
 
 import re
 import sys
 from pathlib import Path
 
-from csource import (directive_words, functions_ex, lex, line_of, source_variants, strip_comments)
+from csource import (blank_literals, matching, directive_words, functions_ex, lex, line_of, source_variants, strip_comments)
 from test_code_style import CONVERTED, REPO, SUFFIXES, files_under
 
 ALLOW_FILE = REPO / "tests/host/data/code_rules_allow.tsv"
@@ -297,20 +298,93 @@ def c7_findings(text, path):
     return sorted(found)
 
 
-def check_file(path, texts, cache):
+# C5, macros and goto: statement macros are do-while blocks, macro names are UPPER_CASE, no goto in a function.
+
+MACRO_NAME = re.compile(r"[A-Z_][A-Z0-9_]*\Z")
+CONTROL_HEADER_END = re.compile(r"\b(?:for|if|while|switch)\s*\(")
+
+
+def top_level_semicolon(body):
+    """Whether a macro body has a ';' outside every pair of (), [] and {}."""
+    depth = 0
+    for ch in body:
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        elif ch == ";" and depth == 0:
+            return True
+    return False
+
+
+def ends_in_control_header(body):
+    """Whether a body ends in a 'for (...)', 'if (...)' or 'while (...)' header that takes the block after the
+    macro call: a scope macro such as K_SPINLOCK."""
+    text = body.rstrip()
+    if not text.endswith(")"):
+        return False
+    last = None
+    for match in CONTROL_HEADER_END.finditer(text):
+        last = match
+    if last is None:
+        return False
+    open_at = last.end() - 1
+    return matching(text, open_at, "(", ")") == len(text) - 1 and not top_level_semicolon(text[:last.start()])
+
+
+DEFINITION_START = re.compile(
+    r"\s*(?!(?:return|goto|else|case|break|continue)\b)(?:(?:static|extern|const|volatile|struct|union|enum|typedef|unsigned|signed|__attribute__)\b"
+    r"|[A-Z][A-Z0-9_]*\s*\(|[A-Za-z_]\w*\s*\*?\s*(?:const\s+)?[A-Za-z_]\w*\s*(?:=|\[|;|__attribute__))")
+
+
+def is_declaration_macro(body):
+    """A body that defines something at file scope or declares a variable: it starts with a storage or type word, an
+    UPPER_CASE macro call (a definition macro such as K_THREAD_DEFINE) or 'type name =', or it declares a cleanup
+    guard. Such a macro is not a statement macro."""
+    return bool(DEFINITION_START.match(body)) or "__attribute__((cleanup" in body.replace(" ", "")
+
+
+def macro_findings(text, path, names=False):
+    code = blank_literals(text)
+    found = []
+    for match in DEFINE.finditer(code):
+        name, parameters, raw = match.group(1), match.group(2), match.group(3)
+        line = line_of(code, match.start())
+        if names and not MACRO_NAME.match(name):
+            found.append((line, name, "C5", f"macro {name} is not UPPER_CASE"))
+        body = raw.replace("\\\n", " ").strip()
+        if parameters is None or not body or re.match(r"do\s*\{", body):
+            continue
+        if top_level_semicolon(body) and not ends_in_control_header(body) and not is_declaration_macro(body):
+            found.append((line, name, "C5", f"statement macro {name} is not a do {{ }} while (0) block"))
+    return found
+
+
+def goto_findings(text, path):
+    found = set()
+    for code in source_variants(text):
+        for name, _, open_at, close_at, _ in functions_ex(code):
+            for match in re.finditer(r"\bgoto\b", code[open_at:close_at]):
+                found.add((line_of(code, open_at + match.start()), name, "C5", "goto: release by scope (a cleanup guard, "
+                           "an early return of a helper) instead"))
+    return sorted(found)
+
+
+def check_file(path, texts, cache, names=False):
     """(line, symbol, rule, detail) of every C4 to C7 finding of one file."""
     if path not in texts:
         texts[path] = path.read_text(errors="replace")
     text = texts[path]
-    return c4_findings(text, path) + c5_findings(text, path) + c6_findings(path, texts, cache) + c7_findings(text, path)
+    return c4_findings(text, path) + c5_findings(text, path) + macro_findings(text, path, names) \
+        + goto_findings(text, path) + c6_findings(path, texts, cache) + c7_findings(text, path)
 
 
-def scan(entries):
+def scan(entries, names=False):
     """Findings of the paths, as ((rule, path, symbol), message) pairs, sorted."""
     texts, cache, found = {}, {}, set()
     for entry in entries:
         for path in files_under(entry):
-            for line, symbol, rule, detail in check_file(path, texts, cache):
+            for line, symbol, rule, detail in check_file(path, texts, cache, names):
                 found.add((rule, rel_path(path), symbol, line, detail))
     return sorted(found, key=lambda item: (item[1], item[3], item[0], item[2]))
 
@@ -575,6 +649,75 @@ def test_chip_selection_in_either_arm_of_a_header_is_in_the_function():
     assert c7(text) == [(8, "f")]
 
 
+def macros(text, names=True):
+    return [(symbol, detail.split(" is ")[-1][:20]) for _, symbol, _, detail in macro_findings(text, "x.h", names)]
+
+
+def test_statement_macros_without_do_while_are_found():
+    assert [name for name, _ in macros("#define TWO(a) first(a); second(a)\n")] == ["TWO"]
+    assert [name for name, _ in macros("#define ONE(a) first(a);\n")] == ["ONE"]
+    assert [name for name, _ in macros("#define SPLIT(a) \\\n\tfirst(a); \\\n\tsecond(a)\n")] == ["SPLIT"]
+    assert macros("#define KEEP(a) do { first(a); second(a); } while (0)\n") == []
+
+
+def test_statement_macro_look_alikes_are_found():
+    assert [name for name, _ in macros("#define F(a) done(a); x(a)\n")] == ["F"]
+    assert [name for name, _ in macros("#define BAIL(a) return a; cleanup()\n")] == ["BAIL"]
+    assert [name for name, _ in macros("#define F(a) x(a); if (a)\n")] == ["F"]
+
+
+def test_other_macro_shapes_are_not_statement_sequences():
+    assert macros("#define EXPR(a) ({ int v = (a); v; })\n") == []
+    assert macros("#define INIT(a) { .x = (a), .y = 0 }\n#define NAME(a) a ## _x\n#define OBJECT first(); second();\n") == []
+    assert macros('#define TEXT(a) puts("a; b;")\n') == []
+    assert macros("#define SCOPE(l) for (int once = lock(l); once; once = unlock(l))\n") == []
+    assert macros("#define LOOP(l) for (int n = 0; n < 3; n++)\n") == []
+    assert macros("#define GUARD(m) struct guard g __attribute__((cleanup(unlock))) = take(m);\n") == []
+    assert macros("#define LOAD(a) uint32_t *const st = (a); uint32_t first = st[0]\n") == []
+    assert macros("#define DEFINE_X(n) static int n; K_THREAD_DEFINE(n, 1)\n#define REGISTER(n) SYS_INIT(n, 1); SYS_INIT(n, 2)\n") == []
+
+
+def test_macro_names_are_upper_case():
+    assert [name for name, _ in macros("#define lower 1\n#define Mixed(a) (a)\n#define ZSDR_PIN_x 1\n")] == ["lower", "Mixed", "ZSDR_PIN_x"]
+    assert macros("#define UPPER_1 1\n#define _GUARD_H_\n#define X2(a) (a)\n") == []
+    assert macros("#define lower 1\n", names=False) == []  # measured with --names, not enforced yet
+
+
+def gotos(text):
+    return [(line, fn) for line, fn, _, _ in goto_findings(text, "x.c")]
+
+
+def test_goto_in_a_function_body_is_found():
+    assert gotos(wrap("if (bad) {\n goto fail;\n}\n x();\nfail:\n y();")) == [(4, "work")]
+    assert gotos(wrap("goto a;\na:\n goto b;\nb: ;")) == [(3, "work"), (5, "work")]
+
+
+def test_goto_words_outside_code_pass():
+    assert gotos(wrap('puts("goto fail"); /* goto done; */ // goto end;\n int goto_count = 0;') ) == []
+    assert gotos("#define BAIL goto fail\n" + wrap("x();")) == []
+
+
+def doc_sections():
+    """{heading: text} of the '### ' sections of doc/dev/code-style.md."""
+    text = (REPO / "doc/dev/code-style.md").read_text()
+    parts = re.split(r"^### ", text, flags=re.M)[1:]
+    return {part.split("\n", 1)[0]: part.split("\n", 1)[1].split("\n## ")[0] for part in parts}
+
+
+def test_every_rule_heading_names_its_test_or_leaves_it_to_review():
+    sections = {head: body for head, body in doc_sections().items() if re.match(r"C\d ", head)}
+    assert sorted(head.split()[0] for head in sections) == [f"C{n}" for n in range(1, 8)]
+    for head, body in sections.items():
+        assert re.search(r"test_\w+\.py", body) or "stays with review" in body or "stay with review" in body, \
+            f"{head}: name the checking test file or say what stays with review"
+
+
+def test_every_rule_of_the_allowlist_has_a_heading():
+    headed = {head.split()[0] for head in doc_sections()}
+    used = {rule for rule, _, _ in load_allowlist()}
+    assert used <= headed, f"rules without a heading in code-style.md: {sorted(used - headed)}"
+
+
 def test_allowlist_text_is_parsed_strictly():
     import pytest  # the tool mode (main) runs without it
 
@@ -594,8 +737,9 @@ def test_unallowed_findings_drop_the_allowed_ones():
 
 def main(argv):
     summary = "--summary" in argv
-    paths = [a for a in argv if a != "--summary"]
-    items = scan(paths or CONVERTED)
+    names = "--names" in argv
+    paths = [a for a in argv if a not in ("--summary", "--names")]
+    items = scan(paths or CONVERTED, names)
     allowed = load_allowlist()
     shown = [item for item in items if not is_allowed(item, allowed)]
     if summary:

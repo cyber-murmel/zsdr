@@ -56,6 +56,18 @@ It proves a change moved nothing, or names what moved.
 - multiapp needs that: its build id hashes every header under `include/`, and its bytes are
   immediates in `check_trailer()` and `cmd_info()`.
 
+### Comparing one function's code
+
+`scripts/place/obj_ab.py <base.o> <branch.o>` compares two object files, or two directories of them,
+function by function. place_diff.py looks at sizes and places, this tool at the instructions.
+
+- Compile one source file twice with its `compile_commands.json` command, once at the base and once on
+  the branch, then compare the two objects.
+- It runs `objdump -d` (`--objdump xtensa-esp32s3-elf-objdump` for a chip toolchain), counts the
+  instructions of every function and prints the functions whose count changed.
+- `--functions REGEX` names the hot functions. It exits 1 when one of them has more instructions on
+  the branch. Without the option every function counts.
+
 ## Measuring
 
 ### The other CPU's profile

@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Compare two object files, or two directories of them, per function by instruction count.
+
+    obj_ab.py <base.o> <branch.o> [options]
+    obj_ab.py <base dir> <branch dir> [options]
+
+Method: compile one source file twice with its compile_commands.json command, once at the base and
+once on the branch, and compare the two objects. objdump -d lists every function; the tool counts
+its instructions and prints each function whose count changed. A directory pair compares the .o
+files that both hold, by their path below the directory. Exit 1 when a listed function grew.
+
+Options: --objdump TOOL (default objdump from PATH, for example xtensa-esp32s3-elf-objdump),
+--functions REGEX (the hot functions, repeatable or comma separated; default every function);
+a function that only appears or disappears does not count as grown.
+"""
+
+import argparse
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+FUNCTION_HEAD = re.compile(r"^[0-9a-fA-F]+ <([^>]+)>:\s*$")
+HEX_ONLY = re.compile(r"^[0-9a-fA-F ]*$")
+
+
+def is_instruction(line):
+    """Whether an objdump -d line is an instruction: 'address:<TAB>bytes<TAB>mnemonic operands'. A line of only
+    bytes (the continuation of a long instruction) and the '...' of skipped zeros are not."""
+    fields = line.split("\t")
+    if len(fields) < 2 or not re.match(r"^\s*[0-9a-fA-F]+:\s*$", fields[0]):
+        return False
+    if len(fields) == 2:
+        return bool(fields[1].strip()) and not HEX_ONLY.match(fields[1]) and fields[1].strip() != "..."
+    return bool(fields[2].strip()) and fields[2].strip() != "..."
+
+
+def parse_objdump(text):
+    """{function name: instruction count} of the text of objdump -d."""
+    counts, current = {}, None
+    for line in text.splitlines():
+        head = FUNCTION_HEAD.match(line)
+        if head:
+            current = head.group(1)
+            counts.setdefault(current, 0)
+        elif current is not None and is_instruction(line):
+            counts[current] += 1
+    return counts
+
+
+def compare(base, branch):
+    """[(name, base count or None, branch count or None)] of every function whose count changed, appeared or
+    disappeared, sorted by name."""
+    names = sorted(set(base) | set(branch))
+    return [(name, base.get(name), branch.get(name)) for name in names if base.get(name) != branch.get(name)]
+
+
+def grown(changes, hot):
+    """The changes of a function that matches the REGEX list hot (every function when empty) and has more
+    instructions on the branch."""
+    patterns = [re.compile(pattern) for pattern in hot]
+    return [(name, a, b) for name, a, b in changes
+            if a is not None and b is not None and b > a and (not patterns or any(p.search(name) for p in patterns))]
+
+
+def format_change(name, before, after):
+    if before is None:
+        return f"+ {name}: new, {after} instructions"
+    if after is None:
+        return f"- {name}: gone, was {before} instructions"
+    return f"{'>' if after > before else '<'} {name}: {before} -> {after} ({after - before:+d})"
+
+
+def disassemble(objdump, path):
+    result = subprocess.run([objdump, "-d", str(path)], capture_output=True, text=True, check=True)
+    return parse_objdump(result.stdout)
+
+
+def object_pairs(base, branch):
+    """[(label, base path, branch path)] for two files, or for the .o files that two directories both hold."""
+    if base.is_file() and branch.is_file():
+        return [("", base, branch)]
+    both = sorted({p.relative_to(base) for p in base.rglob("*.o")} & {p.relative_to(branch) for p in branch.rglob("*.o")})
+    return [(f"{rel.as_posix()}:", base / rel, branch / rel) for rel in both]
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("base", type=Path)
+    parser.add_argument("branch", type=Path)
+    parser.add_argument("--objdump", default="objdump")
+    parser.add_argument("--functions", action="append", default=[])
+    args = parser.parse_args(argv)
+    hot = [p for entry in args.functions for p in entry.split(",") if p]
+    pairs = object_pairs(args.base, args.branch)
+    if not pairs:
+        print("no object file pair to compare", file=sys.stderr)
+        return 2
+    grew = 0
+    for label, base_path, branch_path in pairs:
+        changes = compare(disassemble(args.objdump, base_path), disassemble(args.objdump, branch_path))
+        grew += len(grown(changes, hot))
+        for name, before, after in changes:
+            print(label + format_change(name, before, after))
+    print(f"{grew} listed functions grew", file=sys.stderr)
+    return 1 if grew else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

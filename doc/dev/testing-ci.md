@@ -179,7 +179,7 @@ files are staged or pushed:
 Measuring tools, not pass/fail gates; the sweep tables are under [Sweep tables](testing-unit.md#sweep-tables):
 
 - `scripts/place/`: where code and data went and how hot it is: the build report, `place_diff.py`,
-  `prof_map.py`, `hot_text.py` and `icache.py` ([Code placement](code-placement.md#tools)).
+  `obj_ab.py`, `prof_map.py`, `hot_text.py` and `icache.py` ([Code placement](code-placement.md#tools)).
 - `tests/bench/rfprobe` and its `tools/rfprobe.py`: LO pair sweeps with a tone between two boards, raw
   PLL sweeps, PLL register scans, analog register dumps and diffs, the receive noise floor.
 - `tests/bench/wpan/tools/interop.py` and `iq_dump.py`: two-board interop runs and raw captures.

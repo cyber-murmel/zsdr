@@ -10,6 +10,24 @@ Status: in use for converted modules; the rest follows module by module. This pa
 
 The code structure and the names say what happens. A comment says why it happens. Four rules shape the structure (names, flat control flow, short functions, repeated patterns in helpers). Two keep hot code fast and chip differences in one place. Tests in `tests/host/` check what a scan can decide: `test_code_style.py` C1 to C3, `test_code_rules.py` C4 to C7, `test_refactor_literals.py` that a refactor keeps every string. Each rule below says what is checked and what stays with the reviewer.
 
+## Maxims
+
+These are the general maxims behind the rules. The system-wide version lives in the agent config. This page holds the project specifics: which rule or check implements each maxim, or that it stays with review.
+
+- M1 Names say what, with unit suffixes and a short-name allowlist with reasons: C1.
+- M2 Control flow is flat, at most 3 levels: C2.
+- M3 A function does one job, with an 80-line backstop: C3.
+- M4 A comment gives the reason, and no code stays commented out: C4.
+- M5 A pattern that occurs 3 times becomes a helper, and a platform helper is reused first: C5.
+- M6 A macro only where a function cannot do it, `UPPER_CASE`, a statement macro is `do { } while (0)`, a resource is released by scope and not by a `goto` chain: C5 (the statement macro and `goto` checks below).
+- M7 A variant is chosen at build time by capability: C7.
+- M8 Clean code costs nothing in hot paths. `place_diff.py`, a per-function object A/B (`scripts/place/obj_ab.py`) and a board A/B prove it: C6.
+- M9 A refactor changes no behaviour: strings, includes and public API names stay. Checked by `test_refactor_literals.py`.
+- M10 A module is refactored from a measured baseline, each step is reviewed, and a plan item that does not hold is dropped: review.
+- M11 A mechanical rename is bounded by the function scope and then rebuilt, never a `sed` over a line range: review.
+- M12 Every decidable rule is a test. This page says what is checked and what stays with review, and a meta test in `test_code_rules.py` checks that every rule heading says so.
+- M13 The checks ratchet: `CONVERTED` only grows, its entries must exist, and an allowlist entry carries a reason and fails when stale. Checked by the existing tests.
+
 ## The rules
 
 ### C1 Speaking names
@@ -83,10 +101,16 @@ Meta programming through macros is allowed, in Zephyr's style:
 - Generated tables use `FOR_EACH`, `LISTIFY` and `COND_CODE_1`.
 
 
+`test_code_rules.py` checks two more things on the macros and the control flow, both under C5:
+
+- A function-like `#define` whose body has a `;` outside every pair of brackets is a `do { } while (0)` block. Not flagged: a scope macro (the body ends in a `for`, `if` or `while` header that takes the block after the call), a definition or declaration macro (the body starts with `static`, `extern`, `const`, a type and a name, an `UPPER_CASE` macro call such as `K_THREAD_DEFINE(...)`, or declares a cleanup guard), a body in `{ }` or `({ })`, and an object-like macro. Blind spot: a statement macro that starts with an `UPPER_CASE` call, or with a declaration, is taken for a definition macro.
+- No `goto` in a function body. The symbol of a finding is the function. The functions that use `goto` today are listed as debts, 20 entries. The scan reads function bodies only, so a `goto` in a macro is not seen.
+
+A third check, that every `#define` name is `UPPER_CASE`, runs only as `python3 tests/host/test_code_rules.py --names <paths>`. It finds 215 macros on the converted paths, which is too many to list: 156 are the pin and place tokens of `place.h` (`ZSDR_PIN_CODE_<app>_<function>`, mixed case on purpose, pasted from a function name), and the rest are aliases of lower-case Zephyr, ROM and vendor names. It is not enforced until those are renamed or exempted by rule.
 
 ### C6 Hot code
 
-Hot code is a function whose placement category is `PACED_SAMPLE`, `PACED_CHUNK`, `PACED_EVENT`, `SAMPLE`, `CHUNK` or `EVENT`, however it is tagged: `ZSDR_CODE`, `ZSDR_HOT` (`ZSDR_CODE` plus `optimize("O3")`), `ZSDR_HOT_WITH`, or a file's own wrapper of them (`OFDM_HOT(cat, fn)`, `LORA_HOT(fn)`), whose category is its first argument or the one in its `#define`. `COLD` and `NOCACHE` are not hot, and the word `HOT` in a name is not a category. Its helpers are `ALWAYS_INLINE`, its placement tags stay, and a zero-overhead loop body is never split into a called function. [Hot loops](hot-loops.md) and [Code placement](code-placement.md) say why. `test_code_rules.py` checks the callees: every function that the same translation unit defines (the `.c` file and the headers of its directory that it includes) and that a hot function calls is `static ALWAYS_INLINE` (the macro, or `__attribute__((always_inline))`, also through a `#define` that stands for it) or hot itself. A `static inline` without `ALWAYS_INLINE` is a hint the compiler may refuse, so it fails too, and so does a macro such as `FUNC_NO_INLINE`. A call written through a function-like macro of the same file (`PROF_T(t0)` that expands to `prof_now()`) counts as a call of the function in the macro's body. The check does not prove that the loop is flat or that the code stays in its region. A change is proven by `scripts/place/place_diff.py` (no region move, no inner-loop growth), a look at the disassembly with `objdump`, and a board A/B run of the regression suites. Those stay manual. Blind spots of the scan: a callee defined in a file that is not in the unit (a header outside the directory, a library), a macro defined in another file that expands to a call, a call through a function pointer, and `#if` combinations (see below).
+Hot code is a function whose placement category is `PACED_SAMPLE`, `PACED_CHUNK`, `PACED_EVENT`, `SAMPLE`, `CHUNK` or `EVENT`, however it is tagged: `ZSDR_CODE`, `ZSDR_HOT` (`ZSDR_CODE` plus `optimize("O3")`), `ZSDR_HOT_WITH`, or a file's own wrapper of them (`OFDM_HOT(cat, fn)`, `LORA_HOT(fn)`), whose category is its first argument or the one in its `#define`. `COLD` and `NOCACHE` are not hot, and the word `HOT` in a name is not a category. Its helpers are `ALWAYS_INLINE`, its placement tags stay, and a zero-overhead loop body is never split into a called function. [Hot loops](hot-loops.md) and [Code placement](code-placement.md) say why. `test_code_rules.py` checks the callees: every function that the same translation unit defines (the `.c` file and the headers of its directory that it includes) and that a hot function calls is `static ALWAYS_INLINE` (the macro, or `__attribute__((always_inline))`, also through a `#define` that stands for it) or hot itself. A `static inline` without `ALWAYS_INLINE` is a hint the compiler may refuse, so it fails too, and so does a macro such as `FUNC_NO_INLINE`. A call written through a function-like macro of the same file (`PROF_T(t0)` that expands to `prof_now()`) counts as a call of the function in the macro's body. The check does not prove that the loop is flat or that the code stays in its region. A change is proven by `scripts/place/place_diff.py` (no region move, no inner-loop growth), `scripts/place/obj_ab.py` (compile the one file at the base and on the branch with its `compile_commands.json` command, compare the instruction count per function, exit 1 when a hot function grew), a look at the disassembly with `objdump`, and a board A/B run of the regression suites. Those stay manual. Blind spots of the scan: a callee defined in a file that is not in the unit (a header outside the directory, a library), a macro defined in another file that expands to a call, a call through a function pointer, and `#if` combinations (see below).
 
 ### C7 Chip differences
 
@@ -100,7 +124,7 @@ The tests check only the paths in the `CONVERTED` list of `test_code_style.py`. 
 
 The scanner (`tests/host/csource.py`) blanks comments and string and character literals and keeps line numbers. It reads each `#if` group once per arm: a group with an `#else` or `#elif` is scanned once with each arm live, so a function that exists in two variants (a host and a chip version, an `IS_ENABLED` fallback) is judged in both. Include guards and `#if 0` bodies are skipped, and a plain `#if` group stays whole. Nested groups are covered arm by arm, not in every combination. A combination that no single pass selects is not seen, and neither is a callee that only a combination of two `#if` groups defines. Macros are read from the text of every arm, not evaluated.
 
-Findings that must stay are listed with a reason in `tests/host/data/code_rules_allow.tsv`: rule, path, symbol and reason, tab separated. The symbol is the function for C7, the macro or the function that reads the counter for C5, and `function>callee` for C6: one entry per call of a hot function to a helper that is neither `ALWAYS_INLINE` nor hot, there is no wildcard. An entry that matches no finding fails the test, so the list cannot keep a debt that was paid. A C6 entry says the callee existed already at the base the work started from (`994da862`); a helper that a refactor extracted is made `static ALWAYS_INLINE` instead of listed. The C6 and C7 entries are debts, not approvals: they mark code that needs a `place_diff` run and a board A/B before it can change.
+Findings that must stay are listed with a reason in `tests/host/data/code_rules_allow.tsv`: rule, path, symbol and reason, tab separated. The symbol is the function for C7, the macro, the function that reads the counter or the function with a `goto` for C5, and `function>callee` for C6: one entry per call of a hot function to a helper that is neither `ALWAYS_INLINE` nor hot, there is no wildcard. An entry that matches no finding fails the test, so the list cannot keep a debt that was paid. A C6 entry says the callee existed already at the base the work started from (`994da862`); a helper that a refactor extracted is made `static ALWAYS_INLINE` instead of listed. The C6 and C7 entries are debts, not approvals: they mark code that needs a `place_diff` run and a board A/B before it can change.
 
 ## Refactors keep the strings
 
