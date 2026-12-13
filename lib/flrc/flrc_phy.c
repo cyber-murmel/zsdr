@@ -512,6 +512,8 @@ uint8_t flrc_phy_sync_tol(const struct flrc_phy *rx, unsigned int slot)
 	return slot < FLRC_PHY_SYNC_SLOTS ? rx->tol[slot] : 0U;
 }
 
+#define RETIME_MIN_PRE_BITS 16U /* GFSK_D2_ACQ_RETIME from this preamble length on */
+
 static void d2_cfg(const struct flrc_phy_cfg *cfg, struct gfsk_d2_cfg *dc)
 {
 	memset(dc, 0, sizeof(*dc));
@@ -519,7 +521,12 @@ static void d2_cfg(const struct flrc_phy_cfg *cfg, struct gfsk_d2_cfg *dc)
 	dc->bit_rate_hz = cfg->rate_hz;
 	dc->if_hz = cfg->if_hz;
 	dc->cfo_hz = cfg->cfo_prior_hz;
-	dc->flags = GFSK_D2_ACQ_MIXED | GFSK_D2_IDLE_GATE | GFSK_D2_ACQ_RETIME; /* FLRC's preamble does not alternate, and a short one ends in the window */
+	dc->flags = GFSK_D2_ACQ_MIXED | GFSK_D2_IDLE_GATE; /* FLRC's preamble does not alternate, and a short one ends in the window */
+	/* The half symbol retiming needs the preamble to outlast the first symbols: with 8 bits it lost frames
+	 * at 10 to 14 dB Eb/N0 (46 to 37 of 60) and gained only at 18 dB. */
+	if (cfg->pre_bits == 0U || cfg->pre_bits >= RETIME_MIN_PRE_BITS) {
+		dc->flags |= GFSK_D2_ACQ_RETIME;
+	}
 	dc->bt_q8 = cfg->bt_q8;
 	dc->h_q12 = cfg->h_q12;
 	dc->dc_shift = cfg->dc_shift != 0U ? cfg->dc_shift : (cfg->if_hz == 0 ? DEFAULT_DC_SHIFT : 0U);

@@ -63,6 +63,15 @@ static struct flrc_phy_cfg aq_cfg(uint8_t pre)
 	return cfg;
 }
 
+/* The flags the framer gives the receiver for a preamble of @p pre bits. */
+static uint32_t aq_flags(uint8_t pre)
+{
+	struct flrc_phy_cfg cfg = aq_cfg(pre);
+
+	zassert_equal(flrc_phy_init(&aq_rx, &cfg, aq_mem, sizeof(aq_mem), aq_cb, NULL), 0);
+	return aq_rx.d2.cfg.flags;
+}
+
 /* One burst of a random payload at @p cfo_hz and @p ebn0_db; returns whether the receiver took its sync word. */
 static bool aq_run(uint8_t pre, double cfo_hz, double ebn0_db, uint64_t seed, bool redecide)
 {
@@ -151,16 +160,17 @@ ZTEST(flrc_acq, test_retime_pre16)
 	}
 }
 
-/* The shortest preamble (8 bits) is gone by the time the half symbol move could act: it must not lose
- * frames to it at a usable signal to noise ratio (the misses there have another cause). */
-ZTEST(flrc_acq, test_retime_pre8)
+/* The shortest preamble (8 bits) is gone by the time the half symbol move could act, and the move cost
+ * frames at 10 to 14 dB: the framer does not set the flag, so the result is that of the flag off. */
+ZTEST(flrc_acq, test_retime_pre8_off)
 {
 	static const double cfo[] = {20000, 60000};
 
 	for (size_t i = 0; i < ARRAY_SIZE(cfo); i++) {
-		unsigned int before = aq_hits(8, cfo[i], 18.0, false), after = aq_hits(8, cfo[i], 18.0, true);
+		unsigned int before = aq_hits(8, cfo[i], 14.0, false), after = aq_hits(8, cfo[i], 14.0, true);
 
-		printk("ACQ pre 8 cfo +-%.0f: before %u after %u of %u\n", cfo[i], before, after, NSEEDS);
-		zassert_true(after + 3U >= before, "cfo %.0f: %u before, %u after", cfo[i], before, after);
+		zassert_equal(after, before, "cfo %.0f: %u with the flag off, %u as configured", cfo[i], before, after);
 	}
+	zassert_equal(aq_flags(8) & GFSK_D2_ACQ_RETIME, 0U);
+	zassert_not_equal(aq_flags(16) & GFSK_D2_ACQ_RETIME, 0U);
 }
