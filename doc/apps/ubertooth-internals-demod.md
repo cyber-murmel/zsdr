@@ -6,7 +6,7 @@ Previous: [ubertooth internals: design](ubertooth-internals-design.md) · Up: [u
 
 The design note of the GFSK demodulator and modulator of [ubertooth](../../apps/ubertooth/README.rst): stages, studies and the cycle budget. The summary is in [GFSK and Bluetooth LE](../modem/gfsk.md); the dates and bugs are in [demodulator bugs and bench logs](ubertooth-internals-bugs.md).
 
-Results are {term}`measured` (M) unless marked D (simulated). The simulator `tools/gfsk_sim.c` prices the demodulator against an ideal receiver, the genie.
+Results are {term}`measured` (M) unless marked D (simulated). The simulator `lib/gfsk/tools/gfsk_sim.c` prices the demodulator against an ideal receiver, the genie.
 
 ## Signal at the demodulator
 
@@ -93,7 +93,7 @@ With the channel at +1 MHz after the mix, decimating by 4 folded the bands 3 and
 
 ### Decimation filters compared
 
-`tools/gfsk_sim.c` got a switchable decimation (`DECIM`: `box`, `cic2` and `cic3` the sums convolved with themselves, `lpN` an N tap low-pass) and more 8 bit ring modes (`RING8`: 2 rounded, 3 the floor read at the middle of its step). LE at a bit error rate of 1e-3, behind the modes' squelch:
+`lib/gfsk/tools/gfsk_sim.c` got a switchable decimation (`DECIM`: `box`, `cic2` and `cic3` the sums convolved with themselves, `lpN` an N tap low-pass) and more 8 bit ring modes (`RING8`: 2 rounded, 3 the floor read at the middle of its step). LE at a bit error rate of 1e-3, behind the modes' squelch:
 
 | Decimation | The demodulator | The genie at 4 MS/s |
 | --- | --- | --- |
@@ -133,7 +133,7 @@ The CONNECT_INDs still missed (about 9 %) matched sniffing's, and the C6's adver
 
 ### The simulator's additions
 
-To look for the demodulator's share, `tools/gfsk_sim.c` got:
+To look for the demodulator's share, `lib/gfsk/tools/gfsk_sim.c` got:
 
 - pairs of bursts (`PAIR`: every second burst 150 us after the one before, `PAIRDB` stronger, with a carrier offset of its own within `PAIRCFO`);
 - the squelch as the modes set it (`SQAUTO`: the floor tracked while always emitting over `LEAD` us of noise, plus the margin);
@@ -165,11 +165,11 @@ The demodulator is to fit its budget at 4 MS/s, 60 cycles a sample, without chan
 
 ### Bit-exact reference
 
-- `src/gfsk_ref.c` is the demodulator of the following measurements, frozen (`CONFIG_APP_UBERTOOTH_GFSK_REF`, default on; in flash, its state in PSRAM).
+- `lib/gfsk/gfsk_ref.c` is the demodulator of the following measurements, frozen (`CONFIG_APP_UBERTOOTH_GFSK_REF`, default on; in flash, its state in PSRAM).
 - `gfsk_demod.c` has to emit the same symbols (time, bit, power) and keep the same level, noise floor and horizon for the same input pushed in the same pieces.
 - `ubt rx bench <mhz>` runs both on 4 ms of the stream, always emitting and behind a squelch (floor + 14), in pushes of 256 samples and of random sizes, and reports the first difference.
 - `tests/unit/ubertooth_demod` does the same on synthetic streams ([Testing](../dev/testing.md)).
-- Changes to the algorithm come later, one at a time, priced with `tools/gfsk_sim.c`.
+- Changes to the algorithm come later, one at a time, priced with `lib/gfsk/tools/gfsk_sim.c`.
 
 ### The reader
 
@@ -199,7 +199,7 @@ The channel then sat at +1 MHz, and the front end's FIR was the derotating filte
 
 - **Reader.** The reader's copy runs on the unit: two 128-bit loads and stores a step, interrupts locked for its 0.2 us, as for the spectrum analyzer's FFT. 1 cycle a sample, from 5 on the bench and 6 in the modes.
 - **Cycle counter.** The session's statistics read the CPU's own cycle counter (the mode thread is pinned to CPU 0) instead of `k_cycle_get_64()`, which reads the system timer under a spinlock, some 1.7 % of CPU 0.
-- **Planes.** The demodulator's front end works on planes computed ahead of the paths (`src/gfsk_pie.S`; the same in C in `gfsk_demod.c` for the host tests and for an input not laid out as the unit needs).
+- **Planes.** The demodulator's front end works on planes computed ahead of the paths (`lib/gfsk/gfsk_pie.S`; the same in C in `gfsk_demod.c` for the host tests and for an input not laid out as the unit needs).
 - **FIR plane.** The FIR's output z for a stretch of the push, in two passes: u = x - x[n-2] per plane, then z_i = u_i - u_q[n-1] and z_q = u_q + u_i[n-1].
 - **Discriminator plane.** While the full path runs, the discriminator x 256, its 32-bit products joined from the low and high halves of `EE.VMUL.S16`.
 - **What stays scalar.** The sample loop keeps the running sum and the group power; the closed path reads z instead of the FIR of every fourth sample. The running sum stays scalar: the unit's adds saturate, the sum wraps.
@@ -208,7 +208,7 @@ The channel then sat at +1 MHz, and the front end's FIR was the derotating filte
 
 ### Slicer in assembly
 
-The slicer, once a burst is acquired, went to assembly (`src/gfsk_slice.S`; C keeps the acquisition and the flushes).
+The slicer, once a burst is acquired, went to assembly (`lib/gfsk/gfsk_slice.S`; C keeps the acquisition and the flushes).
 
 - The C kept every value in memory around the symbol stores (char stores alias everything) and spilled, some 100 instructions a symbol.
 - The assembly keeps the levels and the early/late sums in registers and reads the ring window off one address; the one symbol in 32 whose window wraps the ring's end masks each index.
@@ -218,7 +218,7 @@ The slicer, once a burst is acquired, went to assembly (`src/gfsk_slice.S`; C ke
 
 ### Group logic in assembly
 
-The per group logic then went to assembly too (`src/gfsk_groups.S`, reading the demodulator's fields in place at offsets `gfsk_demod_off.h` lists and `gfsk_demod.c` checks).
+The per group logic then went to assembly too (`lib/gfsk/gfsk_groups.S`, reading the demodulator's fields in place at offsets `gfsk_demod_off.h` lists and `gfsk_demod.c` checks).
 
 - Both kernels were tuned: zero-overhead loops, the configuration in a register of flags, the slicer's state in place, the common path falling through.
 - `ubt rx bench` runs each against its C on 4000 random states: none differs.
@@ -248,7 +248,7 @@ Long runs showed what short ones did not: in long stretches of open squelch the 
 
 ## Modulator: reused symbols
 
-The transmit modes (`apps/ubertooth/src/gfsk_mod.c`) compute every DAC sample at 40 MS/s (40 samples a symbol): an accumulator plus a phase step row, a sine table lookup, a store, 6.7 cycles a sample as a static count, so 267 MHz for real time on one core.
+The transmit modes (`lib/gfsk/gfsk_mod.c`) compute every DAC sample at 40 MS/s (40 samples a symbol): an accumulator plus a phase step row, a sine table lookup, a store, 6.7 cycles a sample as a static count, so 267 MHz for real time on one core.
 
 At h = 0.5 (BLE advertising, TX_TEST with the LE modulation) a symbol's start phase is a quarter turn for each earlier bit plus whole IF periods, so it is one of 4 values. The words of a symbol then depend only on the 3 bit history and that start phase: 8 x 4 rows of 40 words, **5 KB** (`struct gfsk_rows`). `gfsk_rows_init()` builds them with the computed path's own symbol loop at the start of each transmit mode (`CONFIG_APP_UBERTOOTH_GFSK_REPLAY`, default on); the DAC filler then copies a row per symbol and the next start phase follows from the bit. Other deviations (BR 160 kHz, TX_GENERIC) and the ramps and edges of a burst keep the computed path.
 

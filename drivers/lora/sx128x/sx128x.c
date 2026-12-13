@@ -21,6 +21,7 @@
 #include <zephyr/sys/byteorder.h>
 
 #include <zsdr/lora_sx128x.h>
+#include <zsdr/sx128x_modes.h>
 
 #include "sx128x_regs.h"
 
@@ -68,6 +69,16 @@ struct sx128x_config {
 	bool regulator_ldo;
 };
 
+/* The selected FLRC, GFSK or BLE configuration (sx128x_modes.h) */
+struct sx128x_mode_cfg {
+	enum sx128x_mode kind;
+	union {
+		struct sx128x_flrc_cfg flrc;
+		struct sx128x_gfsk_cfg gfsk;
+		struct sx128x_ble_cfg ble;
+	} u;
+};
+
 struct sx128x_data {
 	const struct device *dev;
 	/* One SPI transaction at a time; the chip takes a command only while BUSY is low */
@@ -92,16 +103,27 @@ struct sx128x_data {
 	struct sx128x_ext ext;
 	bool ext_set;
 
+	/* The packet type the chip holds; every LoRa entry point rewrites LoRa if it is another */
+	enum sx128x_mode chip_mode;
+	struct sx128x_mode_cfg mode_cfg;
+	bool mode_cfg_set;
+	struct sx128x_rx_info rx_info;
+
 	struct k_poll_signal *tx_signal;
 	lora_recv_cb rx_cb;
 	void *rx_cb_user_data;
 
-	uint8_t rx_buf[SX128X_MAX_PAYLOAD_LEN];
+	uint8_t rx_buf[SX128X_MODE_MAX_FRAME];
 	int16_t rssi_dbm;
 	int8_t snr_qdb;
 	/* Receptions that ended in a CRC or a header error, since boot */
 	uint32_t crc_errors;
 	uint32_t header_errors;
+	/* The same for FLRC, GFSK and BLE: the LoRa counters stay LoRa's */
+	uint32_t mode_crc_errors;
+	uint32_t mode_header_errors;
+	/* 0x09C6..0x09C9 as the reset left them: the CRC polynomial and seed, which BLE overlays */
+	uint8_t crc_regs_reset[SX128X_CRC_REGS_LEN];
 };
 
 static int bandwidth_info(enum lora_signal_bandwidth bandwidth, uint8_t *reg,
@@ -487,6 +509,7 @@ static int sx128x_apply(const struct device *dev)
 
 	ret = sx128x_write_cmd(dev, SX128X_CMD_SET_PACKET_TYPE, &type, 1);
 	if (ret == 0) {
+		data->chip_mode = SX128X_MODE_LORA;
 		ret = sx128x_config_carrier(dev, config->frequency, config->tx_power);
 	}
 	if (ret == 0) {
@@ -537,7 +560,7 @@ static int sx128x_prepare(const struct device *dev, uint8_t payload_len)
 	if (!data->configured) {
 		return -EINVAL;
 	}
-	if (data->dirty) {
+	if (data->dirty || data->chip_mode != SX128X_MODE_LORA) {
 		ret = sx128x_apply(dev);
 	}
 	if (ret == 0) {
@@ -580,6 +603,8 @@ static int sx128x_lora_config(const struct device *dev, const struct lora_modem_
 
 /* ---- Reception ---- */
 
+static int sx128x_read_mode_packet(const struct device *dev, uint16_t irq);
+
 /* Read a finished reception out of the chip: the length, or a negative errno */
 static int sx128x_read_packet(const struct device *dev, uint16_t irq)
 {
@@ -589,6 +614,9 @@ static int sx128x_read_packet(const struct device *dev, uint16_t irq)
 	uint8_t len;
 	int ret;
 
+	if (data->chip_mode != SX128X_MODE_LORA) {
+		return sx128x_read_mode_packet(dev, irq);
+	}
 	if ((irq & SX128X_IRQ_HEADER_ERROR) != 0) {
 		data->header_errors++;
 		return -EIO;
@@ -991,10 +1019,17 @@ out:
 	return ret;
 }
 
+/* Not in LoRa, after a mode call: -ENOTSUP, the LoRa readings are not those of the chip's mode */
 static int sx128x_lora_rssi(const struct device *dev, int16_t *rssi)
 {
+	struct sx128x_data *data = dev->data;
 	uint8_t raw;
-	int ret = sx128x_read_cmd(dev, SX128X_CMD_GET_RSSI_INST, &raw, 1);
+	int ret;
+
+	if (data->chip_mode != SX128X_MODE_LORA) {
+		return -ENOTSUP;
+	}
+	ret = sx128x_read_cmd(dev, SX128X_CMD_GET_RSSI_INST, &raw, 1);
 
 	if (ret == 0) {
 		/* RSSI is -value/2 dBm */
@@ -1022,6 +1057,7 @@ static int sx128x_lora_test_cw(const struct device *dev, uint32_t frequency, int
 
 	ret = sx128x_write_cmd(dev, SX128X_CMD_SET_PACKET_TYPE, &type, 1);
 	if (ret == 0) {
+		data->chip_mode = SX128X_MODE_LORA;
 		ret = sx128x_config_carrier(dev, frequency, tx_power);
 	}
 	if (ret == 0) {
@@ -1061,6 +1097,698 @@ static DEVICE_API(lora, sx128x_lora_api) = {
 	.rssi = sx128x_lora_rssi,
 	.test_cw = sx128x_lora_test_cw,
 };
+
+/* ---- FLRC, GFSK and BLE (zsdr/sx128x_modes.h) ---- */
+
+static const struct {
+	uint8_t code;
+	uint32_t rb_hz;
+} gfsk_rates[] = {
+	{SX128X_GFSK_BR_2000_BW_2400, 2000000}, {SX128X_GFSK_BR_1600_BW_2400, 1600000},
+	{SX128X_GFSK_BR_1000_BW_2400, 1000000}, {SX128X_GFSK_BR_1000_BW_1200, 1000000},
+	{SX128X_GFSK_BR_800_BW_2400, 800000},   {SX128X_GFSK_BR_800_BW_1200, 800000},
+	{SX128X_GFSK_BR_500_BW_1200, 500000},   {SX128X_GFSK_BR_500_BW_600, 500000},
+	{SX128X_GFSK_BR_400_BW_1200, 400000},   {SX128X_GFSK_BR_400_BW_600, 400000},
+	{SX128X_GFSK_BR_250_BW_600, 250000},    {SX128X_GFSK_BR_250_BW_300, 250000},
+	{SX128X_GFSK_BR_125_BW_300, 125000},
+};
+
+uint32_t sx128x_gfsk_rb_hz(enum sx128x_gfsk_rate rate)
+{
+	for (size_t i = 0; i < ARRAY_SIZE(gfsk_rates); i++) {
+		if (gfsk_rates[i].code == rate) {
+			return gfsk_rates[i].rb_hz;
+		}
+	}
+	return 0;
+}
+
+uint32_t sx128x_flrc_rb_hz(enum sx128x_flrc_rate rate)
+{
+	switch (rate) {
+	case SX128X_FLRC_BR_1300_BW_1200:
+		return 1300000;
+	case SX128X_FLRC_BR_1040_BW_1200:
+		return 1040000;
+	case SX128X_FLRC_BR_650_BW_600:
+		return 650000;
+	case SX128X_FLRC_BR_520_BW_600:
+		return 520000;
+	case SX128X_FLRC_BR_325_BW_300:
+		return 325000;
+	case SX128X_FLRC_BR_260_BW_300:
+		return 260000;
+	default:
+		return 0;
+	}
+}
+
+void sx128x_flrc_cfg_default(struct sx128x_flrc_cfg *cfg)
+{
+	*cfg = (struct sx128x_flrc_cfg){
+		.rate = SX128X_FLRC_BR_1300_BW_1200,
+		.cr = SX128X_FLRC_CR_1_2,
+		.bt = SX128X_BT_0_5,
+		.agc_preamble = SX128X_FLRC_PREAMBLE_32,
+		.sync_word_32 = true,
+		.sync_match = SX128X_SYNC_MATCH_1,
+		.sync_word = {0x8C432E8C, 0x8C432E8C, 0x8C432E8C},
+		.header = SX128X_HEADER_VARIABLE,
+		.payload_len = SX128X_FLRC_PAYLOAD_MAX,
+		.crc = SX128X_FLRC_CRC_CODE1,
+	};
+}
+
+void sx128x_gfsk_cfg_default(struct sx128x_gfsk_cfg *cfg)
+{
+	*cfg = (struct sx128x_gfsk_cfg){
+		.rate = SX128X_GFSK_BR_1000_BW_2400,
+		.mod_index = SX128X_MOD_IND_0_50,
+		.bt = SX128X_BT_0_5,
+		.preamble_bits = 16,
+		.sync_len = 4,
+		.sync_match = SX128X_SYNC_MATCH_1,
+		.sync_word = {{0x2D, 0xD4, 0x2D, 0xD4}, {0x2D, 0xD4, 0x2D, 0xD4},
+			      {0x2D, 0xD4, 0x2D, 0xD4}},
+		.header = SX128X_HEADER_VARIABLE,
+		.payload_len = 255,
+		.crc_bytes = 2,
+	};
+}
+
+void sx128x_ble_cfg_default(struct sx128x_ble_cfg *cfg)
+{
+	*cfg = (struct sx128x_ble_cfg){
+		.rate = SX128X_GFSK_BR_1000_BW_1200,
+		.mod_index = SX128X_MOD_IND_0_50,
+		.bt = SX128X_BT_0_5,
+		.state = SX128X_BLE_PAYLOAD_MAX_255,
+		.crc = true,
+		.whitening = true,
+		.access_address = 0x8E89BED6,
+		.crc_init_set = true,
+		.crc_init = 0x555555,
+	};
+}
+
+static bool bt_valid(enum sx128x_bt filter)
+{
+	return filter == SX128X_BT_OFF || filter == SX128X_BT_1_0 || filter == SX128X_BT_0_5;
+}
+
+static int sx128x_flrc_validate(const struct sx128x_flrc_cfg *cfg)
+{
+	if (cfg == NULL || sx128x_flrc_rb_hz(cfg->rate) == 0 || !bt_valid(cfg->bt) ||
+	    (cfg->cr != SX128X_FLRC_CR_1_2 && cfg->cr != SX128X_FLRC_CR_3_4 &&
+	     cfg->cr != SX128X_FLRC_CR_1_0)) {
+		return -EINVAL;
+	}
+	/* Table 13-34: 4 bits (0x00) is reserved, the others are 0x10 to 0x70 */
+	if (cfg->agc_preamble < SX128X_FLRC_PREAMBLE_8 || cfg->agc_preamble > SX128X_FLRC_PREAMBLE_32 ||
+	    (cfg->agc_preamble & 0x0F) != 0) {
+		return -EINVAL;
+	}
+	if (cfg->sync_match > SX128X_SYNC_MATCH_ALL || (!cfg->sync_word_32 && cfg->sync_match != 0)) {
+		return -EINVAL;
+	}
+	/* Below 1.3 Mb/s the AGC preamble is at least 16 bits */
+	if (cfg->rate != SX128X_FLRC_BR_1300_BW_1200 && cfg->agc_preamble < SX128X_FLRC_PREAMBLE_16) {
+		return -EINVAL;
+	}
+	if ((cfg->header != SX128X_HEADER_FIXED && cfg->header != SX128X_HEADER_VARIABLE) ||
+	    cfg->payload_len < SX128X_FLRC_PAYLOAD_MIN || cfg->payload_len > SX128X_FLRC_PAYLOAD_MAX ||
+	    (cfg->crc != SX128X_FLRC_CRC_OFF && cfg->crc != SX128X_FLRC_CRC_CODE1 &&
+	     cfg->crc != SX128X_FLRC_CRC_CODE2 && cfg->crc != SX128X_FLRC_CRC_CODE3) ||
+	    (cfg->sync_tolerance_set && cfg->sync_tolerance > SX128X_SYNC_TOLERANCE_MAX)) {
+		return -EINVAL;
+	}
+	return 0;
+}
+
+static int sx128x_gfsk_validate(const struct sx128x_gfsk_cfg *cfg)
+{
+	if (cfg == NULL || sx128x_gfsk_rb_hz(cfg->rate) == 0 || !bt_valid(cfg->bt) ||
+	    cfg->mod_index > SX128X_MOD_IND_4_00) {
+		return -EINVAL;
+	}
+	if (cfg->preamble_bits < 4 || cfg->preamble_bits > 32 || (cfg->preamble_bits % 4) != 0 ||
+	    cfg->sync_len < 1 || cfg->sync_len > SX128X_GFSK_SYNC_SLOT_LEN ||
+	    cfg->sync_match > SX128X_SYNC_MATCH_ALL) {
+		return -EINVAL;
+	}
+	/* At least 8 preamble bits from 1 Mb/s up, 16 below */
+	if (cfg->preamble_bits < (sx128x_gfsk_rb_hz(cfg->rate) >= 1000000 ? 8 : 16)) {
+		return -EINVAL;
+	}
+	if ((cfg->header != SX128X_HEADER_FIXED && cfg->header != SX128X_HEADER_VARIABLE) ||
+	    cfg->crc_bytes > 2 ||
+	    (cfg->header == SX128X_HEADER_VARIABLE && cfg->payload_len == 0) ||
+	    (cfg->sync_tolerance_set && cfg->sync_tolerance > SX128X_SYNC_TOLERANCE_MAX)) {
+		return -EINVAL;
+	}
+	return 0;
+}
+
+static int sx128x_ble_validate(const struct sx128x_ble_cfg *cfg)
+{
+	if (cfg == NULL || sx128x_gfsk_rb_hz(cfg->rate) == 0 || !bt_valid(cfg->bt) ||
+	    cfg->mod_index > SX128X_MOD_IND_4_00 || cfg->crc_init > 0xFFFFFF) {
+		return -EINVAL;
+	}
+	if (cfg->state != SX128X_BLE_PAYLOAD_MAX_31 && cfg->state != SX128X_BLE_PAYLOAD_MAX_37 &&
+	    cfg->state != SX128X_BLE_TX_TEST_MODE && cfg->state != SX128X_BLE_PAYLOAD_MAX_255) {
+		return -EINVAL;
+	}
+	if (cfg->test_payload > SX128X_BLE_EYESHORT_0_1 || (cfg->test_payload & 0x03) != 0) {
+		return -EINVAL;
+	}
+	return 0;
+}
+
+/* Store the configuration and have the next mode operation program the chip */
+static int sx128x_mode_store(const struct device *dev, const struct sx128x_mode_cfg *stored)
+{
+	struct sx128x_data *data = dev->data;
+
+	k_mutex_lock(&data->lock, K_FOREVER);
+	if (data->state != SX128X_IDLE) {
+		k_mutex_unlock(&data->lock);
+		return -EBUSY;
+	}
+	data->mode_cfg = *stored;
+	data->mode_cfg_set = true;
+	data->dirty = true;
+	k_mutex_unlock(&data->lock);
+
+	return 0;
+}
+
+int sx128x_flrc_config(const struct device *dev, const struct sx128x_flrc_cfg *cfg)
+{
+	struct sx128x_mode_cfg stored = {.kind = SX128X_MODE_FLRC};
+	int ret = sx128x_flrc_validate(cfg);
+
+	if (ret < 0) {
+		return ret;
+	}
+	stored.u.flrc = *cfg;
+	return sx128x_mode_store(dev, &stored);
+}
+
+int sx128x_gfsk_config(const struct device *dev, const struct sx128x_gfsk_cfg *cfg)
+{
+	struct sx128x_mode_cfg stored = {.kind = SX128X_MODE_GFSK};
+	int ret = sx128x_gfsk_validate(cfg);
+
+	if (ret < 0) {
+		return ret;
+	}
+	stored.u.gfsk = *cfg;
+	return sx128x_mode_store(dev, &stored);
+}
+
+int sx128x_ble_config(const struct device *dev, const struct sx128x_ble_cfg *cfg)
+{
+	struct sx128x_mode_cfg stored = {.kind = SX128X_MODE_BLE};
+	int ret = sx128x_ble_validate(cfg);
+
+	if (ret < 0) {
+		return ret;
+	}
+	stored.u.ble = *cfg;
+	return sx128x_mode_store(dev, &stored);
+}
+
+enum sx128x_mode sx128x_get_mode(const struct device *dev)
+{
+	struct sx128x_data *data = dev->data;
+
+	return data->chip_mode;
+}
+
+static int sx128x_write_be(const struct device *dev, uint16_t addr, uint32_t val, size_t len)
+{
+	uint8_t buf[4];
+
+	for (size_t i = 0; i < len; i++) {
+		buf[i] = (uint8_t)(val >> (8 * (len - 1 - i)));
+	}
+	return sx128x_write_regs(dev, addr, buf, len);
+}
+
+static int sx128x_mode_crc_regs(const struct device *dev, bool custom, uint16_t poly,
+				uint16_t seed)
+{
+	struct sx128x_data *data = dev->data;
+	int ret;
+
+	if (!custom) {
+		/* BLE writes its CRC init over these, so put the reset state back */
+		return sx128x_write_regs(dev, SX128X_REG_CRC_POLY, data->crc_regs_reset,
+					 sizeof(data->crc_regs_reset));
+	}
+	ret = sx128x_write_be(dev, SX128X_REG_CRC_POLY, poly, 2);
+	if (ret == 0) {
+		ret = sx128x_write_be(dev, SX128X_REG_CRC_SEED, seed, 2);
+	}
+	return ret;
+}
+
+/* Low nibble of 0x09CD; the upper bits keep what the chip has */
+static int sx128x_write_sync_tolerance(const struct device *dev, uint8_t tolerance)
+{
+	uint8_t val;
+	int ret = sx128x_read_regs(dev, SX128X_REG_SYNC_TOLERANCE, &val, 1);
+
+	if (ret < 0) {
+		return ret;
+	}
+	val = (uint8_t)((val & 0xF0) | (tolerance & SX128X_SYNC_TOLERANCE_MAX));
+	return sx128x_write_regs(dev, SX128X_REG_SYNC_TOLERANCE, &val, 1);
+}
+
+static int sx128x_flrc_regs(const struct device *dev, const struct sx128x_flrc_cfg *cfg)
+{
+	static const uint16_t slot[3] = {SX128X_REG_FLRC_SYNC_1, SX128X_REG_FLRC_SYNC_2,
+					 SX128X_REG_FLRC_SYNC_3};
+	int ret = 0;
+
+	for (int i = 0; ret == 0 && cfg->sync_word_32 && i < 3; i++) {
+		ret = sx128x_write_be(dev, slot[i], cfg->sync_word[i], 4);
+	}
+	if (ret == 0 && cfg->sync_tolerance_set) {
+		ret = sx128x_write_sync_tolerance(dev, cfg->sync_tolerance);
+	}
+	if (ret == 0 && cfg->crc != SX128X_FLRC_CRC_OFF) {
+		ret = sx128x_mode_crc_regs(dev, cfg->crc_custom, cfg->crc_poly, cfg->crc_seed);
+	}
+	return ret;
+}
+
+static int sx128x_gfsk_regs(const struct device *dev, const struct sx128x_gfsk_cfg *cfg)
+{
+	static const uint16_t slot[3] = {SX128X_REG_GFSK_SYNC_1, SX128X_REG_GFSK_SYNC_2,
+					 SX128X_REG_GFSK_SYNC_3};
+	int ret = 0;
+
+	/* A word of n bytes sits in the last n bytes of its 5 byte slot */
+	for (int i = 0; ret == 0 && cfg->sync_match != 0 && i < 3; i++) {
+		ret = sx128x_write_regs(dev, slot[i] + SX128X_GFSK_SYNC_SLOT_LEN - cfg->sync_len,
+					cfg->sync_word[i], cfg->sync_len);
+	}
+	if (ret == 0 && cfg->sync_tolerance_set) {
+		ret = sx128x_write_sync_tolerance(dev, cfg->sync_tolerance);
+	}
+	if (ret == 0 && cfg->crc_bytes != 0) {
+		ret = sx128x_mode_crc_regs(dev, cfg->crc_custom, cfg->crc_poly, cfg->crc_seed);
+	}
+	return ret;
+}
+
+/* Write the selected mode to the chip: type, channel, power, modulation, registers */
+static int sx128x_mode_apply(const struct device *dev)
+{
+	struct sx128x_data *data = dev->data;
+	const struct sx128x_mode_cfg *stored = &data->mode_cfg;
+	uint8_t type = (uint8_t)stored->kind;
+	uint8_t mod[3];
+	int ret;
+
+	switch (stored->kind) {
+	case SX128X_MODE_FLRC:
+		mod[0] = stored->u.flrc.rate;
+		mod[1] = stored->u.flrc.cr;
+		mod[2] = stored->u.flrc.bt;
+		break;
+	case SX128X_MODE_GFSK:
+		mod[0] = stored->u.gfsk.rate;
+		mod[1] = stored->u.gfsk.mod_index;
+		mod[2] = stored->u.gfsk.bt;
+		break;
+	default:
+		mod[0] = stored->u.ble.rate;
+		mod[1] = stored->u.ble.mod_index;
+		mod[2] = stored->u.ble.bt;
+		break;
+	}
+
+	ret = sx128x_write_cmd(dev, SX128X_CMD_SET_PACKET_TYPE, &type, 1);
+	if (ret == 0) {
+		data->chip_mode = stored->kind;
+		/* The channel and the power of lora_config(), the power through the clamp */
+		ret = sx128x_config_carrier(dev, data->config.frequency, data->config.tx_power);
+	}
+	if (ret == 0) {
+		ret = sx128x_write_cmd(dev, SX128X_CMD_SET_MODULATION_PARAMS, mod, sizeof(mod));
+	}
+	if (ret == 0) {
+		switch (stored->kind) {
+		case SX128X_MODE_FLRC:
+			ret = sx128x_flrc_regs(dev, &stored->u.flrc);
+			break;
+		case SX128X_MODE_GFSK:
+			ret = sx128x_gfsk_regs(dev, &stored->u.gfsk);
+			break;
+		default:
+			ret = sx128x_write_be(dev, SX128X_REG_FLRC_SYNC_1, stored->u.ble.access_address,
+					      4);
+			if (ret == 0 && stored->u.ble.crc_init_set) {
+				ret = sx128x_write_be(dev, SX128X_REG_BLE_CRC_INIT,
+						      stored->u.ble.crc_init, 3);
+			} else if (ret == 0) {
+				/* No seed of FLRC or GFSK carries over: the reset state */
+				ret = sx128x_write_regs(dev, SX128X_REG_BLE_CRC_INIT,
+							&data->crc_regs_reset[1],
+							SX128X_BLE_CRC_INIT_LEN);
+			}
+			break;
+		}
+	}
+	data->dirty = ret != 0;
+
+	return ret;
+}
+
+static uint8_t sync_match_code(uint8_t mask)
+{
+	return (uint8_t)(mask << 4);
+}
+
+static uint8_t crc_code(uint8_t bytes)
+{
+	return (uint8_t)(bytes << SX128X_CRC_BYTES_SHIFT);
+}
+
+/* SetPacketParams of the next operation; @p len is the payload length of a transmission */
+static int sx128x_mode_set_packet_params(const struct device *dev, uint8_t len, bool is_tx)
+{
+	struct sx128x_data *data = dev->data;
+	const struct sx128x_mode_cfg *stored = &data->mode_cfg;
+	uint8_t buf[7] = {0};
+
+	switch (stored->kind) {
+	case SX128X_MODE_FLRC: {
+		const struct sx128x_flrc_cfg *cfg = &stored->u.flrc;
+
+		buf[0] = cfg->agc_preamble;
+		buf[1] = cfg->sync_word_32 ? SX128X_FLRC_SYNC_32 : SX128X_FLRC_SYNC_NONE;
+		buf[2] = sync_match_code(cfg->sync_match);
+		buf[3] = cfg->header;
+		buf[4] = is_tx ? len : cfg->payload_len;
+		buf[5] = cfg->crc;
+		/* No whitening in FLRC: the datasheet wants the parameter always set to disabled */
+		buf[6] = SX128X_FLRC_WHITENING_OFF;
+		break;
+	}
+	case SX128X_MODE_GFSK: {
+		const struct sx128x_gfsk_cfg *cfg = &stored->u.gfsk;
+
+		buf[0] = (uint8_t)(((cfg->preamble_bits / 4) - 1) << 4);
+		buf[1] = (uint8_t)((cfg->sync_len - 1) * 2);
+		buf[2] = sync_match_code(cfg->sync_match);
+		buf[3] = cfg->header;
+		buf[4] = is_tx ? len : cfg->payload_len;
+		buf[5] = crc_code(cfg->crc_bytes);
+		buf[6] = cfg->whitening ? SX128X_GFSK_WHITENING_ON : SX128X_GFSK_WHITENING_OFF;
+		break;
+	}
+	default: {
+		const struct sx128x_ble_cfg *cfg = &stored->u.ble;
+
+		/* Four parameters; the other three must be sent as 0 */
+		buf[0] = cfg->state;
+		buf[1] = cfg->crc ? SX128X_BLE_CRC_3B : 0x00;
+		buf[2] = cfg->test_payload;
+		buf[3] = cfg->whitening ? SX128X_GFSK_WHITENING_ON : SX128X_GFSK_WHITENING_OFF;
+		break;
+	}
+	}
+
+	return sx128x_write_cmd(dev, SX128X_CMD_SET_PACKET_PARAMS, buf, sizeof(buf));
+}
+
+/* Longest BLE payload of a connection state, Table 13-20 */
+static uint16_t ble_payload_max(enum sx128x_ble_state state)
+{
+	switch (state) {
+	case SX128X_BLE_PAYLOAD_MAX_31:
+		return 31;
+	case SX128X_BLE_PAYLOAD_MAX_37:
+		return 37;
+	default:
+		return 255;
+	}
+}
+
+static int sx128x_mode_check_tx_len(const struct sx128x_mode_cfg *stored, const uint8_t *buf,
+				    uint16_t len)
+{
+	switch (stored->kind) {
+	case SX128X_MODE_FLRC:
+		if (len < SX128X_FLRC_PAYLOAD_MIN || len > SX128X_FLRC_PAYLOAD_MAX ||
+		    (stored->u.flrc.header == SX128X_HEADER_FIXED && len != stored->u.flrc.payload_len)) {
+			return -EINVAL;
+		}
+		return 0;
+	case SX128X_MODE_GFSK:
+		if (len > 255) {
+			return -EINVAL;
+		}
+		return (stored->u.gfsk.header == SX128X_HEADER_FIXED && len != stored->u.gfsk.payload_len)
+			       ? -EINVAL
+			       : 0;
+	default:
+		/* The PDU header is part of the buffer: its length byte must say what follows */
+		if (len < 2 || len > SX128X_MODE_FIFO_SIZE || buf[1] != len - 2 ||
+		    len - 2 > ble_payload_max(stored->u.ble.state)) {
+			return -EINVAL;
+		}
+		return 0;
+	}
+}
+
+/* Everything a mode operation needs before the radio is keyed. Called with the lock held. */
+static int sx128x_mode_prepare(const struct device *dev, uint8_t len, bool is_tx)
+{
+	struct sx128x_data *data = dev->data;
+	uint8_t base[2] = {0, 0};
+	int ret = 0;
+
+	if (!data->configured || !data->mode_cfg_set) {
+		return -EINVAL;
+	}
+	if (data->dirty || data->chip_mode != data->mode_cfg.kind) {
+		ret = sx128x_mode_apply(dev);
+	}
+	if (ret == 0) {
+		ret = sx128x_set_dio_irq_params(dev, SX128X_IRQ_MASK);
+	}
+	if (ret == 0) {
+		ret = sx128x_clear_irq_status(dev, SX128X_IRQ_ALL);
+	}
+	if (ret == 0) {
+		ret = sx128x_write_cmd(dev, SX128X_CMD_SET_BUFFER_BASE_ADDRESS, base, sizeof(base));
+	}
+	if (ret == 0) {
+		ret = sx128x_mode_set_packet_params(dev, len, is_tx);
+	}
+	return ret;
+}
+
+/* A finished reception of FLRC, GFSK or BLE: the length, or a negative errno */
+static int sx128x_read_mode_packet(const struct device *dev, uint16_t irq)
+{
+	struct sx128x_data *data = dev->data;
+	struct sx128x_rx_info *info = &data->rx_info;
+	uint8_t status[5];
+	uint8_t buffer_status[2];
+	size_t len;
+	int ret;
+
+	*info = (struct sx128x_rx_info){0};
+	if ((irq & SX128X_IRQ_HEADER_ERROR) != 0) {
+		data->mode_header_errors++;
+		return -EIO;
+	}
+	if ((irq & SX128X_IRQ_CRC_ERROR) != 0) {
+		data->mode_crc_errors++;
+	}
+
+	/* packetStatus[7:0] is RFU, then rssiSync, the errors, the status and the sync byte */
+	ret = sx128x_read_cmd(dev, SX128X_CMD_GET_PACKET_STATUS, status, sizeof(status));
+	if (ret < 0) {
+		return ret;
+	}
+	info->rssi_dbm = -((int16_t)status[1]) / 2;
+	info->errors = status[2];
+	info->sync = status[4];
+	info->sync_slot = (status[4] & 0x07) == 0x01 ? 1 : (status[4] & 0x07) == 0x02 ? 2
+						     : (status[4] & 0x07) == 0x04 ? 3 : 0;
+	info->sync_error = (status[2] & SX128X_PKT_ERR_SYNC) != 0;
+	info->length_error = (status[2] & SX128X_PKT_ERR_LENGTH) != 0;
+	info->crc_error = (status[2] & SX128X_PKT_ERR_CRC) != 0 || (irq & SX128X_IRQ_CRC_ERROR) != 0;
+	info->abort = (status[2] & SX128X_PKT_ERR_ABORT) != 0;
+	info->header_received = (status[2] & SX128X_PKT_HEADER_RX) != 0;
+	data->rssi_dbm = info->rssi_dbm;
+	data->snr_qdb = 0;
+
+	ret = sx128x_read_cmd(dev, SX128X_CMD_GET_RX_BUFFER_STATUS, buffer_status,
+			     sizeof(buffer_status));
+	if (ret < 0) {
+		return ret;
+	}
+	len = buffer_status[0];
+	if (data->mode_cfg.kind == SX128X_MODE_BLE) {
+		/* The length is the PDU's; the FIFO also holds its 2 byte header */
+		len += 2;
+	}
+	/* The data buffer ends at 256: a frame that runs past it is cut, and says so */
+	if (len > SX128X_MODE_FIFO_SIZE - buffer_status[1]) {
+		len = SX128X_MODE_FIFO_SIZE - buffer_status[1];
+		info->truncated = true;
+	}
+	if (len > 0) {
+		ret = sx128x_read_buffer(dev, buffer_status[1], data->rx_buf, len);
+		if (ret < 0) {
+			return ret;
+		}
+	}
+
+	return (int)len;
+}
+
+/* The host's wait for the interrupt: the sum of K_MSEC arguments must not wrap */
+static k_timeout_t sx128x_mode_wait(uint32_t timeout_ms, uint32_t margin_ms)
+{
+	return K_MSEC(MIN(timeout_ms, UINT32_MAX / 2) + margin_ms);
+}
+
+int sx128x_mode_tx(const struct device *dev, const uint8_t *buf, uint16_t len, uint32_t timeout_ms)
+{
+	struct sx128x_data *data = dev->data;
+	int ret;
+
+	if (timeout_ms == 0 || (buf == NULL && len != 0)) {
+		return -EINVAL;
+	}
+
+	k_mutex_lock(&data->lock, K_FOREVER);
+	if (data->state != SX128X_IDLE) {
+		ret = -EBUSY;
+		goto out;
+	}
+	if (!data->mode_cfg_set) {
+		ret = -EINVAL;
+		goto out;
+	}
+	ret = sx128x_mode_check_tx_len(&data->mode_cfg, buf, len);
+	if (ret == 0) {
+		ret = sx128x_mode_prepare(dev, (uint8_t)MIN(len, 255), true);
+	}
+	if (ret == 0 && len > 0) {
+		ret = sx128x_write_buffer(dev, 0, buf, len);
+	}
+	if (ret == 0) {
+		data->state = SX128X_TX;
+		data->waiter = true;
+		data->finished = false;
+		data->tx_signal = NULL;
+		k_sem_reset(&data->done);
+
+		sx128x_rf(dev, SX128X_RF_TX);
+		ret = sx128x_set_tx(dev, timeout_ms);
+		if (ret < 0) {
+			sx128x_rf(dev, SX128X_RF_OFF);
+			sx128x_set_standby(dev);
+			data->state = SX128X_IDLE;
+			data->waiter = false;
+		}
+	}
+out:
+	k_mutex_unlock(&data->lock);
+	if (ret < 0) {
+		return ret;
+	}
+
+	ret = k_sem_take(&data->done, sx128x_mode_wait(timeout_ms, 2 * SX128X_TX_TIMEOUT_MARGIN_MS));
+
+	k_mutex_lock(&data->lock, K_FOREVER);
+	if (ret < 0 && k_sem_take(&data->done, K_NO_WAIT) < 0) {
+		/* The interrupt was lost: stop the radio */
+		LOG_ERR("TX wait timeout");
+		sx128x_rf(dev, SX128X_RF_OFF);
+		sx128x_set_standby(dev);
+		data->result = -ETIMEDOUT;
+	}
+	ret = data->result;
+	data->state = SX128X_IDLE;
+	data->waiter = false;
+	k_mutex_unlock(&data->lock);
+
+	return ret;
+}
+
+int sx128x_mode_rx(const struct device *dev, uint8_t *buf, uint16_t size, uint32_t timeout_ms,
+		   struct sx128x_rx_info *info)
+{
+	struct sx128x_data *data = dev->data;
+	int ret;
+
+	if (buf == NULL) {
+		return -EINVAL;
+	}
+
+	k_mutex_lock(&data->lock, K_FOREVER);
+	if (data->state != SX128X_IDLE) {
+		k_mutex_unlock(&data->lock);
+		return -EBUSY;
+	}
+
+	ret = sx128x_mode_prepare(dev, 0, false);
+	if (ret == 0) {
+		data->state = SX128X_RX;
+		data->waiter = true;
+		data->finished = false;
+		k_sem_reset(&data->done);
+		ret = sx128x_rx_arm(dev, timeout_ms);
+		if (ret < 0) {
+			data->state = SX128X_IDLE;
+			data->waiter = false;
+		}
+	}
+	k_mutex_unlock(&data->lock);
+	if (ret < 0) {
+		return ret;
+	}
+
+	ret = k_sem_take(&data->done, timeout_ms == 0 ? K_FOREVER
+						       : sx128x_mode_wait(timeout_ms,
+									  SX128X_TX_TIMEOUT_MARGIN_MS));
+
+	k_mutex_lock(&data->lock, K_FOREVER);
+	if (ret < 0 && k_sem_take(&data->done, K_NO_WAIT) < 0) {
+		/* Nothing came: stop the receiver */
+		sx128x_rf(dev, SX128X_RF_OFF);
+		sx128x_set_standby(dev);
+		data->result = -EAGAIN;
+	}
+	ret = data->result;
+	if (ret >= 0) {
+		bool cut = ret > size;
+
+		ret = MIN(ret, size);
+		memcpy(buf, data->rx_buf, ret);
+		if (info != NULL) {
+			*info = data->rx_info;
+			info->truncated = info->truncated || cut;
+		}
+	}
+	data->state = SX128X_IDLE;
+	data->waiter = false;
+	k_mutex_unlock(&data->lock);
+
+	return ret;
+}
 
 /* ---- Extensions (zsdr/lora_sx128x.h) ---- */
 
@@ -1116,12 +1844,28 @@ int sx128x_get_rx_errors(const struct device *dev, uint32_t *crc_errors, uint32_
 	return 0;
 }
 
+int sx128x_get_mode_rx_errors(const struct device *dev, uint32_t *crc_errors,
+			      uint32_t *header_errors)
+{
+	struct sx128x_data *data = dev->data;
+
+	*crc_errors = data->mode_crc_errors;
+	*header_errors = data->mode_header_errors;
+	return 0;
+}
+
 int sx128x_get_fei_hz(const struct device *dev, uint32_t bw_hz, int32_t *frequency_error_hz)
 {
+	struct sx128x_data *data = dev->data;
 	uint8_t buf[3];
 	int32_t raw;
-	int ret = sx128x_read_regs(dev, SX128X_REG_LORA_FEI, buf, sizeof(buf));
+	int ret;
 
+	/* The FEI registers belong to the LoRa modem: -ENOTSUP after a mode call until LoRa runs again */
+	if (data->chip_mode != SX128X_MODE_LORA) {
+		return -ENOTSUP;
+	}
+	ret = sx128x_read_regs(dev, SX128X_REG_LORA_FEI, buf, sizeof(buf));
 	if (ret < 0) {
 		return ret;
 	}
@@ -1218,6 +1962,7 @@ static int sx128x_gpio_out(const struct gpio_dt_spec *pin, gpio_flags_t flags, c
 static int sx128x_chip_init(const struct device *dev)
 {
 	const struct sx128x_config *cfg = dev->config;
+	struct sx128x_data *data = dev->data;
 	uint8_t type = SX128X_PACKET_TYPE_LORA;
 	uint8_t regulator = cfg->regulator_ldo ? SX128X_REGULATOR_LDO : SX128X_REGULATOR_DCDC;
 	int ret;
@@ -1258,6 +2003,14 @@ static int sx128x_chip_init(const struct device *dev)
 		return ret < 0 ? ret : -EIO;
 	}
 
+	/* The reset state of the CRC registers, before any mode writes them */
+	ret = sx128x_read_regs(dev, SX128X_REG_CRC_POLY, data->crc_regs_reset,
+			       sizeof(data->crc_regs_reset));
+	if (ret < 0) {
+		LOG_ERR("Chip setup failed: %d", ret);
+		return ret;
+	}
+
 	return 0;
 }
 
@@ -1268,6 +2021,7 @@ static int sx128x_init(const struct device *dev)
 	int ret;
 
 	data->dev = dev;
+	data->chip_mode = SX128X_MODE_LORA;
 	k_mutex_init(&data->bus_lock);
 	k_mutex_init(&data->lock);
 	k_sem_init(&data->done, 0, 1);

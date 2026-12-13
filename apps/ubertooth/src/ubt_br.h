@@ -33,7 +33,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "gfsk_sym.h"
+#include <zsdr/gfsk_sym.h>
 #include "ubt_proto.h"
 #include "ubt_rssi.h"
 

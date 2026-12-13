@@ -482,7 +482,7 @@ static inline uint32_t dec_of(const struct lora_phy_cfg *cfg)
 /*
  * The halfband decimator: h = {-584 0 662 0 -1074 0 1773 0 -3282 0 10364 16384 10364 0 -3282 0 1773 0
  * -1074 0 662 0 -584} / 32768 (23 taps, tmp/lora/design/halfband.py: flat within 0.18 dB to +-0.2156 fs, 33.8 dB
- * against what folds onto it). The table is lora_hb_one's: the 12 taps of the even indices, then the centre.
+ * against what folds onto it). The table is sdr_hb_one's: the 12 taps of the even indices, then the centre.
  * Output m is the filter over the input samples 2 m - 22 .. 2 m, centred on 2 m - 11: the decimated stream lags
  * by HB_DELAY of its samples (the start of the stream is zeros before it).
  */
@@ -571,7 +571,7 @@ int lora_phy_mem_regions(const struct lora_phy_cfg *cfg, size_t size[LORA_REG_CO
 	/* the input history (two planes, mirrored), the front end's constants, the window's scratch planes */
 	size[LORA_REG_HIST] = 4U * HBUF * 2 + 128U + 2U * 2U * MIN(chip_count, ZCH) + 16U +
 			      (cfg->fe_decim == 2U ? sizeof(struct lora_hb) : 0U);
-	/* + 16 bytes of pad: lora_pie_rs_g reads that far past the last row */
+	/* + 16 bytes of pad: sdr_pie_rs_g reads that far past the last row */
 	size[LORA_REG_TAPS] = (size_t)(LORA_PHY_PHASES + 1) * ((tap_count + 7U) & ~7U) * 2 + 16U + 16U;
 	size[LORA_REG_FFT] = 4U * chip_count + 16U;
 	size[LORA_REG_TW] = 2U * chip_count + 16U;
@@ -797,7 +797,7 @@ static void init_hot_regions(struct lora_phy *phy, const struct lora_phy_cfg *cf
 		hb_init(phy->hb);
 	}
 	phy->taps1 = (const int16_t *)taps_mem;
-	lora_taps_init((int16_t *)taps_mem, phy->r, tap_count, phy->nt1p, LORA_PHY_PHASES, HW, 0.5,
+	sdr_taps_init((int16_t *)taps_mem, phy->r, tap_count, phy->nt1p, LORA_PHY_PHASES, HW, 0.5,
 		       floor(HW * phy->r));
 	phy->fft = (int16_t *)region_aligned(base[LORA_REG_FFT]);
 	phy->tw = (int16_t *)region_aligned(base[LORA_REG_TW]);
@@ -824,7 +824,7 @@ static void init_cold_regions(struct lora_phy *phy, const struct lora_phy_cfg *c
 	int16_t **const tables[] = {&phy->cc, &phy->cs, &phy->rcc, &phy->rcs, &phy->dcc, &phy->dcs};
 
 	phy->taps2 = (const int16_t *)cold_cursor;
-	lora_taps_init((int16_t *)cold_cursor, 1.0, INTERP_TAPS, INTERP_LD, LORA_PHY_PHASES,
+	sdr_taps_init((int16_t *)cold_cursor, 1.0, INTERP_TAPS, INTERP_LD, LORA_PHY_PHASES,
 		       (double)IHW, INTERP_FC, (double)IHW);
 	cold_cursor += (size_t)(LORA_PHY_PHASES + 1) * INTERP_LD * 2;
 	phy->chirp = (uint16_t *)cold_cursor;
@@ -835,11 +835,11 @@ static void init_cold_regions(struct lora_phy *phy, const struct lora_phy_cfg *c
 		cold_cursor += 2U * chip_count;
 	}
 	phy->delta0 = interp_phase0_is_delta(phy->taps2);
-	lora_cos_init(phy->cos_tab);
+	sdr_cos_init(phy->cos_tab);
 	for (uint32_t k = 0; k < chip_count; k++) {
 		int32_t cos_value, sin_value;
 
-		lora_cs(phy->cos_tab, (uint32_t)phy->chirp[k] << (31U - cfg->sf), &cos_value,
+		sdr_cs(phy->cos_tab, (uint32_t)phy->chirp[k] << (31U - cfg->sf), &cos_value,
 			&sin_value);
 		phy->cc[k] = (int16_t)cos_value;
 		phy->cs[k] = (int16_t)sin_value;
@@ -887,7 +887,7 @@ LORA_HOT(rs_produce) static bool rs_produce(struct lora_phy *phy)
 	int64_t tap_int, tap_frac;
 	const uint32_t tap_count = phy->nt1;
 	const int16_t *taps_row;
-	int32_t acc_re = 0, acc_im = 0; /* floored like the vector kernels (lora_pie_rs) */
+	int32_t acc_re = 0, acc_im = 0; /* floored like the vector kernels (sdr_pie_rs) */
 	uint32_t phase_index, carry;
 
 	if (phy->n_pushed < phy->rdy_at) {
@@ -908,11 +908,11 @@ LORA_HOT(rs_produce) static bool rs_produce(struct lora_phy *phy)
 
 #if defined(LORA_PHY_PIE_KERN)
 		{
-			unsigned int key = lora_pie_begin();
+			unsigned int key = sdr_pie_begin();
 
-			lora_pie_rs(src_i, src_q, taps_row, phy->nt1p >> 3, &phy->ring_i[phy->wpos],
+			sdr_pie_rs(src_i, src_q, taps_row, phy->nt1p >> 3, &phy->ring_i[phy->wpos],
 				    &phy->ring_q[phy->wpos]);
-			lora_pie_end(key);
+			sdr_pie_end(key);
 		}
 		goto produced;
 #endif
@@ -933,8 +933,8 @@ LORA_HOT(rs_produce) static bool rs_produce(struct lora_phy *phy)
 			acc_im += (int32_t)phy->hbq[ring_index] * taps_row[tap_index];
 		}
 	}
-	phy->ring_i[phy->wpos] = lora_sat16(acc_re >> 15);
-	phy->ring_q[phy->wpos] = lora_sat16(acc_im >> 15);
+	phy->ring_i[phy->wpos] = sdr_sat16(acc_re >> 15);
+	phy->ring_q[phy->wpos] = sdr_sat16(acc_im >> 15);
 #if defined(LORA_PHY_PIE_KERN)
 produced:
 #endif
@@ -950,7 +950,7 @@ produced:
 }
 
 #if defined(LORA_PHY_PIE_KERN)
-_Static_assert(HBUF == LORA_HBUF, "lora_pie_rs_g's history index");
+_Static_assert(HBUF == SDR_HBUF, "sdr_pie_rs_g's history index");
 
 /*
  * The outputs of the resampler that the input in the history allows, up to the one that wakes the
@@ -961,7 +961,7 @@ _Static_assert(HBUF == LORA_HBUF, "lora_pie_rs_g's history index");
 LORA_HOT(rs_batch) static uint32_t rs_batch(struct lora_phy *phy)
 {
 	int64_t first_tap_int;
-	struct lora_pie_rsg job;
+	struct sdr_pie_rsg job;
 	uint32_t output_count;
 	unsigned int key;
 
@@ -982,14 +982,14 @@ LORA_HOT(rs_batch) static uint32_t rs_batch(struct lora_phy *phy)
 	}
 	/* the outputs j with ti_j <= n_pushed - nt1; the kernel's position word (see lora_pie.S) has
 	 * 22 bits of fraction: its steps are truncated, the position here is stepped exactly below */
-	job = (struct lora_pie_rsg){((uint32_t)first_tap_int << 22) | ((phy->u_frac - phy->hwr_frac) >> 10),
+	job = (struct sdr_pie_rsg){((uint32_t)first_tap_int << 22) | ((phy->u_frac - phy->hwr_frac) >> 10),
 				    (phy->step_int << 22) | (phy->step_frac >> 10),
 				    ((uint32_t)(phy->n_pushed - phy->nt1) << 22) | 0x3FFFFFU, output_count, phy->hbi,
 				    phy->hbq, phy->taps1, phy->nt1p >> 3, &phy->ring_i[phy->wpos],
 				    &phy->ring_q[phy->wpos], 0};
-	key = lora_pie_begin();
-	lora_pie_rs_g(&job);
-	lora_pie_end(key);
+	key = sdr_pie_begin();
+	sdr_pie_rs_g(&job);
+	sdr_pie_end(key);
 	output_count = job.n;
 	if (output_count == 0U) {
 		return 0;
@@ -1060,15 +1060,15 @@ static inline __attribute__((always_inline)) void fe_loop(struct lora_fe *front,
 			in_im -= dc_off_im;
 		}
 		if (gain_on) {
-			in_re = lora_sat16((in_re * gain + 128) >> 8);
-			in_im = lora_sat16((in_im * gain + 128) >> 8);
+			in_re = sdr_sat16((in_re * gain + 128) >> 8);
+			in_im = sdr_sat16((in_im * gain + 128) >> 8);
 		} else if (dc_on) {
-			in_re = lora_sat16(in_re);
-			in_im = lora_sat16(in_im);
+			in_re = sdr_sat16(in_re);
+			in_im = sdr_sat16(in_im);
 		}
 		if (nco_on) {
 			uint32_t i = (phase + (1U << 21)) >> 22;
-			int32_t cos_value = tab[i & (LORA_COS_N - 1)], sin_value = tab[(i - 256U) & (LORA_COS_N - 1)];
+			int32_t cos_value = tab[i & (SDR_COS_N - 1)], sin_value = tab[(i - 256U) & (SDR_COS_N - 1)];
 
 			phase += dph;
 			/* x exp(-j phi) */
@@ -1076,12 +1076,12 @@ static inline __attribute__((always_inline)) void fe_loop(struct lora_fe *front,
 				int32_t rot_re = (in_re * cos_value + in_im * sin_value + 16384) >> 15;
 				int32_t rot_im = (in_im * cos_value - in_re * sin_value + 16384) >> 15;
 
-				in_re = lora_sat16(rot_re);
-				in_im = lora_sat16(rot_im);
+				in_re = sdr_sat16(rot_re);
+				in_im = sdr_sat16(rot_im);
 			}
 		}
 		if (inv) {
-			in_im = lora_sat16(-in_im);
+			in_im = sdr_sat16(-in_im);
 		}
 		hbi[hist_pos] = hbi[hist_pos + mir] = (int16_t)in_re;
 		hbq[hist_pos] = hbq[hist_pos + mir] = (int16_t)in_im;
@@ -1145,7 +1145,7 @@ LORA_HOT(fe_scalar) static void fe_scalar(struct lora_fe *front, const int16_t *
 
 #if defined(LORA_PHY_PIE_KERN)
 /*
- * The front end on the vector unit (lora_pie_fe) for the blocks of 8 samples that start at a
+ * The front end on the vector unit (sdr_pie_fe) for the blocks of 8 samples that start at a
  * multiple of 8 of the history index; the head and the tail are the scalar loop. The DC estimate
  * of the vector part is the mean of every 8th sample (lane 0 of the blocks): its time constant is
  * the same, its noise a little more.
@@ -1164,8 +1164,8 @@ static ALWAYS_INLINE void fe_block_constants(struct lora_fe *front, int16_t *con
 		consts[k] = (int16_t)limit;
 		consts[8 + k] = (int16_t)-limit;
 		consts[32 + k] = (int16_t)gain;
-		consts[40 + k] = front->cos_tab[idx & (LORA_COS_N - 1)];
-		consts[48 + k] = front->cos_tab[(idx - 256U) & (LORA_COS_N - 1)];
+		consts[40 + k] = front->cos_tab[idx & (SDR_COS_N - 1)];
+		consts[48 + k] = front->cos_tab[(idx - 256U) & (SDR_COS_N - 1)];
 	}
 	front->k_g = (uint32_t)gain;
 	front->k_dph = nco_step;
@@ -1174,8 +1174,8 @@ static ALWAYS_INLINE void fe_block_constants(struct lora_fe *front, int16_t *con
 /* The DC, in every lane: two 16 bit halves a word. */
 static ALWAYS_INLINE void fe_block_dc_words(int16_t *consts, int32_t dc_re, int32_t dc_im)
 {
-	const uint32_t word_re = (uint16_t)lora_sat16(dc_re) * 0x10001U,
-		       word_im = (uint16_t)lora_sat16(dc_im) * 0x10001U;
+	const uint32_t word_re = (uint16_t)sdr_sat16(dc_re) * 0x10001U,
+		       word_im = (uint16_t)sdr_sat16(dc_im) * 0x10001U;
 	uint32_t *words = (uint32_t *)(void *)(consts + 16);
 
 	for (uint32_t k = 0; k < 4U; k++) {
@@ -1242,14 +1242,14 @@ LORA_HOT(fe_block) static void fe_block(struct lora_fe *front, const int16_t *iq
 		while (left != 0U) {
 			const uint32_t pos = (uint32_t)(front->n & (front->size - 1U));
 			const uint32_t run = LMIN(left, (front->size - pos) >> 3);
-			const struct lora_pie_fe_job job = {
+			const struct sdr_pie_fe_job job = {
 				cursor, run, front->bi + pos, front->bq + pos,
 				(front->inv ? 1U : 0U) | (nco_on ? 2U : 0U), front->nco_ph,
 				8U * nco_step, front->cos_tab, consts, front->mirror};
-			unsigned int key = lora_pie_begin();
+			unsigned int key = sdr_pie_begin();
 
-			lora_pie_fe(&job);
-			lora_pie_end(key);
+			sdr_pie_fe(&job);
+			sdr_pie_end(key);
 			front->nco_ph += 8U * nco_step * run;
 			front->n += 8U * run;
 			cursor += 16U * run;
@@ -1275,7 +1275,7 @@ static inline void fe_block(struct lora_fe *front, const int16_t *iq_samples, ui
 static inline void hb_put(struct lora_hb *halfband, uint64_t input_index, uint64_t first_output, const int16_t *sample_iq)
 {
 	int16_t *scratch = (input_index & 1U) != 0U ? halfband->o : halfband->e;
-	const uint32_t i = ((input_index & 1U) != 0U ? LORA_HB_HO : LORA_HB_HE) + (uint32_t)((input_index >> 1) - first_output);
+	const uint32_t i = ((input_index & 1U) != 0U ? SDR_HB_HO : SDR_HB_HE) + (uint32_t)((input_index >> 1) - first_output);
 
 	scratch[2U * i] = sample_iq[0];
 	scratch[2U * i + 1U] = sample_iq[1];
@@ -1284,10 +1284,10 @@ static inline void hb_put(struct lora_hb *halfband, uint64_t input_index, uint64
 /*
  * The halfband decimator for s raw samples (s <= LORA_HB_BLK): the decimated samples (I, Q) into hb->out, how
  * many. Output m needs the inputs up to 2 m, so N samples so far made ceil(N / 2) outputs. The even and the
- * odd input samples go to two scratch streams (even sample p of the stream at LORA_HB_HE + p - mf, odd one at
- * LORA_HB_HO + p - mf, mf the first output of the block); the first sample of a block that starts at an odd
+ * odd input samples go to two scratch streams (even sample p of the stream at SDR_HB_HE + p - mf, odd one at
+ * SDR_HB_HO + p - mf, mf the first output of the block); the first sample of a block that starts at an odd
  * index and the last ones after the whole blocks of 8 are put one at a time, the vector kernel splits the
- * blocks (and filters the outputs, whole fours; the last ones are lora_hb_one). What the next block's first
+ * blocks (and filters the outputs, whole fours; the last ones are sdr_hb_one). What the next block's first
  * outputs look back on moves to the start of the scratch.
  */
 LORA_HOT(hb_block) static uint32_t hb_block(struct lora_hb *halfband, const int16_t *iq_samples, uint32_t sample_count)
@@ -1309,16 +1309,16 @@ LORA_HOT(hb_block) static uint32_t hb_block(struct lora_hb *halfband, const int1
 	}
 #if defined(LORA_PHY_PIE_KERN)
 	if (block_count != 0U || group_count != 0U) {
-		const struct lora_pie_hb_job job = {iq_samples + 2U * head, block_count, halfband->e + 2U * LORA_HB_HE,
-						    halfband->o + 2U * LORA_HB_HO, group_count, halfband->e, halfband->o, halfband->out, halfband->taps};
-		unsigned int key = lora_pie_begin();
+		const struct sdr_pie_hb_job job = {iq_samples + 2U * head, block_count, halfband->e + 2U * SDR_HB_HE,
+						    halfband->o + 2U * SDR_HB_HO, group_count, halfband->e, halfband->o, halfband->out, halfband->taps};
+		unsigned int key = sdr_pie_begin();
 
-		lora_pie_hb(&job);
-		lora_pie_end(key);
+		sdr_pie_hb(&job);
+		sdr_pie_end(key);
 	}
 #endif
 	for (i = 4U * group_count; i < output_count; i++) {
-		lora_hb_one(halfband->e + 2U * i, halfband->o + 2U * i, halfband->taps, halfband->out + 2U * i);
+		sdr_hb_one(halfband->e + 2U * i, halfband->o + 2U * i, halfband->taps, halfband->out + 2U * i);
 	}
 	if (output_count != 0U) {
 		for (i = 0; i < 2U * HB_D; i++) {
@@ -1352,7 +1352,7 @@ LORA_HOT(fe_dec) static void fe_dec(struct lora_fe *front, const int16_t *iq_sam
 	}
 }
 
-_Static_assert(LORA_HB_HE + LORA_HB_OUTN + 16U <= LORA_HB_SCR, "the scratch holds a block and the last group's reads");
+_Static_assert(SDR_HB_HE + LORA_HB_OUTN + 16U <= LORA_HB_SCR, "the scratch holds a block and the last group's reads");
 _Static_assert(LORA_HB_BLK / 2U <= LORA_HB_OUTN, "the output holds a block");
 _Static_assert(2U * (LORA_HB_OUTN + 2U) + 12U <= 2U * LORA_HB_SCR, "the history move reads inside the scratch");
 
@@ -1420,10 +1420,10 @@ static void fe_take(struct lora_phy *phy, uint32_t take)
 #if defined(LORA_PHY_PIE_KERN)
 			if (align == 0U && room >= 8U) {
 				/* whole blocks of 8 on the vector unit */
-				unsigned int key = lora_pie_begin();
+				unsigned int key = sdr_pie_begin();
 
-				lora_pie_cp(ring->fe.bi + ring_pos, ring->fe.bq + ring_pos, phy->hbi + hist_pos, phy->hbq + hist_pos, room >> 3);
-				lora_pie_end(key);
+				sdr_pie_cp(ring->fe.bi + ring_pos, ring->fe.bq + ring_pos, phy->hbi + hist_pos, phy->hbq + hist_pos, room >> 3);
+				sdr_pie_end(key);
 				seg = room & ~7U;
 			} else
 #endif
@@ -1787,8 +1787,8 @@ static void sync_done(struct lora_phy *phy, double first_bin, double second_bin)
 		/* false preamble or another network: dropped before the header, the search resumes
 		 * after the SFD */
 		phy->stats.bad_sync++;
-		TRACE(phy, LORA_PHY_EV_BAD_SYNC, phy->Ps, (int32_t)lora_roundf((float)(first_bin * 16.0)),
-		      (int32_t)lora_roundf((float)(second_bin * 16.0)));
+		TRACE(phy, LORA_PHY_EV_BAD_SYNC, phy->Ps, (int32_t)sdr_roundf((float)(first_bin * 16.0)),
+		      (int32_t)sdr_roundf((float)(second_bin * 16.0)));
 		phy->end_pos = phy->Ps;
 		restart(phy, phy->end_pos);
 		return;
@@ -1818,7 +1818,7 @@ static void ramp_build(struct lora_phy *phy, float cfo_hz, bool upchirp)
 {
 	const uint32_t shift = 31U - phy->cfg.sf;
 	uint32_t dphi = cfo_hz == 0.0f ? 0U
-		: (uint32_t)(int32_t)lora_roundf(-cfo_hz / phy->bw_f * 4294967296.0f);
+		: (uint32_t)(int32_t)sdr_roundf(-cfo_hz / phy->bw_f * 4294967296.0f);
 	uint32_t ramp = 0;
 
 	for (uint32_t k = 0; k < phy->N; k++) {
@@ -1826,13 +1826,13 @@ static void ramp_build(struct lora_phy *phy, float cfo_hz, bool upchirp)
 		const uint32_t chirp_phase = (uint32_t)phy->chirp[k] << shift;
 		uint32_t phase = (upchirp ? 0U - chirp_phase : chirp_phase) + ramp;
 
-		lora_cs(phy->cos_tab, phase, &cos_value, &sin_value);
+		sdr_cs(phy->cos_tab, phase, &cos_value, &sin_value);
 		if (upchirp) {
 			phy->rcc[k] = (int16_t)cos_value;
-			phy->rcs[k] = (int16_t)lora_sat16(-sin_value);
+			phy->rcs[k] = (int16_t)sdr_sat16(-sin_value);
 		} else {
 			phy->dcc[k] = (int16_t)cos_value;
-			phy->dcs[k] = (int16_t)lora_sat16(sin_value);
+			phy->dcs[k] = (int16_t)sdr_sat16(sin_value);
 		}
 		ramp += dphi;
 	}
@@ -2298,8 +2298,8 @@ static inline void fft_bias_apply(const struct lora_phy *phy, int16_t *spectrum)
 		return;
 	}
 	for (uint32_t j = 0; j < corrected_bins; j++, spectrum += stride) {
-		spectrum[0] = lora_sat16((int32_t)spectrum[0] - table[2U * j]);
-		spectrum[1] = lora_sat16((int32_t)spectrum[1] - table[2U * j + 1U]);
+		spectrum[0] = sdr_sat16((int32_t)spectrum[0] - table[2U * j]);
+		spectrum[1] = sdr_sat16((int32_t)spectrum[1] - table[2U * j + 1U]);
 	}
 }
 
@@ -2385,10 +2385,10 @@ static ALWAYS_INLINE int64_t payload_grid(const struct lora_phy *phy, float bin,
 	int64_t grid;
 
 	if (reduced) {
-		grid = 4 * (int64_t)lora_rintf((bin - (float)SYM_OFFSET) / 4.0f) + SYM_OFFSET;
+		grid = 4 * (int64_t)sdr_rintf((bin - (float)SYM_OFFSET) / 4.0f) + SYM_OFFSET;
 		return (grid % (int64_t)phy->N + (int64_t)phy->N) % (int64_t)phy->N;
 	}
-	return ((int64_t)lora_rintf(bin)) % (int64_t)phy->N;
+	return ((int64_t)sdr_rintf(bin)) % (int64_t)phy->N;
 }
 
 /* The 8 header symbols are in: decode the header. False when the frame is dropped (a false

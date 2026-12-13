@@ -19,7 +19,7 @@
 #include <zsdr/zsdr_place.h>
 
 #include "app_crash.h"
-#include "gfsk_demod.h"
+#include <zsdr/gfsk_demod.h>
 #include "ubt_rx_sess.h"
 #include "ubt_mode.h"
 #include "ubt_plat.h"
@@ -239,7 +239,7 @@ static uint32_t bench_pass(struct ubt_rx_sess *sess, uint8_t squelch, bool rando
 }
 
 #ifdef CONFIG_APP_UBERTOOTH_GFSK_REF
-#include "gfsk_ref.h"
+#include <zsdr/gfsk_ref.h>
 
 static ZSDR_DATA(BULK, bench_ref) struct gfsk_ref bench_ref;
 static ZSDR_DATA(BULK, bench_ref_syms) struct gfsk_sym

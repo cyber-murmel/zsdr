@@ -1,0 +1,111 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+mainmenu "flrc: SX1280 FLRC, GFSK and BLE packet modes and S3 recorder"
+
+config APP_SX_POWER_DBM
+	int "SX1280 output power in dBm, fixed"
+	default -18
+	range -18 3
+	help
+	  No shell argument sets it. The board's devicetree clamps every request to 3 dBm, the
+	  rated input of the external power amplifier; the default is the chip's minimum.
+
+config APP_SX_FREQ_MHZ
+	int "SX1280 frequency before any `sflrc sx cfg ... freq=`, MHz"
+	default 2475
+	range 2400 2500
+
+config APP_RX_FREQ_MHZ
+	int "S3 receiver centre before any `sflrc tune`, MHz"
+	default 2475
+	range 2410 2495
+	help
+	  The LO sits 4 MHz below it (the ring's fs/4 mix puts the band 4 MHz above the LO at 0 Hz).
+
+config APP_RX_GAIN
+	int "S3 receiver gain index before any `sflrc tune`"
+	default 8
+	range 0 255
+	help
+	  An index into the PHY's gain table (higher is more gain), clamped to its largest entry. The
+	  default is a low gain for a transmitter next to the board: `sflrc level` says whether it
+	  clips.
+
+config APP_CAP_KB
+	int "Burst capture buffer in PSRAM, KiB"
+	default 64
+	range 64 1024
+	help
+	  `sflrc cap` takes up to 16380 samples of 4 bytes, so 64 KiB is all it needs.
+
+config APP_RING_SUMS
+	bool "Ring: sums of four pairs instead of every fourth pair"
+	help
+	  The boxcar gains about 6 dB of noise against aliasing but needs about 4 more of the ring
+	  CPU's 15 cycles per pair.
+
+config APP_RX
+	bool
+	default y
+	select ZSDR_FLRC
+	select ZSDR_SDRDSP
+	select ZSDR_SDRDSP_GATE
+	select ZSDR_APP_CAL_RUN
+	help
+	  The live receiver (src/rx.c): lib/flrc on the ring's stage, and the frames' carrier
+	  offsets for `sflrc cal run`.
+
+config APP_FLRC_TX
+	bool "S3 FLRC and GFSK transmitter: `sflrc tx`"
+	depends on SOC_SERIES_ESP32S3 && ESP_SPIRAM && ZSDR_RFTEST
+	select ZSDR_TX
+	select ZSDR_FLRC
+	help
+	  Renders FLRC (all coding rates) and SX1280 GFSK frames with lib/flrc's transmitter into
+	  the zsdr gapless ring (5 MS/s, PSRAM) and sends them from the S3's own radio: one
+	  transmission per frame, the radio back to receive between frames. On by default on the
+	  DevKitC. The T3-S3 has no RF path to use for it (off there). Every frame is rendered whole before the radio is on; one that does not fit
+	  APP_FLRC_TX_PRERENDER_KB, or whose spectrum does not fit 5 MS/s, is refused.
+
+config APP_FLRC_TX_GAIN_MAX
+	int "S3 transmitter: largest TX power step it may use"
+	depends on APP_FLRC_TX
+	default 0
+	range 0 17
+	help
+	  Safety limit: `sflrc tx` refuses any step above it, sets the step before every frame and
+	  reads it back. 0 is the weakest step of the vendor's ladder (the only one to use on the
+	  bench without a dummy load or attenuator).
+
+config APP_FLRC_TX_PRERENDER_KB
+	int "S3 transmitter: PSRAM for the frame rendered before it is sent, KiB"
+	depends on APP_FLRC_TX
+	default 400
+	range 0 2048
+	help
+	  4 bytes a sample at 5 MS/s. The longest frame the SX1280 sends, GFSK 255 bytes at
+	  0.125 Mb/s, is 86000 samples (344 KiB); FLRC 127 bytes at 0.26 Mb/s is 22000 (86 KiB).
+	  0 refuses every frame.
+
+config APP_RX_FRAMES
+	int "Live receiver: frames queued for `sflrc rx frames`"
+	default 512
+	range 8 1024
+	help
+	  About 44 bytes a frame, in PSRAM. When the queue is full the oldest frame goes and
+	  `rx frames` says how many.
+
+config APP_RX_BURST_KB
+	int "Live receiver: burst FIFO in PSRAM, KiB"
+	default 256
+	range 16 2048
+	help
+	  The signal gate (`sflrc rx gate`) copies each open span of the stage's samples, 4 bytes a
+	  sample, into this FIFO, and the framer decodes from it in its own time: the framer may lag
+	  the stage by as many samples as it holds (256 KiB are 65536 samples, 32 ms at 2 MS/s).
+	  A span that does not fit is dropped and counted.
+
+rsource "../../lib/app_common/Kconfig"
+source "samples/subsys/usb/common/Kconfig.sample_usbd"
+
+source "Kconfig.zephyr"

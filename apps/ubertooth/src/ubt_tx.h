@@ -50,7 +50,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "gfsk_mod.h"
+#include <zsdr/gfsk_mod.h>
 #include "upstream/ubertooth_interface.h"
 
 /* Largest packet in bytes: 32 preamble, 4 sync and 32 data bytes of TX_GENERIC. */

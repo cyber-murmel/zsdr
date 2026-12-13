@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+config GFSK_D2_SWEEP
+	bool "Eb/N0 sweep of the receive paths (slow, prints a table)"
+
+source "Kconfig.zephyr"

@@ -21,7 +21,7 @@
 
 #include <zephyr/sys/util.h>
 
-#include "gfsk_demod.h"
+#include <zsdr/gfsk_demod.h>
 #include "ubt_dev.h"
 #include "ubt_le.h"
 #include "ubt_radio.h"

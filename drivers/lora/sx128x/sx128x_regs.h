@@ -2,8 +2,8 @@
  * Copyright (c) 2026 Giuseppe Fabiano <gfabiano40@gmail.com>
  * SPDX-License-Identifier: Apache-2.0
  *
- * SX128X SPI command opcodes, IRQ bits and LoRa modulation/packet parameter encodings, taken
- * from the Semtech SX1280/SX1281 datasheet. Adapted from Zephyr pull request #120893 (LoRa only).
+ * SX128X SPI command opcodes, IRQ bits and LoRa, FLRC, GFSK and BLE modulation/packet parameter
+ * encodings, taken from the Semtech SX1280/SX1281 datasheet Rev 3.0. Adapted from Zephyr pull request #120893 (LoRa only).
  */
 
 #ifndef LORA_SX128X_REGS_H_
@@ -62,7 +62,43 @@
 #define SX128X_IRQ_ALL           0xFFFF
 
 /* Packet types (SetPacketType / GetPacketType) */
+#define SX128X_PACKET_TYPE_GFSK 0x00
 #define SX128X_PACKET_TYPE_LORA 0x01
+#define SX128X_PACKET_TYPE_FLRC 0x03
+#define SX128X_PACKET_TYPE_BLE  0x04
+
+/* FLRC, GFSK and BLE registers (13.1 to 13.3) */
+#define SX128X_REG_SYNC_TOLERANCE 0x09CD
+#define SX128X_SYNC_TOLERANCE_MAX 0x0F /* low nibble; not in datasheet Rev 3.0, from open drivers */
+#define SX128X_REG_CRC_POLY       0x09C6 /* 2 bytes, MSB first */
+#define SX128X_REG_CRC_SEED       0x09C8 /* 2 bytes, MSB first */
+#define SX128X_REG_BLE_CRC_INIT   0x09C7 /* 3 bytes, MSB first */
+#define SX128X_BLE_CRC_INIT_LEN   3
+#define SX128X_CRC_REGS_LEN       4      /* 0x09C6 to 0x09C9 */
+#define SX128X_REG_FLRC_SYNC_1    0x09CF /* 4 bytes, MSB first; also the BLE access address */
+#define SX128X_REG_FLRC_SYNC_2    0x09D4
+#define SX128X_REG_FLRC_SYNC_3    0x09D9
+#define SX128X_REG_GFSK_SYNC_1    0x09CE /* 5 byte slots */
+#define SX128X_REG_GFSK_SYNC_2    0x09D3
+#define SX128X_REG_GFSK_SYNC_3    0x09D8
+#define SX128X_GFSK_SYNC_SLOT_LEN 5
+
+/* FLRC, GFSK: SetPacketParams */
+#define SX128X_FLRC_SYNC_NONE     0x00
+#define SX128X_FLRC_SYNC_32       0x04
+#define SX128X_FLRC_WHITENING_OFF 0x08
+#define SX128X_GFSK_WHITENING_ON  0x00
+#define SX128X_GFSK_WHITENING_OFF 0x08
+/* CRC length: 1, 2, 3 bytes are 0x10, 0x20, 0x30 (Tables 13-9, 13-39) */
+#define SX128X_CRC_BYTES_SHIFT 4
+#define SX128X_BLE_CRC_3B      0x10
+
+/* GetPacketStatus of FLRC, GFSK and BLE: error byte */
+#define SX128X_PKT_ERR_SYNC   BIT(6)
+#define SX128X_PKT_ERR_LENGTH BIT(5)
+#define SX128X_PKT_ERR_CRC    BIT(4)
+#define SX128X_PKT_ERR_ABORT  BIT(3)
+#define SX128X_PKT_HEADER_RX  BIT(2) /* headerReceived, in the same byte */
 
 /* SetStandby argument */
 #define SX128X_STDBY_RC 0x00

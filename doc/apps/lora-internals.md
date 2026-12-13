@@ -1,7 +1,7 @@
 # lora internals
 
 <!-- nav-start -->
-Previous: [lora](../../apps/lora/README.rst) · Up: [Apps](index.md) · Next: [usb_bulk_iq](../../samples/usb_bulk_iq/README.rst)
+Previous: [lora](../../apps/lora/README.rst) · Up: [Apps](index.md) · Next: [flrc](../../apps/flrc/README.rst)
 <!-- nav-end -->
 
 The mechanisms and measurements behind the [lora](../../apps/lora/README.rst) app: boards and build options, the capture path, memory use, the dump frame, the live receiver, the packet error rate tool and the SX1280's air interface quirks. Addresses, dates and bench setups stand here, not in the README.
@@ -92,7 +92,7 @@ Data: I/Q pairs. `s16` is in the ring's box4 counts (full scale 8192).
 
 ## S3 transmit
 
-`apps/lora/src/s3tx.c` (`CONFIG_APP_LORA_TX`, selects `ZSDR_TX`, `ZSDR_LORA`) feeds `lora_tx_render()` (`lib/lora/lora_tx.c`) into the gapless ring:
+`apps/lora/src/s3tx.c` (`CONFIG_APP_LORA_TX`, selects `ZSDR_TX`, `ZSDR_LORA`: settings, plan and `slora tx`) hands `lora_tx_render()` (`lib/lora/lora_tx.c`) as the sample source to the transmit engine `lib/app_common/src/app_s3tx.c` (`app_s3tx.h`: claim, checked gain, stream, paced ring writes, playout), which feeds the gapless ring:
 
 - Rate 5 MS/s (40 MS/s over 8, linearly interpolated by the DAC player with the PIE vector routine `zsdr_pie_interp8`, about 34 cycles per 8 output samples, checked at boot and shown by `slora tx dac`). LO = floor(channel MHz) - 1, IF = channel - LO in [1, 2) MHz, so the carrier leak of the LO is outside the channel; `lora_tx_init()` refuses `|IF + cfo| + BW/2 >= 0.45 fs` (BW 1625 needs the channel under 0.43 MHz above a whole MHz).
 - Amplitude: `slora tx opt ... <amp>` is the peak of the DAC words (of 511, default 100 as in `samples/tx_tone`). The generator renders `amp * 64` as int16, and the DAC takes `int16 >> 6`.
@@ -129,7 +129,7 @@ The S3's crystal error shifts the whole carrier: the DevKitC's transmit (53.5 kH
 
 With a correction in force `--cfo -53500` is no longer needed; `slora tx opt` `cfo_hz` and `slora rx start --cfo` stay as per run overrides in both directions, both default to 0.
 
-Storage: `apps/lora/calstore.conf` and `calstore.overlay` (DevKitC and XIAO) put the settings on ZMS in the storage partition (192 KiB at 0x3b0000, present in the MCUboot layout of all three boards; the T3-S3 does not store). Not the FAT file of `lib/app_common/calstore.conf`: its flash disk keeps a 4 KiB cache in the DRAM image, which left the XIAO's image 4888 bytes over the start of the ring banks.
+Storage: `lib/app_common/calstore_zms.conf` and `calstore_zms.overlay`, added by `calstore_zms.cmake` (DevKitC and XIAO) put the settings on ZMS in the storage partition (192 KiB at 0x3b0000, present in the MCUboot layout of all three boards; the T3-S3 does not store). Not the FAT file of `lib/app_common/calstore.conf`: its flash disk keeps a 4 KiB cache in the DRAM image, which left the XIAO's image 4888 bytes over the start of the ring banks.
 
 `slora cal`:
 
@@ -144,7 +144,7 @@ esptool --chip esp32s3 erase-region 0x3b0000 0x30000
 ```
 `run` takes the PLL's whole-kHz rounding into account: `zsdr_get_lo_residual_hz()` is the LO's offset above the frequency asked for, so the frames' offset (transmitter minus LO) is too low by that much and the residual is added to the mean before the update (printed as `residual_hz`). Without it, repeated runs would not converge to the same value.
 
-The sign (`apps/lora/src/cal.c`): the PLL runs e ppb high, so the LO sits at f (1 + e - ppb) and a ppb equal to e puts it on f. The receiver reports a frame's carrier offset as transmitter minus LO, so with `old` in force the mean is -f (e - old), and `new = old - mean * 1e9 / f_lo` (f_lo is the LO, 4 MHz below the center). A transmitter 17 kHz below the LO at 2450 MHz gives +6939 ppb. The SX1280 is the reference (the three boards' values against it differ: 21600, 6900 and 52.7 ppm, so part of every measured error is its own crystal). The arithmetic is in `apps/lora/src/cal_math.c` with `tests/unit/lora_cal`.
+The sign (`lib/app_common/src/app_cal.c`, bound to the receiver by `apps/lora/src/cal.c`): the PLL runs e ppb high, so the LO sits at f (1 + e - ppb) and a ppb equal to e puts it on f. The receiver reports a frame's carrier offset as transmitter minus LO, so with `old` in force the mean is -f (e - old), and `new = old - mean * 1e9 / f_lo` (f_lo is the LO, 4 MHz below the center). A transmitter 17 kHz below the LO at 2450 MHz gives +6939 ppb. The SX1280 is the reference (the three boards' values against it differ: 21600, 6900 and 52.7 ppm, so part of every measured error is its own crystal). The arithmetic is in `lib/app_common/src/app_cal_math.c` with `tests/unit/lora_cal`.
 
 The DevKitC has no soft receiver, so the host calibrates its transmit: `lora_cap.py txcal` (ports as for `txper`, gain 0, cfo 0) sends `--n` frames (10 to 256, default 30), takes the SX1280's frequency error of each good frame (the `SXFEI seq=<idx> hz=<n>` line of `slora sx rx`, read after the frame with the chip in standby), reads `slora cal show` and `residual_hz` of `slora tx show` (the TX LO's PLL residual, LO minus asked, whole kHz, latched when the last frame had played out, before the stop, `none` before the first frame: the RX LO's retune after the frame does not touch it) and prints the mean, spread and `new_ppb = old + (FEI_SIGN * mean - residual_hz) * 1e9 / f`. The 1 MHz DAC IF is clocked from the same crystal, so about if_hz*e (~21 Hz, ~9 ppb) folds into the stored ppb as a constant. FEI_SIGN is -1: a carrier below the SX1280's gives a positive FEI. Bench 2026-12-09 (DevKitC at 2475 MHz, SF7/BW203, gain 0, `--sx-iq 1`): applied 21600 ppb gave a mean FEI of +292 Hz (sd 26, n=30), applied 26600 ppb (carrier about 12.4 kHz lower) gave +13232 Hz (sd 23); with -1 the two runs give 21482 and 21254 ppb, the 560 Hz difference being the whole-kHz PLL residual that was not yet removed. At the board default 21600 SF7/BW203 decodes 20/20 without `--cfo`. The sign is established for `--sx-iq 1` only: with `--sx-iq 0`, `--store` needs `--fei-sign` given. Only with `--store` it sends `slora cal set` and needs a `cal: saved` line and reads `slora cal show` back, which must say `source=stored` and the value (any `cal:` error line fails it); `slora cal set` replaces any temperature model (points=0). It refuses with fewer than 10 good frames or a spread over 1000 ppb. `test_board_txcal` (gated like `test_board_txper`, never stores) checks the direction: the mean FEI at `--cfo 5000` (the sign-test option, `--store` needs 0) must sit `FEI_SIGN * 5000` Hz from the one at `--cfo 0`, within 1 kHz. On air with b69a510: the sign test passed (+587 Hz, then -4702 Hz), `--store` stored 21322 ppb (the printed residual +372 Hz was the RX LO's, not the TX LO's), a rerun gave 21342 (RX LO residual -314 Hz), and SF7 and SF12 at BW203 decoded 20/20 without `--cfo`. With cc23cad (TX LO residual, DevKitC just reflashed): `--store` ran at 21322 ppb (mean FEI +1177 Hz, residual -250 Hz) and stored 20947 ppb, then runs at 20947 ppb (residual -178 Hz) 1 to 3 min apart gave a mean FEI of +63, +485 and +624 Hz (20993, 20823, 20767 ppb). The drift, up to about 170 ppb a minute, is far above the spread within a run (about 12 ppb), so one store after a reset is good to a few hundred ppb. Open: a longer drift study (from a cold start, `txcal` without `--store` every minute for 30 min or more, and against temperature) to tell the S3's drift from the SX1280's and pick when to store.
 
@@ -184,8 +184,8 @@ feeds synthetic noise (or one frame) through the receiver with the CCOUNT profil
 and by part (front end, window, FFT, peak search, rest), the share of real time and the budget (60 cycles
 per sample at 4 MS/s, 120 at 2 MS/s), and windows per symbol by state (1 in DETECT). `front_parts`
 splits the front end into the conditioning (`fe`: DC, gain, carrier offset, I/Q) and the resampler
-(`rs`). `slora pietest` runs the vector kernels of `lib/lora/lora_pie.S` against their C
-models (`lib/lora/lora_pie_model.c`, which the host build runs too) and prints PASS or FAIL (all
+(`rs`). `slora pietest` runs the vector kernels (`lib/lora/lora_pie.S`, the generic `sdr_pie_*` in `lib/sdrdsp/sdrdsp_pie.S`) against their C
+models (`lora_pie_model.c`, `sdrdsp_pie_model.c`, which the host build runs too) and prints PASS or FAIL (all
 diffs 0) and the cycles of each.
 
 The S3 build runs the hot loops on the vector unit (PIE; `CONFIG_ZSDR_LORA_PIE_FFT` for the FFT,
@@ -241,7 +241,7 @@ gap: SF12 at 203 kHz is about 47 s for 50 frames.
 ## Host tool
 
 `tools/lora_cap.py` (pyserial) drives the shell without resetting the board and sends one short line at a time,
-checking each echo. Whatever transmits first reads `slora show` back and aborts on any difference or on a power
+checking each echo (the shell, RF switch, capture file and cal arithmetic live in `scripts/zsdr_host/`, shared with other apps' tools). Whatever transmits first reads `slora show` back and aborts on any difference or on a power
 above `--max-power`.
 
 ```console
@@ -296,5 +296,5 @@ header, CRC on, sync word 0x12, preamble 12.
   that recording).
 
 <!-- nav-start -->
-Previous: [lora](../../apps/lora/README.rst) · Up: [Apps](index.md) · Next: [usb_bulk_iq](../../samples/usb_bulk_iq/README.rst)
+Previous: [lora](../../apps/lora/README.rst) · Up: [Apps](index.md) · Next: [flrc](../../apps/flrc/README.rst)
 <!-- nav-end -->

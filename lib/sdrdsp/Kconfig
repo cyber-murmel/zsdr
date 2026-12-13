@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+config ZSDR_SDRDSP
+	bool "Generic int16 DSP of the soft radios"
+	help
+	  Float helpers without a library call, Q15 cosine table and NCO, tap tables, the halfband
+	  decimator and the S3's vector kernels with their C models, see include/zsdr/sdrdsp.h.
+	  The soft modems (ZSDR_LORA) select it. The helpers are inline in the header and need no
+	  object code.
+
+config ZSDR_SDRDSP_PIE_KERN
+	bool
+	depends on ZSDR_SDRDSP && SOC_SERIES_ESP32S3
+	help
+	  lib/sdrdsp/sdrdsp_pie.S: the resampler, front end, halfband decimator, plane copy and power
+	  sum on the S3's vector unit, with their bit exact C models (sdrdsp_pie_model.c) and the
+	  begin/end that takes the unit. Selected by the modems that use the kernels
+	  (ZSDR_LORA_PIE_KERN).
+
+config ZSDR_SDRDSP_GATE
+	bool "Burst gate, span classifier and gate servo"
+	depends on ZSDR_SDRDSP
+	help
+	  lib/sdrdsp/sdrdsp_gate.c, sdrdsp_class.c and sdrdsp_servo.c: a power gate with hysteresis
+	  that cuts a sample stream into bursts, the classifier that drops spans which cannot be
+	  frames (length window, constant envelope) and the servo of the gate's open threshold.
+	  Selected by the receivers that use them (APP_RX_GATE of apps/flrc).

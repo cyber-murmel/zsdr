@@ -38,22 +38,8 @@ ZSDR_CODE(PACED_SAMPLE, lora_fft_pie) __attribute__((noinline)) void lora_fft_pi
 	arch_irq_unlock(key);
 }
 
-/* The transform inside lora_pie_begin()/lora_pie_end(): the caller holds the interrupt lock and has the unit on. */
+/* The transform inside sdr_pie_begin()/sdr_pie_end(): the caller holds the interrupt lock and has the unit on. */
 ZSDR_CODE(PACED_SAMPLE, lora_fft_pie_held) __attribute__((noinline)) void lora_fft_pie_held(int16_t *data, uint32_t point_count, const int16_t *twiddles)
 {
 	(void)dsps_fft2r_sc16_aes3_(data, (int)point_count, (int16_t *)twiddles);
-}
-
-/* The vector unit for a run of kernel calls (lora_pie.S): interrupts off, unit enabled. */
-ZSDR_CODE(PACED_SAMPLE, lora_pie_begin) unsigned int lora_pie_begin(void)
-{
-	unsigned int key = arch_irq_lock();
-
-	zsdr_pie_enable();
-	return key;
-}
-
-ZSDR_CODE(PACED_SAMPLE, lora_pie_end) void lora_pie_end(unsigned int key)
-{
-	arch_irq_unlock(key);
 }

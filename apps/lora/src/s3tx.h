@@ -14,9 +14,6 @@
 #include <zephyr/kernel.h>
 #include <zephyr/shell/shell.h>
 
-/* A frequency in MHz ("2425.5") as kHz; prints the error (main.c). */
-int parse_khz(const struct shell *sh, const char *text, uint32_t *khz);
-
 #if IS_ENABLED(CONFIG_APP_LORA_TX)
 /* The `slora tx` subcommands. */
 extern const union shell_cmd_entry lora_s3tx_cmds;

@@ -43,8 +43,10 @@
 #endif
 #endif
 
+#include "app_cal.h"
 #include "app_cpu.h"
 #include "app_crash.h"
+#include "app_rx.h"
 #include "app_shell.h"
 #include "app_usb.h"
 #include "cal.h"
@@ -68,13 +70,13 @@
 
 /* The ring's output rate, and the LO's distance below the stream's centre (the fs/4 mix). */
 #define RING_RATE_HZ  (ZSDR_RING_RATE_HZ / ZSDR_RING_DECIM_BOX4)
-#define LO_BELOW_KHZ  4000U
+#define LO_BELOW_KHZ  APP_RX_LO_BELOW_KHZ
 /* A staged run needs units of about 3000 pairs at most (zsdr_ring_cfg::spare_bank_app). */
 #define RING_UNIT_PAIRS 2048U
 /* Full scale of the ring's box4 output, the stage's words. */
 #define STAGE_FULL_SCALE ZSDR_RING_BOX4_FULL_SCALE
 /* The raw 10 bit samples of a burst capture. */
-#define RAW_FULL_SCALE 512
+#define RAW_FULL_SCALE APP_RX_RAW_FULL_SCALE
 
 #define CAP_BYTES     ((size_t)CONFIG_APP_CAP_KB * 1024U)
 /* PSRAM of the live receiver: its memory pool and the frame queue (the sizes are Kconfig ints even
@@ -88,7 +90,6 @@
 	COND_CODE_1(CONFIG_APP_LORA_TX,                                                            \
 		    (CONFIG_ZSDR_TX_DAC_RING_SAMPLES / 256 + CONFIG_APP_LORA_TX_PRERENDER_KB), (0))
 #define DRAIN_CHUNK   2048U
-#define LEVEL_BURSTS  16U
 #define RING_RESTARTS 16U
 #define SHELL_PAYLOAD_MAX 120U
 #define PAYLOAD_MAX   255U
@@ -126,15 +127,6 @@ static struct {
 	unsigned int bw_arg;
 } sx;
 #endif
-
-static struct {
-	bool up;
-	uint32_t centre_khz;
-	int gain;
-} rx = {
-	.centre_khz = CONFIG_APP_RX_FREQ_MHZ * 1000U,
-	.gain = CONFIG_APP_RX_GAIN,
-};
 
 static bool shell_pinned;
 static enum cap_fmt cap_fmt;
@@ -276,43 +268,7 @@ static void tx_fn(void *p1, void *p2, void *p3)
 
 /* ---- Parsing and formatting ---- */
 
-/* A frequency in MHz, "2425" or "2425.5" (up to three decimals), as kHz. */
-int parse_khz(const struct shell *sh, const char *text, uint32_t *khz)
-{
-	uint32_t whole = 0, frac = 0, scale = 100;
-	const char *cursor = text;
 
-	if (*cursor < '0' || *cursor > '9') {
-		goto bad;
-	}
-	for (; *cursor >= '0' && *cursor <= '9'; cursor++) {
-		whole = whole * 10U + (uint32_t)(*cursor - '0');
-		if (whole > 100000U) {
-			goto bad;
-		}
-	}
-	if (*cursor == '.') {
-		for (cursor++; *cursor >= '0' && *cursor <= '9' && scale > 0U; cursor++, scale /= 10U) {
-			frac += scale * (uint32_t)(*cursor - '0');
-		}
-	}
-	if (*cursor != '\0') {
-		goto bad;
-	}
-	*khz = whole * 1000U + frac;
-	return 0;
-bad:
-	shell_error(sh, "bad frequency: %s (MHz, up to 3 decimals)", text);
-	return -EINVAL;
-}
-
-/* "dB" of a power ratio in tenths, as text (no float printf in the build). */
-static void db_str(char *out, size_t size_bytes, float ratio)
-{
-	int tenths_db = ratio > 1e-12f ? (int)lroundf(100.0f * log10f(ratio)) : -1200;
-
-	snprintk(out, size_bytes, "%s%d.%d", tenths_db < 0 ? "-" : "", abs(tenths_db) / 10, abs(tenths_db) % 10);
-}
 
 #if HAS_SX
 /* ---- SX1280 ---- */
@@ -368,7 +324,7 @@ static int cmd_sx(const struct shell *sh, size_t argc, char **argv)
 		shell_error(sh, "usage: slora sx <MHz> <bw 203|406|812|1625> <sf 5..12> <cr 1..4>");
 		return -EINVAL;
 	}
-	if (parse_khz(sh, argv[1], &khz) != 0 || app_shell_long(sh, argv[2], 1, 2000, &bandwidth) != 0 ||
+	if (app_parse_khz(sh, argv[1], &khz) != 0 || app_shell_long(sh, argv[2], 1, 2000, &bandwidth) != 0 ||
 	    app_shell_long(sh, argv[3], 5, 12, &spreading_factor) != 0 ||
 	    app_shell_long(sh, argv[4], 1, 4, &coding_rate) != 0) {
 		return -EINVAL;
@@ -641,68 +597,23 @@ static int cmd_sx_show(const struct shell *sh, size_t argc, char **argv)
 }
 #endif /* HAS_SX */
 
-/* ---- The S3 receiver ---- */
 
-static int rx_set(const struct shell *sh, uint32_t centre_khz, int gain)
-{
-	uint32_t lo_khz = centre_khz - LO_BELOW_KHZ;
-	int ret;
-
-	ret = zsdr_set_freq_offset((int32_t)(lo_khz % 1000U));
-	if (ret == 0 || ret == -ERANGE) {
-		ret = zsdr_set_freq(lo_khz / 1000U);
-	}
-	if (ret == -ERANGE) {
-		shell_warn(sh, "tuned, but the PLL may not lock there");
-	} else if (ret != 0) {
-		shell_error(sh, "tune failed: %d (LO %u kHz)", ret, U(lo_khz));
-		return ret;
-	}
-	if (gain != ZSDR_RX_GAIN_AUTO) {
-		gain = MIN(gain, zsdr_rx_gain_max());
-	}
-	ret = zsdr_rx_set_gain(gain);
-	if (ret != 0) {
-		shell_error(sh, "gain failed: %d", ret);
-		return ret;
-	}
-	rx.centre_khz = centre_khz;
-	rx.gain = gain;
-	return 0;
-}
-
-/* Bring the radio up on first use, at the defaults. */
-static int rx_up(const struct shell *sh)
-{
-	int ret;
-
-	if (rx.up) {
-		return 0;
-	}
-	ret = zsdr_init();
-	if (ret != 0) {
-		shell_error(sh, "zsdr_init failed: %d", ret);
-		return ret;
-	}
-	rx.up = true;
-	return rx_set(sh, rx.centre_khz, rx.gain);
-}
 
 bool lora_app_radio_started(void)
 {
-	return rx.up;
+	return app_rx.up;
 }
 
 #if IS_ENABLED(CONFIG_APP_LORA_TX)
 int lora_app_radio_up(const struct shell *sh)
 {
-	return rx_up(sh);
+	return app_rx_up(sh);
 }
 
 /* A transmission retunes the shared LO: the receiver's centre and gain back. */
 int lora_app_radio_restore(const struct shell *sh)
 {
-	return rx.up ? rx_set(sh, rx.centre_khz, rx.gain) : 0;
+	return app_rx.up ? app_rx_set(sh, app_rx.centre_khz, app_rx.gain) : 0;
 }
 #endif
 
@@ -717,43 +628,35 @@ bool lora_app_rx_running(void)
 /* The LO the receiver is tuned to, kHz (`slora cal run`). */
 uint32_t lora_app_lo_khz(void)
 {
-	return rx.centre_khz - LO_BELOW_KHZ;
+	return app_rx.centre_khz - LO_BELOW_KHZ;
 }
 #endif
+
 
 /* slora tune <MHz> [gain|auto] */
 static int cmd_tune(const struct shell *sh, size_t argc, char **argv)
 {
-	uint32_t khz;
-	long gain = rx.gain;
-	int ret;
+	return app_rx_tune(sh, argc, argv, LO_BELOW_KHZ, UINT32_MAX);
+}
 
-	if (parse_khz(sh, argv[1], &khz) != 0) {
-		return -EINVAL;
+/* slora level: raw 10 bit samples at 16 MS/s over some milliseconds. */
+static int cmd_level(const struct shell *sh, size_t argc, char **argv)
+{
+	ARG_UNUSED(argc);
+	ARG_UNUSED(argv);
+	if (live_on()) {
+		shell_error(sh, "the live receiver holds the ring: slora rx stop");
+		return -EBUSY;
 	}
-	if (khz < LO_BELOW_KHZ || (argc > 2 && strcmp(argv[2], "auto") != 0 &&
-				   app_shell_long(sh, argv[2], 0, 255, &gain) != 0)) {
-		return -EINVAL;
-	}
-	if (argc > 2 && strcmp(argv[2], "auto") == 0) {
-		gain = ZSDR_RX_GAIN_AUTO;
-	}
-	ret = rx_up(sh);
-	if (ret == 0) {
-		ret = rx_set(sh, khz, (int)gain);
-	}
-	if (ret == 0) {
-		shell_print(sh, "tune: centre_khz=%u gain=%d", U(rx.centre_khz), rx.gain);
-	}
-	return ret;
+	return app_rx_level(sh, (struct zsdr_iq16 *)(void *)cap_buf);
 }
 
 static void print_rx(const struct shell *sh)
 {
 	shell_print(sh, "rx: up=%u centre_khz=%u lo_khz=%u gain=%d gain_max=%d fmt=%s rate=%u "
 			"cap_bytes=%u",
-		    rx.up, U(rx.centre_khz), U(rx.centre_khz - LO_BELOW_KHZ), rx.gain,
-		    rx.up ? zsdr_rx_gain_max() : -1, fmt_name[cap_fmt], U(cap_rate_hz()),
+		    app_rx.up, U(app_rx.centre_khz), U(app_rx.centre_khz - LO_BELOW_KHZ), app_rx.gain,
+		    app_rx.up ? zsdr_rx_gain_max() : -1, fmt_name[cap_fmt], U(cap_rate_hz()),
 		    U(CAP_BYTES));
 }
 
@@ -798,59 +701,6 @@ static int cmd_fmt(const struct shell *sh, size_t argc, char **argv)
 	return 0;
 }
 
-/* slora level: raw 10 bit samples at 16 MS/s over some milliseconds. */
-static int cmd_level(const struct shell *sh, size_t argc, char **argv)
-{
-	struct zsdr_iq16 *raw_iq = (struct zsdr_iq16 *)(void *)cap_buf;
-	uint64_t first_ns;
-	int64_t sum_i = 0, sum_q = 0;
-	uint64_t sum_sq = 0;
-	uint32_t peak_sq = 0, max_abs = 0, sample_count = 0;
-	char mean_s[16], peak_s[16];
-	float mean_i, mean_q, power;
-	int ret;
-
-	ARG_UNUSED(argc);
-	ARG_UNUSED(argv);
-	if (live_on()) {
-		shell_error(sh, "the live receiver holds the ring: slora rx stop");
-		return -EBUSY;
-	}
-	ret = rx_up(sh);
-	if (ret != 0) {
-		return ret;
-	}
-	for (uint32_t burst = 0; burst < LEVEL_BURSTS; burst++) {
-		ret = zsdr_rx_capture_iq(ZSDR_RATE_16MSPS, ZSDR_SAMPLES_MAX, raw_iq, &first_ns);
-		if (ret != 0) {
-			shell_error(sh, "capture failed: %d", ret);
-			return ret;
-		}
-		for (uint32_t k = 0; k < ZSDR_SAMPLES_MAX; k++) {
-			int32_t i = raw_iq[k].i, q = raw_iq[k].q;
-			uint32_t power_sq = (uint32_t)(i * i + q * q);
-
-			sum_i += i;
-			sum_q += q;
-			sum_sq += power_sq;
-			peak_sq = MAX(peak_sq, power_sq);
-			max_abs = MAX(max_abs, (uint32_t)MAX(abs(i), abs(q)));
-		}
-		sample_count += ZSDR_SAMPLES_MAX;
-	}
-	mean_i = (float)sum_i / (float)sample_count;
-	mean_q = (float)sum_q / (float)sample_count;
-	/* Power without the DC, against a full scale complex tone (|x| = 512). */
-	power = (float)sum_sq / (float)sample_count - (mean_i * mean_i + mean_q * mean_q);
-	db_str(mean_s, sizeof(mean_s), power / (float)(RAW_FULL_SCALE * RAW_FULL_SCALE));
-	db_str(peak_s, sizeof(peak_s),
-	       (float)peak_sq / (float)(RAW_FULL_SCALE * RAW_FULL_SCALE));
-	shell_print(sh, "level: samples=%u mean_dbfs=%s peak_dbfs=%s max_abs=%u of %d clip=%u "
-			"dc_i=%d dc_q=%d gain=%d wideband=1",
-		    U(sample_count), mean_s, peak_s, U(max_abs), RAW_FULL_SCALE - 1, max_abs >= 511U,
-		    (int)mean_i, (int)mean_q, rx.gain);
-	return 0;
-}
 
 /* ---- Capture ---- */
 
@@ -1060,8 +910,8 @@ static void cap_publish(const struct cap_run *run, uint32_t rate_hz)
 	cap.samples = run->acc.n;
 	cap.fmt = cap_fmt;
 	cap.rate_hz = rate_hz;
-	cap.freq_khz = rx.centre_khz;
-	cap.gain = rx.gain;
+	cap.freq_khz = app_rx.centre_khz;
+	cap.gain = app_rx.gain;
 	cap.bytes = run->acc.n * (uint32_t)fmt_bytes(cap_fmt);
 	cap.gaps = run->gaps + run->bad;
 	cap.first_gap = run->first_gap;
@@ -1083,7 +933,7 @@ static void cap_print_report(const struct shell *sh, const struct cap_run *run,
 	const uint32_t samples = run->acc.n;
 	char mean_s[16];
 
-	db_str(mean_s, sizeof(mean_s),
+	app_db_str(mean_s, sizeof(mean_s),
 	       samples != 0U ? (float)run->acc.sum_sq / (float)samples /
 				       ((float)STAGE_FULL_SCALE * (float)STAGE_FULL_SCALE)
 			     : 0.0f);
@@ -1099,7 +949,7 @@ static void cap_print_report(const struct shell *sh, const struct cap_run *run,
 		    U(ring_tot.abandoned), U(ring_tot.lost_pairs), U(ring_tot.late_max),
 		    U(ring_tot.cycles_x100), U(ring_idle_pct_x10()));
 	shell_print(sh, "cap: peak=%u of %u mean_dbfs=%s centre_khz=%u gain=%d", U(run->acc.peak),
-		    U(STAGE_FULL_SCALE), mean_s, U(rx.centre_khz), rx.gain);
+		    U(STAGE_FULL_SCALE), mean_s, U(app_rx.centre_khz), app_rx.gain);
 #if HAS_SX
 	if (run->send) {
 		shell_print(sh, "cap: send triggered=%u at_sample=%u send_ret=%d len=%u airtime_ms=%u",
@@ -1131,7 +981,7 @@ static int cmd_cap(const struct shell *sh, size_t argc, char **argv)
 	run.send = argc > 2;
 	run.trigger_at = rate_hz / 1000U * CONFIG_APP_CAP_TX_DELAY_MS;
 #endif
-	ret = rx_up(sh);
+	ret = app_rx_up(sh);
 	if (ret != 0) {
 		return ret;
 	}
@@ -1495,7 +1345,7 @@ static void live_frame_cb(const struct lora_phy_frame *frame, void *user)
 	live.cfo_hz = live_frame.cfo_hz;
 	live.snr_x10 = live_frame.snr_x10;
 	if (frame->crc_ok) {
-		lora_cal_feed(frame->cfo_hz);
+		app_cal_feed(frame->cfo_hz);
 	}
 	if (k_msgq_put(&live_q, &live_frame, K_NO_WAIT) != 0) {
 		/* Full: the oldest frame goes, the host reads late. */
@@ -2758,7 +2608,7 @@ static int rx_parse_args(const struct shell *sh, size_t argc, char **argv, struc
 static int rx_launch(const struct shell *sh, const struct rx_options *opts,
 		     const struct live_place *place)
 {
-	int ret = rx_up(sh);
+	int ret = app_rx_up(sh);
 
 	if (ret != 0) {
 		return ret;
@@ -3194,7 +3044,7 @@ static int cmd_bench(const struct shell *sh, size_t argc, char **argv)
 		return -EINVAL;
 	}
 	/* The bank must not be the ring's: radio up, ring idle (the live receiver is off). */
-	ret = rx_up(sh);
+	ret = app_rx_up(sh);
 	if (ret != 0) {
 		return ret;
 	}
@@ -3306,13 +3156,13 @@ static void pt_rs(struct pt_run *run)
 			uint32_t start_cycles;
 
 			pt_fill(run->taps, 24, 16383, true);
-			key = lora_pie_begin();
+			key = sdr_pie_begin();
 			start_cycles = zsdr_ccount();
-			lora_pie_rs(run->in_i + off, run->in_q + off, run->taps, vectors, run->out_i,
+			sdr_pie_rs(run->in_i + off, run->in_q + off, run->taps, vectors, run->out_i,
 				    run->out_q);
 			run->cyc_rs = zsdr_ccount() - start_cycles;
-			lora_pie_end(key);
-			lora_pie_rs_model(run->in_i + off, run->in_q + off, run->taps, vectors,
+			sdr_pie_end(key);
+			sdr_pie_rs_model(run->in_i + off, run->in_q + off, run->taps, vectors,
 					  run->model_i, run->model_q);
 			run->bad_rs += (*run->out_i != *run->model_i) + (*run->out_q != *run->model_q);
 		}
@@ -3323,28 +3173,28 @@ static void pt_rs(struct pt_run *run)
 static void pt_rs_g_case(struct pt_run *run, uint32_t vectors, int rep)
 {
 	int16_t *taps = (int16_t *)(void *)cap_buf;
-	struct lora_pie_rsg job, model_job;
+	struct sdr_pie_rsg job, model_job;
 	const uint32_t phase_start = ((uint32_t)pt_val(500, false) + 500U + 1000U) << 22;
 	unsigned int key;
 	uint32_t start_cycles;
 
 	pt_fill(taps, 129 * 8 * vectors, 16383, true);
-	job = (struct lora_pie_rsg){phase_start | ((uint32_t)pt_val(32767, false) * 127U & 0x3FFFFFU),
+	job = (struct sdr_pie_rsg){phase_start | ((uint32_t)pt_val(32767, false) * 127U & 0x3FFFFFU),
 				    (2U << 22) + (uint32_t)pt_val(1000, false) * 4096U + 0x1E0000U,
 				    phase_start + (rep & 1 ? 70U << 22 : 400U << 22), 37, run->in_i,
 				    run->in_q, taps, vectors, run->out_i, run->out_q, 0};
 	model_job = job;
 	model_job.oi = run->model_i;
 	model_job.oq = run->model_q;
-	key = lora_pie_begin();
+	key = sdr_pie_begin();
 	start_cycles = zsdr_ccount();
-	lora_pie_rs_g(&job);
+	sdr_pie_rs_g(&job);
 	if (vectors == 2 || vectors == 3 || vectors == 4 || vectors == 8) {
 		run->cyc_rsg[vectors == 2 ? 0 : (vectors == 3 ? 1 : (vectors == 4 ? 2 : 3))] =
 			(zsdr_ccount() - start_cycles) * 10U / (job.n ? job.n : 1U);
 	}
-	lora_pie_end(key);
-	lora_pie_rs_g_model(&model_job);
+	sdr_pie_end(key);
+	sdr_pie_rs_g_model(&model_job);
 	run->bad_rsn += (job.n != model_job.n) + (job.pos != model_job.pos) +
 			pt_diff(run->out_i, run->model_i, model_job.n) +
 			pt_diff(run->out_q, run->model_q, model_job.n);
@@ -3376,12 +3226,12 @@ static void pt_wdot(struct pt_run *run)
 
 			memset(run->row, 0, 80);
 			pt_fill(run->row + 8, 9, 16383, true);
-			key = lora_pie_begin();
+			key = sdr_pie_begin();
 			start_cycles = zsdr_ccount();
 			lora_pie_wdot(run->in_i + off, run->in_q + off, run->row, outputs, run->kern_out,
 				      run->kern_out + 512);
 			run->cyc_w = zsdr_ccount() - start_cycles;
-			lora_pie_end(key);
+			sdr_pie_end(key);
 			lora_pie_wdot_model(run->in_i + off, run->in_q + off, run->row, outputs,
 					    run->model_out, run->model_out + 512);
 			run->bad_w += pt_diff(run->kern_out, run->model_out, outputs) +
@@ -3402,14 +3252,14 @@ static void pt_dechirp(struct pt_run *run)
 
 		pt_fill(run->dechirp_i, 1024, 8191, true);
 		pt_fill(run->dechirp_q, 1024, 8191, true);
-		key = lora_pie_begin();
+		key = sdr_pie_begin();
 		start_cycles = zsdr_ccount();
 		lora_pie_dechirp(run->dechirp_i, run->dechirp_q, run->cos_table, run->sin_table,
 				 run->kern_out, 64U | direction);
 		run->cyc_d = zsdr_ccount() - start_cycles;
 		lora_pie_dechirp(run->dechirp_i + 64, run->dechirp_q + 64, run->cos_table + 64,
 				 run->sin_table + 64, run->kern_out + 128, 512U | direction);
-		lora_pie_end(key);
+		sdr_pie_end(key);
 		lora_pie_dechirp_model(run->dechirp_i, run->dechirp_q, run->cos_table, run->sin_table,
 				       run->model_out, 64U | direction);
 		lora_pie_dechirp_model(run->dechirp_i + 64, run->dechirp_q + 64, run->cos_table + 64,
@@ -3426,12 +3276,12 @@ static void pt_dechirp_u_case(struct pt_run *run, int off, uint32_t chip_count, 
 
 	pt_fill(run->dechirp_i, 1024, 32767, true);
 	pt_fill(run->dechirp_q, 1024, 32767, true);
-	key = lora_pie_begin();
+	key = sdr_pie_begin();
 	start_cycles = zsdr_ccount();
 	lora_pie_dechirp_u(run->dechirp_i + off, run->dechirp_q + off, run->cos_table,
 			   run->sin_table, run->kern_out, chips);
 	run->cyc_du = zsdr_ccount() - start_cycles;
-	lora_pie_end(key);
+	sdr_pie_end(key);
 	lora_pie_dechirp_u_model(run->dechirp_i + off, run->dechirp_q + off, run->cos_table,
 				 run->sin_table, run->model_out, chips);
 	run->bad_d += pt_diff(run->kern_out, run->model_out, 2 * chip_count);
@@ -3490,26 +3340,26 @@ static void pt_fe(struct pt_run *run)
 			const int limit = MIN(32767, 32767 * 256 / gain);
 			const uint32_t phase0 = 0x12345678U, phase_step = 0x00ab1234U;
 			const uint32_t blocks = (flag_set & 3) == 0 ? 8 : 40;
-			struct lora_pie_fe_job job, model_job;
+			struct sdr_pie_fe_job job, model_job;
 			unsigned int key;
 			uint32_t start_cycles;
 
 			pt_fe_prepare(run, gain, limit, phase_step);
-			job = (struct lora_pie_fe_job){run->iq + 2, blocks, run->hist_kern,
+			job = (struct sdr_pie_fe_job){run->iq + 2, blocks, run->hist_kern,
 						       run->hist_kern + 1024, (uint32_t)(flag_set & 3),
 						       phase0, 8U * phase_step, run->tab,
 						       run->fe_coef, mirror};
-			model_job = (struct lora_pie_fe_job){run->iq + 2, blocks, run->hist_model,
+			model_job = (struct sdr_pie_fe_job){run->iq + 2, blocks, run->hist_model,
 							     run->hist_model + 1024,
 							     (uint32_t)(flag_set & 3), phase0,
 							     8U * phase_step, run->tab,
 							     run->fe_coef, mirror};
-			key = lora_pie_begin();
+			key = sdr_pie_begin();
 			start_cycles = zsdr_ccount();
-			lora_pie_fe(&job);
+			sdr_pie_fe(&job);
 			run->cyc_fe = (zsdr_ccount() - start_cycles) * 8U / blocks;
-			lora_pie_end(key);
-			lora_pie_fe_model(&model_job);
+			sdr_pie_end(key);
+			sdr_pie_fe_model(&model_job);
 			run->bad_fe += pt_diff(run->hist_kern, run->hist_model, 2048);
 		}
 	}
@@ -3525,13 +3375,13 @@ static void pt_cp(struct pt_run *run)
 
 			memset(run->hist_kern, 0x5a, 2048 * 2);
 			memset(run->hist_model, 0x5a, 2048 * 2);
-			key = lora_pie_begin();
+			key = sdr_pie_begin();
 			start_cycles = zsdr_ccount();
-			lora_pie_cp(run->in_i + 8U * off, run->in_q + 8U * off,
+			sdr_pie_cp(run->in_i + 8U * off, run->in_q + 8U * off,
 				    run->hist_kern + 8U * off, run->hist_kern + 1024 + 8U * off, blocks);
 			run->cyc_cp = (zsdr_ccount() - start_cycles) * 8U / (blocks ? blocks : 1U);
-			lora_pie_end(key);
-			lora_pie_cp_model(run->in_i + 8U * off, run->in_q + 8U * off,
+			sdr_pie_end(key);
+			sdr_pie_cp_model(run->in_i + 8U * off, run->in_q + 8U * off,
 					  run->hist_model + 8U * off, run->hist_model + 1024 + 8U * off,
 					  blocks);
 			run->bad_cp += pt_diff(run->hist_kern, run->hist_model, 2048);
@@ -3548,7 +3398,7 @@ static void pt_hb_case(struct pt_run *run, uint32_t blocks, uint32_t groups, int
 	int16_t *even = run->bank + 30400, *odd = run->bank + 30800, *out = run->bank + 31200;
 	int16_t *model_even = run->bank + 26400, *model_odd = run->bank + 26800;
 	int16_t *model_out = run->bank + 27200;
-	struct lora_pie_hb_job job, model_job;
+	struct sdr_pie_hb_job job, model_job;
 	unsigned int key;
 	uint32_t start_cycles;
 
@@ -3561,18 +3411,18 @@ static void pt_hb_case(struct pt_run *run, uint32_t blocks, uint32_t groups, int
 	for (int guard = 0; guard < 160; guard++) {
 		out[guard] = model_out[guard] = 0x5a5a;
 	}
-	job = (struct lora_pie_hb_job){input + 2 * off, blocks, even + 24, odd + 16, groups, even, odd,
+	job = (struct sdr_pie_hb_job){input + 2 * off, blocks, even + 24, odd + 16, groups, even, odd,
 				       out + 8, taps};
-	model_job = (struct lora_pie_hb_job){input + 2 * off, blocks, model_even + 24, model_odd + 16,
+	model_job = (struct sdr_pie_hb_job){input + 2 * off, blocks, model_even + 24, model_odd + 16,
 					     groups, model_even, model_odd, model_out + 8, taps};
-	key = lora_pie_begin();
+	key = sdr_pie_begin();
 	start_cycles = zsdr_ccount();
-	lora_pie_hb(&job);
+	sdr_pie_hb(&job);
 	if (blocks == 16U && groups == 16U) {
 		run->cyc_hb = zsdr_ccount() - start_cycles;
 	}
-	lora_pie_end(key);
-	lora_pie_hb_model(&model_job);
+	sdr_pie_end(key);
+	sdr_pie_hb_model(&model_job);
 	run->bad_hb += pt_diff(even, model_even, 384) + pt_diff(odd, model_odd, 384) +
 		       pt_diff(out, model_out, 160);
 }
@@ -3599,12 +3449,12 @@ static void pt_powsum(struct pt_run *run)
 		uint32_t start_cycles, sum;
 
 		pt_fill(run->spectrum, 2 * bins, 2047, false);
-		key = lora_pie_begin();
+		key = sdr_pie_begin();
 		start_cycles = zsdr_ccount();
-		sum = lora_pie_powsum(run->spectrum, bins);
+		sum = sdr_pie_powsum(run->spectrum, bins);
 		run->cyc_ps = zsdr_ccount() - start_cycles;
-		lora_pie_end(key);
-		run->bad_ps += sum != lora_pie_powsum_model(run->spectrum, bins);
+		sdr_pie_end(key);
+		run->bad_ps += sum != sdr_pie_powsum_model(run->spectrum, bins);
 	}
 }
 
@@ -3623,9 +3473,9 @@ static void pt_pkscan(struct pt_run *run)
 				spectrum[2 * (bins / 2)] = spectrum[2 * (bins / 3)];
 				spectrum[2 * (bins / 2) + 1] = spectrum[2 * (bins / 3) + 1];
 			}
-			key = lora_pie_begin();
+			key = sdr_pie_begin();
 			result = lora_pie_pkscan(spectrum, bins);
-			lora_pie_end(key);
+			sdr_pie_end(key);
 			model_result = lora_pie_pkscan_model(spectrum, bins);
 			run->bad_pk += result != model_result;
 		}
@@ -3664,18 +3514,18 @@ static void pt_pkscanv_fill(int16_t *spectrum, uint32_t bins, int32_t amp, int r
 static void pt_pkscanv_case(struct pt_run *run, uint32_t bins)
 {
 	int16_t *spectrum = run->spectrum;
-	unsigned int key = lora_pie_begin();
-	const uint32_t sum = lora_pie_powsum(spectrum, bins);
+	unsigned int key = sdr_pie_begin();
+	const uint32_t sum = sdr_pie_powsum(spectrum, bins);
 	uint64_t result;
 
 	if (sum == 0U || sum >= 0x7FFFFFFFU) {
-		lora_pie_end(key);
+		sdr_pie_end(key);
 		return;
 	}
 	result = lora_pie_pkscanv(spectrum, bins, sum);
 	run->bad_pk += lora_pie_pkidx(spectrum, bins, sum) != lora_pie_pkidx_model(spectrum, bins, sum);
 	run->bad_pk += lora_pie_pkidx(spectrum, 8U, sum) != lora_pie_pkidx_model(spectrum, 8U, sum);
-	lora_pie_end(key);
+	sdr_pie_end(key);
 	run->bad_pk += result != lora_pie_pkscan_model(spectrum, bins);
 }
 
@@ -3695,24 +3545,24 @@ static void pt_pkscanv(struct pt_run *run)
 	}
 	/* n = 0 returns zero (a zero count would run the zero overhead loop 2^32 times) */
 	{
-		unsigned int key = lora_pie_begin();
+		unsigned int key = sdr_pie_begin();
 
 		run->bad_pk += lora_pie_pkscan(run->spectrum, 0U) != 0U;
-		lora_pie_end(key);
+		sdr_pie_end(key);
 	}
 }
 
 /* The cycles of the pieces of one peak search at 32 bins, and of the guards around them. */
 static void pt_peak_parts(struct pt_run *run, int16_t *spectrum, uint32_t bins)
 {
-	unsigned int key = lora_pie_begin();
+	unsigned int key = sdr_pie_begin();
 	uint32_t start_cycles, part_start_cycles, sum;
 
-	(void)lora_pie_powsum(spectrum, bins);
+	(void)sdr_pie_powsum(spectrum, bins);
 	(void)lora_pie_pkscanv(spectrum, bins, 1000000U);
 	(void)lora_pie_pkidx(spectrum, bins, 1000000U);
 	start_cycles = zsdr_ccount();
-	sum = lora_pie_powsum(spectrum, bins);
+	sum = sdr_pie_powsum(spectrum, bins);
 	part_start_cycles = zsdr_ccount();
 	(void)lora_pie_pkscanv(spectrum, bins, sum);
 	run->cyc_pk_parts[1] = zsdr_ccount() - part_start_cycles;
@@ -3723,11 +3573,11 @@ static void pt_peak_parts(struct pt_run *run, int16_t *spectrum, uint32_t bins)
 	(void)lora_pie_pkidx(spectrum, bins, sum);
 	run->cyc_pk_parts[6] = zsdr_ccount() - part_start_cycles;
 	run->cyc_pk_parts[0] = part_start_cycles - start_cycles;
-	lora_pie_end(key);
+	sdr_pie_end(key);
 	start_cycles = zsdr_ccount();
 	for (int repeat = 0; repeat < 64; repeat++) {
-		key = lora_pie_begin();
-		lora_pie_end(key);
+		key = sdr_pie_begin();
+		sdr_pie_end(key);
 	}
 	run->cyc_pk_parts[2] = (zsdr_ccount() - start_cycles) / 64U;
 	start_cycles = zsdr_ccount();
@@ -3755,8 +3605,8 @@ static void pt_peak_probe(struct pt_run *run)
 
 		pt_fill(spectrum, 2 * bins, 40, false);
 		spectrum[2 * (bins / 3)] = 3000;
-		key = lora_pie_begin();
-		lora_pie_end(key);
+		key = sdr_pie_begin();
+		sdr_pie_end(key);
 		if (pass) {
 			run->cyc_pk4096 = lora_phy_peak_probe(spectrum, bins, 8U, false, 0.0f, &sink);
 			continue;
@@ -3818,7 +3668,7 @@ static int cmd_pietest(const struct shell *sh, size_t argc, char **argv)
 		shell_error(sh, "the live receiver is running: slora rx stop");
 		return -EBUSY;
 	}
-	if (rx_up(sh) != 0) {
+	if (app_rx_up(sh) != 0) {
 		return -EIO;
 	}
 	pt_init(&run);
@@ -3977,7 +3827,7 @@ SHELL_STATIC_SUBCMD_SET_CREATE(
 #if IS_ENABLED(CONFIG_APP_LORA_TX)
 	SHELL_CMD(tx, &lora_s3tx_cmds, "S3 LoRa transmitter: cfg, opt, show, send, sendn, bench", NULL),
 #endif
-	SHELL_CMD(cal, &lora_cal_cmds, "Crystal correction: show, run, set, clear", NULL),
+	SHELL_CMD(cal, &app_cal_cmds, "Crystal correction: show, run, set, clear", NULL),
 	SHELL_CMD(show, NULL, "SX1280 and receiver settings", cmd_show),
 	SHELL_CMD(mem, NULL, "Heap and PSRAM use", cmd_mem),
 	SHELL_CMD(crash, NULL, "Reset cause and last crash", cmd_crash), SHELL_SUBCMD_SET_END);

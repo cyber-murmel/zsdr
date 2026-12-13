@@ -1,0 +1,15 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+
+/* An SX1280 on the emulated SPI controller; the test file plays the chip */
+&spi0 {
+	status = "okay";
+
+	sx1280: sx1280@0 {
+		compatible = "semtech,sx1280";
+		reg = <0>;
+		spi-max-frequency = <8000000>;
+		busy-gpios = <&gpio0 1 0>;
+		dio1-gpios = <&gpio0 2 0>;
+		tx-power-max-dbm = <3>;
+	};
+};

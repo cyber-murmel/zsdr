@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+config ZSDR_FLRC
+	bool "Soft FLRC and SX1280 GFSK framers"
+	select ZSDR_GFSK
+	help
+	  The framers behind lib/gfsk's 2 samples per symbol receiver: sync patterns, header,
+	  payload, CRC, whitening and the MSK precoding and convolutional coding of FLRC, see
+	  include/zsdr/flrc_phy.h. sources.cmake lists the source for apps that compile it into
+	  their own target, next to gfsk's GFSK_RATE_SOURCES.
+
+config ZSDR_FLRC_IRAM
+	bool "Soft FLRC: hot code in IRAM"
+	depends on ZSDR_FLRC && SOC_SERIES_ESP32S3
+	default y
+	help
+	  The 2 samples per symbol receiver's per sample code (gfsk_d2.c) and the framer's state
+	  machine run from IRAM, not through the flash cache. The sources are listed in
+	  sources.cmake for apps that compile them into their own target; those define
+	  GFSK_D2_IRAM and FLRC_PHY_IRAM for the same effect.
+
+config ZSDR_FLRC_SPEED
+	bool "Soft FLRC: framer and receiver compiled for speed (-O2)"
+	depends on ZSDR_FLRC
+	default y
+	help
+	  flrc_phy.c, gfsk_d2.c and gfsk_sync.c at -O2 (without it the build's -Os) and without loop
+	  to memcpy rewriting: the ROM's memcpy copies a byte at a time. The per sample code is
+	  about a third faster, for about 2 KB more IRAM with ZSDR_FLRC_IRAM.
+
+config ZSDR_FLRC_PIE
+	bool "Soft FLRC: the receiver's filter on the S3's vector unit"
+	depends on ZSDR_FLRC && SOC_SERIES_ESP32S3
+	default y
+	select ZSDR_SDRDSP
+	select ZSDR_SDRDSP_PIE_KERN
+	help
+	  The 2 samples per symbol receiver's matched filter sum (real taps) runs as lib/sdrdsp's
+	  sdr_pie_rs, bit for bit the scalar sum, with interrupts off for the few cycles of a call. It
+	  also enables the Viterbi trellis kernel of the coding rates 1/2 and 3/4 (flrc_fec_pie.S).
+
+config ZSDR_FLRC_PROF
+	bool "Soft FLRC: per-stage cycle profile"
+	help
+	  Counts the CPU cycles of the receiver's stages (include/zsdr/flrc_prof.h) per call, for
+	  `sflrc rx prof`. Costs a few cycles a call and some data; off, the probes compile to
+	  nothing. Not tied to ZSDR_FLRC so that the unit tests of lib/gfsk can switch it on too.

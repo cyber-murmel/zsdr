@@ -17,7 +17,7 @@
 #include <zsdr/zsdr_tx.h>
 #include <zsdr/zsdr_xtensa.h>
 
-#include "gfsk_mod.h"
+#include <zsdr/gfsk_mod.h>
 #include "ubt_mode.h"
 #include "ubt_radio.h"
 #include "ubt_tx.h"

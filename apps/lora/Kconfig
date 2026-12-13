@@ -68,6 +68,7 @@ config APP_RING_SUMS
 config APP_LORA_RX
 	bool "Live soft LoRa receiver: `slora rx`, `stats`, `frames`"
 	select ZSDR_LORA
+	select ZSDR_APP_CAL_RUN
 	depends on ZSDR_RING_STAGE
 	help
 	  Runs lib/lora on the ring's stage: the ring on CPU 1, the PHY thread on CPU 0, frames

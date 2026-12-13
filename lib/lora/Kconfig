@@ -2,6 +2,7 @@
 
 config ZSDR_LORA
 	bool "Soft LoRa receiver (PHY core)"
+	select ZSDR_SDRDSP
 	help
 	  Portable C receiver for 2.4 GHz LoRa (SX1280 style, SF5 to SF12,
 	  BW 203 to 1625 kHz, explicit header, CR 4/5 to 4/8, CRC), see
@@ -22,9 +23,10 @@ config ZSDR_LORA_PIE_FFT
 config ZSDR_LORA_PIE_KERN
 	bool "Soft LoRa: resampler, interpolator and dechirp on the S3's vector unit"
 	depends on ZSDR_LORA_PIE_FFT
+	select ZSDR_SDRDSP_PIE_KERN
 	default y
 	help
-	  lib/lora/lora_pie.S: int16 multiply-accumulate kernels on planar I and Q for the input
+	  lib/lora/lora_pie.S and lib/sdrdsp/sdrdsp_pie.S: int16 multiply-accumulate kernels on planar I and Q for the input
 	  resampler, the window's interpolator and the dechirp, run with interrupts off. Off: the
 	  portable C loops (the compiler's MAC16 sequences, several times slower).
 

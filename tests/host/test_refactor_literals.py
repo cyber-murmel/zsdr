@@ -115,30 +115,42 @@ def find_base(override=None):
 
 
 def changed_files(base):
-    """Paths of .c and .h files that differ from base in the working tree, new files included."""
-    names = (git("diff", "--name-only", "--no-renames", base, "--") or "").split()
-    names += (git("ls-files", "--others", "--exclude-standard") or "").split()
-    return sorted({name for name in names if name.endswith(SUFFIXES)})
+    """[(old path or None, new path or None)] of .c and .h files that differ from base in the working tree.
+
+    A file git detects as renamed (-M) is one pair, so a move across modules is compared as one unit."""
+    pairs = []
+    for line in (git("diff", "--name-status", "-M", base, "--") or "").splitlines():
+        status, *paths = line.split("\t")
+        if status.startswith("R") or status.startswith("C"):
+            pairs.append((paths[0], paths[1]) if status.startswith("R") else (None, paths[1]))
+        elif status == "D":
+            pairs.append((paths[0], None))
+        else:
+            pairs.append((paths[0], paths[0]))
+    pairs += [(None, name) for name in (git("ls-files", "--others", "--exclude-standard") or "").split()]
+    return sorted(((old, new) for old, new in pairs if (new or old).endswith(SUFFIXES)), key=lambda p: (p[1] or p[0], p[0] or ""))
 
 
 def old_text(base, path):
-    return git("show", f"{base}:{path}") or ""
+    return (git("show", f"{base}:{path}") or "") if path else ""
 
 
 def new_text(path):
-    file = REPO / path
-    return file.read_text(errors="replace") if file.is_file() else ""
+    file = REPO / path if path else None
+    return file.read_text(errors="replace") if file and file.is_file() else ""
 
 
 def module_differences(base):
-    """{module: [(kind, text, side)]} of the converted modules whose files changed against base."""
+    """{module: [(kind, text, side)]} of the converted modules whose files changed against base.
+
+    A renamed file counts for the module of its new path, old and new text as one unit."""
     modules = {}
-    for path in changed_files(base):
-        module = module_of(path)
+    for old, new in changed_files(base):
+        module = module_of(new) if new and module_of(new) else module_of(old) if old else None
         if module and is_converted(module):
-            modules.setdefault(module, []).append(path)
-    return {module: found for module, paths in sorted(modules.items())
-            if (found := differences([old_text(base, p) for p in paths], [new_text(p) for p in paths]))}
+            modules.setdefault(module, []).append((old, new))
+    return {module: found for module, pairs in sorted(modules.items())
+            if (found := differences([old_text(base, o) for o, _ in pairs], [new_text(n) for _, n in pairs]))}
 
 
 def unallowed(found, allowed):
@@ -239,6 +251,31 @@ def test_any_other_include_change_fails():
     assert diff(old, '#include <zephyr/kernel.h>\n') == [("include", '#include "a.h"', "-")]
     assert diff(old, '#include <zephyr/kernel.h>\n#  include  "a.h"\n') == []
     assert diff(old, old.replace("a.h", "b.h")) == [("include", '#include "a.h"', "-"), ("include", '#include "b.h"', "+")]
+
+
+def test_a_file_moved_across_modules_is_one_unit(tmp_path, monkeypatch):
+    import test_refactor_literals as me
+
+    def run(*args):
+        subprocess.run(["git", *args], cwd=tmp_path, check=True, capture_output=True)
+
+    run("init", "-q")
+    run("config", "user.email", "t@t")
+    run("config", "user.name", "t")
+    (tmp_path / "apps/a").mkdir(parents=True)
+    (tmp_path / "lib/b").mkdir(parents=True)
+    body = "".join(f'void f{i}(void) {{ log("message number {i}"); }}\n' for i in range(20))
+    (tmp_path / "apps/a/x.c").write_text(body)
+    run("add", ".")
+    run("commit", "-qm", "base")
+    base = subprocess.run(["git", "rev-parse", "HEAD"], cwd=tmp_path, capture_output=True, text=True).stdout.strip()
+    run("mv", "apps/a/x.c", "lib/b/x.c")
+    monkeypatch.setattr(me, "REPO", tmp_path)
+    monkeypatch.setattr(me, "is_converted", lambda module: True)
+    assert me.module_differences(base) == {}
+    (tmp_path / "lib/b/x.c").write_text(body.replace("number 3", "number 33"))
+    assert me.module_differences(base) == {"lib/b": [("string", '"message number 3"', "-"),
+                                                       ("string", '"message number 33"', "+")]}
 
 
 def test_modules_are_found_by_path():

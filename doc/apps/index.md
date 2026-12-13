@@ -26,6 +26,7 @@ Part 4 turns the radio, the sample paths and the modems of the earlier parts int
   - [vrt_49_2](../../apps/vrt_49_2/README.rst): VITA 49.2 on gigabit Ethernet, receive up to 40 MS/s, one subscriber on UDP 4992, receive/transmit switch in milliseconds.
   - [chancap](../../apps/chancap/README.rst): one capture per packet per channel, over USB.
   - [lora](../../apps/lora/README.rst): the T3-S3's SX1280 as a 2.4 GHz LoRa transmitter, recorded by a second S3.
+  - [flrc](../../apps/flrc/README.rst): FLRC and GFSK packets of the SX1280, with the S3 as soft receiver and transmitter.
 - **Protocols:**
   - [link](../../apps/link/README.rst): QAM or OFDM packet link.
   - [wpan](../../tests/bench/wpan/README.rst): 802.15.4 test shell (bench app).
@@ -112,6 +113,8 @@ chancap
 chancap/index
 lora
 lora-internals
+flrc
+flrc-internals
 usb_bulk_iq
 link
 wpan

@@ -1,0 +1,10 @@
+{"_note": "As ../flrc/manifest.json, SX1280 GFSK packets, rate=250_600 (250 kb/s, h 0.5), 4 byte sync 2dd42dd4, 16 preamble bits.",
+ "fs": 4000000, "fif": 0,
+ "files": [
+  {"file": "g0_1.npy", "cfg": "gfsk rate=250_600 bt=off pre=16 hdr=fixed crc=0 wh=0 len=6", "rate": 250000, "header": "fixed", "crc": 0, "whiten": false, "payload": "00c702030405"},
+  {"file": "gv_4.npy", "cfg": "gfsk rate=250_600 bt=off pre=16 hdr=var crc=0 wh=0 len=6", "rate": 250000, "header": "var", "crc": 0, "whiten": false, "payload": "024702030405"},
+  {"file": "q1_2.npy", "cfg": "gfsk rate=250_600 bt=off pre=16 hdr=fixed crc=1 wh=0 len=6", "rate": 250000, "header": "fixed", "crc": 1, "whiten": false, "payload": "014302030405"},
+  {"file": "q2_0.npy", "cfg": "gfsk rate=250_600 bt=off pre=16 hdr=fixed crc=2 wh=0 len=6", "rate": 250000, "header": "fixed", "crc": 2, "whiten": false, "payload": "003b02030405"},
+  {"file": "qw_3.npy", "cfg": "gfsk rate=250_600 bt=off pre=16 hdr=var crc=2 wh=1 len=6", "rate": 250000, "header": "var", "crc": 2, "whiten": true, "payload": "01a702030405"},
+  {"file": "gw_0.npy", "cfg": "gfsk rate=250_600 bt=off pre=16 hdr=fixed crc=0 wh=1 len=6", "rate": 250000, "header": "fixed", "crc": 0, "whiten": true, "payload": "004002030405"}
+ ]}

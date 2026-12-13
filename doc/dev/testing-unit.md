@@ -102,6 +102,28 @@ With `LORA_MATRIX_DIR` set to a directory of the 18 capture matrix recordings (`
   level, floor and horizon, on 8 bit LE and BR streams, under Wi-Fi bursts and at the extremes,
   pushed in pieces of 1, 256, 3000 and random sizes, with gaps and squelch changes.
 
+#### GFSK modem and FLRC
+
+The suites of the generalised GFSK modem in `lib/gfsk` and of the FLRC and GFSK framers on it
+(`lib/flrc`):
+
+| Suite | Covers |
+|---|---|
+| `gfsk_rate` | the rate front end: round trips over bit rates, modulation indexes and Gaussian BT, a carrier offset and its estimate from the preamble, a clock offset, noise, chunk splits, the exact rate and a long stream's position, the DC remover, the NCO, gain and saturation, the limits of `init` |
+| `gfsk_d2` | the 2 samples per symbol receiver: round trips, timing and clock offset and their estimates, carrier offset (tracked, fixed, refined), a low IF, the power trigger and the sync word reach, framer detection and false syncs, the operation counts, and a sweep table |
+| `gfsk_sync` | the sync word correlator: bit errors and lengths, the soft score, false hits, up to three slots, adjacent hits as one run per slot, the queue and its dropped count |
+| `gfsk_modx` | the generalised modulator: the phase error against the ideal over rates and indexes up to 4, bit order, a frame length without drift, chunk split invariance, constant envelope and ramps, an IF offset |
+| `flrc_phy` | the FLRC and GFSK framers: CRC, whitening and MSK precoding, frame bits, the FLRC rates and the GFSK grid, impairments, two frames in a ring, noise only, the recordings of `apps/flrc/tools`, live against fed input, and in `test_states.c` the candidate second chance (`ST_ALT`), the choice among simultaneous matches, a flush that aborts a frame, a late end stamp when a candidate is read again, a full record that delivers no frame, and a long alternating prefix (skipped while the carrier offset estimate after 400 or more alternating bits is off, finding 9); `test_acq.c` (`flrc_acq`) the acquisition at a short preamble, the half symbol retiming and the burst start cuts |
+| `flrc_phy` (scenario `unit.zsdr.flrc_phy.prof`) | the same suite built with `CONFIG_ZSDR_FLRC_PROF=y`, so the per-stage cycle counters of the profile build (`sflrc rx prof`) compile and run with the framers |
+| `flrc_tx` | the FLRC and GFSK transmitter (`unit.zsdr.flrc_tx`): the bits on air against `flrc_ref.py`, the I/Q against the model of `flrc_tx_vectors.py`, chunk split invariance, refused settings, and round trips through the C receiver over rates, BT, an IF, a ramp, a carrier offset and noise |
+| `flrc_fec` | the code of coding rates 1/2 and 3/4: coded lengths, the impulse span, the encoder and the Viterbi decoder against the recordings, round trips and noise, the unexplained first CRC bit flip, the C twin against a separate reference decoder, erasures of the punctured bits, a noise sweep (the vector kernel runs on the board: `sflrc rx fec`) |
+| `flrc_gate` | the signal gate of `lib/sdrdsp` (`sdrdsp_gate`, class, servo): open and close thresholds, hysteresis, hang, pre-roll, the floor frozen while open and kept across holes, feed size invariance, the length window and the envelope metric, overlong spans and re-baselining, the servo's rise, clamp and recovery |
+| `flrc_s3tx_band` | the band edge check of the S3 transmitter (`unit.zsdr.flrc_s3tx_band`, `s3tx_band_ok`): inside, exactly at and one Hz or kHz over each edge, positive and negative carrier offset, the FLRC rates and a GFSK bandwidth |
+| `flrc_rx_burst` | the burst path of `apps/flrc/src/rx_burst.c` on a host build of the stage (`unit.zsdr.flrc_rx_burst`, `rx_burst_get_stats`): a burst queued whole, the trailing reader lapped by the sink, a hole in the stream with and without a span, a scan chunk overwritten between peek and advance, the copy reader lapped (span dropped, `hole_drops`), a full FIFO and a full span queue (`overruns`), `rx_burst_stop` counting dropped spans, each with the recovery to the next burst |
+| `sx128x_modes` | the SX1280 driver's FLRC, GFSK and BLE modes against an emulator: registers, frames, CRC codes, sync tolerance, preamble rules and a return to LoRa |
+
+The frozen Ubertooth path (`gfsk_demod`, `gfsk_mod`, `gfsk_ref`) stays in the `ubertooth_*` suites above.
+
 #### Zigbee
 
 The Zigbee stack of `lib/zigbee` has five suites:
