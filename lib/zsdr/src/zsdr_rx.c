@@ -724,8 +724,8 @@ __attribute__((optimize("O3"))) static size_t cic(const volatile uint32_t *vword
 
 		/* The first outputs still see the integrators settling. */
 		if (k >= CIC_STAGES && out_count < max_out) {
-			int32_t scaled_i = (int32_t)(((int64_t)(diff_i << pre) * scale) >> 32);
-			int32_t scaled_q = (int32_t)(((int64_t)(diff_q << pre) * scale) >> 32);
+			int32_t scaled_i = (int32_t)(((int64_t)(int32_t)((uint32_t)diff_i << pre) * scale) >> 32);
+			int32_t scaled_q = (int32_t)(((int64_t)(int32_t)((uint32_t)diff_q << pre) * scale) >> 32);
 
 			out[out_count].i = (int16_t)CLAMP(scaled_i, INT16_MIN, INT16_MAX);
 			out[out_count].q = (int16_t)CLAMP(scaled_q, INT16_MIN, INT16_MAX);

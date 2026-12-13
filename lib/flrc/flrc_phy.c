@@ -67,6 +67,10 @@ uint32_t flrc_phy_crc_poly(enum flrc_phy_mode mode, uint8_t code)
 
 uint32_t flrc_phy_crc_step(uint32_t reg, unsigned int bit, unsigned int width, uint32_t poly)
 {
+	if (width == 0U) {
+		return 0; /* no CRC: the mask of a zero width register clears every step */
+	}
+
 	uint32_t mask = width >= 32U ? 0xFFFFFFFFU : (1UL << width) - 1U;
 	uint32_t top = 1UL << (width - 1U);
 

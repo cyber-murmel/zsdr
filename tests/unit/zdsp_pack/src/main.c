@@ -110,7 +110,7 @@ ZTEST(zdsp_pack, test_sat8_in_osmosdr_put_items)
 
 	for (uint32_t shl = 0; shl < ARRAY_SIZE(osmo8_crc); shl++) {
 		for (uint32_t k = 0; k <= 2U * SWEEP_HALF; k++) {
-			out[k] = zdsp_sat8(((sweep_at(k) << shl) + 64) >> 7);
+			out[k] = zdsp_sat8(((int32_t)((uint32_t)sweep_at(k) << shl) + 64) >> 7);
 		}
 		zassert_equal(crc32_ieee((const uint8_t *)out, sizeof(out)), osmo8_crc[shl], "shl %u", shl);
 	}
