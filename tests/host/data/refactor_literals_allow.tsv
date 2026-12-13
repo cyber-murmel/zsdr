@@ -326,7 +326,7 @@
 25f7c167	apps/flrc	"<n> <len> <interval_ms>: counting frames"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
 25f7c167	apps/flrc	"<n_samples> <16|40|80 MS/s> [dump]: one raw IQ burst"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
 25f7c167	apps/flrc	"<timeout_ms>: receive one frame"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
-25f7c167	apps/flrc	"Crystal correction: show, set, clear"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"Crystal correction: show, run, set, clear"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
 25f7c167	apps/flrc	"SX1280 FLRC, GFSK and BLE and S3 recorder"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
 25f7c167	apps/flrc	"SX1280 FLRC, GFSK and BLE: cfg, show, send, sendn, rx"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
 25f7c167	apps/flrc	"SX1280 config failed: %d"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
