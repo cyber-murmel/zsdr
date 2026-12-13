@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Axes as DOM labels over the canvases, the cursor readout, and the display span: wheel zoom, drag pan and
 // double click to tune. The canvases only see the span as shader uniforms.
+import { hz_at_fraction } from "./bins.js";
+
 const ZOOM_STEP = 1.25;
 const MIN_SPAN_FRACTION = 1 / 256;
 const TARGET_TICKS = 8;
 const DB_TICK_STEP = 10;
 const DRAG_THRESHOLD_PX = 3;
+const DEFAULT_BINS = 1024;
 
 export function format_mhz(hz, decimals = 3) {
   return (hz / 1e6).toFixed(decimals);
@@ -27,22 +30,21 @@ export class ViewAxis {
     this.el = elements;
     this.callbacks = callbacks;
     this.view = [0, 1];
-    this.center_hz = 2437e6;
-    this.rate_hz = 1e6;
+    this.signal = { center_hz: 2437e6, rate_hz: 1e6, bins: DEFAULT_BINS };
     this.db_range = [-110, -10];
     this.row_period_s = 0.033;
     this.read_db_at = () => null;   // (fraction) => dB of the newest max row, set by main
     this.drag = null;
     this.bind_stage(elements.stage_spectrum, "spectrum");
     this.bind_stage(elements.stage_waterfall, "waterfall");
+    window.addEventListener("mouseup", () => { this.drag = null; });
   }
 
-  low_hz() { return this.center_hz - this.rate_hz / 2 + this.view[0] * this.rate_hz; }
-  high_hz() { return this.center_hz - this.rate_hz / 2 + this.view[1] * this.rate_hz; }
+  low_hz() { return hz_at_fraction(this.signal, this.view[0]); }
+  high_hz() { return hz_at_fraction(this.signal, this.view[1]); }
 
-  set_signal(center_hz, rate_hz) {
-    this.center_hz = center_hz;
-    this.rate_hz = rate_hz;
+  set_signal(center_hz, rate_hz, bins = this.signal.bins) {
+    this.signal = { center_hz, rate_hz, bins };
     this.refresh();
   }
 
@@ -120,7 +122,6 @@ export class ViewAxis {
     stage.addEventListener("mousemove", (event) => this.move_cursor(event, stage, kind));
     stage.addEventListener("mouseleave", () => { this.el.readout.hidden = true; });
     stage.addEventListener("dblclick", (event) => this.tune_at(event, stage));
-    window.addEventListener("mouseup", () => { this.drag = null; });
   }
 
   fraction_in(event, stage) {

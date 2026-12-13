@@ -16,10 +16,10 @@ export const COLORMAP_ENTRIES = 256;
 function interpolate_stops(stops, position) {
   let upper = 1;
   while (upper < stops.length - 1 && stops[upper][0] < position) upper++;
-  const [p0, ...c0] = stops[upper - 1];
-  const [p1, ...c1] = stops[upper];
-  const t = Math.min(1, Math.max(0, (position - p0) / (p1 - p0)));
-  return c0.map((value, i) => value + (c1[i] - value) * t);
+  const [lower_position, ...lower_rgb] = stops[upper - 1];
+  const [upper_position, ...upper_rgb] = stops[upper];
+  const blend = Math.min(1, Math.max(0, (position - lower_position) / (upper_position - lower_position)));
+  return lower_rgb.map((value, i) => value + (upper_rgb[i] - value) * blend);
 }
 
 // RGBA bytes, 256 entries.

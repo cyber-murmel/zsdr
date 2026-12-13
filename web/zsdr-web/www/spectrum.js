@@ -61,10 +61,11 @@ export class SpectrumView {
     });
   }
 
-  // The newest row of a batch: max and mean dB, bins floats each. Every row of the batch feeds the hold.
-  push_row(max_db, mean_db, rows_in_batch = 1) {
+  // One row: max and mean dB, bins floats each. The hold sees every row, so a short burst in an earlier row of
+  // a batch is not lost.
+  push_row(max_db, mean_db) {
     if (this.paused) return;
-    const decay_db = HOLD_DECAY_DB_PER_S * this.row_period_s * rows_in_batch;
+    const decay_db = HOLD_DECAY_DB_PER_S * this.row_period_s;
     for (let i = 0; i < this.bins; i++) {
       this.hold_db[i] = Math.max(max_db[i], this.hold_db[i] - decay_db);
     }

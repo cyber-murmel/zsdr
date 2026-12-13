@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The JSON ops of /iq: tune, rate, gain, start, stop. Each setter returns a promise that resolves with the
+// The JSON ops of /iq: tune, rate, gain, start, stop. Each call returns a promise that resolves with the
 // settings epoch of the board's ack (the context packet with that epoch follows it). Acks come in the order
 // of the requests. The worker, which owns the socket, tells the core the epoch the moment the ack arrives.
 export class BoardControl {
@@ -19,9 +19,9 @@ export class BoardControl {
   set_rate(sps) { return this.request({ op: "rate", sps }); }
   set_gain(db) { return this.request({ op: "gain", db }); }
 
-  // start and stop are not acknowledged by the board.
-  start() { this.send_message({ op: "start" }); }
-  stop() { this.send_message({ op: "stop" }); }
+  // The board acknowledges every op, start and stop too, and the acks come in request order.
+  start() { return this.request({ op: "start" }); }
+  stop() { return this.request({ op: "stop" }); }
 
   handle_message(message) {
     if (message.op !== "ack" && message.op !== "err") return;

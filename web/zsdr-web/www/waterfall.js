@@ -53,8 +53,8 @@ void main() {
     int bin = clamp(int(first) + i, 0, u_bins - 1);
     level = max(level, read_db(bin, row));
   }
-  float t = clamp((level - u_db_range.x) / (u_db_range.y - u_db_range.x), 0.0, 1.0);
-  out_color = vec4(texture(u_colormap, vec2((t * 255.0 + 0.5) / 256.0, 0.5)).rgb, 1.0);
+  float ramp = clamp((level - u_db_range.x) / (u_db_range.y - u_db_range.x), 0.0, 1.0);
+  out_color = vec4(texture(u_colormap, vec2((ramp * 255.0 + 0.5) / 256.0, 0.5)).rgb, 1.0);
 }`;
 
 export class Waterfall {
@@ -101,10 +101,10 @@ export class Waterfall {
     const gl = this.gl;
     const pair = new Float32Array(this.bins * 2);
     gl.bindTexture(gl.TEXTURE_2D, this.history_texture);
-    for (let r = 0; r < row_count; r++) {
+    for (let row = 0; row < row_count; row++) {
       for (let i = 0; i < this.bins; i++) {
-        pair[2 * i] = max_rows[r * this.bins + i];
-        pair[2 * i + 1] = mean_rows[r * this.bins + i];
+        pair[2 * i] = max_rows[row * this.bins + i];
+        pair[2 * i + 1] = mean_rows[row * this.bins + i];
       }
       gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, this.head, this.bins, 1, gl.RG, gl.FLOAT, pair);
       this.head = (this.head + 1) % HISTORY_ROWS;

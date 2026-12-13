@@ -7,9 +7,38 @@ const DEFAULT_RATE_SPS = 1250000;
 const DEFAULTS = { freq: "2437", rate: "", gain: "auto", fft: "1024", window: "1", reduction: "max", rps: "60",
   dbmin: "-110", dbmax: "-10", colormap: "turbo", wifi: "1", ble: "1", zigbee: "1", running: "1" };
 
+const FFT_SIZES = [256, 512, 1024, 2048, 4096, 8192];
+const MAX_ROWS_PER_S = 240;
+const is_number = (text) => text.trim() !== "" && Number.isFinite(Number(text));
+const is_flag = (text) => text === "0" || text === "1";
+
+// What the core and the board accept. A hash is typed by hand or left over from an older page: a value that
+// fails its check falls back to the default instead of reaching the worker.
+const VALID = {
+  freq: is_number,
+  rate: (text) => text === "" || (is_number(text) && Number(text) > 0),
+  gain: (text) => text === "auto" || is_number(text),
+  fft: (text) => FFT_SIZES.includes(Number(text)),
+  window: (text) => ["0", "1", "2", "3"].includes(text),
+  reduction: (text) => text === "max" || text === "mean",
+  rps: (text) => Number.isInteger(Number(text)) && Number(text) >= 1 && Number(text) <= MAX_ROWS_PER_S,
+  dbmin: is_number,
+  dbmax: is_number,
+  colormap: (text) => COLORMAP_NAMES.includes(text),
+  wifi: is_flag, ble: is_flag, zigbee: is_flag, running: is_flag,
+};
+
 export function read_hash() {
   const params = new URLSearchParams(location.hash.slice(1));
-  return Object.fromEntries(Object.keys(DEFAULTS).map((key) => [key, params.get(key) ?? DEFAULTS[key]]));
+  const state = Object.fromEntries(Object.keys(DEFAULTS).map((key) => {
+    const text = params.get(key);
+    return [key, text !== null && VALID[key](text) ? text : DEFAULTS[key]];
+  }));
+  if (Number(state.dbmin) >= Number(state.dbmax)) {
+    state.dbmin = DEFAULTS.dbmin;
+    state.dbmax = DEFAULTS.dbmax;
+  }
+  return state;
 }
 
 function write_hash(state) {
@@ -39,12 +68,42 @@ export class Controls {
     fill_select(this.el.gain, info.gains.map((gain) => [String(gain), gain === "auto" ? "auto" : `${gain} dB`]));
     this.el.freq.min = info.freq_min_hz / 1e6;
     this.el.freq.max = info.freq_max_hz / 1e6;
+    this.info = info;
+    this.offer_only_what_the_board_has();
+    this.show_state();
+    this.bind();
+  }
+
+  offer_only_what_the_board_has() {
+    const info = this.info;
     if (!info.rates.map(String).includes(this.state.rate)) {
       this.state.rate = String(info.rates.includes(DEFAULT_RATE_SPS) ? DEFAULT_RATE_SPS : info.rates[0]);
     }
     if (!info.gains.map(String).includes(this.state.gain)) this.state.gain = String(info.gains[0]);
+    const freq_mhz = Math.min(info.freq_max_hz, Math.max(info.freq_min_hz, Number(this.state.freq) * 1e6)) / 1e6;
+    this.state.freq = String(freq_mhz);
+  }
+
+  // The hash changed under the page (a link followed, the address bar edited): apply what differs the way the
+  // controls would.
+  reload_from_hash() {
+    const before = this.state;
+    this.state = read_hash();
+    this.offer_only_what_the_board_has();
     this.show_state();
-    this.bind();
+    const changed = (...keys) => keys.some((key) => before[key] !== this.state[key]);
+    const handlers = this.handlers;
+    if (changed("freq")) handlers.on_tune(this.center_hz());
+    if (changed("rate")) handlers.on_rate(this.rate_hz());
+    if (changed("gain")) handlers.on_gain(this.state.gain === "auto" ? "auto" : Number(this.state.gain));
+    if (changed("fft", "window", "rps")) handlers.on_display();
+    if (changed("reduction")) handlers.on_reduction();
+    if (changed("colormap")) handlers.on_colormap();
+    if (changed("dbmin", "dbmax")) handlers.on_db_range();
+    for (const group of ["wifi", "ble", "zigbee"]) {
+      if (changed(group)) handlers.on_bands(group, this.state[group] === "1");
+    }
+    if (changed("running")) handlers.on_run(this.is_running());
   }
 
   show_state() {

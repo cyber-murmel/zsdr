@@ -8,6 +8,7 @@ import { Waterfall } from "./waterfall.js";
 import { SpectrumView } from "./spectrum.js";
 import { ViewAxis } from "./axis.js";
 import { BandOverlay } from "./bands.js";
+import { bin_at_fraction } from "./bins.js";
 
 const AUTO_DB_HEADROOM_DB = 5;
 const AUTO_DB_FLOOR_MARGIN_DB = 10;
@@ -16,7 +17,9 @@ const $ = (id) => document.getElementById(id);
 
 // What a browser test can look at; nothing in the page reads it.
 const hook = { ready: false, stats: null, info: null, bins: 0, batches: 0, rows: 0, last_max: null,
-  last_mean: null, row_listeners: [], messages_dropped: 0, busy: 0, msps: 0 };
+  last_mean: null, row_listeners: [], messages_dropped: 0, busy: 0, msps: 0,
+  // Test only: the worker busy-waits this long for every message it analyses (not for one it drops).
+  set_analysis_delay_ms: (delay_ms) => worker.postMessage({ cmd: "delay", delay_ms }) };
 window.zsdr = hook;
 
 const status_bar = new StatusBar($("status"));
@@ -44,18 +47,18 @@ function apply_db_range() {
   spectrum.set_grid(axis.grid_x, axis.grid_y);
 }
 
-function apply_display_views() {
-  const settings = controls.display_settings();
+// settings: what the worker's core runs, which is not always what was asked for.
+function apply_display_views(settings) {
   waterfall.set_bins(settings.fft_size);
   spectrum.set_bins(settings.fft_size);
   spectrum.row_period_s = 1 / settings.rows_per_s;
   axis.row_period_s = spectrum.row_period_s;
   hook.bins = settings.fft_size;   // rows of the old size still in flight are ignored
+  axis.set_signal(axis.signal.center_hz, axis.signal.rate_hz, settings.fft_size);
 }
 
 function configure_worker() {
   worker.postMessage({ cmd: "configure", settings: controls.display_settings() });
-  apply_display_views();
 }
 
 function report_failure(error) {
@@ -77,7 +80,10 @@ function handle_rows(message) {
   const newest = (rows) => rows.subarray((message.count - 1) * bins, message.count * bins);
   hook.last_max = newest(message.max).slice();
   hook.last_mean = newest(message.mean).slice();
-  spectrum.push_row(hook.last_max, hook.last_mean, message.count);
+  for (let row = 0; row < message.count; row++) {
+    const first = row * bins;
+    spectrum.push_row(message.max.subarray(first, first + bins), message.mean.subarray(first, first + bins));
+  }
   hook.batches++;
   hook.rows += message.count;
   for (const listener of hook.row_listeners) listener(message);
@@ -88,21 +94,27 @@ function handle_stats(message) {
   const stats = message.stats;
   hook.stats = stats;
   hook.messages_dropped = message.messages_dropped;
+  hook.messages_oversize = message.messages_oversize;
   hook.busy = message.busy;
   hook.msps = message.msps;
   status_bar.update({ stats, connection, msps: message.msps, busy: message.busy,
-    messages_dropped: message.messages_dropped });
+    messages_dropped: message.messages_dropped, messages_oversize: message.messages_oversize });
   if (stats.contexts === 0 || stats.epoch === last_epoch) return;
   last_epoch = stats.epoch;
   controls.reflect_context(stats.freq_hz, stats.rate_hz);
-  axis.set_signal(stats.freq_hz, stats.rate_hz);
+  axis.set_signal(stats.freq_hz, stats.rate_hz, hook.bins);
   spectrum.reset_hold();
   refresh_axes();
 }
 
 function handle_worker_message({ data: message }) {
   switch (message.type) {
-    case "ready": hook.ready = true; worker.postMessage({ cmd: "connect" }); break;
+    case "ready":
+      hook.ready = true;
+      apply_display_views(message.settings);
+      worker.postMessage({ cmd: "connect" });
+      break;
+    case "configured": apply_display_views(message.settings); break;
     case "rows": handle_rows(message); break;
     case "stats": handle_stats(message); break;
     case "ctl": control.handle_message(message.message); break;
@@ -135,7 +147,7 @@ function auto_db_range() {
 
 function read_trace_db(fraction) {
   if (!hook.last_max) return null;
-  return hook.last_max[Math.min(hook.bins - 1, Math.round(fraction * (hook.bins - 1)))];
+  return hook.last_max[bin_at_fraction(fraction, hook.bins)];
 }
 
 function draw_frame() {
@@ -163,7 +175,7 @@ function build_controls() {
     on_tune: (hz) => control.tune(hz).catch(report_failure),
     on_rate: (sps) => control.set_rate(sps).catch(report_failure),
     on_gain: (db) => control.set_gain(db).catch(report_failure),
-    on_run: (running) => (running ? control.start() : control.stop()),
+    on_run: (running) => (running ? control.start() : control.stop()).catch(report_failure),
     on_display: configure_worker,
     on_reduction: () => { waterfall.use_mean = controls.uses_mean(); },
     on_colormap: () => waterfall.set_colormap(controls.state.colormap),
@@ -191,13 +203,14 @@ async function start() {
   waterfall.use_mean = controls.uses_mean();
   waterfall.set_colormap(controls.state.colormap);
   for (const group of ["wifi", "ble", "zigbee"]) bands.set_group_enabled(group, controls.state[group] === "1");
-  axis.set_signal(controls.center_hz(), controls.rate_hz());
+  axis.set_signal(controls.center_hz(), controls.rate_hz(), controls.display_settings().fft_size);
   apply_db_range();
-  apply_display_views();
+  apply_display_views(controls.display_settings());
   refresh_axes();
   const scheme = location.protocol === "https:" ? "wss:" : "ws:";
   worker.postMessage({ cmd: "init", wasm_url: "zsdr_core.wasm", url: `${scheme}//${location.host}/iq`,
     settings: controls.display_settings(), rate_hz: controls.rate_hz() });
+  window.addEventListener("hashchange", () => controls.reload_from_hash());
   requestAnimationFrame(draw_frame);
 }
 

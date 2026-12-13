@@ -69,6 +69,16 @@ def wait_for_stat(page, expression, timeout_ms=10000):
     page.wait_for_function(f"(() => {{ const s = window.zsdr.stats; return {expression}; }})()", timeout=timeout_ms)
 
 
+def unframed_samples(s):
+    """Samples that are in no whole frame and not discarded: the open partial frame. Gated samples are
+    not part of `samples`, so they are not subtracted."""
+    return s["samples"] - (s["frames_analysed"] + s["frames_dropped"]) * FFT_SIZE - s["samples_discarded"]
+
+
+def assert_books_balance(s):
+    assert 0 <= unframed_samples(s) < FFT_SIZE, s
+
+
 def test_page_loads_with_board_info(page):
     info = page.evaluate("window.zsdr.info")
     assert page.locator("#rate option").count() == len(info["rates"])
@@ -125,9 +135,7 @@ def test_every_sample_lands_in_a_frame_and_the_stream_is_clean(page):
     fails = wm.check_stream(measured, RATE_SPS, 0, wm.MOCK)
     assert not fails, (fails, before, after)
     assert after["parse_errors"] == 0 and after["frames_dropped"] == 0, after
-    in_frames = (after["frames_analysed"] + after["frames_dropped"]) * FFT_SIZE
-    unframed = after["samples"] - after["samples_gated"] - in_frames
-    assert 0 <= unframed < 2 * FFT_SIZE, after   # a partial frame and a partial packet remain
+    assert_books_balance(after)
 
 
 def test_tune_and_rate_round_trip_with_the_epoch(page):
@@ -142,3 +150,49 @@ def test_tune_and_rate_round_trip_with_the_epoch(page):
     assert stats(page)["parse_errors"] == 0
     assert "2412.000 MHz" in page.locator("#status-context").inner_text()
     assert not page.errors, page.errors
+
+
+def test_books_balance_across_tune_and_rate_changes_in_the_window(page):
+    before = stats(page)
+    rate_before = before["rate_hz"]
+    page.fill("#freq", "2437")
+    page.dispatch_event("#freq", "change")
+    time.sleep(1)
+    page.select_option("#rate", "2500000" if rate_before != 2500000 else "2000000")
+    time.sleep(1)
+    page.fill("#freq", "2412")
+    page.dispatch_event("#freq", "change")
+    wait_for_stat(page, "s.freq_hz === 2412e6")
+    time.sleep(1)
+    after = stats(page)
+    assert after["samples"] > before["samples"]
+    assert after["parse_errors"] == 0 and after["frames_dropped"] == 0, after
+    assert_books_balance(after)
+
+
+def test_hash_change_applies_like_the_controls(page):
+    page.evaluate("location.hash = '#rate=2000000&fft=1024&rps=60&window=1&running=1'")
+    wait_for_stat(page, "s.rate_hz === 2e6")
+    page.evaluate("location.hash = '#rate=garbage&fft=1000&rps=0&window=9&running=1'")   # bad values: defaults
+    time.sleep(1)
+    assert stats(page)["parse_errors"] == 0
+    assert not page.errors, page.errors
+
+
+def test_status_bar_shows_oversize_and_rows_lost(page):
+    text = page.locator("#status").inner_text().lower()
+    assert "oversize" in text and "rows lost" in text
+
+
+def test_a_slow_worker_sheds_frames_and_the_stream_keeps_flowing(page):
+    # last test: the page is module scoped and the delay slows every following analysis
+    page.evaluate("window.zsdr.set_analysis_delay_ms(2)")
+    before = stats(page)
+    time.sleep(4)
+    after = stats(page)
+    page.evaluate("window.zsdr.set_analysis_delay_ms(0)")
+    assert after["frames_dropped"] > before["frames_dropped"], (before, after)
+    assert page.evaluate("window.zsdr.messages_dropped") > 0
+    grown = after["samples"] - before["samples"]
+    assert grown > 0.5 * 4 * after["rate_hz"], (before, after)   # the stream was not stalled
+    assert_books_balance(after)

@@ -48,19 +48,19 @@ function make_mark(className, text, title) {
 // All marks, with the frequency range each one covers.
 function build_marks() {
   const marks = [];
-  for (const c of WIFI_CHANNELS) {
-    marks.push({ group: "wifi", lane: 0, low_hz: c.center_hz - WIFI_CHANNEL_WIDTH_HZ / 2,
-      high_hz: c.center_hz + WIFI_CHANNEL_WIDTH_HZ / 2,
-      element: make_mark("wifi", String(c.number), `WiFi channel ${c.number}, ${c.center_hz / 1e6} MHz`) });
+  for (const channel of WIFI_CHANNELS) {
+    marks.push({ group: "wifi", lane: 0, low_hz: channel.center_hz - WIFI_CHANNEL_WIDTH_HZ / 2,
+      high_hz: channel.center_hz + WIFI_CHANNEL_WIDTH_HZ / 2,
+      element: make_mark("wifi", String(channel.number), `WiFi channel ${channel.number}, ${channel.center_hz / 1e6} MHz`) });
   }
-  for (const c of BLE_CHANNELS) {
-    marks.push({ group: "ble", lane: 1, low_hz: c.center_hz - 1e6, high_hz: c.center_hz + 1e6,
-      element: make_mark(c.advertising ? "ble adv" : "ble", String(c.number),
-        `BLE channel ${c.number}, ${c.center_hz / 1e6} MHz`) });
+  for (const channel of BLE_CHANNELS) {
+    marks.push({ group: "ble", lane: 1, low_hz: channel.center_hz - 1e6, high_hz: channel.center_hz + 1e6,
+      element: make_mark(channel.advertising ? "ble adv" : "ble", String(channel.number),
+        `BLE channel ${channel.number}, ${channel.center_hz / 1e6} MHz`) });
   }
-  for (const c of ZIGBEE_CHANNELS) {
-    marks.push({ group: "zigbee", lane: 2, low_hz: c.center_hz - 1e6, high_hz: c.center_hz + 1e6,
-      element: make_mark("zigbee", String(c.number), `802.15.4 channel ${c.number}, ${c.center_hz / 1e6} MHz`) });
+  for (const channel of ZIGBEE_CHANNELS) {
+    marks.push({ group: "zigbee", lane: 2, low_hz: channel.center_hz - 1e6, high_hz: channel.center_hz + 1e6,
+      element: make_mark("zigbee", String(channel.number), `802.15.4 channel ${channel.number}, ${channel.center_hz / 1e6} MHz`) });
   }
   return marks;
 }
