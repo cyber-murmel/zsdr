@@ -638,11 +638,11 @@ def test_invalid_hash_values_fall_back_to_the_defaults(mock_url, open_page):
     assert errors == []
 
 
-def test_partial_hash_is_completed_in_the_format_of_the_js_page(mock_url, open_page):
+def test_partial_hash_is_completed_in_the_full_format(mock_url, open_page):
     page, _ = open_page(mock_url + "#window=2&ble=0")
     wait_for_stream(page)
     written = page.evaluate("location.hash.slice(1)")
-    assert [pair.split("=")[0] for pair in written.split("&")] == HASH_KEY_ORDER   # same keys and order as controls.js
+    assert [pair.split("=")[0] for pair in written.split("&")] == HASH_KEY_ORDER
     assert page.evaluate(HASH_FIELDS) == {**DEFAULT_HASH, "window": "2", "ble": "0"}
 
 
@@ -699,19 +699,9 @@ def test_hash_followed_under_the_page_is_applied(mock_url, open_page):
     assert errors == []
 
 
-# The hash of the JS page and of the Qt page are one format: controls.js of web/zsdr-web is loaded in the browser
-# (read_hash and write_hash, DEFAULTS; the last two are not exported, so a copy of the source exports them) on a page
-# of its own and compared with the Qt page both ways.
-JS_ORIGIN = "http://js.test"
-JS_WWW = REPO / "web/zsdr-web/www"
-JS_EXPORTS = "\nexport { write_hash, DEFAULTS };\n"
-CROSS_STATES = [
-    {"freq": "2450", "rate": "2500000", "gain": "30", "fft": "2048", "window": "2", "reduction": "mean", "rps": "30",
-     "dbmin": "-90", "dbmax": "-20", "colormap": "gray", "wifi": "0", "ble": "1", "zigbee": "0", "running": "0"},
-    {"freq": "2437.5", "rate": "640000", "gain": "0", "fft": "256", "window": "3", "reduction": "max", "rps": "120",
-     "dbmin": "-95.5", "dbmax": "-12.25", "colormap": "viridis", "wifi": "1", "ble": "0", "zigbee": "1",
-     "running": "1"},
-]
+# The hash format is pinned by golden vectors. They were captured once from controls.js of the JS page (write_hash and
+# read_hash), the format the Qt page keeps, before that page was retired. The Qt page is checked against them both
+# ways: the settings it shows are written as the hash, and the hash read at the start gives the settings.
 QT_STATE_FIELDS = ("({ freq: String(window.zsdr.qt_freq_mhz), rate: String(window.zsdr.qt_rate), "
                    "gain: window.zsdr.qt_gain, fft: String(window.zsdr.qt_fft_size), "
                    "window: String(window.zsdr.qt_window), reduction: window.zsdr.qt_reduction, "
@@ -719,27 +709,44 @@ QT_STATE_FIELDS = ("({ freq: String(window.zsdr.qt_freq_mhz), rate: String(windo
                    "dbmax: String(window.zsdr.qt_db_max), colormap: window.zsdr.qt_colormap, "
                    "wifi: window.zsdr.qt_band_wifi ? '1' : '0', ble: window.zsdr.qt_band_ble ? '1' : '0', "
                    "zigbee: window.zsdr.qt_band_zigbee ? '1' : '0', running: window.zsdr.qt_running ? '1' : '0' })")
-
-
-@pytest.fixture
-def js_page(browser):
-    """A page on JS_ORIGIN whose controls.js is the real one of web/zsdr-web, with `controls` its module."""
-    def serve(route):
-        name = route.request.url.removeprefix(JS_ORIGIN + "/").split("#")[0]
-        if name == "":
-            route.fulfill(content_type="text/html", body="<!DOCTYPE html><html></html>")
-            return
-        source = (JS_WWW / name.removesuffix(".exports")).read_text()
-        body = source + JS_EXPORTS if name.endswith(".exports") else source
-        route.fulfill(content_type="text/javascript", body=body)
-
-    page = browser.new_page()
-    page.route(JS_ORIGIN + "/**", serve)
-    page.goto(JS_ORIGIN + "/")
-    page.evaluate("import('/controls.js.exports').then((module) => { window.controls = module; })")
-    page.wait_for_function("window.controls !== undefined", timeout=10000)
-    yield page
-    page.close()
+# The settings of a page opened without a hash. The rate is the one of the board's /info, which the Qt page picks.
+DEFAULT_STATE = {"freq": "2437", "rate": "1250000", "gain": "auto", "fft": "1024", "window": "1", "reduction": "max",
+                 "rps": "60", "dbmin": "-110", "dbmax": "-10", "colormap": "turbo", "wifi": "1", "ble": "1",
+                 "zigbee": "1", "running": "1"}
+# (settings, the hash written for them)
+HASH_VECTORS = [
+    (DEFAULT_STATE,
+     "#freq=2437&rate=1250000&gain=auto&fft=1024&window=1&reduction=max&rps=60&dbmin=-110&dbmax=-10&colormap=turbo"
+     "&wifi=1&ble=1&zigbee=1&running=1"),
+    ({"freq": "2450", "rate": "2500000", "gain": "30", "fft": "2048", "window": "2", "reduction": "mean", "rps": "30",
+      "dbmin": "-90", "dbmax": "-20", "colormap": "gray", "wifi": "0", "ble": "1", "zigbee": "0", "running": "0"},
+     "#freq=2450&rate=2500000&gain=30&fft=2048&window=2&reduction=mean&rps=30&dbmin=-90&dbmax=-20&colormap=gray"
+     "&wifi=0&ble=1&zigbee=0&running=0"),
+    ({"freq": "2437.5", "rate": "640000", "gain": "0", "fft": "256", "window": "3", "reduction": "max", "rps": "120",
+      "dbmin": "-95.5", "dbmax": "-12.25", "colormap": "viridis", "wifi": "1", "ble": "0", "zigbee": "1",
+      "running": "1"},   # fractions are kept as they are
+     "#freq=2437.5&rate=640000&gain=0&fft=256&window=3&reduction=max&rps=120&dbmin=-95.5&dbmax=-12.25"
+     "&colormap=viridis&wifi=1&ble=0&zigbee=1&running=1"),
+]
+# (hash read at the start, the settings that differ from DEFAULT_STATE). A value that is out of range or not a
+# value of its kind is dropped and the default stays; the first of two equal keys wins; an unknown key is ignored.
+PARSE_VECTORS = [
+    ("#freq=2450&ble=0", {"freq": "2450", "ble": "0"}),
+    ("#fft=3000&window=9&rps=999&reduction=median&colormap=nope&dbmin=5&dbmax=-5&wifi=2&freq=abc&gain=loud",
+     {}),   # every value is invalid
+    ("#fft=256&window=0&rps=1&reduction=min&colormap=magma&wifi=0&running=0",
+     {"fft": "256", "window": "0", "rps": "1", "wifi": "0", "running": "0"}),   # window 0 and rps 1 are the lowest
+    ("#fft=128&window=4&rps=0&reduction=mean&colormap=viridis&ble=0&zigbee=0&running=2",
+     {"reduction": "mean", "colormap": "viridis", "ble": "0", "zigbee": "0"}),   # fft 128, window 4, rps 0 are out
+    ("#fft=16384&window=3&rps=120&colormap=gray&wifi=true",
+     {"window": "3", "rps": "120", "colormap": "gray"}),   # fft 16384 is too big, "true" is no flag
+    ("#dbmin=-50&dbmax=-60", {}),   # a range with the minimum above the maximum is dropped as a pair
+    ("#dbmin=-90.5&dbmax=-20.25&gain=30", {"gain": "30", "dbmin": "-90.5", "dbmax": "-20.25"}),
+    ("#dbmin=-200&dbmax=10", {"dbmin": "-200", "dbmax": "10"}),
+    ("#unknown=1&freq=2450&freq=2460", {"freq": "2450"}),
+    ("#freq=2437.5&gain=0&gain=auto", {"freq": "2437.5", "gain": "0"}),
+    ("", {}),
+]
 
 
 def wait_for_settings(page, state):
@@ -754,43 +761,39 @@ def wait_for_settings(page, state):
     page.wait_for_timeout(500)
 
 
-def js_read(js_page, hash_text):
-    return js_page.evaluate("(text) => { location.hash = text; return controls.read_hash(); }", hash_text)
-
-
-def test_the_hash_has_the_keys_of_controls_js_in_its_order(js_page, mock_url, open_page):
-    keys = js_page.evaluate("Object.keys(controls.DEFAULTS)")
+def test_the_hash_the_qt_page_writes_is_the_golden_hash_in_its_key_order(mock_url, open_page):
     page, _ = open_page(mock_url)
     wait_for_stream(page)
-    assert [pair.split("=")[0] for pair in page.evaluate("location.hash.slice(1)").split("&")] == keys
+    written = page.evaluate("location.hash")
+    assert written == HASH_VECTORS[0][1]
+    assert [pair.split("=")[0] for pair in written[1:].split("&")] == HASH_KEY_ORDER
 
 
-@pytest.mark.parametrize("state", CROSS_STATES)
-def test_a_hash_written_by_the_qt_page_gives_the_same_state_when_js_reads_it(js_page, mock_url, open_page, state):
+@pytest.mark.parametrize("state, golden", HASH_VECTORS[1:])
+def test_the_qt_page_writes_the_golden_hash_for_its_settings(mock_url, open_page, state, golden):
     link = "#" + "&".join(f"{key}={value}" for key, value in state.items())
-    page, _ = open_page(mock_url + link)
+    page, errors = open_page(mock_url + link)
     wait_for_settings(page, state)
-    qt_state = page.evaluate(QT_STATE_FIELDS)
-    assert qt_state == state
-    assert js_read(js_page, page.evaluate("location.hash")) == qt_state
+    assert page.evaluate(QT_STATE_FIELDS) == state
+    assert page.evaluate("location.hash") == golden
+    assert errors == []
 
 
-@pytest.mark.parametrize("state", CROSS_STATES)
-def test_a_hash_written_by_js_gives_the_same_state_on_the_qt_page(js_page, mock_url, open_page, state):
-    written = js_page.evaluate("(state) => { controls.write_hash(state); return location.hash; }", state)
-    assert js_read(js_page, written) == state   # the JS page reads back what it wrote
-    page, errors = open_page(mock_url + written)
+@pytest.mark.parametrize("state, golden", HASH_VECTORS)
+def test_the_qt_page_reads_the_golden_hash_as_the_settings(mock_url, open_page, state, golden):
+    page, errors = open_page(mock_url + golden)
     wait_for_settings(page, state)
     assert page.evaluate(QT_STATE_FIELDS) == state
     assert errors == []
 
 
-def test_a_hash_the_js_page_repairs_is_repaired_the_same_way_by_the_qt_page(js_page, mock_url, open_page):
-    broken = "#fft=3000&window=9&rps=999&reduction=median&colormap=nope&dbmin=5&dbmax=-5&wifi=2&freq=abc&gain=loud"
-    expected = js_read(js_page, broken)
-    page, _ = open_page(mock_url + broken)
-    wait_for_stream(page)
-    assert page.evaluate(QT_STATE_FIELDS) == {**expected, "rate": "1250000"}   # the JS page picks this rate from /info
+@pytest.mark.parametrize("text, changed", PARSE_VECTORS, ids=[text or "empty" for text, _ in PARSE_VECTORS])
+def test_the_qt_page_reads_a_hash_as_the_golden_settings(mock_url, open_page, text, changed):
+    state = {**DEFAULT_STATE, **changed}
+    page, errors = open_page(mock_url + text)
+    wait_for_settings(page, state)
+    assert page.evaluate(QT_STATE_FIELDS) == state
+    assert errors == []
 
 
 # Part C: axes, band overlays, the readout, the status bar and the load figures, the GPU hint and the load failure.
