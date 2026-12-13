@@ -77,3 +77,9 @@ foreach(lib subsys__net__ip drivers__ethernet)
     target_compile_options(${lib} PRIVATE -O2)
   endif()
 endforeach()
+# The system timer lock in IRAM (esp_timer_iram.ld): the receive interrupt wakes the sender with k_sem_give(), which
+# reprograms the system timer under it. The SoC's linker script does this itself with CONFIG_ESP32_PM_SLP_IRAM_OPT,
+# and a second match would not place the file twice, so the snippet is left out then.
+if(NOT CONFIG_ESP32_PM_SLP_IRAM_OPT)
+  zephyr_linker_sources(RAMFUNC_SECTION esp_timer_iram.ld)
+endif()
