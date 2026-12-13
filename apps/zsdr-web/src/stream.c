@@ -46,6 +46,7 @@ LOG_MODULE_REGISTER(stream, LOG_LEVEL_INF);
 #define POLL_MS       20
 #define RECV_MS       200
 #define CLOSE_SEND_MS 200 /* a close frame to a peer that may be gone: do not hold up the next client */
+#define CLOSE_RETRY_MS 5 /* a close frame that found no room is tried again after this long */
 #define CLOSE_REPLACED 4001 /* WebSocket close code (application range): replaced by a newer client */
 #define CTL_MAX       192U /* the longest control message is far shorter; the size is bound by the RAM budget (_end) */
 /* the connection being served, the one being replaced and the one that replaces it all hold a websocket context */
@@ -424,15 +425,36 @@ static void control(const char *text, size_t len)
 
 static void send_close_replaced(int ws_fd, int timeout_ms)
 {
-	static const uint8_t payload[] = {CLOSE_REPLACED >> 8, CLOSE_REPLACED & 0xff,
-		'r', 'e', 'p', 'l', 'a', 'c', 'e', 'd'};
+	static const uint8_t frame[] = {
+		0x88, 2 + 8, /* FIN and close, an unmasked server frame of 10 bytes */
+		CLOSE_REPLACED >> 8, CLOSE_REPLACED & 0xff, 'r', 'e', 'p', 'l', 'a', 'c', 'e', 'd'};
+	struct websocket_context *context = zvfs_get_fd_obj(ws_fd, NULL, 0);
+	const k_timepoint_t end = sys_timepoint_calc(K_MSEC(timeout_ms));
+	size_t sent = 0U;
 
 	/*
-	 * websocket_send_msg() polls (and so honours timeout_ms) only after an EAGAIN: a blocking socket whose peer has
-	 * a zero window would hold the send for seconds (seen: 9 s), so the send is made non-blocking first.
+	 * Not websocket_send_msg(): its sendmsg_all() polls POLLOUT after an EAGAIN and never looks at its deadline when
+	 * poll() answers ready. A peer whose window stays shut without the stack taking tx_sem (the ring detached with
+	 * a zero window: tx_sem stays at 1) answers ready at once, so the send spins at the priority of this thread for as
+	 * long as the window is shut. With the network threads pinned to CPU 0 (the multiapp web build) that starves the
+	 * stack, which would end the connection, for good: the board hangs. One non-blocking send, repeated with a sleep
+	 * until the deadline, gives up in time and leaves the CPU to the others.
 	 */
-	(void)zsock_fcntl(ws_fd, ZVFS_F_SETFL, zsock_fcntl(ws_fd, ZVFS_F_GETFL) | ZVFS_O_NONBLOCK);
-	(void)websocket_send_msg(ws_fd, payload, sizeof(payload), WEBSOCKET_OPCODE_CLOSE, false, true, timeout_ms);
+	if (context == NULL || context->real_sock < 0) {
+		return;
+	}
+	while (sent < sizeof(frame)) {
+		const ssize_t ret = zsock_send(context->real_sock, &frame[sent], sizeof(frame) - sent, ZSOCK_MSG_DONTWAIT);
+
+		if (ret > 0) {
+			sent += (size_t)ret;
+		} else if (sys_timepoint_expired(end)) {
+			return;
+		} else {
+			/* no room, or an error such as a closed peer (an extension cannot read errno): retry until the deadline */
+			k_sleep(K_MSEC(CLOSE_RETRY_MS));
+		}
+	}
 }
 
 /*
