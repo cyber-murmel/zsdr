@@ -73,6 +73,22 @@ struct flrc_tx {
  */
 int flrc_tx_init(struct flrc_tx *tx, const struct flrc_tx_cfg *cfg, const uint8_t *payload, size_t len);
 
+/** Share of the output rate (percent) the signal's spectrum edge may reach: the rest is the DAC's image filter. */
+#define FLRC_TX_EDGE_PERCENT 45U
+
+/** Half the occupied bandwidth by Carson's rule, bit rate times (h + 1) / 2 in Hz (FLRC h is 0.5; BT only narrows it). */
+uint32_t flrc_tx_half_bw_hz(const struct flrc_tx_cfg *cfg);
+
+/**
+ * Whether a frame can be sent as planned: the spectrum edge |if_hz| + half bandwidth inside
+ * FLRC_TX_EDGE_PERCENT of out_hz, and the frame no longer than max_samples (a buffer rendered
+ * before the radio is on). Encodes the frame into @p tx on the way, so a pass leaves it ready to render.
+ * @return the number of samples of the frame, -ERANGE for a signal too wide for the output rate or
+ *         at too high an IF, -ENOSPC for a frame longer than max_samples, else as flrc_tx_init()
+ */
+int flrc_tx_check(struct flrc_tx *tx, const struct flrc_tx_cfg *cfg, const uint8_t *payload, size_t len,
+		  size_t max_samples);
+
 /** Up to n samples of the frame into out, fewer at its end, then 0. */
 size_t flrc_tx_render(struct flrc_tx *tx, struct zsdr_iq16 *out, size_t n);
 

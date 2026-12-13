@@ -74,6 +74,34 @@ int flrc_tx_init(struct flrc_tx *tx, const struct flrc_tx_cfg *cfg, const uint8_
 	return ret;
 }
 
+uint32_t flrc_tx_half_bw_hz(const struct flrc_tx_cfg *cfg)
+{
+	const uint32_t h_q12 = (cfg->phy.mode == FLRC_PHY_MODE_FLRC || cfg->phy.h_q12 == 0U) ? 2048U : cfg->phy.h_q12;
+
+	return (uint32_t)(((uint64_t)cfg->phy.rate_hz * (4096U + h_q12)) / 8192U);
+}
+
+int flrc_tx_check(struct flrc_tx *tx, const struct flrc_tx_cfg *cfg, const uint8_t *payload, size_t len,
+		  size_t max_samples)
+{
+	int64_t if_abs;
+	int ret;
+
+	if (tx == NULL || cfg == NULL || cfg->out_hz == 0U) {
+		return -EINVAL;
+	}
+	if_abs = cfg->if_hz < 0 ? -(int64_t)cfg->if_hz : (int64_t)cfg->if_hz;
+	if ((if_abs + flrc_tx_half_bw_hz(cfg)) * 100 >= (int64_t)FLRC_TX_EDGE_PERCENT * cfg->out_hz) {
+		return -ERANGE;
+	}
+	ret = flrc_tx_init(tx, cfg, payload, len);
+	if (ret > 0 && (size_t)ret > max_samples) {
+		tx->nbits = 0;
+		return -ENOSPC;
+	}
+	return ret;
+}
+
 size_t flrc_tx_render(struct flrc_tx *tx, struct zsdr_iq16 *out, size_t n)
 {
 	if (tx->nbits == 0U) {

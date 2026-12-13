@@ -72,6 +72,14 @@ Shell
      - up to 1000 frames: a big endian count, then 2, 3, 4, ...
    * - ``sflrc sx rx <timeout_ms>``
      - receive one frame, print rssi, sync slot and error flags
+   * - ``sflrc sx rxn <n> <idle_ms> <len>``
+     - receive up to ``n`` frames, print ``SXRXN`` with the frames that hold the counting payload
+   * - ``sflrc tx cfg flrc <kb/s> <bt> [opt]`` or ``gfsk <kb/s> <h> <bt> [white] [opt]``
+     - S3 transmitter (``CONFIG_APP_FLRC_TX``, DevKitC): the signal for ``tx send``; refuses what its
+       5 MS/s stream cannot carry (GFSK 2 Mb/s) and frames longer than the prerender buffer
+   * - ``sflrc tx show|send <hex|len=n>|sendn <n> <gap_ms> [len]|bench|dac``
+     - settings, one frame, ``n`` counting frames (big endian count, then byte k = k, prints ``TXN``),
+       renderer cycle count, DAC statistics
    * - ``sflrc tune <MHz> [gain|auto]``
      - S3 receiver center, 2400 to 2500 MHz, and gain; the LO sits 4 MHz below
    * - ``sflrc level``

@@ -34,7 +34,9 @@
 #include "app_cal.h"
 #include "app_rx.h"
 #include "app_shell.h"
+#include "modecfg.h"
 #include "rx.h"
+#include "s3tx.h"
 
 #define U(x) ((unsigned int)(x))
 
@@ -59,8 +61,11 @@
 
 /* Static data in PSRAM plus its heap must fit the PSRAM (2 MiB quad, 8 MiB octal), with room for
  * the library's own. */
-BUILD_ASSERT(CONFIG_APP_CAP_KB + CONFIG_APP_RX_RING_KB + 32 + CONFIG_ESP_SPIRAM_HEAP_SIZE / 1024 <=
-		     CONFIG_ESP_SPIRAM_SIZE / 1024 - 16,
+#define TX_PSRAM_KB                                                                                \
+	COND_CODE_1(CONFIG_APP_FLRC_TX,                                                            \
+		    (CONFIG_ZSDR_TX_DAC_RING_SAMPLES / 256 + CONFIG_APP_FLRC_TX_PRERENDER_KB), (0))
+BUILD_ASSERT(CONFIG_APP_CAP_KB + CONFIG_APP_RX_RING_KB + TX_PSRAM_KB + 32 +
+		     CONFIG_ESP_SPIRAM_HEAP_SIZE / 1024 <= CONFIG_ESP_SPIRAM_SIZE / 1024 - 16,
 	     "capture buffer, receiver ring and PSRAM heap do not fit the PSRAM");
 
 enum rx_state {
@@ -431,51 +436,7 @@ uint32_t flrc_rx_lo_khz(void)
 
 /* ------------------------------------------------------------------ shell */
 
-/* A decimal "0.35" or "1" as thousandths; -1 for anything else. */
-static long parse_milli(const char *text)
-{
-	long whole = 0, frac = 0, scale = 100;
-	const char *cur = text;
-
-	if (*cur < '0' || *cur > '9') {
-		return -1;
-	}
-	while (*cur >= '0' && *cur <= '9') {
-		whole = whole * 10 + (*cur++ - '0');
-		if (whole > 100) {
-			return -1;
-		}
-	}
-	if (*cur == '.') {
-		cur++;
-		while (*cur >= '0' && *cur <= '9' && scale > 0) {
-			frac += (*cur++ - '0') * scale;
-			scale /= 10;
-		}
-	}
-	return *cur == '\0' ? whole * 1000 + frac : -1;
-}
-
-static int parse_hex_sync(const struct shell *sh, const char *text, struct flrc_phy_sync *sync,
-			  size_t min_bytes, size_t max_bytes)
-{
-	const size_t digits = strlen(text);
-	size_t bytes = digits / 2U;
-
-	if ((digits & 1U) != 0U || bytes < min_bytes || bytes > max_bytes) {
-		shell_error(sh, "bad sync %s: %u to %u bytes of hex", text, U(min_bytes),
-			    U(max_bytes));
-		return -EINVAL;
-	}
-	if (hex2bin(text, digits, sync->word, sizeof(sync->word)) != bytes) {
-		shell_error(sh, "bad sync %s: not hex", text);
-		return -EINVAL;
-	}
-	sync->len = (uint8_t)bytes;
-	return 0;
-}
-
-/* The key=val and flag tokens after the mode's fixed arguments. */
+/* The receiver's own options behind the framing ones of modecfg.c. */
 static int parse_options(const struct shell *sh, size_t argc, char **argv, size_t first,
 			 struct flrc_phy_cfg *cfg, long *fs_msps)
 {
@@ -484,39 +445,24 @@ static int parse_options(const struct shell *sh, size_t argc, char **argv, size_
 	for (size_t idx = first; idx < argc; idx++) {
 		char *val = strchr(argv[idx], '=');
 		long num;
+		int ret;
 
 		if (val != NULL) {
 			*val++ = '\0';
 		}
-		if (strcmp(argv[idx], "white") == 0 && val == NULL && gfsk) {
-			cfg->whiten = true;
-		} else if (strcmp(argv[idx], "nosync") == 0 && val == NULL && !gfsk) {
-			memset(cfg->sync, 0, sizeof(cfg->sync));
-		} else if (val == NULL) {
-			shell_error(sh, "bad option: %s", argv[idx]);
-			return -EINVAL;
-		} else if (strcmp(argv[idx], "sync") == 0) {
-			memset(cfg->sync, 0, sizeof(cfg->sync));
-			if (parse_hex_sync(sh, val, &cfg->sync[0], gfsk ? 1U : 4U,
-					   gfsk ? 5U : 4U) != 0) {
-				return -EINVAL;
-			}
-		} else if (strcmp(argv[idx], "hdr") == 0) {
-			if (strcmp(val, "var") != 0 && strcmp(val, "fixed") != 0) {
-				shell_error(sh, "hdr=var|fixed");
-				return -EINVAL;
-			}
-			cfg->header = val[0] == 'v';
-		} else if (app_shell_long(sh, val, 0, 255, &num) != 0) {
+		ret = flrc_modecfg_option(sh, argv[idx], val, cfg);
+		if (ret == 0) {
+			continue;
+		}
+		if (ret != -ENOENT) {
+			return ret;
+		}
+		if (app_shell_long(sh, val, 0, 255, &num) != 0) {
 			shell_error(sh, "for %s", argv[idx]);
 			return -EINVAL;
-		} else if (strcmp(argv[idx], "tol") == 0) {
+		}
+		if (strcmp(argv[idx], "tol") == 0) {
 			cfg->sync_tol = (uint8_t)num;
-		} else if (strcmp(argv[idx], "crc") == 0) {
-			cfg->crc = (uint8_t)num;
-		} else if (strcmp(argv[idx], "len") == 0) {
-			cfg->length = (uint8_t)num;
-			cfg->header = false;
 		} else if (strcmp(argv[idx], "fs") == 0) {
 			*fs_msps = num;
 		} else if (strcmp(argv[idx], "inv") == 0) {
@@ -545,24 +491,16 @@ static uint32_t ring_samples_for(uint32_t fs_hz)
 	return MIN(samples, cap);
 }
 
-/* The modulation index (GFSK) and the receive filter's BT of `rx start`, into the configuration. */
-static int parse_h_bt(const struct shell *sh, char **argv, size_t first, struct flrc_phy_cfg *cfg)
+/* The receive filter's BT of `rx start`: auto (0) or 0.1 to 4. */
+static int parse_bt(const struct shell *sh, const char *text, struct flrc_phy_cfg *cfg)
 {
 	long milli;
 
-	if (cfg->mode == FLRC_PHY_MODE_GFSK) {
-		milli = parse_milli(argv[3]);
-		if (milli < 350 || milli >= 2000) {
-			shell_error(sh, "h: 0.35 to below 2");
-			return -EINVAL;
-		}
-		cfg->h_q12 = (uint16_t)((milli * 4096 + 500) / 1000);
-	}
-	if (strcmp(argv[first - 1], "auto") == 0) {
+	if (strcmp(text, "auto") == 0) {
 		cfg->bt_q8 = 0;
 		return 0;
 	}
-	milli = parse_milli(argv[first - 1]);
+	milli = flrc_modecfg_milli(text);
 	if (milli < 100 || milli > 4000) {
 		shell_error(sh, "bt: auto or 0.1 to 4 (the receive filter, not the sender's)");
 		return -EINVAL;
@@ -610,40 +548,30 @@ static void print_started(const struct shell *sh, const struct flrc_phy_cfg *cfg
 static int cmd_start(const struct shell *sh, size_t argc, char **argv)
 {
 	struct flrc_phy_cfg cfg;
-	long fs_msps = 0, rate_kbps;
-	size_t first;
+	long fs_msps = 0;
+	size_t bt_idx;
 	size_t hot, ring;
-	bool gfsk;
-	int ret;
+	int ret = flrc_modecfg_head(sh, argc - 1U, &argv[1], START_USAGE, &cfg, &bt_idx);
 
-	if (strcmp(argv[1], "flrc") == 0) {
-		gfsk = false;
-		first = 4;
-	} else if (strcmp(argv[1], "gfsk") == 0) {
-		gfsk = true;
-		first = 5;
-	} else {
-		shell_error(sh, "%s", START_USAGE);
-		return -EINVAL;
+	if (ret != 0) {
+		return ret;
 	}
-	if (argc < first || app_shell_long(sh, argv[2], 100, 2000, &rate_kbps) != 0) {
-		shell_error(sh, "%s", START_USAGE);
-		return -EINVAL;
-	}
+	const bool gfsk = cfg.mode == FLRC_PHY_MODE_GFSK;
+	const long rate_kbps = (long)(cfg.rate_hz / 1000U);
+
 	(void)k_sem_take(&phy_done, K_NO_WAIT);
 	if (flrc_rx_running()) {
 		shell_error(sh, "the receiver runs: sflrc rx stop");
 		return -EBUSY;
 	}
-	flrc_phy_cfg_default(&cfg, gfsk ? FLRC_PHY_MODE_GFSK : FLRC_PHY_MODE_FLRC,
-			     (uint32_t)rate_kbps * 1000U);
-	cfg.crc = gfsk ? 2 : 1; /* the SX1280's defaults: 2 byte CRC, variable header */
-	cfg.header = true;
-	ret = parse_h_bt(sh, argv, first, &cfg);
-	if (ret != 0) {
-		return ret;
+	if (flrc_s3tx_busy()) {
+		shell_error(sh, "the transmitter runs: wait for sflrc tx to end");
+		return -EBUSY;
 	}
-	ret = parse_options(sh, argc, argv, first, &cfg, &fs_msps);
+	ret = parse_bt(sh, argv[bt_idx + 1U], &cfg);
+	if (ret == 0) {
+		ret = parse_options(sh, argc, argv, bt_idx + 2U, &cfg, &fs_msps);
+	}
 	if (ret != 0) {
 		return ret;
 	}

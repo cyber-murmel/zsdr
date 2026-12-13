@@ -34,6 +34,7 @@
 #include "app_usb.h"
 #include "cal.h"
 #include "rx.h"
+#include "s3tx.h"
 
 #define U(x) ((unsigned int)(x))
 
@@ -57,6 +58,8 @@
 /* Hex payloads of `sx send` fit the shell's line (CONFIG_SHELL_CMD_BUFF_SIZE). */
 #define SHELL_PAYLOAD_MAX 120U
 #define RX_WAIT_MAX_MS    600000
+/* Frames `sx rxn` tells apart (the sequence number of the counting payload). */
+#define RXN_MAX           1000
 
 /* `cap` takes ZSDR_SAMPLES_MAX samples of 4 bytes. */
 BUILD_ASSERT(CAP_BYTES >= 4U * ZSDR_SAMPLES_MAX, "capture buffer smaller than a burst");
@@ -793,6 +796,90 @@ static int cmd_sx_rx(const struct shell *sh, size_t argc, char **argv)
 	return 0;
 }
 
+/* The counting payload of `sx sendn` and `sflrc tx sendn`: sequence number big endian, byte k is k. */
+static bool counting_payload(const uint8_t *data, size_t len, uint16_t *seq)
+{
+	if (len < 2U) {
+		return false;
+	}
+	*seq = sys_get_be16(data);
+	for (size_t idx = 2; idx < len; idx++) {
+		if (data[idx] != (uint8_t)idx) {
+			return false;
+		}
+	}
+	return true;
+}
+
+/* What `sx rxn` counted. */
+struct rxn_count {
+	uint32_t ok, crc_bad, hdr_err, wrong, dup;
+	int32_t rssi_sum;
+};
+
+/* One received frame into the count; the bitmap holds the sequence numbers seen. */
+static void rxn_account(struct rxn_count *cnt, uint8_t *seen, long count, size_t len, size_t want,
+			const struct sx128x_rx_info *info)
+{
+	uint16_t seq = 0;
+
+	if (info->crc_error) {
+		cnt->crc_bad++;
+	} else if (info->sync_error || info->length_error || info->truncated || len != want ||
+		   !counting_payload(frame, len, &seq) || seq >= count) {
+		cnt->wrong++;
+	} else if ((seen[seq / 8U] & BIT(seq % 8U)) != 0U) {
+		cnt->dup++;
+	} else {
+		seen[seq / 8U] |= BIT(seq % 8U);
+		cnt->ok++;
+		cnt->rssi_sum += info->rssi_dbm;
+	}
+}
+
+/*
+ * sflrc sx rxn <n> <idle_ms> <len>: receive in a loop and count, for `flrc_cap.py txper`: frames
+ * with a good CRC and the counting payload of a sequence number below n (once), bad CRC, header
+ * errors, anything else. Ends when sequence n-1 or n frames came, or nothing came for idle_ms.
+ */
+static int cmd_sx_rxn(const struct shell *sh, size_t argc, char **argv)
+{
+	uint8_t seen[(RXN_MAX + 7U) / 8U] = {0};
+	struct rxn_count cnt = {0};
+	long count, idle, want;
+	bool timed_out = false;
+	int len = 0;
+
+	ARG_UNUSED(argc);
+	if (sx_need_ready(sh) != 0 || app_shell_long(sh, argv[1], 1, RXN_MAX, &count) != 0 ||
+	    app_shell_long(sh, argv[2], 1, RX_WAIT_MAX_MS, &idle) != 0 ||
+	    app_shell_long(sh, argv[3], 2, SX128X_MODE_FIFO_SIZE, &want) != 0) {
+		return -EINVAL;
+	}
+	while (cnt.ok + cnt.crc_bad + cnt.hdr_err + cnt.wrong + cnt.dup < (uint32_t)count &&
+	       (seen[(count - 1) / 8] & BIT((count - 1) % 8)) == 0U) {
+		struct sx128x_rx_info info = {0};
+
+		len = sx128x_mode_rx(lora, frame, sizeof(frame), (uint32_t)idle, &info);
+		if (len == -EAGAIN) {
+			timed_out = true;
+			break;
+		}
+		if (len == -EIO) {
+			cnt.hdr_err++;
+		} else if (len < 0) {
+			break;
+		} else {
+			rxn_account(&cnt, seen, count, (size_t)len, (size_t)want, &info);
+		}
+	}
+	shell_print(sh, "SXRXN n=%ld ok=%u crc_bad=%u hdr_err=%u wrong=%u dup=%u rssi_dbm=%d "
+			"timeout=%u ret=%d", count, U(cnt.ok), U(cnt.crc_bad), U(cnt.hdr_err),
+		    U(cnt.wrong), U(cnt.dup), cnt.ok > 0U ? (int)(cnt.rssi_sum / (int32_t)cnt.ok) : 0,
+		    timed_out, len < 0 && !timed_out && len != -EIO ? len : 0);
+	return 0;
+}
+
 SHELL_STATIC_SUBCMD_SET_CREATE(
 	sx_cmds,
 	SHELL_CMD_ARG(cfg, NULL,
@@ -804,6 +891,7 @@ SHELL_STATIC_SUBCMD_SET_CREATE(
 	SHELL_CMD_ARG(send, NULL, "<hex>|len=<n>: one frame", cmd_sx_send, 2, 0),
 	SHELL_CMD_ARG(sendn, NULL, "<n> <len> <interval_ms>: counting frames", cmd_sx_sendn, 4, 0),
 	SHELL_CMD_ARG(rx, NULL, "<timeout_ms>: receive one frame", cmd_sx_rx, 2, 0),
+	SHELL_CMD_ARG(rxn, NULL, "<n> <idle_ms> <len>: count the counting frames of n", cmd_sx_rxn, 4, 0),
 	SHELL_SUBCMD_SET_END);
 #endif /* HAS_SX */
 
@@ -817,6 +905,9 @@ SHELL_STATIC_SUBCMD_SET_CREATE(
 	SHELL_CMD_ARG(cap, NULL, "<n_samples> <16|40|80 MS/s> [dump]: one raw IQ burst", cmd_cap,
 		      3, 1),
 	SHELL_CMD(rx, &flrc_rx_cmds, "Live receiver: start, stop, stats, frames, trace", NULL),
+#if IS_ENABLED(CONFIG_APP_FLRC_TX)
+	SHELL_CMD(tx, &flrc_s3tx_cmds, "S3 FLRC and GFSK transmitter: cfg, show, send, sendn, bench", NULL),
+#endif
 	SHELL_CMD(cal, &app_cal_cmds, "Crystal correction: show, set, clear", NULL),
 	SHELL_SUBCMD_SET_END);
 

@@ -10,6 +10,8 @@
   flrc_cap.py pack RAW OUT [--rate BPS] [--decimate N] [--margin-us US]
   flrc_cap.py per [--mode flrc|gfsk] [--rate KBPS] [--bt B] [--h H] [--white] [--hdr var|fixed] [--len N]
                   [--n N] [--gap MS] [--power DBM] [--matrix] [--csv FILE]
+  flrc_cap.py txper [--mode flrc|gfsk] [--rate KBPS] [--bt B] [--h H] [--white] [--hdr var|fixed] [--len N]
+                    [--n N] [--gap MS] [--matrix] [--csv FILE]
 
 `cap`: the TX board (T3-S3 with the SX1280, default serial 9C139EF10CA0) is configured with
 `sflrc sx cfg MODE freq=2475 ARGS` and read back (`sflrc sx show`), the RX board (DevKitC, serial
@@ -32,6 +34,14 @@ never above +3). A frame is good when its CRC held and its length, CRC-32 and fi
 the counting payload of a new sequence number. --matrix runs six FLRC rates x BT x header x 6/64/117 B
 and GFSK 250/1000/2000 kb/s x h x whitening and writes a CSV (a configuration the receiver refuses,
 GFSK 2 Mb/s needs 8 MS/s, gets a row with its reason).
+
+`txper` is the reverse: the S3 on the DevKitC transmits (`sflrc tx cfg ...`, `sflrc tx sendn N GAP LEN`)
+and the SX1280 on the T3-S3 receives (`sflrc sx cfg ...`, `sflrc sx rxn N IDLE LEN`, which counts the
+frames of a new sequence number whose CRC held and whose bytes are the counting payload). The S3 sends
+the counting payload of `sx sendn` (a big endian sequence number, then byte k = k). A configuration
+the S3 refuses (a signal too wide for its 5 MS/s stream, a frame too long for its prerender buffer) gets
+a row with the reason. --matrix runs FLRC six rates x BT off/0.5/1.0 x header x 6/64/117 B and the
+`per` GFSK set.
 """
 
 import argparse
@@ -501,6 +511,169 @@ def per_args(p):
 
 
 
+# ----------------------------------------------------------------------------------------------
+# Packet error rate of the SX1280 receiving (`sflrc sx rxn`) the S3 transmitter (`sflrc tx sendn`)
+# ----------------------------------------------------------------------------------------------
+
+TX_TRANSMITS = re.compile(r"^\s*sflrc\s+tx\s+(send|sendn|dac)\b")
+TXN_LINE = re.compile(r"^TXN\s+sent=(\d+)\s+of\s+(\d+)\s+len=(\d+)\s+late_or_dropped=(\d+)\s+ret=(-?\d+)$")
+SXRXN_LINE = re.compile(r"^SXRXN\s+n=(\d+)\s+ok=(\d+)\s+crc_bad=(\d+)\s+hdr_err=(\d+)\s+wrong=(\d+)\s+dup=(\d+)"
+                        r"\s+rssi_dbm=(-?\d+)\s+timeout=(\d+)\s+ret=(-?\d+)$")
+TXPER_COLUMNS = ["mode", "rate_kbps", "bt", "h", "white", "hdr", "len", "sent", "ok", "crc_bad", "missing", "per",
+                 "hdr_err", "wrong", "dup", "late", "rssi_dbm", "status"]
+SXRXN_IDLE_MS = 1000  # the SX1280 gives up after this long without a frame
+GFSK_H_Q12 = {"0.5": 2048, "1.0": 4096}  # the modulation index of `sflrc tx show` (h * 4096)
+TX_CRC = {"flrc": 1, "gfsk": 2}
+
+
+def parse_txn(lines):
+    """The `TXN` line of `sflrc tx sendn` as a dict (sent, count, len, late, ret), None when absent."""
+    for ln in lines:
+        m = TXN_LINE.match(ln)
+        if m:
+            return dict(zip(("sent", "count", "len", "late", "ret"), map(int, m.groups())))
+    return None
+
+
+def parse_sxrxn(lines):
+    """The `SXRXN` line of `sflrc sx rxn` as a dict, None when absent."""
+    keys = ("n", "ok", "crc_bad", "hdr_err", "wrong", "dup", "rssi_dbm", "timeout", "ret")
+    for ln in lines:
+        m = SXRXN_LINE.match(ln)
+        if m:
+            return dict(zip(keys, map(int, m.groups())))
+    return None
+
+
+def tx_cfg_line(c, freq_mhz=FREQ_MHZ):
+    """`sflrc tx cfg ...` of a configuration dict: the same signal as sx_cfg_line (sync, header, CRC)."""
+    if c["mode"] == "flrc":
+        head = "sflrc tx cfg flrc %d %s" % (c["rate_kbps"], c["bt"])
+        sync = FLRC_SYNC
+    else:
+        head = "sflrc tx cfg gfsk %d %s %s%s" % (c["rate_kbps"], c["h"], c["bt"], " white" if c["white"] else "")
+        sync = GFSK_SYNC
+    line = "%s sync=%s hdr=%s crc=%d pre=16 freq=%d" % (head, sync, c["hdr"], TX_CRC[c["mode"]], freq_mhz)
+    return line + (" len=%d" % c["len"] if c["hdr"] == "fixed" else "")
+
+
+def tx_readback_matches(show, c):
+    """True when the `sflrc tx show` lines are the configuration c (a refused `tx cfg` keeps the old one)."""
+    kv = shell.parse_kv(show, "tx:")
+    want_h = GFSK_H_Q12.get(c["h"], 0) if c["mode"] == "gfsk" else 0
+    return (kv.get("mode") == c["mode"] and kv.get("rate_hz") == c["rate_kbps"] * 1000 and
+            kv.get("h_q12") == want_h and kv.get("hdr") == (1 if c["hdr"] == "var" else 0) and
+            kv.get("white") == (1 if c["white"] else 0) and kv.get("valid") == 1)
+
+
+def txper_matrix():
+    """per_matrix() plus FLRC without the transmit filter (bt off): the S3 sends all of BT off/0.5/1.0."""
+    extra = [{"mode": "flrc", "rate_kbps": r, "bt": "off", "h": None, "white": False, "hdr": "var", "len": 64}
+             for r in FLRC_RATES]
+    return per_matrix() + extra
+
+
+def txper_row(c, txn, rx, status="ok"):
+    """The result of one configuration: txn from parse_txn (None: nothing was sent), rx from parse_sxrxn."""
+    sent = txn["sent"] if txn else 0
+    rx = rx or {"ok": 0, "crc_bad": 0, "hdr_err": 0, "wrong": 0, "dup": 0, "rssi_dbm": None}
+    return {"mode": c["mode"], "rate_kbps": c["rate_kbps"], "bt": c["bt"],
+            "h": c["h"] if c["mode"] == "gfsk" else None, "white": int(c["white"]) if c["mode"] == "gfsk" else None,
+            "hdr": c["hdr"], "len": c["len"], "sent": sent, "ok": rx["ok"], "crc_bad": rx["crc_bad"],
+            "missing": max(0, sent - rx["ok"] - rx["crc_bad"]), "per": capture.per(rx["ok"], sent),
+            "hdr_err": rx["hdr_err"], "wrong": rx["wrong"], "dup": rx["dup"],
+            "late": txn["late"] if txn else 0, "rssi_dbm": rx["rssi_dbm"] if rx["ok"] else None,
+            "status": status}
+
+
+def format_txper_row(r, header=False):
+    if header:
+        return "%-4s %6s %4s %4s %5s %5s %4s %5s %5s %7s %6s %7s %s" % (
+            "mode", "kb/s", "bt", "h", "white", "hdr", "len", "sent", "ok", "CRCbad", "PER", "rssi_dBm", "status")
+    return "%-4s %6d %4s %4s %5s %5s %4d %5d %5d %7d %5.1f%% %7s %s" % (
+        r["mode"], r["rate_kbps"], r["bt"], r["h"] if r["h"] is not None else "-",
+        r["white"] if r["white"] is not None else "-", r["hdr"], r["len"], r["sent"], r["ok"], r["crc_bad"],
+        100.0 * r["per"], "-" if r["rssi_dbm"] is None else r["rssi_dbm"], r["status"])
+
+
+def txper_one(tx, sx, a, c, log=print):
+    """One configuration: the S3 (tx) and the SX1280 (sx) are set to the same signal, the S3 sends `a.n`
+    frames and the SX1280 counts them. Returns the row; a configuration the S3 refuses gets its reason."""
+    cfg_out = tx.command(tx_cfg_line(c))
+    if not tx_readback_matches(tx.command("sflrc tx show"), c):
+        return txper_row(c, None, None, "tx refused: " + " ".join(cfg_out)[:80])
+    tx.verified = True
+    out = sx.command(sx_cfg_line(c))
+    if any(w in x for x in out for w in ("rror", "bad ", "failed", "refused")):
+        raise ToolError("the SX1280 refused the configuration: %r" % out)
+    sx.command("sflrc sx show")
+    line = "sflrc sx rxn %d %d %d" % (a.n, SXRXN_IDLE_MS, c["len"])
+    sx.start(line)
+    time.sleep(SETTLE_S)
+    send_s = a.n * (a.gap + airtime_ms(c) + 20) / 1000.0
+    try:
+        sent = tx.command("sflrc tx sendn %d %d %d" % (a.n, a.gap, c["len"]), timeout=send_s + 20)
+    finally:
+        got = sx.finish(line, timeout=SXRXN_IDLE_MS / 1000.0 + 10)
+    txn, rxn = parse_txn(sent), parse_sxrxn(got)
+    if txn is None or rxn is None:
+        raise ToolError("no result line: tx %r, sx %r" % (sent, got))
+    return txper_row(c, txn, rxn, "ok" if txn["ret"] == 0 and rxn["ret"] == 0 else
+                     "tx ret=%d sx ret=%d" % (txn["ret"], rxn["ret"]))
+
+
+def open_txper_boards(a):
+    """(tx, sx): the S3 transmitter on the DevKitC and the SX1280 receiver on the T3-S3."""
+    sw = shell.open_serial_quiet(a.switch_port or port_of(SWITCH_SERIAL))
+    try:
+        print("switch", rfswitch.select_switch(sw, "lora", 6, (5, 6), 5))
+    finally:
+        sw.close()
+    tx = shell.open_shell(a.rx_port or port_of(RX_SERIAL), root="sflrc", transmits=TX_TRANSMITS)
+    sx = shell.open_shell(a.tx_port or port_of(TX_SERIAL), root="sflrc")
+    return tx, sx
+
+
+def cmd_txper(a):
+    if not 1 <= a.n <= MAX_N:
+        raise ToolError("--n: 1 to %d frames" % MAX_N)
+    if a.matrix:
+        configs = txper_matrix()
+    else:
+        configs = [{"mode": a.mode, "rate_kbps": a.rate, "bt": a.bt, "h": a.h, "white": a.white,
+                    "hdr": a.hdr, "len": a.len}]
+    for c in configs:
+        if not 2 <= c["len"] <= 255:
+            raise ToolError("--len: 2 to 255 bytes")
+    tx, sx = open_txper_boards(a)
+    print(format_txper_row(None, header=True))
+    rows = []
+    for c in configs:
+        row = txper_one(tx, sx, a, c)
+        rows.append(row)
+        print(format_txper_row(row), flush=True)
+    path = a.csv or (time.strftime("flrc_txper_%Y%m%d_%H%M%S.csv") if a.matrix else None)
+    if path:
+        capture.write_csv(path, rows, TXPER_COLUMNS)
+        print("wrote %s" % path)
+    return 0
+
+
+def txper_args(p):
+    p.add_argument("--mode", choices=("flrc", "gfsk"), default="flrc")
+    p.add_argument("--rate", type=int, default=260, help="kb/s (flrc: %s)" % " ".join(map(str, FLRC_RATES)))
+    p.add_argument("--bt", default="0.5", choices=("off", "0.5", "1.0"), help="the BT of both sides")
+    p.add_argument("--h", default="0.5", choices=("0.5", "1.0"), help="gfsk modulation index")
+    p.add_argument("--white", action="store_true", help="gfsk whitening")
+    p.add_argument("--hdr", default="var", choices=("var", "fixed"))
+    p.add_argument("--len", type=int, default=64, help="payload bytes (2 to 255)")
+    p.add_argument("--n", type=int, default=100, help="frames per configuration, at most %d" % MAX_N)
+    p.add_argument("--gap", type=int, default=30, help="ms between frames")
+    p.add_argument("--matrix", action="store_true",
+                   help="FLRC 6 rates x BT x header x 6/64/117 B, GFSK 0.25/1/2 Mb/s x h x whitening")
+    p.add_argument("--csv", help="write the rows here (--matrix: flrc_txper_DATE.csv)")
+
+
 def build_parser():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--tx-port")
@@ -548,6 +721,8 @@ def build_parser():
     k.add_argument("--margin-us", type=float, default=50.0)
     pr = sub.add_parser("per", help="packet error rate of the live receiver")
     per_args(pr)
+    tp = sub.add_parser("txper", help="packet error rate of the S3 transmitter, received by the SX1280")
+    txper_args(tp)
     return ap
 
 
@@ -555,7 +730,7 @@ def main(argv=None):
     a = build_parser().parse_args(argv)
     try:
         return {"cap": cmd_cap, "decode": cmd_decode, "bits": cmd_bits, "toa": cmd_toa,
-                "pack": cmd_pack, "per": cmd_per}[a.cmd](a)
+                "pack": cmd_pack, "per": cmd_per, "txper": cmd_txper}[a.cmd](a)
     except ToolError as e:
         print("flrc_cap: %s" % e, file=sys.stderr)
         return 1

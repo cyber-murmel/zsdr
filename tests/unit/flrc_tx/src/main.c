@@ -402,3 +402,79 @@ ZTEST(flrc_tx, test_roundtrip_wrong_if_sign)
 	}
 	rt_fail = 0; /* the negative cases are expected failures */
 }
+
+/* The check the S3 app makes before it transmits: bandwidth at the stream rate, size of the frame. */
+#define STREAM_HZ 5000000U
+#define IF_1MHZ   1000000
+
+static struct flrc_tx_cfg stream_cfg(enum flrc_phy_mode mode, uint32_t rate, uint16_t h_q12)
+{
+	struct flrc_tx_cfg c;
+
+	memset(&c, 0, sizeof(c));
+	flrc_phy_cfg_default(&c.phy, mode, rate);
+	c.phy.h_q12 = h_q12;
+	c.phy.header = true;
+	c.phy.crc = mode == FLRC_PHY_MODE_GFSK ? 2 : 1;
+	c.out_hz = STREAM_HZ;
+	c.if_hz = IF_1MHZ;
+	c.ramp_samples = (uint16_t)(STREAM_HZ / rate);
+	return c;
+}
+
+ZTEST(flrc_tx, test_half_bandwidth)
+{
+	struct flrc_tx_cfg c = stream_cfg(FLRC_PHY_MODE_FLRC, 1300000, 0);
+
+	zassert_equal(flrc_tx_half_bw_hz(&c), 975000U, "FLRC is h 0.5: 0.75 of the rate");
+	c = stream_cfg(FLRC_PHY_MODE_GFSK, 2000000, 4096);
+	zassert_equal(flrc_tx_half_bw_hz(&c), 2000000U, "h 1.0: the rate");
+	c.phy.h_q12 = 0;
+	zassert_equal(flrc_tx_half_bw_hz(&c), 1500000U, "h 0 means 0.5");
+}
+
+ZTEST(flrc_tx, test_check_bandwidth_at_5msps)
+{
+	static const uint8_t pay[16] = {1, 2, 3};
+	static const uint32_t flrc_rates[] = {260000, 325000, 520000, 650000, 1040000, 1300000};
+
+	for (size_t i = 0; i < ARRAY_LEN(flrc_rates); i++) {
+		struct flrc_tx_cfg c = stream_cfg(FLRC_PHY_MODE_FLRC, flrc_rates[i], 0);
+
+		c.bt_q8 = FLRC_TX_BT_0_5;
+		zassert_true(flrc_tx_check(&tx, &c, pay, sizeof(pay), MAXN) > 0, "FLRC %u b/s fits 5 MS/s", flrc_rates[i]);
+	}
+	struct flrc_tx_cfg g = stream_cfg(FLRC_PHY_MODE_GFSK, 2000000, 4096);
+
+	zassert_equal(flrc_tx_check(&tx, &g, pay, sizeof(pay), MAXN), -ERANGE, "GFSK 2 Mb/s h 1.0 does not");
+	g = stream_cfg(FLRC_PHY_MODE_GFSK, 2000000, 2048);
+	zassert_equal(flrc_tx_check(&tx, &g, pay, sizeof(pay), MAXN), -ERANGE, "GFSK 2 Mb/s h 0.5 does not");
+	g = stream_cfg(FLRC_PHY_MODE_GFSK, 1000000, 4096);
+	zassert_true(flrc_tx_check(&tx, &g, pay, sizeof(pay), MAXN) > 0, "GFSK 1 Mb/s h 1.0 does (edge 2 MHz)");
+	g.if_hz = 1300000;
+	zassert_equal(flrc_tx_check(&tx, &g, pay, sizeof(pay), MAXN), -ERANGE, "the same at IF 1.3 MHz does not");
+	g.if_hz = -1300000;
+	zassert_equal(flrc_tx_check(&tx, &g, pay, sizeof(pay), MAXN), -ERANGE, "negative IF counts by its size");
+}
+
+ZTEST(flrc_tx, test_check_prerender_size)
+{
+	static uint8_t pay[FLRC_PHY_MAX_PAYLOAD];
+	struct flrc_tx_cfg c = stream_cfg(FLRC_PHY_MODE_FLRC, 260000, 0);
+	int n;
+
+	c.phy.header = false;
+	c.phy.length = 127;
+	n = flrc_tx_check(&tx, &c, pay, 127, MAXN);
+	zassert_true(n > 20000 && n < 30000, "127 B at 0.26 Mb/s: %d samples", n);
+	zassert_equal(flrc_tx_check(&tx, &c, pay, 127, (size_t)n - 1U), -ENOSPC, "one sample short");
+	zassert_equal(tx.nbits, 0U, "a refused frame renders nothing");
+	zassert_equal(flrc_tx_render(&tx, frame, 16), 0U);
+	zassert_equal(flrc_tx_check(&tx, &c, pay, 127, (size_t)n), n, "exactly enough");
+	zassert_equal(flrc_tx_render(&tx, frame, 16), 16U, "a pass leaves the frame ready");
+	/* the largest frame of all: GFSK 255 B at 125 kb/s */
+	c = stream_cfg(FLRC_PHY_MODE_GFSK, 125000, 2048);
+	c.phy.sync[0].len = 5;
+	n = flrc_tx_check(&tx, &c, pay, 255, 1U << 20);
+	zassert_true(n > 80000 && n < 100000, "255 B at 125 kb/s: %d samples", n);
+}
