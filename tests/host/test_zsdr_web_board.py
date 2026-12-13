@@ -269,7 +269,10 @@ class Tab:
         return self.page.evaluate("window.zsdr && window.zsdr.stats ? JSON.parse(JSON.stringify(window.zsdr.stats)) : null")
 
     def rows(self):
-        return self.page.evaluate("window.zsdr ? window.zsdr.rows : -1")
+        try:
+            return self.page.evaluate("window.zsdr ? window.zsdr.rows : -1")
+        except PlaywrightError:  # a refused load can still be navigating to its error page
+            return -1
 
     def wait_rows_advance(self, timeout_s=ROW_WAIT_S, minimum_rows=ROWS_PER_S_MIN):
         """Seconds until `minimum_rows` more rows arrived, None on timeout."""
