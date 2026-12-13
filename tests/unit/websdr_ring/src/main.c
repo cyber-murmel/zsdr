@@ -439,6 +439,20 @@ ZTEST(websdr_ring, test_msg_closes_when_the_fifo_runs_empty)
 	zassert_equal(ws_patches, 2U);
 }
 
+ZTEST(websdr_ring, test_msg_open_keeps_its_next_segment_from_the_drop_of_the_oldest)
+{
+	msg_reset(64);
+	msg_produce(pool.free_n[RS_DATA], 1);
+	while (pool.rd_n > 1U) {
+		msg_pop();
+	}
+	zassert_true(pool.node_open, "the last pop saw a next segment");
+	zassert_equal(rs_take(&pool), -1, "dropping the only queued segment would leave the message open for good");
+	zassert_equal(pool.rd_n, 1U);
+	msg_pop();
+	zassert_false(pool.node_open);
+}
+
 ZTEST(websdr_ring, test_msg_cap_one_is_a_message_per_segment)
 {
 	msg_reset(1);

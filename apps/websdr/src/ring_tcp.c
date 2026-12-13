@@ -70,7 +70,8 @@ int rs_take(struct rs_pool *pool)
 
 	if (pool->free_n[RS_DATA] != 0U) {
 		id = pool->free_[RS_DATA][--pool->free_n[RS_DATA]];
-	} else if (pool->rd_n != 0U) {
+	} else if (pool->rd_n > (pool->node_open ? 1U : 0U)) {
+		/* an open message keeps its next segment: without it the message could not be closed */
 		id = pool->rd[pool->rd_head];
 		pool->rd_head = (uint16_t)((pool->rd_head + 1U) % RS_MAX_SLOTS);
 		pool->rd_n--;
