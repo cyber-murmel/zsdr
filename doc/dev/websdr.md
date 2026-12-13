@@ -1,0 +1,156 @@
+# Browser SDR (websdr)
+
+<!-- nav-start -->
+Previous: [Code placement](code-placement.md) · Up: [Reference](index.md) · Next: [Chip notes](chips.md)
+<!-- nav-end -->
+
+Status: in development, measured on one CoreBoard on 2026-12-10. The app is not yet in a release.
+
+`apps/websdr` turns the ESP32-S31 CoreBoard into a browser SDR. Read this page to build and install it, run the tests without a board, and follow the wire protocol and the throughput limits.
+
+## Overview
+
+The board runs an HTTP server on port 80. It serves the web page (spectrum, waterfall, tune, rate and gain controls) from a USB stick or from `/FLASH:`. The browser takes samples over the WebSocket `/iq`. Control goes the other way as JSON text frames on the same socket. `GET /info` lists what the radio can do.
+
+| Part | Where | Job |
+|---|---|---|
+| `radio.c` | `apps/websdr/src` | settings, the thread that runs the `diag16` ring |
+| `stream.c`, `pack.c` | `apps/websdr/src` | ring nodes to VRT packets and messages, sender thread, one client at a time |
+| `ctl.c` | `apps/websdr/src` | parse control JSON, build ack, error and `/info` |
+| `usb_disk.c` | `apps/websdr/src` | USB host MSC volume `/USB:`, the `websdr` shell commands |
+| `netsvc.c` | `apps/websdr/src` | the MCUmgr arm gate for file upload |
+| `www/` | `apps/websdr` | page, `fft.js` (JS FFT), a worker, `vrt.js` (packet parser) |
+| `tools/` | `apps/websdr` | `install_www.py`, `mock_server.py`, `vrt_build.py` |
+
+`pack.c` and `ctl.c` are pure C without Zephyr, so the unit tests cover them. The packet code comes from `apps/vrt_49_2` (`vrt_pkt.c`, `vrt_cmd.c`).
+
+The page is served from `/USB:/www` when a stick is mounted, else from `/FLASH:/www`. The USB host MSC class lives in the Zephyr fork (`subsys/usb/host/class/usbh_msc.c`). A stick may be formatted FAT32 with the shell command `websdr mkfs yes`, which erases it.
+
+## Build, flash and install the page
+
+Run in the dev shell (`nix-shell shell.nix`) from the repository root. Use `.claude/coord/wt.sh` in a worktree.
+
+```
+west build -b esp32s31_function_coreboard/esp32s31/hpcore apps/websdr -d build-clanker/esp32s31_function_coreboard/websdr-app --sysbuild
+west flash -d build-clanker/esp32s31_function_coreboard/websdr-app
+```
+
+`sample.yaml` has the build-only case `zsdr.websdr.build`. Image setup lives in `prj.conf`, `socs/esp32s31_hpcore.conf` and `net_override.conf`, applied after the shared network and MCUmgr settings.
+
+To install the page, copy `www/` with `.gz` copies of the text files next to the originals. The Zephyr HTTP server picks a `.gz` by `Accept-Encoding`.
+
+```
+python3 apps/websdr/tools/install_www.py /run/media/USB/www    # stick on the PC
+python3 apps/websdr/tools/install_www.py /tmp/stage            # stage for MCUmgr
+```
+
+Without a stick, stage the files, arm MCUmgr on the board shell, upload and copy:
+
+```
+mcumgr arm 30                      # board shell: answer MCUmgr for 30 minutes
+west mcumgr -t 'fe80::...%enp2s0' fs put /tmp/stage/index.html /FLASH:/www/index.html   # per file, IPv6 only
+websdr cp                          # board shell: /FLASH:/www to /USB:/www
+```
+
+`websdr www` prints the directory in use, `websdr ls [path]` lists a directory.
+
+## Run and test without a board
+
+The mock server stands in for the board: static files, `/info`, and `/iq` with a synthetic tone in noise, paced in real time. It needs `websockets` and `numpy`.
+
+```
+python3 apps/websdr/tools/mock_server.py --port 8080 [--rate 1250000] [--tone 125000]
+pytest -q tests/host/test_websdr_mock.py        # contract: files, /info, epoch, packets, install_www
+scripts/run-unit-tests.sh -s tests/unit/websdr_pack   # pack.c and ctl.c on native_sim
+```
+
+The browser test runs the page in headless Chromium against the mock server, or against a board with `WEBSDR_URL=http://<board>/`. It needs Playwright and is skipped without it. Its header holds the working NixOS command with `PLAYWRIGHT_BROWSERS_PATH`. It reads `window.websdrStats` after about 5 s and checks the delivered rate (within 5 %), no gaps and the peak at the tone bin.
+
+## Wire protocol
+
+`/info` returns JSON: `board`, `fw`, `proto`, `rates` (samples per second), `formats` (`"8+8"`), `freq_min_hz`, `freq_max_hz` and `gains`. The tuning range is 2200 to 2900 MHz.
+
+### Data
+
+One WebSocket message holds whole VRT 49.2 packets back to back. The board packs four data packets per message, which is 16 KB. The mock packs more per message, so a client reads packet sizes from the header and not from a constant.
+
+| Field | Value |
+|---|---|
+| Data packet | type 1 (data with stream ID), 20 byte header, payload, 4 byte trailer |
+| Payload | 4080 bytes of 8+8 bit items (signed I, then Q) |
+| Header | packet count (4 bit), stream ID 1, integer and fractional time stamp |
+| Trailer | bit 24 and bit 12: sample loss |
+
+The time stamp counts samples since boot at the current rate. The 4 bit packet count and the time stamp make a gap visible even when the loss bit is lost.
+
+### Context packets and the epoch
+
+A context packet (type 4) carries bandwidth, center frequency (Q44.20 Hz), gain (Q9.7), sample rate, the state and event word and the payload format. Its first fields hold the change indicator.
+
+The low 8 bits of the state and event word are the settings epoch. Every change of tune, rate, gain or start and stop starts a new generation of the settings, and the epoch is its low 8 bits. A context goes out first on connect, right after each change, and once a second. The page applies a context to the data that follow it, and ignores data of an older epoch.
+
+The board drops messages of an older generation instead of sending them, so no packet after a context carries the old settings.
+
+### Sample loss
+
+Two cases set the loss bit in the trailer of the next packet:
+
+- No buffer is free: the sink drops the ring node unpacked.
+- The sender skipped messages: it sees a gap in the message sequence number and marks the first packet after it (`ws_pack_mark_loss`).
+
+A gap in the sample index does the same inside `ws_pack_add`.
+
+### Control
+
+Control frames are JSON text on the same socket. Each valid frame is acknowledged with the epoch that holds the change. A bad frame gets an error.
+
+| Request | Answer |
+|---|---|
+| `{"op":"tune","hz":2437000000}` | `{"op":"ack","epoch":N}` |
+| `{"op":"rate","sps":1250000}` (a rate of `/info`) | ack |
+| `{"op":"gain","db":30}` or `{"op":"gain","db":"auto"}` | ack |
+| `{"op":"start"}`, `{"op":"stop"}` | ack |
+| anything out of range or unknown | `{"op":"err","msg":"..."}` |
+
+The ack is sent before the context of the new settings. Only one client holds the stream at a time: a second connection is refused.
+
+## Throughput
+
+Numbers are measured (M) on one CoreBoard on 2026-12-10 against a Linux host over Ethernet. The unit is delivered MS/s of complex samples.
+
+| Setting | Result |
+|---|---|
+| Default rate | 1.25 MS/s (M): 1.244 to 1.250 delivered, 0 to 5 loss flags per 60 s |
+| 1 MS/s | clean (M) |
+| 1.6 MS/s | nearly clean (M), 0 to 6 loss flags per 60 s |
+| 2.0 MS/s requested | 1.86 to 1.94 delivered with the tuning below (M) |
+| 2.5 MS/s requested | 1.58 delivered after the thread pinning (M) |
+
+The ceiling is the TCP send path, not the radio. The CPU is not saturated (cpu0 83 % idle, cpu1 36 % busy at 2.5 MS/s requested). The Zephyr TCP connection lock serializes about 400 us per segment (M): the sender takes about 307 us (copy into the send queue 51, copy for the segment 30, software checksum 43, Ethernet send 92, other about 74) and each ACK about 95 us. The receive thread waits about 416 us per ACK on that lock, so the MAC misses ACKs.
+
+### Network tuning
+
+`apps/websdr/net_override.conf` and `CMakeLists.txt` hold the settings, each measured by A/B on 2026-12-10:
+
+- `ETH_DWMAC_RX_FAST`, `ETH_DWMAC_TX_FAST` and `ETH_DWMAC_TX_RAMFUNC` put the driver fast paths in internal RAM, and `NET_TCP_WORKER_PRIO=8` raises the TCP worker. With `-O2` they lift 2.0 MS/s requested from about 1.6 to 1.86 to 1.94 delivered. `-O2` alone gave 1.63.
+- `-O2` applies to the `subsys__net__ip` and `drivers__ethernet` libraries only. The image stays `-Os`, because a `-O2` image does not fit below the sample ring.
+- TX network buffers and the message buffers sit in PSRAM. A larger RX ring (8 or 16 descriptors) and a 65535 window made it worse, because each extra ACK takes the lock the sender needs.
+- `NET_TCP_MAX_SEND_WINDOW_SIZE=24576` and `NET_TCP_INIT_RETRANSMISSION_TIMEOUT=100` set the window and the first timeout. Fast retransmit is active, and a shorter timeout did not help.
+- The Zephyr fork carries a fix in `subsys/net/ip/tcp.c`: the MSS option check reset the found MSS on every segment with options, so a Linux peer that sent timestamps dropped the MSS to 536 and capped the rate near 1 MS/s.
+- The radio thread runs on cpu1 and the network threads on cpu0 (pinning still being committed). It lifted the overload case at 2.5 MS/s requested from about 1.2 to 1.58 delivered.
+
+Open: the host counts many out-of-order segments (7 to 17 %), but the board resent only 69 segments in one run. The reordering is not retransmission and its cause is open (2026-12-10).
+
+### Planned: ring sender
+
+A TCP ring sender is being designed (2026-12-10). It keeps the frames in a ring for retransmission and sends them decoupled from ACK processing, so the connection lock no longer serializes sending and ACKs. It replaces the earlier plan to patch the copy and checksum in `tcp.c` and to open two parallel WebSockets, which stays a fallback. Nothing of it is in the tree yet.
+
+## See also
+
+- [Rate measurements](rate-measurements.md): the bench log behind the sample rates and transports.
+- [Code placement](code-placement.md): why the buffers sit in PSRAM and the hot paths in internal RAM.
+- [Testing](testing.md): the five test tiers.
+
+<!-- nav-start -->
+Previous: [Code placement](code-placement.md) · Up: [Reference](index.md) · Next: [Chip notes](chips.md)
+<!-- nav-end -->

@@ -133,7 +133,8 @@ KIND_TABLE = {
 }
 # doc/dev pages by name prefix (first match wins)
 DEV_PREFIXES = (("dma-chains", "roadmap"), ("s31-link", "design"), ("txs", "design"),
-                ("network-services", "design"), ("testing", "other"), ("registers-", "generated"))
+                ("network-services", "design"), ("websdr", "design"),
+                ("testing", "other"), ("registers-", "generated"))
 PLACEHOLDER = re.compile(r"Placeholder: conf\.py replaces this page's source with (\S+?)\.?\s*$", re.M)
 
 
