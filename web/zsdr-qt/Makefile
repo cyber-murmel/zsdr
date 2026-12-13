@@ -19,7 +19,8 @@ all: dist/index.html
 web:
 	$(MAKE) -C $(WEB) all
 
-$(BUILD)/build.ninja: CMakeLists.txt
+# The QML files are inputs too: the import scan (the plugins linked into the wasm) runs in the configure step.
+$(BUILD)/build.ninja: CMakeLists.txt $(wildcard qml/*.qml)
 	$(QT_CMAKE) -S . -B $(BUILD) -G Ninja
 
 $(BUILD)/zsdr_qt.wasm: $(BUILD)/build.ninja $(SOURCES)
