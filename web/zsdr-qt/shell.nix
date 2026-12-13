@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# zsdr-qt toolchain, from the channel (no flakes): Qt for WebAssembly (built once from source, about an hour,
+# see nix/qt-wasm.nix), emscripten, the host Qt tools and the Python test set of web/zsdr-web/shell.nix.
+#   nix-shell web/zsdr-qt/shell.nix --run 'qt-cmake -S web/zsdr-qt/hello -B build-clanker/zsdr-qt/hello -G Ninja'
+#   nix-shell web/zsdr-qt/shell.nix --run 'cmake --build build-clanker/zsdr-qt/hello'
+#   PW=$(nix-build '<nixpkgs>' -A playwright-driver.browsers --no-out-link)
+#   PLAYWRIGHT_BROWSERS_PATH=$PW PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS=true \
+#     nix-shell web/zsdr-qt/shell.nix --run 'python3 -m pytest -q tests/host/test_zsdr_qt_hello.py'
+# qt-cmake is the one of the WebAssembly Qt; the host Qt is reached through QT_HOST_PATH.
+{ pkgs ? import <nixpkgs> { } }:
+let
+  qtWasm = import ./nix/qt-wasm.nix { inherit pkgs; };
+in
+pkgs.mkShell {
+  packages = [
+    qtWasm
+    pkgs.emscripten
+    pkgs.cmake
+    pkgs.ninja
+    pkgs.nodejs
+    (pkgs.python3.withPackages (p: [ p.numpy p.pytest p.websockets p.playwright ]))
+  ];
+  EMSDK = "${qtWasm.emsdk}";
+  QT_HOST_PATH = "${qtWasm.hostQt}";
+  shellHook = ''
+    export EM_CACHE=''${EM_CACHE:-$HOME/.cache/zsdr-qt-em-cache}
+    if [ ! -d "$EM_CACHE" ]; then
+      mkdir -p "$(dirname "$EM_CACHE")"
+      cp -r ${pkgs.emscripten}/share/emscripten/cache "$EM_CACHE"
+      chmod -R u+w "$EM_CACHE"
+    fi
+  '';
+}
