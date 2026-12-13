@@ -16,3 +16,12 @@ config ZSDR_SDRDSP_PIE_KERN
 	  sum on the S3's vector unit, with their bit exact C models (sdrdsp_pie_model.c) and the
 	  begin/end that takes the unit. Selected by the modems that use the kernels
 	  (ZSDR_LORA_PIE_KERN).
+
+config ZSDR_SDRDSP_GATE
+	bool "Burst gate, span classifier and gate servo"
+	depends on ZSDR_SDRDSP
+	help
+	  lib/sdrdsp/sdrdsp_gate.c, sdrdsp_class.c and sdrdsp_servo.c: a power gate with hysteresis
+	  that cuts a sample stream into bursts, the classifier that drops spans which cannot be
+	  frames (length window, constant envelope) and the servo of the gate's open threshold.
+	  Selected by the receivers that use them (APP_RX_GATE of apps/flrc).
