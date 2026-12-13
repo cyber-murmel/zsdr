@@ -46,10 +46,12 @@ jobs:
             platforms: -p why2025_badge/esp32c6/hpcore -p why2025_badge/esp32p4/hpcore
             toolchains: riscv64-zephyr-elf
             twister-args: --build-only --short-build-path
+            esp-as: true
           - name: Build esp32p4_function_ev_board
             platforms: -p esp32p4_function_ev_board/esp32c6/hpcore -p esp32p4_function_ev_board/esp32p4/hpcore
             toolchains: riscv64-zephyr-elf
             twister-args: --build-only --short-build-path
+            esp-as: true
           - name: Build waveshare_esp32c5_zero
             platforms: -p waveshare_esp32c5_zero/esp32c5/hpcore
             toolchains: riscv64-zephyr-elf
@@ -108,7 +110,7 @@ jobs:
         run: make -C modules/micropython/mpy-cross USER_C_MODULES= FROZEN_MANIFEST=
 
       # Espressif's assembler for the PIE kernels (vrt_49_2's CONFIG_ZSDR_TXS_PIE on the
-      # ESP32-S31): the release default.nix pins (riscv32-esp-binutils), checked against its hash.
+      # ESP32-S31, zdsp and zsdr_pfbq on the ESP32-P4 and the S31): the release default.nix pins (riscv32-esp-binutils), checked against its hash.
       # Only as and the per-PIE-version assemblers it runs (hard links into the inner bin/).
       - name: Espressif assembler (cache)
         if: ${{ matrix.esp-as }}
