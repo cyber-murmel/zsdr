@@ -3,12 +3,14 @@
 """Host stand-in for the board's web side: static files, GET /info and the WebSocket /iq with a
 synthetic complex tone in noise as VRT 49.2 packets, paced in real time (needs `websockets`).
 
-  mock_server.py [--port 8080] [--www DIR] [--rate 1250000] [--tone 125000]
+  mock_server.py [--port 8080] [--www DIR] [--rate 1250000] [--tone 125000] [--burst -200000]
                 [--pkt-bytes 1360] [--pkts-per-msg 1]
 
 Control (text JSON): tune, rate, gain, start, stop. Each setting change bumps the settings epoch, answers
 {"op":"ack","epoch":N} and sends a context packet carrying it. A context also goes out at connect and
-every second. /info carries an extra "tone_hz" so a test knows where the peak belongs."""
+every second. Besides the tone the signal has short FSK bursts (100 to 400 us, mean gap 0.25 s) around
+the burst offset, scheduled by sample index. /info carries the extra "tone_hz" and "burst_hz" so a test
+knows where the peaks belong."""
 import argparse
 import asyncio
 import json
@@ -32,11 +34,26 @@ GAINS = ["auto", 0, 10, 20, 30, 40, 50, 60, 71]
 PKT_BYTES = 1360           # payload bytes of a data packet: one TCP segment of 20 + 1360 + 4 + 4 (WebSocket header) = 1388
 PKTS_PER_MSG = 1           # one packet per WebSocket message, as the board's ring sender (tmp/websdr ring design)
 PS = 10**12
+DEFAULT_WWW = Path(__file__).resolve().parents[3] / "web" / "zsdr-web" / "dist"
+BURST_MEAN_GAP_S = 0.25
+BURST_MIN_S, BURST_MAX_S = 100e-6, 400e-6
+BURST_SYMBOL_S = 4e-6
+BURST_DEVIATION_HZ = 50e3
+BURST_AMPLITUDE = 64       # int8 counts, like the tone: half of full scale
+
+
+def make_burst(rate, length, center_hz, rng):
+    """A continuous-phase FSK burst of `length` samples around `center_hz`, complex, amplitude 1."""
+    samples_per_symbol = max(1, round(BURST_SYMBOL_S * rate))
+    symbols = rng.choice([-1.0, 1.0], size=-(-length // samples_per_symbol))
+    inst_hz = center_hz + BURST_DEVIATION_HZ * np.repeat(symbols, samples_per_symbol)[:length]
+    return np.exp(2j * np.pi * np.cumsum(inst_hz) / rate)
 
 
 def info(a):
     return {"board": "websdr-mock", "fw": "mock-1", "proto": "1.0", "rates": RATES, "formats": ["8+8"],
-            "freq_min_hz": FMIN, "freq_max_hz": FMAX, "gains": GAINS, "tone_hz": a.tone}
+            "freq_min_hz": FMIN, "freq_max_hz": FMAX, "gains": GAINS, "tone_hz": a.tone,
+            "burst_hz": a.burst}
 
 
 class Session:
@@ -50,6 +67,7 @@ class Session:
 
     def restart(self):
         self.n0 = 0                       # samples sent since the (re)start of the time base
+        self.burst = None                 # (first sample index, complex waveform) of the next burst
         self.t0 = time.monotonic()
         self.base_ps = int(time.time()) * PS
 
@@ -63,12 +81,36 @@ class Session:
         self.ccount = (self.ccount + 1) & 15
         return pkt
 
+    def next_burst(self, after_n):
+        start = after_n + int(self.rng.exponential(BURST_MEAN_GAP_S) * self.rate)
+        length = int(self.rng.uniform(BURST_MIN_S, BURST_MAX_S) * self.rate)
+        self.burst = (start, make_burst(self.rate, length, self.a.burst, self.rng))
+
+    def add_bursts(self, iq, n):
+        """Add the bursts that overlap samples n0 .. n0 + n of the block (interleaved I,Q floats)."""
+        end_n = self.n0 + n
+        while True:
+            if self.burst is None:
+                self.next_burst(self.n0)
+            start, wave = self.burst
+            if start >= end_n:
+                return
+            first, last = max(start, self.n0), min(start + len(wave), end_n)
+            if last > first:
+                part = BURST_AMPLITUDE * wave[first - start:last - start]
+                iq[2 * (first - self.n0):2 * (last - self.n0):2] += part.real
+                iq[2 * (first - self.n0) + 1:2 * (last - self.n0):2] += part.imag
+            if start + len(wave) > end_n:
+                return
+            self.next_burst(start + len(wave))
+
     def block(self, n):
-        """n samples of the tone (amplitude 0.5 of full scale) plus noise, int8 I,Q."""
+        """n samples of the tone (amplitude 0.5 of full scale), the bursts and noise, int8 I,Q."""
         t = (np.arange(self.n0, self.n0 + n) % self.rate) / self.rate
         ph = 2 * np.pi * self.a.tone * t
         iq = np.empty(2 * n)
         iq[0::2], iq[1::2] = 64 * np.cos(ph), 64 * np.sin(ph)
+        self.add_bursts(iq, n)
         iq += self.rng.normal(0, 1.5, 2 * n)
         return np.clip(np.round(iq), -128, 127).astype(np.int8).tobytes()
 
@@ -165,7 +207,7 @@ def make_handlers(a):
         f = (www / rel).resolve()
         if www not in f.parents and f != www or not f.is_file():
             return Response(404, "Not Found", Headers({"Content-Type": "text/plain"}), b"not found\n")
-        ctype = mimetypes.guess_type(f.name)[0] or "application/octet-stream"
+        ctype = "application/wasm" if f.suffix == ".wasm" else mimetypes.guess_type(f.name)[0] or "application/octet-stream"
         return Response(200, "OK", Headers({"Content-Type": ctype, "Cache-Control": "no-store"}), f.read_bytes())
 
     current = []   # the live session: the newest client wins, as on the board
@@ -198,9 +240,10 @@ def parser():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8080)
-    p.add_argument("--www", default=str(Path(__file__).resolve().parents[1] / "www"))
+    p.add_argument("--www", default=str(DEFAULT_WWW))
     p.add_argument("--rate", type=int, default=1250000, choices=RATES)
     p.add_argument("--tone", type=float, default=125000.0)
+    p.add_argument("--burst", type=float, default=-200000.0, help="centre of the FSK bursts, Hz from the tuned frequency")
     p.add_argument("--pkt-bytes", type=int, default=PKT_BYTES, help="payload bytes of a data packet (multiple of 4)")
     p.add_argument("--pkts-per-msg", type=int, default=PKTS_PER_MSG, help="data packets per WebSocket message")
     return p

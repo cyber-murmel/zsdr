@@ -1,0 +1,144 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""zsdr-web in headless Chromium (Playwright) against the mock server: the page, the wasm core, the WebGL
+views and the board contract end to end. The mock carries a CW tone and short FSK bursts at known offsets
+(/info tone_hz, burst_hz); the bursts are shorter than one row, so they must show in the max row and stay
+small in the mean row.
+
+Working command (NixOS, from the repository root):
+  PW=$(nix-build '<nixpkgs>' -A playwright-driver.browsers --no-out-link)
+  PLAYWRIGHT_BROWSERS_PATH=$PW PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS=true \\
+    nix-shell web/zsdr-web/shell.nix --run 'python3 -m pytest -q tests/host/test_zsdr_web_browser.py'
+"""
+
+import re
+import subprocess
+import sys
+import time
+
+import pytest
+
+from conftest import REPO
+from zsdr_web_dist import build_dist
+import websdr_margins as wm
+
+pytest.importorskip("playwright")
+pytest.importorskip("websockets")
+from playwright.sync_api import sync_playwright  # noqa: E402
+
+RATE_SPS = 2500000
+FFT_SIZE = 1024
+GL_ARGS = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"]
+MAX_OVER_MEAN_DB = 15         # a burst of under half a frame inside a row of about 40 frames
+BURST_HALF_WIDTH_BINS = 30
+QUIET_BINS = slice(700, 900)  # away from the tone and the burst
+WINDOW_S = 10
+
+
+@pytest.fixture(scope="module")
+def mock_url():
+    build_dist()
+    proc = subprocess.Popen([sys.executable, str(REPO / "apps/websdr/tools/mock_server.py"), "--port", "0",
+                             "--rate", str(RATE_SPS)], stdout=subprocess.PIPE, text=True)
+    port = re.search(r":(\d+)/", proc.stdout.readline()).group(1)
+    yield f"http://127.0.0.1:{port}/"
+    proc.terminate()
+    proc.wait(5)
+
+
+@pytest.fixture(scope="module")
+def page(mock_url):
+    with sync_playwright() as pw:
+        try:
+            browser = pw.chromium.launch(args=GL_ARGS)
+        except Exception as error:   # no browser installed
+            pytest.skip(f"no chromium: {str(error)[:100]}")
+        page = browser.new_page()
+        page.errors = []
+        page.on("pageerror", lambda error: page.errors.append(str(error)))
+        page.goto(f"{mock_url}#rate={RATE_SPS}&fft={FFT_SIZE}&rps=60&window=1&running=1")
+        page.wait_for_function("window.zsdr && window.zsdr.stats && window.zsdr.stats.contexts > 0", timeout=15000)
+        yield page
+        browser.close()
+
+
+def stats(page):
+    return page.evaluate("JSON.parse(JSON.stringify(window.zsdr.stats))")
+
+
+def wait_for_stat(page, expression, timeout_ms=10000):
+    page.wait_for_function(f"(() => {{ const s = window.zsdr.stats; return {expression}; }})()", timeout=timeout_ms)
+
+
+def test_page_loads_with_board_info(page):
+    info = page.evaluate("window.zsdr.info")
+    assert page.locator("#rate option").count() == len(info["rates"])
+    assert page.locator("#gain option").count() == len(info["gains"])
+    assert "websdr-mock" in page.locator("#board").inner_text()
+    assert not page.errors, page.errors
+
+
+def test_rows_advance_and_the_tone_is_at_its_bin(page):
+    info = page.evaluate("window.zsdr.info")
+    first = page.evaluate("window.zsdr.rows")
+    time.sleep(1)
+    assert page.evaluate("window.zsdr.rows") - first > 20
+    row = page.evaluate("Array.from(window.zsdr.last_mean)")
+    expected_bin = FFT_SIZE // 2 + round(info["tone_hz"] / RATE_SPS * FFT_SIZE)
+    assert abs(max(range(len(row)), key=row.__getitem__) - expected_bin) <= 1
+
+
+def collect_rows(page, seconds):
+    """(max_db, mean_db) of every row batch received during `seconds`; batches of one row at 60 rows/s."""
+    page.evaluate("""() => { window.__rows = []; window.zsdr.row_listeners.push((m) => {
+        for (let r = 0; r < m.count; r++) window.__rows.push([Array.from(m.max.subarray(r * m.bins, (r + 1) * m.bins)),
+          Array.from(m.mean.subarray(r * m.bins, (r + 1) * m.bins))]); }); }""")
+    time.sleep(seconds)
+    rows = page.evaluate("window.__rows")
+    page.evaluate("window.zsdr.row_listeners.length = 0")
+    return rows
+
+
+def test_burst_shorter_than_a_row_shows_in_max_not_in_mean(page):
+    info = page.evaluate("window.zsdr.info")
+    centre = FFT_SIZE // 2 + round(info["burst_hz"] / RATE_SPS * FFT_SIZE)
+    bursts = slice(centre - BURST_HALF_WIDTH_BINS, centre + BURST_HALF_WIDTH_BINS)
+    rows = collect_rows(page, 5)
+    assert len(rows) > 100
+    gaps = [max(m[i] - a[i] for i in range(bursts.start, bursts.stop)) for m, a in rows]
+    assert sum(g > MAX_OVER_MEAN_DB for g in gaps) >= 3, sorted(gaps)[-10:]
+    quiet = [max(m[i] - a[i] for i in range(QUIET_BINS.start, QUIET_BINS.stop)) for m, a in rows]
+    assert max(quiet) < MAX_OVER_MEAN_DB, max(quiet)
+
+
+def test_status_bar_shows_dsp_load(page):
+    page.wait_for_function("document.getElementById('status-dsp').textContent.match(/DSP \\d+ %/)")
+    assert re.search(r"DSP \d+ %", page.locator("#status-dsp").inner_text())
+    assert "MS/s" in page.locator("#status-rate").inner_text()
+
+
+def test_every_sample_lands_in_a_frame_and_the_stream_is_clean(page):
+    before = stats(page)
+    time.sleep(WINDOW_S)
+    after = stats(page)
+    measured = {"msps": (after["samples"] - before["samples"]) / WINDOW_S / 1e6, "lost": after["loss"],
+                "gaps": after["gaps"]}
+    fails = wm.check_stream(measured, RATE_SPS, 0, wm.MOCK)
+    assert not fails, (fails, before, after)
+    assert after["parse_errors"] == 0 and after["frames_dropped"] == 0, after
+    in_frames = (after["frames_analysed"] + after["frames_dropped"]) * FFT_SIZE
+    unframed = after["samples"] - after["samples_gated"] - in_frames
+    assert 0 <= unframed < 2 * FFT_SIZE, after   # a partial frame and a partial packet remain
+
+
+def test_tune_and_rate_round_trip_with_the_epoch(page):
+    epoch = stats(page)["epoch"]
+    page.fill("#freq", "2412")
+    page.dispatch_event("#freq", "change")
+    wait_for_stat(page, f"s.epoch !== {epoch} && s.freq_hz === 2412e6")
+    epoch = stats(page)["epoch"]
+    page.select_option("#rate", "2000000")
+    wait_for_stat(page, f"s.epoch !== {epoch} && s.rate_hz === 2e6")
+    time.sleep(1)
+    assert stats(page)["parse_errors"] == 0
+    assert "2412.000 MHz" in page.locator("#status-context").inner_text()
+    assert not page.errors, page.errors

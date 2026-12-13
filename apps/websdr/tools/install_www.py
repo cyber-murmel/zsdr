@@ -7,7 +7,7 @@ import gzip
 import shutil
 from pathlib import Path
 
-COMPRESSIBLE = {".html", ".js", ".css", ".json", ".svg", ".txt"}
+COMPRESSIBLE = {".wasm", ".html", ".js", ".css", ".json", ".svg", ".txt"}
 
 
 def install(src, dst):
@@ -30,7 +30,7 @@ def install(src, dst):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("target", help="directory to write, e.g. /run/media/USB/www")
-    ap.add_argument("--www", default=str(Path(__file__).resolve().parents[1] / "www"))
+    ap.add_argument("--www", default=str(Path(__file__).resolve().parents[3] / "web" / "zsdr-web" / "dist"))
     a = ap.parse_args()
     for p in install(a.www, a.target):
         print(p)

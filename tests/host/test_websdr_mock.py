@@ -13,18 +13,25 @@ import urllib.request
 import pytest
 
 from conftest import REPO
+from zsdr_web_dist import build_dist
 
 pytest.importorskip("websockets")
 pytest.importorskip("numpy")
 from websockets.sync.client import connect  # noqa: E402
 
 TOOLS = REPO / "apps/websdr/tools"
-WWW = REPO / "apps/websdr/www"
 RATE = 1000000
+TONE_AMPLITUDE = 64
+BURST_THRESHOLD = 32          # |sample minus tone| over this is a burst (amplitude 64, noise sigma 1.5)
 
 
 @pytest.fixture(scope="module")
-def mock():
+def www():
+    return build_dist()
+
+
+@pytest.fixture(scope="module")
+def mock(www):
     p = subprocess.Popen([sys.executable, str(TOOLS / "mock_server.py"), "--port", "0", "--rate", str(RATE)],
                          stdout=subprocess.PIPE, text=True)
     m = re.search(r":(\d+)/", p.stdout.readline())
@@ -58,11 +65,12 @@ def context_fields(pkt):
     return q(9), q(12), struct.unpack(">h", struct.pack(">H", w[11] & 0xFFFF))[0] / 128, w[14] & 0xFF
 
 
-def test_static_and_info(mock):
-    for name, ctype in (("/", "text/html"), ("/main.js", "javascript"), ("/style.css", "text/css")):
+def test_static_and_info(mock, www):
+    for name, ctype in (("/", "text/html"), ("/main.js", "javascript"), ("/style.css", "text/css"),
+                        ("/zsdr_core.wasm", "application/wasm")):
         r = get(mock, name)
         assert ctype in r.headers["Content-Type"]
-    assert get(mock, "/").read() == (WWW / "index.html").read_bytes()
+    assert get(mock, "/").read() == (www / "index.html").read_bytes()
     with pytest.raises(urllib.error.HTTPError) as e:
         get(mock, "/nope")
     assert e.value.code == 404
@@ -72,6 +80,7 @@ def test_static_and_info(mock):
     assert info["proto"] == "1.0" and info["formats"] == ["8+8"]
     assert 2000000 in info["rates"] and info["freq_min_hz"] == 2200000000 and info["freq_max_hz"] == 2900000000
     assert "auto" in info["gains"]
+    assert info["tone_hz"] == 125000.0 and info["burst_hz"] == -200000.0
 
 
 def test_control_round_trip(mock):
@@ -133,6 +142,44 @@ def test_data_packets(mock):
         last_count, last_t = count, t
 
 
+def read_samples_after_start(ws, count):
+    """The first `count` complex samples of the stream after a start (sample index 0 is the time base)."""
+    import numpy as np
+    ws.send(json.dumps({"op": "start"}))
+    chunks, have = [], 0
+    while have < count:
+        m = ws.recv(timeout=5)
+        if not isinstance(m, bytes):
+            continue
+        for typ, _, pkt in packets(m):
+            if typ == 1:
+                raw = np.frombuffer(pkt[20:-4], dtype=np.int8).astype(float)
+                chunks.append(raw[0::2] + 1j * raw[1::2])
+                have += len(chunks[-1])
+    return np.concatenate(chunks)[:count]
+
+
+def run_lengths(flags):
+    """Lengths of the runs of True in a boolean array."""
+    import numpy as np
+    edges = np.diff(np.concatenate(([0], flags.astype(int), [0])))
+    return np.flatnonzero(edges < 0) - np.flatnonzero(edges > 0)
+
+
+def test_bursts_are_short_and_random(mock):
+    """Besides the tone the stream has bursts of 100 to 400 us: with the tone removed their envelope is
+    what is left, one run of samples above the threshold per burst."""
+    import numpy as np
+    seconds = 3
+    with connect(f"ws://127.0.0.1:{mock}/iq", max_size=None) as ws:
+        iq = read_samples_after_start(ws, seconds * RATE)
+    tone = TONE_AMPLITUDE * np.exp(2j * np.pi * 125000 * np.arange(len(iq)) / RATE)
+    lengths_us = run_lengths(np.abs(iq - tone) > BURST_THRESHOLD) * 1e6 / RATE
+    assert len(lengths_us) >= 3, lengths_us
+    assert lengths_us.min() >= 95 and lengths_us.max() <= 405, lengths_us
+    assert len(set(lengths_us)) > 1
+
+
 def test_second_client_replaces_first(mock):
     """The newest client wins: the first gets close code 4001, the second streams."""
     from websockets.exceptions import ConnectionClosed
@@ -162,14 +209,15 @@ def test_three_clients_in_quick_succession(mock):
         c.recv(timeout=5)
 
 
-def test_install_www(tmp_path):
+def test_install_www(tmp_path, www):
     inst = load_install()
-    written = inst.install(WWW, tmp_path)
-    for f in WWW.iterdir():
+    written = inst.install(www, tmp_path)
+    for f in www.iterdir():
         assert (tmp_path / f.name).read_bytes() == f.read_bytes()
-        if f.suffix in (".html", ".js", ".css"):
+        if f.suffix in (".html", ".js", ".css", ".wasm"):
             assert gzip.decompress((tmp_path / (f.name + ".gz")).read_bytes()) == f.read_bytes()
-    assert tmp_path / "worker.js.gz" in written
+    assert tmp_path / "dsp_worker.js.gz" in written
+    assert tmp_path / "zsdr_core.wasm.gz" in written
 
 
 def load_install():
