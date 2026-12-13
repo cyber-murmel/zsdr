@@ -13,6 +13,7 @@ set(VRT ${CMAKE_CURRENT_LIST_DIR}/../../../apps/vrt_49_2/src)
 target_sources(app PRIVATE
   src/main.c
   ${WEBSDR}/pack.c
+  ${WEBSDR}/pack_hot.c
   ${WEBSDR}/ctl.c
   ${WEBSDR}/tcpframe.c
   ${WEBSDR}/slot.c

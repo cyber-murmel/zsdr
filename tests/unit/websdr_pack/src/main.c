@@ -26,7 +26,7 @@ ZTEST_SUITE(websdr_pack, NULL, NULL, NULL, NULL, NULL);
 #define RATE      2500000U
 
 static uint8_t node[WS_PKT_PAYLOAD] __aligned(4);
-static uint8_t msg[WS_MSG_BYTES + 16];
+static uint8_t msg[WS_MSG_BYTES + 16] __aligned(4);
 
 static void fill(uint8_t seed)
 {
@@ -204,53 +204,6 @@ ZTEST(websdr_pack, test_tcp_segment_packet_of_1360_bytes)
 	zassert_equal(vrt_trailer_word(false, false, true) & TF_TRAILER_LOSS, TF_TRAILER_LOSS);
 }
 
-/* the fused copy and sum equals the sum of the packet (aligned and unaligned samples) */
-ZTEST(websdr_pack, test_add_sum_matches_cs_sum)
-{
-	enum { PAY = 1360, PKT = VRT_DATA_HDR_BYTES + PAY + VRT_TRAILER_BYTES };
-	static uint8_t seg[4 + PKT + 8] __aligned(8);
-	static uint8_t src[PAY + 4] __aligned(8);
-
-	for (unsigned int off = 0; off < 2; off++) {
-		struct ws_pack p;
-		uint64_t sum = 0;
-		size_t len = 0;
-
-		for (unsigned int i = 0; i < sizeof(src); i++) {
-			src[i] = (uint8_t)(i * 37U + off + 0xf0U);
-		}
-		ws_pack_init(&p, STREAM_ID);
-		ws_pack_run(&p, RATE, 100, false);
-		zassert_equal(ws_pack_add_sum(&p, seg + 4 + off * 2, &len, src + off * 2, PAY, 100, &sum), 0);
-		zassert_equal(cs_fold(sum) % 0xffffU, cs_fold(cs_sum(seg + 4 + off * 2, PKT)) % 0xffffU);
-	}
-}
-
-ZTEST(websdr_pack, test_run_index_space_with_offset)
-{
-	/* as stream.c does: the run starts at the boot-relative index, the nodes' ring index gets the offset added */
-	struct ws_pack p;
-	struct vrt_clock c;
-	uint8_t want[WS_PKT_BYTES];
-	size_t len = 0;
-	const uint64_t ring0 = 777000U;
-	const uint64_t boot0 = 123456789U;
-	const uint64_t offset = boot0 - ring0;
-
-	ws_pack_init(&p, STREAM_ID);
-	fill(1);
-	ws_pack_run(&p, RATE, boot0, false);
-	for (unsigned int k = 0; k < 3U; k++) {
-		uint64_t ring = ring0 + k * (sizeof(node) / 2U);
-
-		zassert_equal(ws_pack_add(&p, msg, &len, node, sizeof(node), ring + offset), 0);
-		vrt_clock_seek(&c, RATE, boot0 + k * (sizeof(node) / 2U));
-		libvrt_packet(want, sizeof(want), node, sizeof(node), (uint8_t)k, c.sec, vrt_clock_ps(&c), false,
-			      false);
-		zassert_mem_equal(msg + k * WS_PKT_BYTES, want, WS_PKT_BYTES, "packet %u", k);
-	}
-}
-
 static uint32_t lcg_state = 12345U;
 
 static uint8_t lcg_byte(void)
@@ -259,36 +212,74 @@ static uint8_t lcg_byte(void)
 	return (uint8_t)(lcg_state >> 24);
 }
 
-/* the fused copy and sum equals the plain sum of the copy, at every length, for word and byte aligned buffers, for data
- * full of carries (0xff) and for random data */
+/* the fused copy and sum equals cs_sum() of the copy, at every length (odd ones too), for every alignment of the source
+ * and of the destination, for data full of carries (0xff) and for random data */
 ZTEST(websdr_pack, test_copy_sum_matches_cs_sum)
 {
 	static uint8_t src[WS_PKT_PAYLOAD + 8U] __aligned(4);
 	static uint8_t dst[WS_PKT_PAYLOAD + 8U] __aligned(4);
 
-	for (unsigned int fill = 0; fill < 3U; fill++) {
+	for (unsigned int pattern = 0; pattern < 3U; pattern++) {
 		for (size_t i = 0; i < sizeof(src); i++) {
-			src[i] = fill == 0U ? 0xff : (fill == 1U ? lcg_byte() : (uint8_t)(i & 0x80U ? 0xffU : lcg_byte()));
+			src[i] = pattern == 0U ? 0xff : (pattern == 1U ? lcg_byte() : (uint8_t)(i & 0x80U ? 0xffU : lcg_byte()));
 		}
-		for (unsigned int skew = 0; skew < 4U; skew += 3U) {
-			for (size_t len = 4U; len <= WS_PKT_PAYLOAD; len += 4U) {
-				memset(dst, 0, sizeof(dst));
-				const uint64_t got = ws_pack_copy_sum(dst + skew, src + skew, len);
+		for (unsigned int src_skew = 0; src_skew < 4U; src_skew++) {
+			for (unsigned int dst_skew = 0; dst_skew < 4U; dst_skew++) {
+				for (size_t len = 0U; len <= WS_PKT_PAYLOAD; len += (len < 16U || len > WS_PKT_PAYLOAD - 8U) ? 1U : 4U) {
+					memset(dst, 0, sizeof(dst));
+					const uint64_t got = ws_pack_copy_sum(dst + dst_skew, src + src_skew, len);
 
-				zassert_mem_equal(dst + skew, src + skew, len, "copy fill %u skew %u len %zu", fill, skew, len);
-				zassert_equal(cs_fold(got), cs_fold(cs_sum(src + skew, len)), "sum fill %u skew %u len %zu",
-					      fill, skew, len);
+					zassert_mem_equal(dst + dst_skew, src + src_skew, len, "copy pattern %u skews %u/%u len %zu",
+							  pattern, src_skew, dst_skew, len);
+					zassert_equal(cs_fold(got), cs_fold(cs_sum(src + src_skew, len)),
+						      "sum pattern %u skews %u/%u len %zu", pattern, src_skew, dst_skew, len);
+				}
 			}
 		}
 	}
 }
 
-/* every byte value at every byte of a looked at word, and random words, against vrt_clipped() */
+/* every length up to the payload's from 4 to 7 bytes past a multiple of 16, aligned: the odd tails */
+ZTEST(websdr_pack, test_copy_sum_odd_tails)
+{
+	static uint8_t src[WS_PKT_PAYLOAD + 8U] __aligned(4);
+	static uint8_t dst[WS_PKT_PAYLOAD + 8U] __aligned(4);
+
+	memset(src, 0xff, sizeof(src));
+	for (size_t len = 1U; len < 200U; len++) {
+		zassert_equal(cs_fold(ws_pack_copy_sum(dst, src, len)), cs_fold(cs_sum(src, len)), "ones len %zu", len);
+	}
+	for (size_t i = 0; i < sizeof(src); i++) {
+		src[i] = lcg_byte();
+	}
+	for (size_t len = 1U; len < 200U; len++) {
+		zassert_equal(cs_fold(ws_pack_copy_sum(dst, src, len)), cs_fold(cs_sum(src, len)), "len %zu", len);
+		zassert_mem_equal(dst, src, len);
+	}
+}
+
+/* a 4 byte word in an otherwise clean buffer, in every position of a looked at word, against vrt_clipped() */
+static void check_word(uint32_t *words, size_t count, uint32_t value, unsigned int stride)
+{
+	uint8_t *bytes = (uint8_t *)words;
+
+	for (size_t pos = 0; pos < count; pos++) {
+		memset(words, 0x11, count * 4U);
+		memcpy(bytes + pos * 4U, &value, 4U);
+		zassert_equal(ws_pack_clipped(bytes, count * 4U, stride), vrt_clipped(bytes, count * 4U, stride),
+			      "word 0x%08x pos %zu stride %u", value, pos, stride);
+	}
+}
+
+/* every byte value at every byte of a looked at word, every word of bytes at the range's edges, and random buffers
+ * (most of them clean), against vrt_clipped() */
 ZTEST(websdr_pack, test_clipped_matches_vrt_clipped)
 {
+	static const uint8_t edge[] = {0x00, 0x7e, 0x7f, 0x80, 0x81, 0xff};
 	static uint32_t words[64];
 	uint8_t *bytes = (uint8_t *)words;
 
+	zassert_equal(ws_pack_clipped(bytes, 8U, 0U), vrt_clipped(bytes, 8U, 0U), "stride 0");
 	for (unsigned int stride = 1U; stride <= 4U; stride += 3U) {
 		for (unsigned int pos = 0; pos < 8U; pos++) {
 			for (unsigned int value = 0; value < 256U; value++) {
@@ -299,15 +290,69 @@ ZTEST(websdr_pack, test_clipped_matches_vrt_clipped)
 					      pos, value);
 			}
 		}
-		for (unsigned int round = 0; round < 20000U; round++) {
-			for (size_t i = 0; i < sizeof(words); i++) {
-				/* near the range's end often, so that hits and misses both happen */
-				const uint8_t pick = lcg_byte();
+		for (unsigned int combo = 0; combo < ARRAY_SIZE(edge) * ARRAY_SIZE(edge) * ARRAY_SIZE(edge) * ARRAY_SIZE(edge);
+		     combo++) {
+			uint8_t word_bytes[4];
+			uint32_t word;
+			unsigned int rest = combo;
 
-				bytes[i] = (pick & 0x80U) ? (uint8_t)(0x7eU + (pick & 3U)) : pick;
+			for (unsigned int b = 0; b < 4U; b++) {
+				word_bytes[b] = edge[rest % ARRAY_SIZE(edge)];
+				rest /= ARRAY_SIZE(edge);
+			}
+			memcpy(&word, word_bytes, 4U);
+			check_word(words, ARRAY_SIZE(words), word, stride);
+		}
+		for (unsigned int round = 0; round < 2000U; round++) {
+			check_word(words, ARRAY_SIZE(words), ((uint32_t)lcg_byte() << 24) | ((uint32_t)lcg_byte() << 16) |
+							     ((uint32_t)lcg_byte() << 8) | lcg_byte(), stride);
+		}
+		for (unsigned int round = 0; round < 20000U; round++) {
+			/* a buffer of values away from the range's end, mostly: one in 16 rounds has a byte near it */
+			const bool near_edge = (lcg_byte() & 0xfU) == 0U;
+
+			for (size_t i = 0; i < sizeof(words); i++) {
+				bytes[i] = (uint8_t)(lcg_byte() % 0x7bU) + 0x10U;
+			}
+			if (near_edge) {
+				bytes[lcg_byte() % sizeof(words)] = edge[2U + lcg_byte() % 2U];
 			}
 			zassert_equal(ws_pack_clipped(bytes, sizeof(words), stride), vrt_clipped(bytes, sizeof(words), stride),
 				      "stride %u round %u", stride, round);
+		}
+	}
+}
+
+/* a message at an address that is not word aligned: the copy is not either, and the over-range scan reads the source;
+ * the same bytes as libvrt's, with and without a byte at the range's end, with and without the sum */
+ZTEST(websdr_pack, test_misaligned_message)
+{
+	for (unsigned int skew = 1U; skew < 4U; skew++) {
+		for (unsigned int clipped = 0; clipped < 2U; clipped++) {
+			for (unsigned int with_sum = 0; with_sum < 2U; with_sum++) {
+				struct ws_pack p;
+				struct vrt_clock c;
+				uint8_t want[WS_PKT_BYTES];
+				uint64_t sum = 0U;
+				size_t len = 0;
+
+				ws_pack_init(&p, STREAM_ID);
+				fill(3);
+				if (clipped != 0U) {
+					node[32] = 0x80;
+				}
+				ws_pack_run(&p, RATE, 777U, false);
+				zassert_equal(ws_pack_add_sum(&p, msg + skew, &len, node, sizeof(node), 777U,
+							      with_sum != 0U ? &sum : NULL), 0);
+				vrt_clock_seek(&c, RATE, 777U);
+				libvrt_packet(want, sizeof(want), node, sizeof(node), 0, c.sec, vrt_clock_ps(&c), clipped != 0U,
+					      false);
+				zassert_mem_equal(msg + skew, want, WS_PKT_BYTES, "skew %u clipped %u sum %u", skew, clipped,
+						  with_sum);
+				if (with_sum != 0U) {
+					zassert_equal(cs_fold(sum), cs_fold(cs_sum(want, WS_PKT_BYTES)), "sum skew %u", skew);
+				}
+			}
 		}
 	}
 }

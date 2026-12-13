@@ -17,9 +17,12 @@ target_sources(app PRIVATE
   src/usb_disk.c
   src/ctl.c
   src/pack.c
+  src/pack_hot.c
   src/macdiag.c
   ${vrt_dir}/vrt_pkt.c
   ${vrt_dir}/vrt_cmd.c)
+# the packer's per-sample loops (the image is -Os)
+set_source_files_properties(src/pack_hot.c PROPERTIES COMPILE_OPTIONS -O3)
 target_include_directories(app PRIVATE src ${vrt_dir} ${CMAKE_CURRENT_LIST_DIR}/../../include)
 
 # the service's resources (HTTP_RESOURCE_DEFINE) are an iterable section of their own

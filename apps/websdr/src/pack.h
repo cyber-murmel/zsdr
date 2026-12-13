@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /*
  * The binary side of the WebSocket: whole VRT 49.2 data packets back to back in one message
- * (apps/vrt_49_2's packet layout, vrt_pkt.c). Pure functions (no Zephyr), tested in
- * tests/unit/websdr_pack.
+ * (apps/vrt_49_2's packet layout, vrt_pkt.c). Pure functions (no kernel calls; pack_hot.c takes only the toolchain
+ * macros of Zephyr), tested in tests/unit/websdr_pack.
  */
 #ifndef WEBSDR_PACK_H_
 #define WEBSDR_PACK_H_
@@ -34,17 +34,21 @@ struct ws_pack {
 };
 
 /**
- * Copy `length_bytes` (a multiple of 4) from `src` to `dst` (no overlap) and return the sum of the copy as big endian
- * 16 bit words (folded, not complemented), in one pass. A source or destination that is not word aligned takes
- * memcpy() and a second pass.
+ * Copy `length_bytes` (any length) from `src` to `dst` (no overlap) and return the sum of the copy as cs_sum() does: big
+ * endian 16 bit words, an odd last byte as the high half of a word, not complemented. The sum of the whole words is
+ * folded to 16 bits, so the result is equal to cs_sum() after cs_fold() only. A source or destination that is not word
+ * aligned takes memcpy() and a second pass.
  */
 uint64_t ws_pack_copy_sum(uint8_t *dst, const uint8_t *src, size_t length_bytes);
 
 /**
- * vrt_clipped() of `payload` (word aligned, a multiple of 4 bytes): every `stride`th word is looked at, and true
- * when one has a byte of 0x7f or 0x80.
+ * vrt_clipped() of `payload` (word aligned, a multiple of 4 bytes): every `stride`th word (0 is 1) is looked at, and
+ * true when one has a byte of 0x7f or 0x80.
  */
 bool ws_pack_clipped(const uint8_t *payload, size_t length_bytes, unsigned int stride);
+
+/** The sum of `data` as cs_sum() makes it: big endian 16 bit words, an odd last byte as the high half of a word. */
+uint64_t ws_pack_sum_be(const uint8_t *data, size_t length_bytes);
 
 void ws_pack_init(struct ws_pack *pack, uint32_t stream_id);
 
@@ -66,9 +70,9 @@ int ws_pack_add(struct ws_pack *pack, uint8_t *msg, size_t *msg_bytes, const uin
 		size_t payload_bytes, uint64_t index);
 
 /**
- * ws_pack_add() that also returns, in `*sum`, the sum of the packet's big endian 16 bit words (unfolded, not
- * complemented) computed while the samples are copied (the TCP checksum of the ring sender uses it). `sum` NULL:
- * ws_pack_add().
+ * ws_pack_add() that also returns, in `*sum`, the sum of the packet's big endian 16 bit words (the payload's part folded
+ * to 16 bits, the header and trailer words added whole; not complemented) computed while the samples are copied (the
+ * TCP checksum of the ring sender uses it). `sum` NULL: ws_pack_add().
  */
 int ws_pack_add_sum(struct ws_pack *pack, uint8_t *msg, size_t *msg_bytes, const uint8_t *payload,
 		    size_t payload_bytes, uint64_t index, uint64_t *sum);
