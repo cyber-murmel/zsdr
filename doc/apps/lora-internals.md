@@ -241,7 +241,7 @@ gap: SF12 at 203 kHz is about 47 s for 50 frames.
 ## Host tool
 
 `tools/lora_cap.py` (pyserial) drives the shell without resetting the board and sends one short line at a time,
-checking each echo. Whatever transmits first reads `slora show` back and aborts on any difference or on a power
+checking each echo (the shell, RF switch, capture file and cal arithmetic live in `scripts/zsdr_host/`, shared with other apps' tools). Whatever transmits first reads `slora show` back and aborts on any difference or on a power
 above `--max-power`.
 
 ```console

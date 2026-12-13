@@ -67,13 +67,16 @@ import dataclasses
 import datetime
 import glob
 import importlib.util
-import json
 import os
 import re
 import struct
 import sys
 import time
 import zlib
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "scripts"))
+from zsdr_host import capture, rfswitch, shell, txcal  # noqa: E402
+from zsdr_host.shell import ANSI, KV, ToolError, parse_kv, squash  # noqa: E402,F401
 
 MAGIC = b"LCAP"
 VERSION = 1
@@ -84,16 +87,10 @@ NO_GAP = 0xFFFFFFFF
 # The ring's box4 output full scale (zsdr_ring.h), what the app's samples are counted in.
 FULL_SCALE = 8192
 BW_HZ = {203: 203125.0, 406: 406250.0, 812: 812500.0, 1625: 1625000.0}
-LINE_MAX = 200  # the app's shell takes 255; one short line
-PROMPT = r"uart:~\$ $"
-ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
-KV = re.compile(r"(\w+)=(\S+)")
+PROMPT = shell.PROMPT
+ROOT = "slora"  # the shell command of the app
 # What puts something on air: our commands, and Zephyr's own `lora` shell (with its own power).
 TRANSMITS = re.compile(r"^\s*(slora\s+(sx|tx)\s+(send|sendn)\b|slora\s+cap\b.*\bsend\b|lora\s)")
-
-
-class ToolError(Exception):
-    """Something that stops the run: a bad frame, a timeout, a configuration mismatch."""
 
 
 # ----------------------------------------------------------------------------------------------
@@ -168,122 +165,11 @@ def to_cs16(frame):
 # ----------------------------------------------------------------------------------------------
 
 
-def squash(s):
-    return re.sub(r"\s+", "", s)
-
-
-def parse_kv(lines, prefix):
-    """key=value pairs of the lines that start with prefix (numbers as int), merged."""
-    out = {}
-    for line in lines:
-        if line.startswith(prefix):
-            for k, v in KV.findall(line):
-                if re.fullmatch(r"0x[0-9a-fA-F]+", v):
-                    out[k] = int(v, 16)
-                elif re.fullmatch(r"-?\d+", v):
-                    out[k] = int(v)
-                else:
-                    out[k] = v
-    return out
-
-
-class Shell:
-    """The shell over a pyserial-like port (read, write, reset_input_buffer)."""
+class Shell(shell.Shell):
+    """The shell of the lora app (zsdr_host.shell.Shell with its transmit lines) and its dump."""
 
     def __init__(self, ser, prompt=PROMPT, log=None):
-        self.ser = ser
-        self.prompt = re.compile(prompt)
-        self.log = log or (lambda s: None)
-        self.verified = False
-        self._held = b""
-
-    def _read_to_prompt(self, timeout, need=None, pre=b""):
-        """Read until the text ends in the prompt, and holds the echo (squashed) in need."""
-        buf = pre
-        end = time.monotonic() + timeout
-        while True:
-            text = ANSI.sub("", buf.decode(errors="replace")).replace("\r", "")
-            if self.prompt.search(text) and (need is None or need in squash(text)):
-                return buf
-            if time.monotonic() >= end:
-                break
-            buf += self.ser.read(4096)
-        raise ToolError("no prompt (after the echo of %r) within %g s; got %r" %
-                        (need, timeout, buf[-200:]))
-
-    def sync(self, timeout=5.0):
-        """An empty line, to find the prompt and drop what came before."""
-        self.ser.write(b"\r")
-        self._read_to_prompt(timeout)
-
-    def command(self, line, timeout=10.0, check_echo=True):
-        """Send one line and return the output lines (the echo and the prompt left out).
-
-        A line that does not transmit is sent once more after a resync (an empty line, read to
-        the prompt) when the echo or the prompt did not come: the shell can lose a character or
-        be busy with the line before. A line that transmits is never repeated.
-        """
-        try:
-            self.start(line)
-            return self.finish(line, timeout, check_echo)
-        except ToolError as e:
-            if TRANSMITS.match(line) or str(e).startswith(("not one short", "refusing")):
-                raise
-            self.log("resync after: %s" % e)
-            self._held = b""
-            time.sleep(0.3)
-            self.ser.reset_input_buffer()
-            self.sync()
-            self.start(line)
-            return self.finish(line, timeout, check_echo)
-
-    def start(self, line):
-        """Send one line without waiting for its output; finish() collects it."""
-        if len(line) > LINE_MAX or not line.isascii() or "\r" in line or "\n" in line:
-            raise ToolError("not one short ASCII line: %r" % line[:60])
-        if TRANSMITS.match(line) and not self.verified:
-            raise ToolError("refusing to send before the configuration was read back: " + line)
-        self.ser.reset_input_buffer()
-        data = line.encode()
-        for i in range(0, len(data), 32):
-            self.ser.write(data[i:i + 32])
-            time.sleep(0.002)
-        self.ser.write(b"\r")
-
-    def wait_for(self, text, timeout):
-        """Read until text appears in the output of the line start() sent; the bytes read are
-        kept for finish(). Raises ToolError on timeout."""
-        buf = self._held
-        end = time.monotonic() + timeout
-        while text not in ANSI.sub("", buf.decode(errors="replace")):
-            if time.monotonic() >= end:
-                self._held = buf
-                raise ToolError("no %r within %g s; got %r" % (text, timeout, buf[-200:]))
-            # Return as soon as anything arrives: read(4096) waits out the whole port timeout
-            # (0.1 s) and the send would follow the capture start that much late.
-            buf += self.ser.read(max(1, self.ser.in_waiting))
-        self._held = buf
-
-    def finish(self, line, timeout=10.0, check_echo=True):
-        """The output lines of the line start() sent (the echo and the prompt left out)."""
-        raw = self._read_to_prompt(timeout, squash(line) if check_echo else None, self._held)
-        self._held = b""
-        text = ANSI.sub("", raw.decode(errors="replace")).replace("\r", "")
-        lines = text.split("\n")
-        want, acc, k = squash(line), "", 0
-        while k < len(lines) and len(acc) < len(want):
-            acc += squash(lines[k])
-            k += 1
-        if check_echo and not acc.endswith(want):
-            raise ToolError("echo mismatch: sent %r, got %r" % (line, "".join(lines[:k])[:120]))
-        out = [ln.strip() for ln in lines[k:]]
-        if out and self.prompt.search(out[-1] + " "):
-            out.pop()
-        out = [ln for ln in out if ln]
-        self.log("> %s" % line)
-        for ln in out:
-            self.log("  %s" % ln)
-        return out
+        super().__init__(ser, prompt, log, root=ROOT, transmits=TRANSMITS)
 
     def fetch_dump(self, timeout=90.0):
         """Run `slora dump` and return its Frame."""
@@ -307,95 +193,23 @@ class Shell:
 
 
 def open_shell(port, prompt=PROMPT, log=None):
-    import serial  # pyserial, only here so the framing code needs none
-
-    ser = serial.Serial(port, 115200, timeout=0.1, rtscts=False, dsrdtr=False)
-    sh = Shell(ser, prompt, log)
-    sh.sync()
-    return sh
+    return shell.open_shell(port, prompt, log, cls=Shell)
 
 
+open_serial_quiet = shell.open_serial_quiet
 SWITCH_DUT = 6  # the port `lora` is on the DUT board, see rfswitch.py on the C5
 SWITCH_LOADS = (5, 6)  # load ports with an S3 behind them: XIAO (5), DevKitC 975c (6)
+PATH_RE = rfswitch.PATH_RE
 
 
 def switch_lines(load):
-    return ["import rfswitch",
-            'print("PATH", rfswitch.select(dut="lora", load=%d))' % load,
-            'print("PATH", rfswitch.path())']
-PATH_RE = re.compile(r"PATH \((\d+), (\d+)\)")
-
-
-def open_serial_quiet(port):
-    """A serial port opened without DTR and RTS: built unopened, both set low, then opened, so
-    that a USB-Serial-JTAG chip sees no DTR-low/RTS-high glitch and is not reset."""
-    import serial  # pyserial
-
-    ser = serial.Serial()
-    ser.port, ser.baudrate, ser.timeout = port, 115200, 0.1
-    ser.rtscts = ser.dsrdtr = False
-    ser.dtr = False
-    ser.rts = False
-    ser.open()
-    return ser
-
-
-def _read_until_prompt(ser, wait):
-    """Bytes read until they end in the REPL prompt (">>>"), at most wait s: (bytes, found)."""
-    buf = b""
-    end = time.monotonic() + wait
-    while time.monotonic() < end:
-        buf += ser.read(4096)
-        if ANSI.sub("", buf.decode(errors="replace")).rstrip().endswith(">>>"):
-            return buf, True
-    return buf, False
+    return rfswitch.switch_lines("lora", load)
 
 
 def select_switch(ser, timeout=5.0, log=None, prompt_wait=0.5, boot_wait=3.0, load=5):
-    """Put the RF switch on the SX1280 (DUT) and an S3 (load port `load`) through the C5's
-    MicroPython REPL on ser, read the path back with a second call, and return it.
-
-    A bare CR first: the REPL answers with a prompt within prompt_wait s. Only without one a
-    Ctrl-C goes out, and if the chip had printed anything meanwhile (boot text) it gets up to
-    boot_wait s to reach the prompt. Then plain REPL lines, one at a time (no raw REPL). Raises
-    ToolError if there is no prompt, if either answer is not (6, load) or the REPL does not
-    answer.
-    """
-    if load not in SWITCH_LOADS:
-        raise ToolError("RF switch load %r: only %s" % (load, SWITCH_LOADS))
-    want_path = (SWITCH_DUT, load)
-    log = log or (lambda s: None)
-    ser.write(b"\r\n")
-    buf, ok = _read_until_prompt(ser, prompt_wait)
-    if not ok:
-        ser.write(b"\x03")
-        more, ok = _read_until_prompt(ser, boot_wait if buf else prompt_wait)
-        buf += more
-        if not ok:
-            raise ToolError("RF switch REPL: no prompt (CR, then Ctrl-C); got %r" % buf[-200:])
-    ser.reset_input_buffer()
-    seen = []
-    for line in switch_lines(load):
-        ser.write(line.encode() + b"\r\n")
-        buf = b""
-        end = time.monotonic() + timeout
-        want = line.startswith("print")
-        while time.monotonic() < end:
-            buf += ser.read(4096)
-            text = ANSI.sub("", buf.decode(errors="replace"))
-            m = PATH_RE.search(text)
-            if (want and m) or (not want and text.rstrip().endswith(">>>")):
-                break
-        else:
-            raise ToolError("RF switch REPL: no answer to %r within %g s; got %r" %
-                            (line, timeout, buf[-200:]))
-        log("switch> %s" % line)
-        if want:
-            seen.append((int(m.group(1)), int(m.group(2))))
-    if seen != [want_path, want_path]:
-        raise ToolError("RF switch path is %s after select and read-back, wanted %s twice" %
-                        (seen, want_path))
-    return seen[-1]
+    """The RF switch on the SX1280 (DUT, port 6) and an S3 (load 5 or 6): zsdr_host.rfswitch."""
+    return rfswitch.select_switch(ser, "lora", SWITCH_DUT, SWITCH_LOADS, load, timeout, log,
+                                  prompt_wait, boot_wait)
 
 
 def find_port(port=None):
@@ -536,14 +350,7 @@ def decode_file(cs16, meta, dc=True, ref=None, cfo_hz=0.0, cfo_search=0.0):
 
 
 def write_capture(base, frame, meta):
-    cs16 = base + ".cs16"
-    with open(cs16, "wb") as f:
-        f.write(to_cs16(frame))
-    meta = dict(meta, cs16=os.path.basename(cs16))
-    with open(base + ".json", "w") as f:
-        json.dump(meta, f, indent=2, sort_keys=True)
-        f.write("\n")
-    return cs16
+    return capture.write_capture(base, to_cs16(frame), meta)
 
 
 def cmd_cap(sh, a):
@@ -754,28 +561,14 @@ def per_row(sf, bw, fs, sent, frames, stats, fixed=None, length=16):
     counts once. With the fixed payload every ok frame counts, up to `sent`. CRC failures are the
     frames the receiver delivered with a bad CRC.
     """
-    seen = set()
-    ok = crc_fail = 0
-    cfo, snr = [], []
-    for f in frames:
-        if not f.get("crc"):
-            crc_fail += 1
-            continue
-        if fixed is not None:
-            good = f["payload"] == fixed and ok < sent
-        else:
-            seq = int.from_bytes(f["payload"][:2], "big")
-            good = seq < sent and seq not in seen and f["payload"] == seq_payload(seq, f["len"])
-            seen.add(seq)
-        if good:
-            ok += 1
-            cfo.append(f["cfo"])
-            snr.append(f["snr"])
+    good, crc_fail = capture.count_ok(frames, sent, lambda p: int.from_bytes(p[:2], "big"),
+                                      seq_payload, fixed)
+    ok = len(good)
+    cfo, snr = [f["cfo"] for f in good], [f["snr"] for f in good]
     cps = stats.get("cyc_per_sample_x100", 0) / 100.0
     row = {"sf": sf, "bw": bw, "fs": fs, "sent": sent, "ok": ok, "crc_fail": crc_fail,
-           "per": (1.0 - ok / sent) if sent else 1.0,
-           "cfo_hz": sum(cfo) / len(cfo) if cfo else None,
-           "snr_db": sum(snr) / len(snr) if snr else None,
+           "per": capture.per(ok, sent),
+           "cfo_hz": capture.mean(cfo), "snr_db": capture.mean(snr),
            "cyc_per_sample": cps, "rt_pct": stats.get("rt_pct_x10", 0) / 10.0}
     for k in CSV_EXTRA:
         row[k] = stats.get(k)
@@ -794,12 +587,7 @@ def format_row(r, header=False):
 
 
 def write_csv(path, rows):
-    import csv
-    with open(path, "w", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=COLUMNS + CSV_EXTRA)
-        w.writeheader()
-        for r in rows:
-            w.writerow({k: ("" if r.get(k) is None else r[k]) for k in COLUMNS + CSV_EXTRA})
+    capture.write_csv(path, rows, COLUMNS + CSV_EXTRA)
 
 
 def default_fs(bw):
@@ -1115,7 +903,6 @@ FEI_SIGN = -1
 TXCAL_MIN_FRAMES = 10
 TXCAL_SD_MAX_PPB = 1000  # APP_CAL_SD_MAX_PPB of lib/app_common/include/app_cal_math.h
 SXFEI_LINE = re.compile(r"^SXFEI\s+seq=(\d+)\s+hz=(-?\d+)$")
-CAL_APPLIED = re.compile(r"^cal:\s+applied_ppb=(-?\d+)\b")
 
 
 def parse_sxfei(lines):
@@ -1128,31 +915,18 @@ def parse_sxfei(lines):
     return out
 
 
-def parse_cal_applied(lines):
-    """ppb of the `cal: applied_ppb=N ...` line of `slora cal show`, None without one."""
-    for line in lines:
-        m = CAL_APPLIED.match(line.strip())
-        if m:
-            return int(m.group(1))
-    return None
+parse_cal_applied = txcal.parse_cal_applied
 
 
 def txcal_new_ppb(old_ppb, mean_fei_hz, freq_mhz, sign=FEI_SIGN, residual_hz=0):
     """The ppb to store: old_ppb plus the crystal's carrier error, in ppb of the carrier.
 
-    The carrier error is sign * mean_fei_hz; the PLL's residual_hz (LO minus asked) is part of it
-    and not the crystal's, so it is taken off. Worked example: old 0, the carrier 53.5 kHz high
-    (FEI about -53500 with FEI_SIGN -1) at 2475 MHz: new about +21616."""
-    err_hz = sign * mean_fei_hz - residual_hz
-    return int(round(old_ppb + err_hz / (float(freq_mhz) * 1e6) * 1e9))
+    Worked example: old 0, the carrier 53.5 kHz high (FEI about -53500 with FEI_SIGN -1) at
+    2475 MHz: new about +21616. See zsdr_host.txcal.new_ppb for the residual."""
+    return txcal.new_ppb(old_ppb, mean_fei_hz, freq_mhz, sign, residual_hz)
 
 
-def txcal_stats(fei, freq_mhz):
-    """(n, mean_hz, sd_hz, sd_ppb) of the FEI values (sample sd, 0 for one value)."""
-    n = len(fei)
-    mean = sum(fei) / n
-    sd = (sum((v - mean) ** 2 for v in fei) / (n - 1)) ** 0.5 if n > 1 else 0.0
-    return n, mean, sd, sd / (float(freq_mhz) * 1e6) * 1e9
+txcal_stats = txcal.stats
 
 
 def txcal_fei(frames, fei, n, length):
@@ -1165,10 +939,6 @@ def txcal_fei(frames, fei, n, length):
             seen.add(seq)
             out.append(fei[f["idx"]])
     return out
-
-
-CAL_ERROR = re.compile(r"^cal:\s")
-CAL_SOURCE = re.compile(r"^cal:\s+applied_ppb=-?\d+\s+source=(\w+)")
 
 
 def txcal_measure(tx, rx, a, switch=None):
@@ -1205,23 +975,8 @@ def txcal_measure(tx, rx, a, switch=None):
 
 
 def txcal_store(tx, new):
-    """`slora cal set`, then read `slora cal show` back: ToolError on any `cal:` error line, a
-    source other than stored or another value. (Replaces any temperature model: points=0.)"""
-    saved = False
-    for line in tx.command("slora cal set %d" % new):
-        line = line.strip()
-        if line.startswith("cal: saved "):
-            saved = True
-        elif CAL_ERROR.match(line):
-            raise ToolError("`slora cal set %d` failed: %s" % (new, line))
-    if not saved:
-        raise ToolError("`slora cal set %d` gave no `cal: saved` line" % new)
-    lines = tx.command("slora cal show")
-    got = parse_cal_applied(lines)
-    m = next((CAL_SOURCE.match(x.strip()) for x in lines if CAL_SOURCE.match(x.strip())), None)
-    if got != new or m is None or m.group(1) != "stored":
-        raise ToolError("`slora cal set %d` read back applied_ppb=%s source=%s, not stored" %
-                        (new, got, m.group(1) if m else None))
+    """`slora cal set`, then read `slora cal show` back (zsdr_host.txcal.store)."""
+    txcal.store(tx, ROOT, new)
 
 
 def cmd_txcal(tx, rx, a, switch=None):
@@ -1255,8 +1010,7 @@ def cmd_txcal(tx, rx, a, switch=None):
 
 
 def cmd_decode(a):
-    with open(a.json) as f:
-        meta = json.load(f)
+    meta = capture.read_json(a.json)
     lines, _ = decode_file(os.path.join(os.path.dirname(a.json), meta["cs16"]), meta,
                            dc=not a.no_dc, cfo_hz=cfo_arg(a, meta), cfo_search=a.cfo_search)
     print("\n".join(lines))

@@ -211,7 +211,7 @@ first reads ``slora show`` back and aborts on any difference or on a power above
 - It writes ``run1.cs16`` and ``run1.json``. ``--decode`` calls ``lora_ref.py``.
 - With two boards, ``--tx-port`` and ``--rx-port`` name them and ``--switch`` selects the RF path
   (`lora internals <../../doc/apps/lora-internals.md#host-tool>`__).
-- Host tests: ``tests/host/test_lora_cap.py`` and ``tests/host/test_lora_ref.py``.
+- Host tests: ``tests/host/test_lora_cap.py``, ``tests/host/test_lora_ref.py`` and, for the shell, RF switch and capture plumbing shared with other apps (``scripts/zsdr_host/``), ``tests/host/test_zsdr_host.py``.
 
 Output format
 *************
