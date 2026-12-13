@@ -5,9 +5,11 @@
  */
 
 #include <zdsp/fe.h>
+#include <zsdr/zsdr_place.h>
 
 #include "../model.h"
 
+ZSDR_CODE(PACED_SAMPLE, zdsp_fe_run_c)
 void zdsp_fe_run_c(const struct zdsp_fe_job *job)
 {
 	const int16_t *consts = job->consts;
@@ -53,6 +55,7 @@ void zdsp_fe_run_c(const struct zdsp_fe_job *job)
 
 /* Step 1 splits the blocks (zdsp_fe_hb's e and o may be the arrays ein and oin: all of it first), step 2 is
  * zdsp_fe_hb_one on each output. */
+ZSDR_CODE(PACED_SAMPLE, zdsp_fe_hb_c)
 void zdsp_fe_hb_c(const struct zdsp_fe_hb_job *job)
 {
 	for (uint32_t block = 0; block < job->nb; block++) {

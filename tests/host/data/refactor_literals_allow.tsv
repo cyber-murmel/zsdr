@@ -777,3 +777,4 @@ dc88fe7e	lib/dsp	#include <zdsp/dmacopy.h>	new module lib/dsp/dmacopy (zdsp/dmac
 dc88fe7e	lib/dsp	#include <zephyr/device.h>	new module lib/dsp/dmacopy (zdsp/dmacopy.h, the GDMA backend on Zephyr's DMA driver): its own includes, no refactor
 dc88fe7e	lib/dsp	#include <zephyr/drivers/dma.h>	new module lib/dsp/dmacopy (zdsp/dmacopy.h, the GDMA backend on Zephyr's DMA driver): its own includes, no refactor
 dc88fe7e	lib/dsp	#include <esp_memory_utils.h>	new module lib/dsp/dmacopy (zdsp/dmacopy.h, the GDMA backend on Zephyr's DMA driver): its own includes, no refactor
+5a555493	lib/dsp	#include <zsdr/zsdr_place.h>	the C models of pow, rs, fe and copy are placed in IRAM like pack and fs4 (ZSDR_CODE): no refactor

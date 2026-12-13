@@ -5,7 +5,9 @@
  */
 
 #include <zdsp/pow.h>
+#include <zsdr/zsdr_place.h>
 
+ZSDR_CODE(PACED_SAMPLE, zdsp_pow_sum_c)
 uint32_t zdsp_pow_sum_c(const int16_t *spectrum, uint32_t bin_count)
 {
 	uint64_t power_sum = 0;

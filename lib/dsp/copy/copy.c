@@ -5,8 +5,10 @@
  */
 
 #include <zdsp/copy.h>
+#include <zsdr/zsdr_place.h>
 #include <zdsp/rs.h>
 
+ZSDR_CODE(PACED_SAMPLE, zdsp_copy_mirror_c)
 void zdsp_copy_mirror_c(const int16_t *src_i, const int16_t *src_q, int16_t *dst_i, int16_t *dst_q, uint32_t block_count)
 {
 	for (uint32_t k = 0; k < 8U * block_count; k++) {

@@ -73,7 +73,7 @@ In both, begin never runs a vector instruction on CPU 0. The wrapper is a placed
 
 ## Placement
 
-Hot kernels and their C wrappers carry `ZSDR_CODE(PACED_SAMPLE, <name>)` (`include/zsdr/zsdr_place.h`), so they stay in IRAM like the kernel. Of the C models only `pack.c` and `fs4.c` are placed; the models of `pow`, `rs`, `fe` and `copy` are not, so the fallback path and `FORCE_C` run those from flash. Assembly kernels use `ZSDR_ASM_SECTION`; the `.S` files are run through the C preprocessor, so they see the placement macros and the Kconfig values. Helpers in a hot function are `static ALWAYS_INLINE`: rule C6 of [Code style](code-style.md) and [Code placement](code-placement.md).
+Hot kernels and their C wrappers carry `ZSDR_CODE(PACED_SAMPLE, <name>)` (`include/zsdr/zsdr_place.h`), so they stay in IRAM like the kernel. The C models of the six modules are placed the same way (`pack`, `fs4`, `pow`, `rs`, `fe`, `copy`; the run functions, not the init or design helpers), so the S31 `FALLBACK_C` path, `FORCE_C` and a chip without a vector backend run them from IRAM too. A model that no image calls is dropped by the linker and costs nothing; one that is linked costs its size in IRAM (about 1 KB for the four small ones together, see the bench). Assembly kernels use `ZSDR_ASM_SECTION`; the `.S` files are run through the C preprocessor, so they see the placement macros and the Kconfig values. Helpers in a hot function are `static ALWAYS_INLINE`: rule C6 of [Code style](code-style.md) and [Code placement](code-placement.md).
 
 ## Add a module
 

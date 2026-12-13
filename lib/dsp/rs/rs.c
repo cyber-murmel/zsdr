@@ -7,10 +7,12 @@
  */
 
 #include <zephyr/sys/__assert.h>
+#include <zsdr/zsdr_place.h>
 #include <zdsp/rs.h>
 
 #include "../model.h"
 
+ZSDR_CODE(PACED_SAMPLE, zdsp_rs_vec_c)
 void zdsp_rs_vec_c(const int16_t *in_i, const int16_t *in_q, const int16_t *taps, uint32_t nvec,
 		       int16_t *out_i, int16_t *out_q)
 {
@@ -26,6 +28,7 @@ void zdsp_rs_vec_c(const int16_t *in_i, const int16_t *in_q, const int16_t *taps
 	*out_q = (int16_t)s16(acc_q >> 15);
 }
 
+ZSDR_CODE(PACED_SAMPLE, zdsp_rs_run_c)
 void zdsp_rs_run_c(struct zdsp_rs_job *job)
 {
 	/* the kernel works on pos + 2^14: the tap phase (rounded to 1/128) is then bits 15 to 21 */

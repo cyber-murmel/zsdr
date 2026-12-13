@@ -29,7 +29,7 @@ extern "C" {
 #define ZDSP_FE_HB_TAPS 23U
 #define ZDSP_FE_HB_HE   12U
 #define ZDSP_FE_HB_HO   8U
-static inline void zdsp_fe_hb_one(const int16_t *even, const int16_t *odd, const int16_t *tab, int16_t *out)
+static ALWAYS_INLINE void zdsp_fe_hb_one(const int16_t *even, const int16_t *odd, const int16_t *tab, int16_t *out)
 {
 	for (uint32_t component = 0; component < 2U; component++) {
 		int32_t acc = tab[12] * (int32_t)odd[4U + component];
