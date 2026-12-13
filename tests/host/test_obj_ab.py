@@ -60,3 +60,41 @@ def test_changes_are_formatted():
     assert obj_ab.format_change("run", 5, 4) == "< run: 5 -> 4 (-1)"
     assert obj_ab.format_change("run", None, 2) == "+ run: new, 2 instructions"
     assert obj_ab.format_change("run", 2, None) == "- run: gone, was 2 instructions"
+
+
+def test_literal_pools_and_empty_symbols_are_skipped():
+    text = ("00000000 <.literal.capture_open>:\n   0:\t00000000 \t.word 0x0\n\n"
+            "00000000 <data_only>:\n   0:\t...\n\n00000000 <f>:\n   0:\tf00d    \tret.n\n")
+    assert obj_ab.parse_objdump(text) == {"f": 1}
+
+
+def test_clone_suffixes_of_both_spellings_give_the_base_name():
+    for name in ("run_stop$constprop$0", "run_stop.constprop.3", "run_stop.cold", "run_stop.part.0.isra.1"):
+        assert obj_ab.base_name(name) == "run_stop"
+    assert obj_ab.base_name("k_mutex_unlock$constprop$0$isra$0") == "k_mutex_unlock"
+    assert obj_ab.base_name("constprop_helper") == "constprop_helper"
+
+
+def test_renumbered_clones_compare_as_one_function_and_match_listed_names():
+    a = "00000000 <run_stop$constprop$0>:\n   0:\tf00d    \tret.n\n"
+    b = "00000000 <run_stop$constprop$1>:\n   0:\tf00d    \tret.n\n   2:\tf00d    \tret.n\n"
+    changes = obj_ab.compare(obj_ab.parse_objdump(a), obj_ab.parse_objdump(b))
+    assert changes == [("run_stop", 1, 2)]
+    assert obj_ab.grown(changes, ["^run_stop$"]) == changes
+
+
+def test_listed_name_in_no_object_is_reported_unmatched():
+    assert obj_ab.unmatched(["^run$", "^inlined$"], {"run", "helper"}) == ["^inlined$"]
+
+
+def test_main_warns_for_missing_listed_name_without_failing(tmp_path, capsys):
+    (tmp_path / "a.o").write_text("")
+    (tmp_path / "b.o").write_text("")
+    fake = tmp_path / "od"
+    fake.write_text("#!/bin/sh\ncat <<'X'\n00000000 <run>:\n   0:\tf00d    \tret.n\nX\n")
+    fake.chmod(0o755)
+    code = obj_ab.main([str(tmp_path / "a.o"), str(tmp_path / "b.o"), "--objdump", str(fake), "--functions", "run,gone"])
+    err = capsys.readouterr().err
+    assert code == 0
+    assert "gone: not in either object: probably inlined into its caller" in err
+    assert "1 listed not found" in err

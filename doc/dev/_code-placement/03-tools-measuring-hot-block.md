@@ -67,6 +67,9 @@ function by function. place_diff.py looks at sizes and places, this tool at the 
   instructions of every function and prints the functions whose count changed.
 - `--functions REGEX` names the hot functions. It exits 1 when one of them has more instructions on
   the branch. Without the option every function counts.
+- GCC clones (`.constprop.0`, `.isra.0`, `.part.0`, `.cold`, Xtensa `$constprop$0`) are summed under
+  their base name, so a renumbered clone is the same function. Literal pools are skipped. A listed
+  name found in neither object only warns on stderr (probably inlined) and does not fail.
 
 ## Measuring
 
