@@ -128,7 +128,7 @@ def changed_files(base):
         else:
             pairs.append((paths[0], paths[0]))
     pairs += [(None, name) for name in (git("ls-files", "--others", "--exclude-standard") or "").split()]
-    return sorted((old, new) for old, new in pairs if (new or old).endswith(SUFFIXES))
+    return sorted(((old, new) for old, new in pairs if (new or old).endswith(SUFFIXES)), key=lambda p: (p[1] or p[0], p[0] or ""))
 
 
 def old_text(base, path):
