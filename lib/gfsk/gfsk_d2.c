@@ -292,6 +292,7 @@ void gfsk_d2_reset(struct gfsk_d2 *recv)
 	recv->nfloor = 0;
 	recv->warm = 0;
 	recv->pfast = 0;
+	recv->rawfloor = 0;
 	recv->pdi = 0;
 	memset(recv->pd, 0, sizeof(recv->pd));
 	recv->pseed = 1;
@@ -309,7 +310,7 @@ void gfsk_d2_reset(struct gfsk_d2 *recv)
 	schedule(recv, recv->edge_pos);
 }
 
-D2_PLACE(gfsk_d2_acquire) void gfsk_d2_acquire(struct gfsk_d2 *recv)
+D2_PLACE(acquire_state) static void acquire_state(struct gfsk_d2 *recv)
 {
 	/* The carrier offset of a packet before is no knowledge about this one: back to the nominal. */
 	recv->nsym0 = recv->nsym; /* the ring of d starts again */
@@ -652,6 +653,16 @@ D2_PLACE(filt) static inline void filt(const struct gfsk_d2 *recv, uint64_t pos,
 	FLRC_PROF_END(t_rot, FLRC_PROF_FILT_ROT);
 }
 
+/* The caller's trigger (trig_db != 0, idle): the midpoint that the idle events skip is read by the first
+ * symbol step, so it is filtered here. */
+D2_PLACE(gfsk_d2_acquire) void gfsk_d2_acquire(struct gfsk_d2 *recv)
+{
+	if (recv->state == GFSK_D2_IDLE && recv->ev == EV_EDGE && recv->have_prev) {
+		filt(recv, recv->mid_pos, &recv->ym_i, &recv->ym_q, NULL);
+	}
+	acquire_state(recv);
+}
+
 /* Reciprocal of the running power: x / pavg is ((x >> psh) * prec) >> (24 - q) in Qq. */
 D2_HOT(pow_refresh) static void pow_refresh(struct gfsk_d2 *recv)
 {
@@ -787,7 +798,7 @@ D2_HOT(idle_step) static void idle_step(struct gfsk_d2 *recv, int32_t power)
 	}
 	recv->pfast += (power - recv->pfast) >> 2;
 	if ((int64_t)recv->pfast * 4 > (int64_t)recv->nfloor * recv->trig_thr) {
-		gfsk_d2_acquire(recv);
+		acquire_state(recv);
 		recv->pavg = power;
 		pow_refresh(recv);
 		recv->pseed = 0;
@@ -1006,10 +1017,71 @@ D2_HOT(run_events) static void run_events(struct gfsk_d2 *recv, struct gfsk_d2_s
 	}
 }
 
+/* The power of a slice of FE_SLICE samples (both planes; 16 byte aligned): the vector sum or its C loop. */
+static inline uint32_t slice_power(const int16_t *pl_i, const int16_t *pl_q)
+{
+#ifdef GFSK_D2_PIE
+	uint64_t sum = (uint64_t)sdr_pie_powsum(pl_i, FE_SLICE / 2U) + sdr_pie_powsum(pl_q, FE_SLICE / 2U);
+
+	return sum > 0x7FFFFFFFULL ? 0x7FFFFFFFU : (uint32_t)sum;
+#else
+	uint64_t sum = 0;
+
+	for (uint32_t k = 0; k < FE_SLICE; k++) {
+		sum += (uint64_t)((int32_t)pl_i[k] * pl_i[k] + (int32_t)pl_q[k] * pl_q[k]);
+	}
+	return sum > 0x7FFFFFFFULL ? 0x7FFFFFFFU : (uint32_t)sum;
+#endif
+}
+
+/*
+ * The idle power gate: true when the slice (already in the history) is as quiet as the noise, so that
+ * its symbol events are not run. The raw floor follows the quiet slices (1/16, slices up to twice the
+ * floor count as quiet), the gate holds below 1.5 times it. The events that fell due are stepped over
+ * in one division, the trigger's fast mean is parked at the noise floor.
+ */
+D2_HOT(idle_gate) static bool idle_gate(struct gfsk_d2 *recv, uint32_t power)
+{
+	uint32_t delta;
+	uint64_t span, inc;
+	int32_t lim;
+
+	if (recv->rawfloor == 0U) {
+		recv->rawfloor = power | 1U;
+		return false;
+	}
+	if ((uint64_t)power >= 2ULL * recv->rawfloor) {
+		return false;
+	}
+	recv->rawfloor += (uint32_t)((int32_t)(power - recv->rawfloor) >> 4);
+	if (2U * power >= 3U * recv->rawfloor) {
+		return false;
+	}
+	recv->pfast = recv->nfloor;
+	recv->have_prev = 0; /* the previous instant's filter output is not the symbol before the next */
+	lim = (int32_t)(recv->nin - recv->nt / 2U - 1U);
+	delta = (uint32_t)(lim - (int32_t)(recv->edge_pos >> 32));
+	if ((int32_t)delta < 0) {
+		return true; /* no symbol instant fell due in the slice */
+	}
+	inc = (uint64_t)recv->step + (uint64_t)(int64_t)recv->fr;
+	if (inc < (recv->step >> 1)) {
+		inc = recv->step >> 1;
+	}
+	span = ((uint64_t)delta + 1U) << 32;
+	span -= recv->edge_pos & 0xFFFFFFFFULL;
+	recv->last_pos = recv->edge_pos;
+	recv->edge_pos += ((span + inc - 1U) / inc) * inc;
+	recv->mid_pos = recv->edge_pos - (inc >> 1);
+	recv->ev = EV_EDGE;
+	schedule(recv, recv->edge_pos);
+	return true;
+}
+
 D2_HOT(gfsk_d2_push) size_t gfsk_d2_push(struct gfsk_d2 *recv, const int16_t *in_i, const int16_t *in_q, size_t count,
 		    struct gfsk_d2_sym *out, size_t out_cap)
 {
-	int16_t tmp_i[FE_SLICE], tmp_q[FE_SLICE];
+	int16_t tmp_i[FE_SLICE] __attribute__((aligned(16))), tmp_q[FE_SLICE] __attribute__((aligned(16)));
 	size_t nout = 0;
 
 	FLRC_PROF_BEGIN(t_push);
@@ -1028,6 +1100,19 @@ D2_HOT(gfsk_d2_push) size_t gfsk_d2_push(struct gfsk_d2 *recv, const int16_t *in
 		/* The events fall due at known sample counts: the samples up to one go in as a run. */
 		FLRC_PROF_DO(uint32_t cyc_hist = 0, cyc_ev = 0;)
 		D2_PIE_BEGIN(key);
+		if (recv->state == GFSK_D2_IDLE && recv->warm >= TRIG_WARM && len == FE_SLICE && src_i == tmp_i &&
+		    (recv->cfg.flags & GFSK_D2_IDLE_GATE) != 0U) {
+			uint32_t spow = slice_power(tmp_i, tmp_q);
+
+			history_put(recv, src_i, src_q, len);
+			FLRC_PROF_DO(flrc_prof.gate_slices++;)
+			if (idle_gate(recv, spow)) {
+				FLRC_PROF_DO(flrc_prof.gated_slices++;)
+				D2_PIE_END(key);
+				continue;
+			}
+			recv->nin -= (uint32_t)len;
+		}
 		for (size_t idx = 0; idx < len;) {
 			int32_t gap = (int32_t)(recv->due - recv->nin);
 			size_t run = gap < 1 ? 1U : (size_t)gap;

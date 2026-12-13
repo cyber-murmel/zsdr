@@ -54,6 +54,8 @@ struct flrc_prof {
 	uint64_t samples;                /**< samples through gfsk_d2_push() */
 	uint64_t edge_events;            /**< symbol instants */
 	uint64_t mid_events;             /**< mid points */
+	uint64_t gate_slices;            /**< idle slices the power gate looked at */
+	uint64_t gated_slices;           /**< ... of which it held (no events) */
 	uint32_t fake;                   /**< native_sim: the stand-in counter */
 };
 

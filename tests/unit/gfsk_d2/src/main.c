@@ -1750,3 +1750,65 @@ ZTEST(gfsk_d2, test_ablation)
 }
 
 #endif /* CONFIG_GFSK_D2_SWEEP */
+
+/* A burst found by the power trigger comes out the same whatever the chunking: the idle midpoints are
+ * skipped, and the push ends at any phase of the symbol (between the midpoint and the edge too). */
+ZTEST(gfsk_d2, test_trigger_chunk_split)
+{
+	static const size_t chunks[] = {1, 2, 3, 5, 7, 64, 65, 333};
+	struct scen s = {.rb = 1.3e6, .fs = 4e6, .h = 0.5, .bt = 0.5, .cfo = 60e3, .ppm = 30.0,
+			 .ebn0_db = 14.0, .ndata = NDATA, .lead_extra = 300U};
+	struct gfsk_d2_cfg cfg = cfg_of(&s, GFSK_D2_DET_SYMBOL);
+	size_t ref;
+
+	render(&s, make_bits(s.ndata));
+	cfg.trig_db = 5;
+	ref = run_d2(&cfg, total_n, false, syms);
+	zassert_true(ref > 100U, "symbols %zu", ref);
+	for (unsigned int c = 0; c < ARRAY_LEN(chunks); c++) {
+		size_t got = run_d2(&cfg, chunks[c], false, syms2);
+
+		zassert_equal(got, ref, "chunk %zu: %zu symbols, whole %zu", chunks[c], got, ref);
+		zassert_mem_equal(syms, syms2, ref * sizeof(syms[0]), "chunk %zu", chunks[c]);
+	}
+}
+
+/* gfsk_d2_acquire() on a trigger instance that is still idle (its midpoint skipped) is the call on one
+ * that never skips: the symbols from there on are the same. The lead is silent (no noise), so the timing
+ * loop of the instance that tracks all along (trig_db 0) has nothing to follow before the call. */
+#define CMP_SYMS 150U
+
+ZTEST(gfsk_d2, test_acquire_from_idle)
+{
+	struct scen s = {.rb = 1.3e6, .fs = 4e6, .h = 0.5, .bt = 0.5, .cfo = 0.0, .ebn0_db = 300.0,
+			 .ndata = NDATA, .lead_extra = 300U};
+	struct gfsk_d2_cfg cfg = cfg_of(&s, GFSK_D2_DET_SYMBOL);
+
+	render(&s, make_bits(s.ndata));
+	for (size_t off = 0; off < 12U; off++) {
+		size_t at = lead_n - 12U + off, n_idle, n_track, n_idle0, n_track0;
+		struct gfsk_d2_cfg idle_cfg = cfg;
+
+		idle_cfg.trig_db = 5; /* the burst begins just after the call: the trigger is not due */
+		zassert_equal(gfsk_d2_init(&d2, &idle_cfg), 0);
+		n_idle0 = gfsk_d2_push(&d2, xi, xq, at, syms, MAXBITS);
+		gfsk_d2_acquire(&d2);
+		n_idle = n_idle0 + gfsk_d2_push(&d2, &xi[at], &xq[at], total_n - at, syms + n_idle0, MAXBITS - n_idle0);
+
+		zassert_equal(gfsk_d2_init(&d2, &cfg), 0);
+		n_track0 = gfsk_d2_push(&d2, xi, xq, at, syms2, MAXBITS);
+		gfsk_d2_acquire(&d2);
+		n_track = n_track0 + gfsk_d2_push(&d2, &xi[at], &xq[at], total_n - at, syms2 + n_track0,
+						  MAXBITS - n_track0);
+		/* the idle one ends the burst by itself, the other never: only the burst's symbols are compared */
+		zassert_true(n_idle - n_idle0 > CMP_SYMS && n_track - n_track0 > CMP_SYMS, "offset %zu: %zu, %zu symbols", off,
+			     n_idle - n_idle0, n_track - n_track0);
+		for (size_t k = 0; k < CMP_SYMS; k++) {
+			const struct gfsk_d2_sym *a = &syms[n_idle0 + k], *b = &syms2[n_track0 + k];
+
+			zassert_true(a->t == b->t && a->soft == b->soft && a->bit == b->bit && a->flags == b->flags,
+				     "offset %zu symbol %zu: t %u/%u soft %d/%d bit %u/%u flags %u/%u", off, k, a->t, b->t,
+				     a->soft, b->soft, a->bit, b->bit, a->flags, b->flags);
+		}
+	}
+}

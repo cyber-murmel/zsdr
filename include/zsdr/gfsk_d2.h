@@ -131,6 +131,10 @@ enum gfsk_d2_det {
  * (gfsk_d2_refine_cfo()), so it does not run on into the frame. The clean
  * alternating preamble (default) always uses all pairs. */
 #define GFSK_D2_ACQ_MIXED 0x02U
+/* While idle, a slice of 64 input samples whose raw power is below 1.5 times the raw floor is skipped
+ * without its symbol events (the trigger sees the noise floor unchanged). Not bit-exact with the
+ * per symbol path: a burst loses at most the symbols of the slice before the one that raises the power. */
+#define GFSK_D2_IDLE_GATE 0x04U
 
 struct gfsk_d2_cfg {
 	uint32_t in_rate_hz;  /* input sample rate, Hz: 2 to about 21 samples per symbol */
@@ -207,6 +211,7 @@ struct gfsk_d2 {
 	uint8_t ndiff, npair;
 	int32_t pavg;         /* running power at the symbol instants */
 	int32_t nfloor;       /* noise floor of that power (trigger) */
+	uint32_t rawfloor;    /* mean raw power of a quiet slice (GFSK_D2_IDLE_GATE), 0: not yet seeded */
 	int32_t pfast;        /* fast running mean of the symbol power (trigger) */
 	int32_t pd[8];        /* the last symbol powers while idle (the floor takes them 8 symbols late) */
 	uint8_t pdi;

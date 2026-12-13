@@ -46,6 +46,7 @@ static const char *const stage_name[FLRC_PROF_COUNT] = {
  * prof: one line a stage, the stages nest (stage contains d2_push contains run_events ...)
  *  prof: stage=<name> cyc=<total> calls=<n> cyc_per_call_x10=<n> cyc_per_sample_x100=<n>
  *  prof: samples= edge_events= mid_events= idle_syms= burst_syms= cyc_per_idle_sym= cyc_per_burst_sym=
+ *  prof: gate_slices= gated=
  */
 int flrc_rx_prof_cmd(const struct shell *sh, size_t argc, char **argv)
 {
@@ -80,6 +81,7 @@ int flrc_rx_prof_cmd(const struct shell *sh, size_t argc, char **argv)
 			    snap.samples, snap.edge_events, snap.mid_events, idle_n, burst_n,
 			    idle_n != 0U ? snap.cyc[FLRC_PROF_STEP_IDLE] / idle_n : 0ULL,
 			    burst_n != 0U ? snap.cyc[FLRC_PROF_STEP_BURST] / burst_n : 0ULL);
+		shell_print(sh, "prof: gate_slices=%llu gated=%llu", snap.gate_slices, snap.gated_slices);
 	}
 	return 0;
 }

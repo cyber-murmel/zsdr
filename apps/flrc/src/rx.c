@@ -284,6 +284,7 @@ static uint32_t feed(void)
 		return 0;
 	}
 	rx.first = false;
+	rx.fill_max = MAX(rx.fill_max, zsdr_stage_written() - rx.rd.pos); /* the backlog, samples */
 	t_feed = zsdr_ccount();
 	flrc_phy_feed(&phy, (const int16_t *)(const void *)words, got);
 	t_done = zsdr_ccount();
