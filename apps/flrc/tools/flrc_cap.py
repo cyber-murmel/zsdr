@@ -668,8 +668,8 @@ def cmd_txper(a):
         configs = [{"mode": a.mode, "rate_kbps": a.rate, "bt": a.bt, "h": a.h, "white": a.white,
                     "hdr": a.hdr, "len": a.len}]
     for c in configs:
-        if not 2 <= c["len"] <= 255:
-            raise ToolError("--len: 2 to 255 bytes")
+        if not 3 <= c["len"] <= 255:
+            raise ToolError("--len: 3 to 255 bytes")
     tx, sx = open_txper_boards(a)
     print(format_txper_row(None, header=True))
     rows = []
@@ -691,7 +691,7 @@ def txper_args(p):
     p.add_argument("--h", default="0.5", choices=("0.5", "1.0"), help="gfsk modulation index")
     p.add_argument("--white", action="store_true", help="gfsk whitening")
     p.add_argument("--hdr", default="var", choices=("var", "fixed"))
-    p.add_argument("--len", type=int, default=64, help="payload bytes (2 to 255)")
+    p.add_argument("--len", type=int, default=64, help="payload bytes (3 to 255)")
     p.add_argument("--n", type=int, default=100, help="frames per configuration, at most %d" % MAX_N)
     p.add_argument("--gap", type=int, default=30, help="ms between frames")
     p.add_argument("--matrix", action="store_true",

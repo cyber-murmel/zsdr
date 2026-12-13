@@ -255,3 +255,9 @@ def test_txper_status_timeout_only_when_nothing_arrived():
     assert fc.txper_status(txn, dict(rxn, ok=0, crc_bad=1, timeout=1)) == "ok"
     assert fc.txper_status(txn, dict(rxn, ok=0, crc_bad=0, noise=40, timeout=1)) == "timeout"
     assert fc.txper_status(txn, dict(rxn, ok=0, crc_bad=0, timeout=0)) == "ok"
+
+
+def test_txper_refuses_len_below_three():
+    args = fc.build_parser().parse_args(["txper", "--len", "2"])
+    with pytest.raises(fc.ToolError):
+        fc.cmd_txper(args)

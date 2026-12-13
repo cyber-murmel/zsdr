@@ -161,15 +161,19 @@ static int s3tx_make_plan(const struct shell *sh, const struct s3tx_settings *se
 {
 	struct flrc_tx_cfg cfg;
 	uint32_t half_khz;
+	int64_t centre_hz;
 
 	plan->lo_mhz = set->channel_khz / 1000U - 1U;
 	plan->if_hz = (int32_t)(set->channel_khz * 1000U - plan->lo_mhz * 1000000U);
 	s3tx_fill_cfg(set, plan, &cfg);
 	half_khz = DIV_ROUND_UP(flrc_tx_half_bw_hz(&cfg), 1000U);
-	/* The whole signal inside the 2400 to 2483.5 MHz ISM band. */
-	if (set->channel_khz < BAND_MIN_KHZ + half_khz || set->channel_khz + half_khz > BAND_MAX_KHZ) {
-		shell_error(sh, "channel %u kHz with its %u kHz half bandwidth is outside 2400 to "
-				"2483.5 MHz", U(set->channel_khz), U(half_khz));
+	/* The whole signal, shifted by the cfo, inside the 2400 to 2483.5 MHz ISM band. */
+	centre_hz = (int64_t)set->channel_khz * 1000 + set->cfo_hz;
+	if (centre_hz < (int64_t)(BAND_MIN_KHZ + half_khz) * 1000 ||
+	    centre_hz > (int64_t)(BAND_MAX_KHZ - half_khz) * 1000) {
+		shell_error(sh,
+			    "channel %u kHz, cfo %d Hz with its %u kHz half bandwidth is outside 2400 to "
+			    "2483.5 MHz", U(set->channel_khz), (int)set->cfo_hz, U(half_khz));
 		return -EINVAL;
 	}
 	/* The LO leak and the image (LO - IF, mirrored channel) must stay in the band too. */
@@ -382,7 +386,9 @@ static int cmd_opt(const struct shell *sh, size_t argc, char **argv)
 {
 	struct s3tx_settings next = s3tx;
 	struct s3tx_plan plan;
+	uint8_t payload[PAYLOAD_MAX];
 	long gain, cfo_hz, dac_peak;
+	size_t len;
 
 	ARG_UNUSED(argc);
 	if (s3tx_need_cfg(sh) != 0 || app_shell_long(sh, argv[1], 0, 255, &gain) != 0 ||
@@ -399,6 +405,11 @@ static int cmd_opt(const struct shell *sh, size_t argc, char **argv)
 	next.cfo_hz = (int32_t)cfo_hz;
 	next.dac_peak = (int)dac_peak;
 	if (s3tx_make_plan(sh, &next, &plan) != 0) {
+		return -EINVAL;
+	}
+	len = s3tx_default_len(&next);
+	s3tx_fill_payload(payload, len, 0);
+	if (s3tx_check(sh, &next, &plan, payload, len) < 0) {
 		return -EINVAL;
 	}
 	s3tx = next;

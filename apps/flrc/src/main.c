@@ -75,20 +75,6 @@ static struct {
 
 /* ---- Parsing ---- */
 
-/* A frequency that lies in the band, kHz. */
-static int parse_band_khz(const struct shell *sh, const char *text, uint32_t *khz)
-{
-	if (app_parse_khz(sh, text, khz) != 0) {
-		return -EINVAL;
-	}
-	if (*khz < BAND_MIN_KHZ || *khz > BAND_MAX_KHZ) {
-		shell_error(sh, "%s MHz is outside %u to %u MHz", text, U(BAND_MIN_KHZ / 1000U),
-			    U(BAND_MAX_KHZ / 1000U));
-		return -EINVAL;
-	}
-	return 0;
-}
-
 bool flrc_app_radio_started(void)
 {
 	return app_rx.up;
@@ -211,6 +197,20 @@ static struct {
 static const struct device *const lora = DEVICE_DT_GET(LORA_NODE);
 
 static uint8_t frame[SX128X_MODE_MAX_FRAME];
+
+/* A frequency that lies in the band, kHz. */
+static int parse_band_khz(const struct shell *sh, const char *text, uint32_t *khz)
+{
+	if (app_parse_khz(sh, text, khz) != 0) {
+		return -EINVAL;
+	}
+	if (*khz < BAND_MIN_KHZ || *khz > BAND_MAX_KHZ) {
+		shell_error(sh, "%s MHz is outside %u to %u MHz", text, U(BAND_MIN_KHZ / 1000U),
+			    U(BAND_MAX_KHZ / 1000U));
+		return -EINVAL;
+	}
+	return 0;
+}
 
 struct name_val {
 	const char *name;
@@ -857,7 +857,7 @@ static void rxn_account(struct rxn_count *cnt, uint8_t *seen, long count, size_t
 }
 
 /*
- * sflrc sx rxn <n> <idle_ms> <len>: receive in a loop and count, for `flrc_cap.py txper`: frames
+ * sflrc sx rxn <n> <idle_ms> <len>: (len 3 or more: below it a damaged frame cannot be told from noise) receive in a loop and count, for `flrc_cap.py txper`: frames
  * with a good CRC and the counting payload of a sequence number below n (once), bad CRC, header
  * errors, anything else. Ends when sequence n-1 came, when n frames with our sync and length
  * (ok + crc_bad) came, or when nothing came for idle_ms (first_ms before the first frame, default
@@ -874,7 +874,7 @@ static int cmd_sx_rxn(const struct shell *sh, size_t argc, char **argv)
 
 	if (sx_need_ready(sh) != 0 || app_shell_long(sh, argv[1], 1, RXN_MAX, &count) != 0 ||
 	    app_shell_long(sh, argv[2], 1, RX_WAIT_MAX_MS, &idle) != 0 ||
-	    app_shell_long(sh, argv[3], 2, SX128X_MODE_FIFO_SIZE, &want) != 0) {
+	    app_shell_long(sh, argv[3], 3, SX128X_MODE_FIFO_SIZE, &want) != 0) {
 		return -EINVAL;
 	}
 	first_wait = idle;
@@ -884,8 +884,8 @@ static int cmd_sx_rxn(const struct shell *sh, size_t argc, char **argv)
 	while (cnt.ok + cnt.crc_bad < (uint32_t)count &&
 	       (seen[(count - 1) / 8] & BIT((count - 1) % 8)) == 0U) {
 		struct sx128x_rx_info info = {0};
-		const bool first = cnt.ok + cnt.crc_bad + cnt.hdr_err + cnt.wrong + cnt.dup +
-				    cnt.noise == 0U;
+		/* noise during the transmitter's start must not cut the wait for the first frame */
+		const bool first = cnt.ok + cnt.crc_bad == 0U;
 
 		len = sx128x_mode_rx(lora, frame, sizeof(frame), (uint32_t)(first ? first_wait : idle),
 				     &info);
