@@ -514,6 +514,33 @@ def test_pause_stops_new_rows(mock_url, open_page):
     page.wait_for_function(f"window.zsdr.qt_drawn_rows > {drawn} + 20", timeout=10000)
 
 
+CONTEXT_LOSS_GAP_MS = 500   # the context stays lost for this long, as a GPU reset does
+
+QT_GL = """() => {   // Qt puts its canvas into a shadow root
+  const roots = [document, ...[...document.querySelectorAll('*')].map((node) => node.shadowRoot).filter(Boolean)];
+  return roots.map((root) => root.querySelector('canvas')).find(Boolean).getContext('webgl2');
+}"""
+
+LOSE_THE_CONTEXT = """async (gap_ms) => {
+  const lose = (%s)().getExtension('WEBGL_lose_context');
+  lose.loseContext();
+  await new Promise((resolve) => setTimeout(resolve, gap_ms));
+  lose.restoreContext();
+}""" % QT_GL
+
+
+def test_a_lost_webgl_context_is_rebuilt(mock_url, open_page):
+    page, errors = open_page(mock_url)
+    wait_for_stream(page)
+    page.evaluate(LOSE_THE_CONTEXT, CONTEXT_LOSS_GAP_MS)
+    page.wait_for_function("window.zsdr && window.zsdr.qt_drawn_rows > 50", timeout=LOAD_TIMEOUT_MS)   # rows are drawn
+    assert not page.evaluate(f"({QT_GL})().isContextLost()")
+    distances = column_distances(screenshot(page), WATERFALL_TOP_PX, WATERFALL_ROWS_PX)
+    tone_x = (TONE_BIN + 0.5) / FFT_SIZE * PLOT_WIDTH_PX
+    assert abs(distances.index(max(distances)) - tone_x) <= TONE_COLUMN_TOLERANCE_PX   # not blank: the tone shows
+    assert not errors, errors
+
+
 def test_fft_size_change_still_draws_the_tone(mock_url, open_page):
     page, errors = open_page(mock_url)
     wait_for_stream(page)

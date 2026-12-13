@@ -6,6 +6,7 @@ import { run_gpu_check, gpu_without_webgl2 } from "./gpu_check.js";
 
 const INFO_RETRY_FIRST_MS = 1000;
 const INFO_RETRY_MAX_MS = 8000;
+const CANVAS_POLL_MS = 100;
 const DEFAULT_SETTINGS = { fft_size: 1024, window: 1, rows_per_s: 60 };
 const DEFAULT_RATE_SPS = 1250000;
 const SUPPORTED_MAJOR = "1";
@@ -187,9 +188,29 @@ function start_workers(info) {
     settings: DEFAULT_SETTINGS, rate_hz }, [channel.port2]);
 }
 
+// Qt's scene graph does not rebuild its GL resources when the browser takes the context away (a GPU reset, a tab
+// that was in the background): after the restore it fails to compile its shaders again and again. So the restore
+// starts the page again: the hash holds the settings, and the board streams again. The lost event is cancelled, or
+// the browser never restores the context.
+function qt_canvas(screen) {
+  const roots = [screen, ...[...screen.querySelectorAll("*")].map((node) => node.shadowRoot).filter(Boolean)];
+  return roots.map((root) => root.querySelector("canvas")).find(Boolean);
+}
+
+function reload_when_the_context_comes_back(screen) {
+  const canvas = qt_canvas(screen);
+  if (canvas === undefined) {
+    setTimeout(reload_when_the_context_comes_back, CANVAS_POLL_MS, screen);   // Qt makes the canvas when it starts
+    return;
+  }
+  canvas.addEventListener("webglcontextlost", (event) => event.preventDefault());
+  canvas.addEventListener("webglcontextrestored", () => location.reload());
+}
+
 async function load_qt() {
   const screen = document.getElementById("screen");
   qt_module = await qtLoad({ qt: { entryFunction: window.zsdr_qt_entry, containerElements: [screen] } });
+  reload_when_the_context_comes_back(screen);
   for (const [name, args] of pending.splice(0)) qt_module[name](...args);
 }
 
