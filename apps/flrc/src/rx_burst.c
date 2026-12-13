@@ -601,6 +601,16 @@ uint32_t rx_burst_scan(uint32_t max, struct rx_burst_gap *gap)
 	return got;
 }
 
+void rx_burst_get_stats(struct rx_burst_stats *out)
+{
+	*out = (struct rx_burst_stats){
+		.fill_max = bx->fill_max, .overruns = bx->overruns, .spans_taken = bx->spans_taken,
+		.hole_drops = bx->hole_drops, .stop_drops = bx->stop_drops,
+		.trail_skips = bx->trail_skips, .queued = bx->q_wr - bx->q_rd,
+		.fifo_used = bs.used, .lag_samples = bs.lag_samples,
+	};
+}
+
 /* ------------------------------------------------------------------ framer side */
 
 bool rx_burst_peek(struct rx_burst_view *view, uint32_t max)

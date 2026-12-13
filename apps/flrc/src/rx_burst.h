@@ -35,6 +35,14 @@ struct rx_burst_gap {
 	uint32_t lost;
 };
 
+/** The burst path's counters (the `stats:` line of `sflrc rx stats`) and its state, for the tests. */
+struct rx_burst_stats {
+	uint32_t fill_max, overruns, spans_taken, hole_drops, stop_drops, trail_skips;
+	uint32_t queued;      /* spans waiting for the framer */
+	uint32_t fifo_used;   /* words in the FIFO */
+	uint32_t lag_samples; /* the trailing reader's distance behind the scan */
+};
+
 /** The receiver starts: remember its configuration and the stage reader, clear the statistics. */
 void rx_burst_attach(const struct flrc_phy_cfg *cfg, struct zsdr_stage_reader *reader);
 
@@ -55,6 +63,8 @@ uint64_t rx_burst_stage_pos(void);
 
 /** Scan at most @p max samples of the stage. @return how many; a hole is reported in @p gap. */
 uint32_t rx_burst_scan(uint32_t max, struct rx_burst_gap *gap);
+
+void rx_burst_get_stats(struct rx_burst_stats *out);
 
 /** The next piece of the oldest span, at most @p max words; false when the FIFO is empty. */
 bool rx_burst_peek(struct rx_burst_view *view, uint32_t max);
