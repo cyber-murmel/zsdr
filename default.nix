@@ -552,7 +552,8 @@ let
       (cd apps/link
        cc -O2 -Wall -Isrc -I../../include src/qam.c src/rs.c src/hamming.c tools/qam_sim.c \
          -lm -o ../../qam_sim
-       cc -O2 -Wall -Isrc -I../../include src/ofdm.c src/ofdm_frame.c src/qam.c src/rs.c \
+       cc -O2 -Wall -Isrc -I../../include -D'ALWAYS_INLINE=inline __attribute__((always_inline))' \
+         src/ofdm.c src/ofdm_frame.c src/qam.c src/rs.c \
          src/bch.c src/hamming.c ../../lib/dsp/design/design.c ../../lib/dsp/fft16/fft16.c tools/ofdm_sim.c \
          -lm -o ../../ofdm_sim)
       ${lib.optionalString (withApp "vrt_49_2") ''

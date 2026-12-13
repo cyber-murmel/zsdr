@@ -155,7 +155,7 @@ Measured 2026-11-12, evening.
 
 - The -fs/4 rotation and the sums of 4 are one bin of a 4 point DFT
   (I = (i0 - i2) + (q1 - q3), Q = (q0 - q2) - (i1 - i3)).
-- They are done in two passes of the ring library (`rot_fs4`, then `sum4`), whose fusion would save
+- They are done in two passes of the ring library (`zdsp_fs4_rotate_planes`, then `sum4`), whose fusion would save
   some 1.5 cycles a pair more.
 - The headroom could take a longer decimation filter, for part of the front end's 1 dB
   ([GFSK and Bluetooth LE](../../modem/gfsk.md)).

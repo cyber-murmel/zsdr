@@ -750,3 +750,6 @@ dc88fe7e	apps/pcap	#include <zdsp/atan2.h>	the atan2 module (lib/dsp/atan2) repl
 dc88fe7e	apps/micropython	#include <zdsp/atan2.h>	the atan2 module (lib/dsp/atan2) replaces the private integer and float arctangent copies of the callers
 dc88fe7e	lib/dsp	#include <zdsp/atan2.h>	the atan2 module (lib/dsp/atan2) replaces the private integer and float arctangent copies of the callers
 dc88fe7e	lib/gfsk	#include <zdsp/atan2.h>	the atan2 module (lib/dsp/atan2) replaces the private integer and float arctangent copies of the callers
+dc88fe7e	lib/zsdr	#include <zdsp/cic.h>	The CIC3 core moves to lib/dsp/cic: the diag and receiver decimators include its header
+dc88fe7e	lib/zsdr	#include <zdsp/fs4.h>	The -fs/4 mixer moves to lib/dsp/fs4: its callers and the module sources include its header
+dc88fe7e	lib/dsp	#include <zdsp/fs4.h>	The -fs/4 mixer moves to lib/dsp/fs4: its callers and the module sources include its header

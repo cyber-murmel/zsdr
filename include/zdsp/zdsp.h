@@ -20,6 +20,11 @@
 #include <stdint.h>
 #include <string.h>
 
+/* The host builds of the decoders have none: they define ALWAYS_INLINE on the command line. */
+#if __has_include(<zephyr/toolchain.h>)
+#include <zephyr/toolchain.h>
+#endif
+
 #include <zsdr/zsdr_dsp.h>
 
 #ifdef __cplusplus
@@ -160,6 +165,25 @@ static inline void zdsp_cs(const int16_t *tab, uint32_t phase, int32_t *cos_out,
 
 	*cos_out = tab[i & (ZDSP_COS_N - 1)];
 	*sin_out = tab[(i - 256U) & (ZDSP_COS_N - 1)];
+}
+
+/*
+ * x exp(-j phi) in Q15 for the phase of zdsp_cs(): (re, im) = (re c + im s, im c - re s), each rounded
+ * (+ 2^14 >> 15) and saturated to int16. The inputs are int16 values in int32: with c^2 + s^2 = 1 (Q15)
+ * the sums stay below 2^31. The NCO's step stays with the caller (its rounding differs between receivers).
+ */
+static ALWAYS_INLINE void zdsp_rotate_q15(const int16_t *tab, uint32_t phase, int32_t *real, int32_t *imag)
+{
+	int32_t cos_value, sin_value;
+
+	zdsp_cs(tab, phase, &cos_value, &sin_value);
+	{
+		const int32_t rot_real = (*real * cos_value + *imag * sin_value + 16384) >> 15;
+		const int32_t rot_imag = (*imag * cos_value - *real * sin_value + 16384) >> 15;
+
+		*real = zdsp_sat16(rot_real);
+		*imag = zdsp_sat16(rot_imag);
+	}
 }
 
 #ifdef __cplusplus

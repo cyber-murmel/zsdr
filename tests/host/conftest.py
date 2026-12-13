@@ -464,8 +464,8 @@ def scan_clib(request, tmp_path_factory):
     fft16 = REPO / "lib/dsp/fft16/fft16.c"
     defs = ["-DZSDR_SCAN_FFT16", "-DZSDR_SCAN_FFT16_MODEL"] if request.param == "int16" else []
     subprocess.run([cc, "-O2", "-Wall", "-Wextra", "-Werror", "-shared", "-fPIC", *defs,
-                    "-DZDSP_FFT16_BACKEND_C", "-I", str(REPO / "include"), "-o", str(out), str(src),
-                    str(fft16), "-lm"], check=True)
+                    "-DZDSP_FFT16_BACKEND_C", "-DALWAYS_INLINE=inline __attribute__((always_inline))",
+                    "-I", str(REPO / "include"), "-o", str(out), str(src), str(fft16), "-lm"], check=True)
     lib = ctypes.CDLL(str(out))
     lib.kind = request.param
     lib.zsdr_scan_init.restype = None

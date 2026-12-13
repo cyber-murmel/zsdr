@@ -217,13 +217,10 @@ D2_HOT(gfsk_fe_run) void gfsk_fe_run(struct gfsk_fe *front, const int16_t *in_i,
 			}
 		}
 		if (front->mix) {
-			int32_t cosv, sinv;
-
-			zdsp_cs(front->cos_tab, front->ph, &cosv, &sinv);
+			zdsp_rotate_q15(front->cos_tab, front->ph, &val_i, &val_q);
 			front->ph += front->ph_step;
-			/* |val| <= 2^15 and cos^2 + sin^2 = 1 (Q15): the sums stay below 2^31. */
-			out_i[idx] = zdsp_sat16((val_i * cosv + val_q * sinv + 16384) >> 15);
-			out_q[idx] = zdsp_sat16((val_q * cosv - val_i * sinv + 16384) >> 15);
+			out_i[idx] = (int16_t)val_i;
+			out_q[idx] = (int16_t)val_q;
 		} else {
 			out_i[idx] = (int16_t)val_i;
 			out_q[idx] = (int16_t)val_q;

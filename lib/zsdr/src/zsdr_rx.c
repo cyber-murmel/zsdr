@@ -17,6 +17,8 @@
 #include <zsdr/util/lock.h>
 #include <zsdr/util/reg.h>
 
+#include <zdsp/cic.h>
+
 /* Upstream helpers, used unmodified. */
 #include "rx_bandwidth.h"
 #if !defined(CONFIG_SOC_SERIES_ESP32C5) && !defined(CONFIG_SOC_SERIES_ESP32S31)
@@ -695,8 +697,7 @@ __attribute__((optimize("O3"))) static size_t cic(const volatile uint32_t *vword
 						  struct zsdr_iq16 *out, size_t max_out)
 {
 	const uint32_t *words = (const uint32_t *)vwords;
-	int32_t ii1 = 0, ii2 = 0, ii3 = 0, qi1 = 0, qi2 = 0, qi3 = 0;
-	int32_t comb_i[CIC_STAGES] = {0}, comb_q[CIC_STAGES] = {0};
+	struct zdsp_cic3 chan_i = {0}, chan_q = {0};
 	/*
 	 * Output gain decimation^3 down to 32767 / 512, by the high word of a 32 by 32 bit multiply:
 	 * scale is normalized to fit, a small decimation's outputs shifted up to match.
@@ -716,23 +717,11 @@ __attribute__((optimize("O3"))) static size_t cic(const volatile uint32_t *vword
 
 		for (unsigned int j = 0; j < decimation; j++) {
 			/* Receive words: I in bits 19:10, Q in bits 9:0. */
-			ii1 += (int32_t)(block[j] << 12) >> 22;
-			qi1 += (int32_t)(block[j] << 22) >> 22;
-			ii2 += ii1;
-			qi2 += qi1;
-			ii3 += ii2;
-			qi3 += qi2;
+			zdsp_cic3_integrate(&chan_i, (int32_t)(block[j] << 12) >> 22);
+			zdsp_cic3_integrate(&chan_q, (int32_t)(block[j] << 22) >> 22);
 		}
-		int32_t diff_i = ii3, diff_q = qi3;
+		int32_t diff_i = zdsp_cic3_comb(&chan_i), diff_q = zdsp_cic3_comb(&chan_q);
 
-		for (int stage = 0; stage < CIC_STAGES; stage++) {
-			int32_t next_i = diff_i - comb_i[stage], next_q = diff_q - comb_q[stage];
-
-			comb_i[stage] = diff_i;
-			comb_q[stage] = diff_q;
-			diff_i = next_i;
-			diff_q = next_q;
-		}
 		/* The first outputs still see the integrators settling. */
 		if (k >= CIC_STAGES && out_count < max_out) {
 			int32_t scaled_i = (int32_t)(((int64_t)(diff_i << pre) * scale) >> 32);

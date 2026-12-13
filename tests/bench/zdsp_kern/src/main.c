@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * The lib/dsp kernels that have a backend besides C (core, rs, fe, copy, pow, fft16, pack): the public function
+ * The lib/dsp kernels that have a backend besides C (core, rs, fe, copy, pow, fft16, pack, fs4): the public function
  * and its C model (<name>_c) on the same fixed-seed random data, 16 byte aligned buffers, the
  * results equal to the last bit. Prints the cycles per sample of both. On the host the public names
  * are the models (the test then checks the aliases and the data layout), on the ESP32-S3 they are
@@ -17,6 +17,7 @@
 #include <zdsp/copy.h>
 #include <zdsp/fe.h>
 #include <zdsp/fft16.h>
+#include <zdsp/fs4.h>
 #include <zdsp/pack.h>
 #include <zdsp/pow.h>
 #include <zdsp/rs.h>
@@ -41,6 +42,7 @@
 #define FFT_POINTS_MAX 4096
 #define PACK_SAMPLES 320
 #define PACK_GUARD 16
+#define FS4_GROUPS_MAX 40
 
 static uint32_t rng_state;
 
@@ -409,6 +411,42 @@ ZTEST(zdsp_kern, test_pack_planes_shr6)
 		}
 	}
 	report("pack_planes_shr6", &cost);
+}
+
+static ZDSP_ALIGN int16_t fs4_plane[2][2][8 * FS4_GROUPS_MAX];
+
+/* The -fs/4 mixer against its model: group counts from one to the plane size, over the int16 range with its extremes
+ * (the minimum wraps when negated, the vector multiply truncates), every input at 16 byte alignment. */
+ZTEST(zdsp_kern, test_fs4_rotate_planes)
+{
+	static const uint32_t groups_list[] = {1, 2, 3, 4, 5, 7, 8, 16, 33, FS4_GROUPS_MAX};
+	struct cost cost = {0};
+
+	for (uint32_t round = 0; round < 3U; round++) {
+		const int32_t range = round == 0U ? 32767 : (round == 1U ? 8192 : 130 * 64);
+
+		for (uint32_t k = 0; k < ARRAY_SIZE(groups_list); k++) {
+			const uint32_t groups = groups_list[k];
+			uint32_t start;
+			unsigned int key;
+
+			fill(fs4_plane[0][0], 8U * FS4_GROUPS_MAX, range, round == 0U);
+			fill(fs4_plane[0][1], 8U * FS4_GROUPS_MAX, range, round == 0U);
+			memcpy(fs4_plane[1], fs4_plane[0], sizeof(fs4_plane[0]));
+			key = zdsp_vec_begin();
+			start = zsdr_cycles();
+			zdsp_fs4_rotate_planes(fs4_plane[0][0], fs4_plane[0][1], groups);
+			cost.kernel_cycles += zsdr_cycles() - start;
+			zdsp_vec_end(key);
+			start = zsdr_cycles();
+			zdsp_fs4_rotate_planes_c(fs4_plane[1][0], fs4_plane[1][1], groups);
+			cost.model_cycles += zsdr_cycles() - start;
+			cost.samples += 8U * groups;
+			zassert_mem_equal(fs4_plane[0], fs4_plane[1], sizeof(fs4_plane[0]),
+					  "fs4 range %d groups %u", range, groups);
+		}
+	}
+	report("fs4_rotate_planes", &cost);
 }
 
 ZTEST(zdsp_kern, test_pow_sum)

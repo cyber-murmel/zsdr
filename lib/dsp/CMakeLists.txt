@@ -4,7 +4,7 @@ if(NOT CONFIG_ZSDR_AS_EXTENSION)
   include(${CMAKE_CURRENT_LIST_DIR}/zdsp.cmake)
   # core is the library itself (CONFIG_ZDSP, which this folder needs); the others are selected by their users.
   set(zdsp_modules core)
-  foreach(mod rs fe copy pow fft16 pack atan2 gate design)
+  foreach(mod rs fe copy pow fft16 pack fs4 cic atan2 gate design)
     string(TOUPPER ${mod} MOD)
     if(CONFIG_ZDSP_${MOD})
       list(APPEND zdsp_modules ${mod})

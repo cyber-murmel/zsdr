@@ -254,6 +254,7 @@ config ZSDR_RX_DC_REMOVE
 config ZSDR_RX_DECIM
 	bool "Decimated capture"
 	default y
+	select ZDSP_CIC
 	help
 	  zsdr_rx_capture_decimated(): a full capture filtered and
 	  decimated by a third order CIC, for narrow band streams.
@@ -374,6 +375,7 @@ config ZSDR_GAPLESS_THR_LOST_PCT
 config ZSDR_DIAG
 	bool "Gapless receive through the modem diagnostic bus (ESP32-C5)"
 	depends on SOC_SERIES_ESP32C5 && ZSDR_PACED
+	select ZDSP_CIC
 	help
 	  zsdr_diag_run(): the dump engine runs free, the GPIO matrix loops
 	  the modem diagnostic bus back into the PARLIO receiver, and a GDMA
@@ -521,6 +523,7 @@ config ZSDR_RING
 	bool "Continuous ring receive"
 	depends on SOC_SERIES_ESP32S3
 	select ZSDR_BANK1
+	select ZDSP_FS4
 	help
 	  zsdr_ring_run(): the dump engine in circular mode, rotated
 	  through SRAM banks 0 to 2, and a two-stage decimating FIR on the

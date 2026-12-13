@@ -117,12 +117,19 @@ if(CONFIG_ZSDR_CHANCAP)
                               "-O3;-ffp-contract=fast")
 endif()
 
-# The design module's builders (lib/dsp/design) are called by the ring, the paced path and the channelizer. lib/dsp
-# builds nothing in an extension (CONFIG_ZSDR_AS_EXTENSION), so apps/multiapp compiles the module with the library.
-if(CONFIG_ZSDR_AS_EXTENSION AND CONFIG_ZDSP_DESIGN)
+# The design module's builders (lib/dsp/design) are called by the ring, the paced path and the channelizer, and the
+# ring's -fs/4 mixer is the module fs4 (its S3 kernel). lib/dsp builds nothing in an extension
+# (CONFIG_ZSDR_AS_EXTENSION), so apps/multiapp compiles the modules with the library.
+if(CONFIG_ZSDR_AS_EXTENSION)
   include(${CMAKE_CURRENT_LIST_DIR}/../dsp/zdsp.cmake)
-  zdsp_extension_sources(ZDSP_DESIGN_SOURCES design)
-  list(APPEND ZSDR_SOURCES ${ZDSP_DESIGN_SOURCES})
+  if(CONFIG_ZDSP_DESIGN)
+    zdsp_extension_sources(ZDSP_DESIGN_SOURCES design)
+    list(APPEND ZSDR_SOURCES ${ZDSP_DESIGN_SOURCES})
+  endif()
+  if(CONFIG_ZDSP_FS4)
+    zdsp_extension_sources(ZDSP_FS4_SOURCES BACKENDS fs4)
+    list(APPEND ZSDR_SOURCES ${ZDSP_FS4_SOURCES})
+  endif()
 endif()
 
 set(ZSDR_INCLUDES ${ESP_SDR_UPSTREAM_DIR}/main/common)

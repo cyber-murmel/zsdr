@@ -1067,18 +1067,8 @@ static inline __attribute__((always_inline)) void fe_loop(struct lora_fe *front,
 			in_im = zdsp_sat16(in_im);
 		}
 		if (nco_on) {
-			uint32_t i = (phase + (1U << 21)) >> 22;
-			int32_t cos_value = tab[i & (ZDSP_COS_N - 1)], sin_value = tab[(i - 256U) & (ZDSP_COS_N - 1)];
-
+			zdsp_rotate_q15(tab, phase, &in_re, &in_im);
 			phase += dph;
-			/* x exp(-j phi) */
-			{
-				int32_t rot_re = (in_re * cos_value + in_im * sin_value + 16384) >> 15;
-				int32_t rot_im = (in_im * cos_value - in_re * sin_value + 16384) >> 15;
-
-				in_re = zdsp_sat16(rot_re);
-				in_im = zdsp_sat16(rot_im);
-			}
 		}
 		if (inv) {
 			in_im = zdsp_sat16(-in_im);

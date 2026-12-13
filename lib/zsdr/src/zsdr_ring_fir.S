@@ -167,39 +167,6 @@ zsdr_ring_fir8_l32:
     .size   zsdr_ring_fir8_l32, . - zsdr_ring_fir8_l32
 #endif /* CONFIG_ZSDR_RING_FIR */
 
-
-/*
- * void zsdr_ring_rot_fs4(int16_t *wi, int16_t *wq, unsigned groups8, const int16_t *masks);
- * In place: z[n] *= j^n (shift by +fs/4), n = 0 at wi[0] (callers keep wi 8-aligned
- * to the stream index). masks: m1 = {1,0,-1,0,..}, m2 = {0,-1,0,1,..}, m3 = -m2,
- * 16 bytes each, 16-byte aligned.  I' = I*m1 + Q*m2, Q' = Q*m1 + I*m3.
- */
-    .align  4
-    .global zsdr_ring_rot_fs4
-    .type   zsdr_ring_rot_fs4, @function
-zsdr_ring_rot_fs4:
-    entry   a1, 32
-    ee.vld.128.ip q4, a5, 16
-    ee.vld.128.ip q5, a5, 16
-    ee.vld.128.ip q6, a5, 16
-    ssai    0
-    mov     a6, a2                  /* store pointers */
-    mov     a7, a3
-    loopnez a4, .Lrot_end
-    ee.vld.128.ip q0, a2, 16        /* I */
-    ee.vld.128.ip q1, a3, 16        /* Q */
-    ee.vmul.s16 q2, q0, q4
-    ee.vmul.s16 q3, q1, q5
-    ee.vadds.s16 q2, q2, q3
-    ee.vmul.s16 q3, q1, q4
-    ee.vmul.s16 q7, q0, q6
-    ee.vadds.s16 q3, q3, q7
-    ee.vst.128.ip q2, a6, 16
-    ee.vst.128.ip q3, a7, 16
-.Lrot_end:
-    retw.n
-    .size   zsdr_ring_rot_fs4, . - zsdr_ring_rot_fs4
-
 #if defined(CONFIG_ZSDR_RING_BOX4)
 /*
  * void zsdr_ring_sum4(const int16_t *x, int16_t *out, unsigned groups32, const int16_t *ones);

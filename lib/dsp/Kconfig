@@ -11,9 +11,9 @@ config ZDSP
 	  soft modems select the library and the modules they use. The helpers are inline in the header
 	  and need no object code.
 
-	  The modules have a FORCE_C option each, except two on purpose: core has none, because
+	  The modules have a FORCE_C option each, except some on purpose: core has none, because
 	  zdsp_vec_begin() and zdsp_vec_end() must match the vector backend of any other module in the
-	  build (the C model would leave the vector unit off); gate and atan2 have none because they are plain C.
+	  build (the C model would leave the vector unit off); gate, atan2 and cic have none because they are plain C.
 	  A FORCE_C beats a REQUIRE of zdsp_add() (a warning, not an error).
 
 config ZDSP_RS
@@ -90,6 +90,26 @@ config ZDSP_PACK_FORCE_C
 	depends on ZDSP_PACK
 	help
 	  Use the C model in place of the chip's kernel, to compare the two on a board.
+
+config ZDSP_FS4
+	bool
+	select ZDSP
+	help
+	  The -fs/4 mixer, z * j^n, in place on two int16 planes (include/zdsp/fs4.h). The per sample
+	  step is inline.
+
+config ZDSP_FS4_FORCE_C
+	bool "DSP library: -fs/4 mixer as the C model"
+	depends on ZDSP_FS4
+	help
+	  Use the C model in place of the chip's kernel, to compare the two on a board.
+
+config ZDSP_CIC
+	bool
+	select ZDSP
+	help
+	  Third order CIC decimator, the integrator and comb core of one channel (include/zdsp/cic.h).
+	  The helpers are inline in the header and need no object code, no chip kernel and no FORCE_C.
 
 config ZDSP_ATAN2
 	bool

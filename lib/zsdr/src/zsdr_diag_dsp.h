@@ -16,6 +16,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <zdsp/cic.h>
+
 /* Bytes per box16() output. */
 #define DIAG_BOX 16U
 
@@ -44,10 +46,8 @@ static inline void diag_box16(const uint32_t *words, int32_t *sum_i, int32_t *su
 }
 
 struct diag_cic {
-	/* Integrators, running at the input rate and wrapping at 32 bits on purpose. */
-	uint32_t i1, i2, i3, q1, q2, q3;
-	/* Comb delays, running at the output rate. */
-	uint32_t di1, di2, di3, dq1, dq2, dq3;
+	/* The two channels' integrators (wrapping at 32 bits on purpose) and comb delays. */
+	struct zdsp_cic3 chan_i, chan_q;
 	uint32_t r, phase;
 	/* Outputs still to drop while the filter fills. */
 	uint32_t settle;
@@ -71,10 +71,7 @@ static inline size_t diag_cic_run(struct diag_cic *cic, const uint32_t *words, s
 				  int32_t *out)
 {
 	size_t pairs_written = 0;
-	uint32_t integ_i1 = cic->i1, integ_i2 = cic->i2, integ_i3 = cic->i3;
-	uint32_t integ_q1 = cic->q1, integ_q2 = cic->q2, integ_q3 = cic->q3;
-	uint32_t di1 = cic->di1, di2 = cic->di2, di3 = cic->di3, dq1 = cic->dq1, dq2 = cic->dq2,
-		 dq3 = cic->dq3;
+	struct zdsp_cic3 chan_i = cic->chan_i, chan_q = cic->chan_q;
 	const uint32_t decim = cic->r;
 	uint32_t phase = cic->phase, settle = cic->settle;
 	const uint32_t *word_ptr = words;
@@ -87,40 +84,25 @@ static inline size_t diag_cic_run(struct diag_cic *cic, const uint32_t *words, s
 			int32_t sum_i, sum_q;
 
 			diag_box16(word_ptr, &sum_i, &sum_q);
-			integ_i1 += (uint32_t)sum_i;
-			integ_i2 += integ_i1;
-			integ_i3 += integ_i2;
-			integ_q1 += (uint32_t)sum_q;
-			integ_q2 += integ_q1;
-			integ_q3 += integ_q2;
+			zdsp_cic3_integrate(&chan_i, sum_i);
+			zdsp_cic3_integrate(&chan_q, sum_q);
 		}
 		boxes -= boxes_to_run;
 		phase += boxes_to_run;
 		if (phase == decim) {
-			/* Three combs, x minus its previous value, three times. */
-			const uint32_t comb1_i = integ_i3 - di1, comb1_q = integ_q3 - dq1;
-			const uint32_t comb2_i = comb1_i - di2, comb2_q = comb1_q - dq2;
+			const int32_t out_i = zdsp_cic3_comb(&chan_i), out_q = zdsp_cic3_comb(&chan_q);
 
 			phase = 0;
-			di1 = integ_i3;
-			dq1 = integ_q3;
-			di2 = comb1_i;
-			dq2 = comb1_q;
 			if (settle != 0U) {
 				settle--;
 			} else {
-				out[2U * pairs_written] = (int32_t)(comb2_i - di3);
-				out[2U * pairs_written + 1U] = (int32_t)(comb2_q - dq3);
+				out[2U * pairs_written] = out_i;
+				out[2U * pairs_written + 1U] = out_q;
 				pairs_written++;
 			}
-			di3 = comb2_i;
-			dq3 = comb2_q;
 		}
 	}
-	*cic = (struct diag_cic){.i1 = integ_i1, .i2 = integ_i2, .i3 = integ_i3,
-			       .q1 = integ_q1, .q2 = integ_q2, .q3 = integ_q3,
-			       .di1 = di1, .di2 = di2, .di3 = di3, .dq1 = dq1, .dq2 = dq2,
-			       .dq3 = dq3, .r = decim, .phase = phase, .settle = settle};
+	*cic = (struct diag_cic){.chan_i = chan_i, .chan_q = chan_q, .r = decim, .phase = phase, .settle = settle};
 	return pairs_written;
 }
 

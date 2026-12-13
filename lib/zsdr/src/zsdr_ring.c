@@ -34,6 +34,7 @@
 #include <soc/soc.h>
 
 #include <zdsp/design.h>
+#include <zdsp/fs4.h>
 #include <zsdr/zsdr.h>
 #include <zsdr/zsdr_arb.h>
 #include <zsdr/zsdr_dsp.h>
@@ -215,7 +216,6 @@ struct fir_job {
 void zsdr_ring_unpack_iq10(const uint32_t *src, int16_t *di, int16_t *dq, unsigned int groups8);
 void zsdr_ring_fir_split(const struct fir_job *job);
 void zsdr_ring_fir8_l32(const struct fir_job *job);
-void zsdr_ring_rot_fs4(int16_t *wi, int16_t *wq, unsigned int groups8, const int16_t *masks);
 /* Sums of 4 lanes, 8 outputs a group of 32 (ZSDR_RING_DECIM_BOX4). */
 void zsdr_ring_sum4(const int16_t *x, int16_t *out, unsigned int groups32, const int16_t *ones);
 /* zsdr_ring_fir_split with the data loads fused, for an even number of tap groups. */
@@ -267,9 +267,6 @@ static struct fstage fs2 = {.h = fs2_h, .wi = fs2_wi, .wq = fs2_wq};
 static struct fstage fs1 = {.wi = fs1_wi, .wq = fs1_wq};
 #endif
 static bool fir_rot;
-static const int16_t rot_masks[24] __aligned(16) ZSDR_DATA(TABLE, rot_masks) = {
-	1, 0, -1, 0, 1, 0, -1, 0, 0, -1, 0, 1, 0, -1, 0, 1, 0, 1, 0, -1, 0, 1, 0, -1,
-};
 
 #if defined(CONFIG_ZSDR_RING_FIR)
 /* Kaiser window parameter of both stages (about 60 dB stop band). */
@@ -406,28 +403,7 @@ static void fir_scalar(uint32_t word)
 
 	if (fir_rot) {
 		/* z j^n */
-		switch ((uint32_t)(fs1.base + fs1.n) & 3U) {
-		case 1: {
-			int16_t saved_i = i;
-
-			i = (int16_t)-q;
-			q = saved_i;
-			break;
-		}
-		case 2:
-			i = (int16_t)-i;
-			q = (int16_t)-q;
-			break;
-		case 3: {
-			int16_t saved_i = i;
-
-			i = q;
-			q = (int16_t)-saved_i;
-			break;
-		}
-		default:
-			break;
-		}
+		zdsp_fs4_rotate(&i, &q, (uint32_t)(fs1.base + fs1.n));
 	}
 	fs1.wi[fs1.n] = i;
 	fs1.wq[fs1.n] = q;
@@ -451,7 +427,7 @@ static ALWAYS_INLINE void stage1_load(const uint32_t *bank_words, uint32_t start
 		zsdr_ring_unpack_iq10(bank_words + start + done, fs1.wi + fs1.n, fs1.wq + fs1.n,
 					 groups);
 		if (fir_rot) {
-			zsdr_ring_rot_fs4(fs1.wi + fs1.n, fs1.wq + fs1.n, groups, rot_masks);
+			zdsp_fs4_rotate_planes(fs1.wi + fs1.n, fs1.wq + fs1.n, groups);
 		}
 		fs1.n += 8U * groups;
 		done += 8U * groups;
@@ -758,7 +734,7 @@ static ALWAYS_INLINE void box4_feed_groups(const uint32_t *words, uint32_t group
 
 	zsdr_ring_unpack_iq10(words, fs1_wi, fs1_wq, groups);
 	if (fir_rot) {
-		zsdr_ring_rot_fs4(fs1_wi, fs1_wq, groups, rot_masks);
+		zdsp_fs4_rotate_planes(fs1_wi, fs1_wq, groups);
 	}
 	PROF(0, stamp_cycles);
 	/* Outputs left from the pair-by-pair path: out to the sink, back on the grid. */
