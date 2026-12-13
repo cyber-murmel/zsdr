@@ -16,7 +16,7 @@ The deviation measured is 65 kHz at 260 kb/s FLRC (h = 0.5, minimum shift keying
 
 ## FLRC (coding rate 1)
 
-The modulation is two-level FSK with a phase that never jumps, h = 0.5 (MSK). The bandwidth-time product of the Gaussian filter is off, 0.5 or 1.0 (GMSK). The bit rates are 1.3, 1.04, 0.65, 0.52, 0.325 and 0.26 Mb/s. The coding rates 1/2 and 3/4 are convolutionally coded, see [Coding rates 1/2 and 3/4](#coding-rates-1-2-and-3-4).
+The modulation is two-level FSK with a phase that never jumps, h = 0.5 (MSK). The bandwidth-time product of the Gaussian filter is off, 0.5 or 1.0 (GMSK). The bit rates are 1.3, 1.04, 0.65, 0.52, 0.325 and 0.26 Mb/s. The coding rates 1/2 and 3/4 are convolutionally coded, see [Coding rates 1/2 and 3/4](#coding-rates-12-and-34).
 
 ### Frame
 
@@ -59,7 +59,16 @@ Measured at 260 kb/s and -18 dBm: the SX1280 sent all-zero, single-bit and rando
 - Six zero tail bits follow the last data bit (CRC or payload): the coded length is 2 (n + 6) bits at 1/2, checked by the last payload bit, whose full 14 bit span ends at coded bit 2 (n + 6) - 1.
 - Coding rate 3/4 punctures the 1/2 output of every three input bits (g1 g2 g1 g2 g1 g2) with the keep pattern 1 1 1 0 0 1: g2 of the second and g1 of the third input are dropped. The tail is coded and punctured the same way, so 4 (n + 6) / 3 bits (rounded up) are sent.
 - With a CRC and a first CRC bit of 1, the first coded bit (g1) of the first CRC input is inverted against the pure code, as if the newest input did not reach g1. Frames at both rates, fixed and variable header, 6, 7 and 12 bytes show it. The radio really sends it: an I/Q capture of two such frames at 260 kb/s (coding rate 1/2) has a clean full-swing discriminator magnitude around that bit (56 and 60 kHz against a median of 53 kHz and neighbours from 41 to 66 kHz), so it is no demodulator artifact. The encoders (`flrc_frame_bits`, `flrc_phy_data_bits`) reproduce it before the puncturing, and a Viterbi decoder absorbs it as one isolated bit error. The one recorded 3/4 variable header frame with that bit set shows no flip; the puncture phase of the first CRC input (t0 mod 3 = 1, g1 kept) does not explain it, so it stays an unexplained single observation.
-- The soft receiver decodes the coded stream at the frame's end with a hard decision Viterbi decoder (`lib/flrc/flrc_fec.c`, 64 states, survivor bits in the decoder memory in the PSRAM). The trellis step has a C twin (`trellis_steps_model`) and, with `CONFIG_ZSDR_FLRC_PIE`, a kernel on the S3 vector unit (`lib/flrc/flrc_fec_pie.S`: 32 butterflies as four 8 lane chunks, the survivor bits packed through ACCX). `sflrc rx fec` runs both on 200 random pieces of trellis and requires the same metrics and survivor bits, then prints the cycles of one 117 byte frame decode (968 data bits): 266k cycles at 1/2 and 242k at 3/4, against 1.17M for the scalar C loop.
+- The soft receiver decodes the coded stream at the frame's end, see [Viterbi decoder](#viterbi-decoder).
+
+### Viterbi decoder
+
+The soft receiver decodes the coded stream at the frame's end with a hard decision Viterbi decoder (`lib/flrc/flrc_fec.c`, 64 states, the survivor bits in the decoder memory in the PSRAM).
+
+- **C twin.** `trellis_steps_model()` is the reference trellis step. `tests/unit/flrc_fec` checks the decoder against a separate reference Viterbi and against the encoder.
+- **PIE kernel.** With `CONFIG_ZSDR_FLRC_PIE` (default on) the step runs on the S3 vector unit (`lib/flrc/flrc_fec_pie.S`). The 64 path metrics are int16, eight states per vector, kept as the even and the odd states apart so that butterfly j joins E[j] and O[j] to the next states j and j + 32. A step is four chunks of eight butterflies: add the branch costs from a table of nine received-pair cases, minimum, compare, and pack the 64 survivor decisions to bits through the ACCX accumulator (`ee.vmulas` with lane weights). `ee.vunzip.16` restores the even and odd order for the next step.
+- **Saturation.** The kernel saturates (`ee.vadds`) where the twin would wrap. They agree while a metric stays below 0x7FFF: an unreachable state starts at 0x4000 and every step adds at most 2, so a frame is bounded to 8191 steps (`MAX_STEPS`, a 127 byte frame is about 1050 steps) and a longer one is refused.
+- **Self test, fail closed.** `sflrc rx fec` runs both on 200 random pieces of trellis and requires the same metrics and survivor bits, and prints the cycles. `rx start` runs the same check first; on a mismatch the receiver uses the C twin, and `sflrc rx stats` shows `fec_pie=c_twin selftest_bad=<n>`. A cycle cost table is registered at boot (`SYS_INIT`).
 
 ### MSK precoding
 
@@ -112,7 +121,33 @@ The C framers are `lib/flrc/flrc_phy.c` (`include/zsdr/flrc_phy.h`). They put th
 - `sflrc rx start ... cr=1|3/4|1/2` selects the coding rate (1 is uncoded). The receiver then decodes header, payload and CRC through the Viterbi decoder; a coded frame without header knowledge uses the open-ended decode with a best end state.
 - With `CONFIG_ZSDR_FLRC_PIE` the Viterbi runs on the vector unit. `rx start` first runs the kernel against its C twin (`flrc_fec_pie_check`); on any mismatch the receiver falls back to the C twin (fail closed). `sflrc rx stats` names the decoder in use: `stats: fec_pie=pie|c_twin selftest_bad=<n>`.
 
-Receiver cost (cycles per sample, per stage) and the live packet error rate are not on this page yet. They are measured with the profile build of the app (`prof.conf`, `sflrc rx prof`) and will be documented here.
+### Signal gate
+
+The app puts a level gate of `lib/sdrdsp` in front of the decoder (`apps/flrc/src/rx_burst.c`). It opens 6 dB over a slow noise floor, closes at 3 dB with a hang of 200 us and passes a pre-roll of the preamble. The burst goes through a 256 KiB PSRAM FIFO, so that the decoder lags without lapping the 8 ms sample stage. An optional classifier drops bursts of the wrong length or a non-constant envelope (default: log only), and a servo can move the open threshold with the reject rate (default off). Without the gate the decoder starts on noise: about 4400 false starts in a run in which the gate leaves 700.
+
+### Cost
+
+Measured with `sflrc rx fec` (the Viterbi) and the profile build (`prof.conf`, `sflrc rx prof`), the app on a DevKitC at 240 MHz (M):
+
+| Part | Cycles |
+|---|---|
+| Viterbi, one 117 byte frame (968 data bits), CR 1/2, vector kernel | 267k |
+| the same at CR 3/4 | 239k |
+| the same, scalar C | 1.17M |
+| demodulation in a burst, per input sample | about 400 |
+| demodulation in idle with the gate's slice skip, per input sample | 80 to 140 |
+
+The decoder runs at the frame's end in 1.1 ms of CPU time at 240 MHz for the largest frame. The demodulator is the limit, not the decoder: at 1.3 Mb/s the budget is 185 cycles per symbol at 4 MS/s and a burst costs about 800, so the decoder lags the air and the gate and the FIFO carry it over the pauses between frames.
+
+## Results
+
+The matrices are run by `flrc_cap.py per` and `txper` (100 frames per cell, -18 dBm, the SX1280 into a load board) (M). CRC errors are 0 in every cell, a miss is a frame the receiver never synchronised to. The summary tables are in the [flrc](../../apps/flrc/README.rst) README; here the reading.
+
+- **Uncoded FLRC**, S3 receives: 92 to 100 of 100 at all six rates, the worst cell at 520 kb/s (92).
+- **GFSK**, S3 receives: h 1.0 at 250 and 1000 kb/s gets 98 to 100. h 0.5 gets 86 to 92: a one symbol differential detector loses about 2 dB to the ISI of a Gaussian pulse at h 0.5 BT 0.5, which a multi symbol or coherent detector would recover (deferred). 2 Mb/s h 1.0 needs 8 MS/s and is not supported.
+- **Coded FLRC**, S3 receives, 6, 64 and 117 bytes: at CR 1/2 87 to 100 and at CR 3/4 91 to 99, the same spread as uncoded. No frame failed its CRC, so the misses are synchronisation misses, not decoder errors.
+- **Coded FLRC**, S3 sends, the SX1280 receives: all 36 cells (CR 1/2 and 3/4, six rates, 6, 64 and 117 bytes) 100 of 100. The sender's frames are bit-exact.
+- **Sync misses** were traced to acquisition on the short alternating preamble: with a 16 bit AGC preamble 75 percent of the bursts synchronised at first, 95 percent with 32. The receiver searches with a wider sync tolerance, refines the carrier offset on the sync word, and re-decides the sync bits at the configured tolerance, which moved the rate from 157 to 189 of 200.
 
 ### Transmitter
 
@@ -132,14 +167,13 @@ Measured on air with `flrc_cap.py txper` (the S3 sends at -18 dBm gain step 0, t
 
 ## Open items
 
-- Coding rates 1/2 and 3/4: the missing flip in the one 3/4 variable header frame, and CRC24/CRC32 with coding, are not explained or measured; frames at other lengths than 6, 7 and 12 bytes are not recorded.
+- Coding rates 1/2 and 3/4: the missing flip in the one 3/4 variable header frame, and CRC24/CRC32 with coding, are not explained or measured. Lengths up to 117 bytes are verified by the PER matrices only.
 - CRC coverage with the sync word off: the reference covers header and payload only, unmeasured.
 - The programmable CRC polynomial and seed (registers 09C6 to 09C9) and what they do to the CRC in each mode.
 - Whether the GFSK whitening seed depends on anything (it is the fixed value above in every capture so far).
-- FLRC bit rates other than 260 kb/s, and their modulation index h (65 kHz deviation is measured at 260 kb/s only; 0.5 is assumed for the rest), and BT 1.0.
-- The variable FLRC header across payload lengths 6 to 127 (only 6 bytes seen).
+- The modulation index h of the other FLRC bit rates (65 kHz deviation is measured at 260 kb/s only; the PER matrices at all six rates agree with 0.5).
 - Sync word slots 2 and 3 and the errata prefixes of the sync word.
-- GFSK at 1 and 2 Mb/s and h 1.0 (only 250 kb/s, h 0.5 measured).
+- GFSK at 2 Mb/s (the 1 Mb/s and h 1.0 rows work in the PER matrix, but their framing was not recorded).
 - GFSK whitening against the BLE whitening (`le_dewhiten`): the sequence here is the one measured for GFSK; whether it equals BLE's with some seed is not compared.
 - The BLE mode.
 

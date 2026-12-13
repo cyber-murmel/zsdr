@@ -46,7 +46,24 @@ The modem lives in `lib/gfsk`, and its public headers are `include/zsdr/gfsk_*.h
 - The receive sources are `GFSK_RATE_SOURCES` in `sources.cmake`, the modulator's `GFSK_MODX_SOURCES`.
 - The filter taps come from `lib/sdrdsp`, the generic DSP that moved out of `lib/lora`.
 
-Receiver performance, in cycles and frame error rate, is documented in [flrc internals](../apps/flrc-internals.md).
+**Users.**
+
+| User | Uses | What it does |
+|---|---|---|
+| [ubertooth](../../apps/ubertooth/README.rst) | the frozen path | Bluetooth LE and BR at 1 Msym/s, behaviour unchanged by the move into the library |
+| [flrc](../../apps/flrc/README.rst) (`lib/flrc`) | `gfsk_d2`, `gfsk_sync`, `gfsk_modx` | the SX1280's FLRC (260 to 1300 kb/s, coding rates 1, 3/4, 1/2) and GFSK packets in software |
+
+**Receiver figures** (M).
+
+- The Eb/N0 for a bit error rate of 1e-3 is about 13 dB, for `gfsk_d2` and for the 4 samples per symbol path alike.
+- That is about 2 dB above the ideal one symbol detector at h 0.5 and BT 0.5. The pulse's intersymbol interference costs it. A coherent or multi symbol detector would recover it (deferred).
+- The preamble sets the timing and the carrier offset in about 10 symbols. The sync word refines the offset.
+- `gfsk_sync` searches words of 8 to 64 bits with a tolerance. It queues matches across pushes. `gfsk_sync_take` drains them and `dropped` counts overflow.
+- A word close to the alternating preamble or to a second slot can match at a wrong place. The framer verifies each candidate by header and CRC.
+- On the ESP32-S3 the plain C receiver takes about 400 cycles per input sample in a burst. The budget is 120 to 185. The app gates it, see [flrc internals](../apps/flrc-internals.md#signal-gate).
+- `gfsk_modx` keeps its phase error against the ideal below 0.004 rad over rates and indexes. It renders chunk invariantly.
+
+The frame error rates and cycles of the FLRC receiver are in [flrc internals](../apps/flrc-internals.md#results).
 
 Kconfig: `CONFIG_ZSDR_GFSK` selects the library, `CONFIG_ZSDR_SDRDSP` the generic DSP and `CONFIG_ZSDR_FLRC` the framers. `CONFIG_APP_UBERTOOTH_GFSK_REF` keeps the frozen reference in the Ubertooth image (default on). The tests are in [Testing: unit tests](../dev/testing-unit.md#gfsk-modem-and-flrc).
 
