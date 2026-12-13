@@ -92,7 +92,7 @@ Data: I/Q pairs. `s16` is in the ring's box4 counts (full scale 8192).
 
 ## S3 transmit
 
-`apps/lora/src/s3tx.c` (`CONFIG_APP_LORA_TX`, selects `ZSDR_TX`, `ZSDR_LORA`) feeds `lora_tx_render()` (`lib/lora/lora_tx.c`) into the gapless ring:
+`apps/lora/src/s3tx.c` (`CONFIG_APP_LORA_TX`, selects `ZSDR_TX`, `ZSDR_LORA`: settings, plan and `slora tx`) hands `lora_tx_render()` (`lib/lora/lora_tx.c`) as the sample source to the transmit engine `lib/app_common/src/app_s3tx.c` (`app_s3tx.h`: claim, checked gain, stream, paced ring writes, playout), which feeds the gapless ring:
 
 - Rate 5 MS/s (40 MS/s over 8, linearly interpolated by the DAC player with the PIE vector routine `zsdr_pie_interp8`, about 34 cycles per 8 output samples, checked at boot and shown by `slora tx dac`). LO = floor(channel MHz) - 1, IF = channel - LO in [1, 2) MHz, so the carrier leak of the LO is outside the channel; `lora_tx_init()` refuses `|IF + cfo| + BW/2 >= 0.45 fs` (BW 1625 needs the channel under 0.43 MHz above a whole MHz).
 - Amplitude: `slora tx opt ... <amp>` is the peak of the DAC words (of 511, default 100 as in `samples/tx_tone`). The generator renders `amp * 64` as int16, and the DAC takes `int16 >> 6`.
