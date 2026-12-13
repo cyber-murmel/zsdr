@@ -12,8 +12,9 @@
  *   phase(t) = pi h sum_j b_j q(t - j)      (t in symbols, so the deviation is +-h Rb / 2).
  * The sample at symbol s and fraction f therefore needs only q at f + 1, f and f - 1 for the
  * bits s - 1, s and s + 1, plus the settled phase of all older bits: three interpolated lookups
- * in a table of h pi q on a 1/128 symbol grid, and an add. A frame is one symbol of carrier, the
- * bits, and one symbol for the last pulse's tail, ceil((nbits + 2) Fs / Rb) samples; the symbol
+ * in a table of h pi q on a 1/128 symbol grid, and an add. A frame is a lead of carrier, the
+ * bits and a tail (each at least one symbol, for the pulse, and long enough for the ramp:
+ * pad = max(1, ceil(ramp Rb / Fs))), ceil((nbits + 2 pad) Fs / Rb) samples; the symbol
  * clock is an exact rational counter, so the frame length and the bit positions do not drift.
  *
  * Output is Q15 I/Q (cos and sin of the phase, scaled by amp), the sample source of the S3
@@ -55,7 +56,9 @@ struct gfsk_modx_cfg {
 	int32_t if_hz;
 	/* Peak of each component, 1 to 32767. */
 	int16_t amp;
-	/* Raised cosine ramp in samples at each end of the frame (0: none), at most half of it. */
+	/* Raised cosine ramp in samples at each end of the frame (0: none); the frame's carrier lead
+	 * and tail grow to hold it, so no payload bit is ramped.
+	 */
 	uint16_t ramp_samples;
 	/* Bit order within a payload byte. */
 	bool lsb_first;
@@ -64,7 +67,6 @@ struct gfsk_modx_cfg {
 };
 
 struct gfsk_modx {
-	int16_t cos_tab[SDR_COS_N];
 	/* Turns (Q32, wrapping) of h pi q(x)/2pi at x = -1 + i / GFSK_MODX_GRID. */
 	uint32_t pulse[GFSK_MODX_TABLE_N];
 	const uint8_t *payload;
@@ -91,7 +93,9 @@ struct gfsk_modx {
 	bool lsb_first;
 };
 
-/* Plan the frame: its number of samples, or -EINVAL for settings out of range. */
+/* Plan the frame: its number of samples, -EINVAL for settings out of range, -E2BIG for a frame
+ * of more than INT32_MAX samples.
+ */
 int gfsk_modx_init(struct gfsk_modx *m, const struct gfsk_modx_cfg *cfg, const uint8_t *payload,
 		   size_t len);
 

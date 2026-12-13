@@ -10,4 +10,5 @@ find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(gfsk_modx_unit)
 
 target_sources(app PRIVATE src/main.c ${CMAKE_CURRENT_LIST_DIR}/../../../lib/gfsk/gfsk_modx.c)
-target_include_directories(app PRIVATE ${CMAKE_CURRENT_LIST_DIR}/../../../include)
+target_include_directories(app PRIVATE ${CMAKE_CURRENT_LIST_DIR}/../../../include
+  ${CMAKE_CURRENT_LIST_DIR}/../../../lib/app_common/include)

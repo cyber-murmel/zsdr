@@ -18,6 +18,8 @@
 #include <zsdr/sdrdsp.h>
 #include <zsdr/zsdr.h>
 
+#include "app_s3tx.h"
+
 #define TAU      6.28318530717958647692
 #define REF_GRID 4096
 #define AMP      20000
@@ -347,26 +349,43 @@ ZTEST(gfsk_modx, test_chunk_split_invariance)
 
 ZTEST(gfsk_modx, test_constant_envelope_and_ramps)
 {
-	struct gfsk_modx_cfg cfg = make_cfg(1040000, APP_S3TX_RATE, 0.5f, 0.5f);
-	size_t got;
+	/* Ramps of 20 and 100 samples: more than one symbol, so the lead and tail grow. */
+	static const uint16_t ramps[] = {20, 100};
 
 	fill_bits(6);
-	cfg.nbits = 100;
-	cfg.ramp_samples = 20;
-	zassert_true(gfsk_modx_init(&mod, &cfg, bits, sizeof(bits)) > 0, "init");
-	got = render_all(buf, ARRAY_SIZE(buf));
-	for (size_t n = 0; n < got; n++) {
-		double mag = hypot((double)buf[n].i, (double)buf[n].q);
+	for (size_t r = 0; r < ARRAY_SIZE(ramps); r++) {
+		struct gfsk_modx_cfg cfg = make_cfg(1040000, APP_S3TX_RATE, 0.5f, 0.5f);
+		double sps = (double)APP_S3TX_RATE / cfg.bit_rate_hz;
+		uint32_t pad = (uint32_t)ceil(ramps[r] / sps);
+		size_t got;
 
-		if (n >= 20 && n < got - 20) {
-			zassert_true(fabs(mag - AMP) < 2.0, "envelope %f at %zu", mag, n);
-		} else {
-			zassert_true(mag <= AMP + 2.0, "ramp %f at %zu", mag, n);
+		cfg.nbits = 100;
+		cfg.ramp_samples = ramps[r];
+		zassert_true(gfsk_modx_init(&mod, &cfg, bits, sizeof(bits)) > 0, "init");
+		got = render_all(buf, ARRAY_SIZE(buf));
+		zassert_equal(got, (size_t)ceil((100 + 2 * pad) * sps - 1e-9), "length");
+		for (size_t n = 0; n < got; n++) {
+			double mag = hypot((double)buf[n].i, (double)buf[n].q);
+
+			if (n >= ramps[r] && n < got - ramps[r]) {
+				zassert_true(fabs(mag - AMP) < 2.0, "envelope %f at %zu", mag, n);
+			} else {
+				zassert_true(mag <= AMP + 2.0, "ramp %f at %zu", mag, n);
+			}
 		}
+		/* Every payload bit's mid-symbol sample is at full amplitude. */
+		for (uint32_t j = 0; j < 100; j++) {
+			size_t n = (size_t)((j + pad + 0.5) * sps);
+			double mag = hypot((double)buf[n].i, (double)buf[n].q);
+
+			zassert_true(fabs(mag - AMP) < 2.0, "bit %u faded: %f", j, mag);
+		}
+		zassert_true(hypot((double)buf[0].i, (double)buf[0].q) < 2.0, "ramp starts at 0");
+		zassert_true(hypot((double)buf[got - 1].i, (double)buf[got - 1].q) < 2.0,
+			     "ramp ends at 0");
+		zassert_true(hypot((double)buf[ramps[r] / 2].i, (double)buf[ramps[r] / 2].q) >
+				     0.3 * AMP, "ramp midpoint");
 	}
-	zassert_true(hypot((double)buf[0].i, (double)buf[0].q) < 2.0, "ramp starts at 0");
-	zassert_true(hypot((double)buf[got - 1].i, (double)buf[got - 1].q) < 2.0, "ramp ends at 0");
-	zassert_true(hypot((double)buf[10].i, (double)buf[10].q) > 0.3 * AMP, "ramp midpoint");
 }
 
 ZTEST(gfsk_modx, test_if_offset)
@@ -455,7 +474,12 @@ ZTEST(gfsk_modx, test_bad_settings_and_source_interface)
 	struct gfsk_modx_cfg bad;
 	int total;
 	size_t got;
+	/* Compile-time: the source functions fit the engine's interface. */
+	static const struct app_s3tx_source source = {
+		.init = gfsk_modx_source_init, .render = gfsk_modx_source_render, .state = &mod,
+	};
 
+	zassert_not_null(source.init, "source");
 	bad = good;
 	bad.h = 0.0f;
 	zassert_equal(gfsk_modx_init(&mod, &bad, bits, 4), -EINVAL, "h 0");
@@ -474,6 +498,36 @@ ZTEST(gfsk_modx, test_bad_settings_and_source_interface)
 	bad = good;
 	bad.amp = 0;
 	zassert_equal(gfsk_modx_init(&mod, &bad, bits, 4), -EINVAL, "amp 0");
+
+	bad = good;
+	bad.bit_rate_hz = 999;
+	zassert_equal(gfsk_modx_init(&mod, &bad, bits, 4), -EINVAL, "Rb under 1 kHz");
+	bad = good;
+	bad.bt = NAN;
+	zassert_equal(gfsk_modx_init(&mod, &bad, bits, 4), -EINVAL, "bt NaN");
+	bad = good;
+	bad.h = NAN;
+	zassert_equal(gfsk_modx_init(&mod, &bad, bits, 4), -EINVAL, "h NaN");
+	zassert_equal(gfsk_modx_init(&mod, &good, NULL, 4), -EINVAL, "no payload");
+	bad = good;
+	bad.bit_rate_hz = 3000000000U;
+	bad.sample_rate_hz = 4000000000U;
+	zassert_equal(gfsk_modx_init(&mod, &bad, bits, 4), -EINVAL, "2 Rb wraps, still Rb > Fs/2");
+	bad = good;
+	bad.bit_rate_hz = 2000000000U;
+	bad.sample_rate_hz = 4294967295U;
+	zassert_equal(gfsk_modx_init(&mod, &bad, bits, 4), -EINVAL, "Fs + Rb wraps");
+	bad = good;
+	bad.nbits = 600000000U;
+	zassert_equal(gfsk_modx_init(&mod, &bad, bits, 4), -EINVAL, "more bits than payload");
+	{
+		static uint8_t huge[1];
+		struct gfsk_modx_cfg big = good;
+
+		/* A frame just over INT32_MAX samples: 5 samples per bit, 429496730 bits. */
+		big.nbits = 429496730U;
+		zassert_equal(gfsk_modx_init(&mod, &big, huge, 53687092U), -E2BIG, "too long");
+	}
 
 	total = gfsk_modx_source_init(&mod, &good, bits, 4);
 	zassert_equal(total, (int)((34U * 5U)), "5 samples per symbol, 34 symbols");

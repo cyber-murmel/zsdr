@@ -38,26 +38,50 @@ static double cdf_int(double level, double sigma)
 	return level * cdf(zscore) + sigma * exp(-0.5 * zscore * zscore) / sqrt(ZSDR_TAU);
 }
 
-/* Integral of the untruncated frequency pulse up to u symbols from its centre. */
+/* The Gaussian's scale and the truncated pulse's end values, found once per frame. */
+struct pulse_shape {
+	double sigma;
+	double floor_q;
+	double span;
+};
+
+/* Integral of the untruncated frequency pulse up to centred symbols from its centre. */
 static double pulse_raw(double centred, double sigma)
 {
 	return cdf_int(centred + 0.5, sigma) - cdf_int(centred - 0.5, sigma);
 }
 
-/* Phase pulse q(x) of the symbol starting at x = 0: 0 at x = -1 and 1 at x = 2. */
-static double phase_pulse(double pos, double bt_product)
+static struct pulse_shape pulse_shape_of(double bt_product)
 {
-	double floor_q;
-	double span;
-	double sigma;
+	struct pulse_shape shape = {0.0, 0.0, 1.0};
 
-	if (bt_product <= 0.0) {
+	if (bt_product > 0.0) {
+		shape.sigma = sqrt(log(2.0)) / (ZSDR_TAU * bt_product);
+		shape.floor_q = pulse_raw(-1.5, shape.sigma);
+		shape.span = pulse_raw(1.5, shape.sigma) - shape.floor_q;
+	}
+	return shape;
+}
+
+/* Phase pulse q(x) of the symbol starting at x = 0: 0 at x = -1 and 1 at x = 2. */
+static double phase_pulse(double pos, const struct pulse_shape *shape)
+{
+	if (shape->sigma <= 0.0) {
 		return pos < 0.0 ? 0.0 : (pos > 1.0 ? 1.0 : pos);
 	}
-	sigma = sqrt(log(2.0)) / (ZSDR_TAU * bt_product);
-	floor_q = pulse_raw(-1.5, sigma);
-	span = pulse_raw(1.5, sigma) - floor_q;
-	return (pulse_raw(pos - 0.5, sigma) - floor_q) / span;
+	return (pulse_raw(pos - 0.5, shape->sigma) - shape->floor_q) / shape->span;
+}
+
+/* One cosine table for all instances, filled by the first init (every writer stores the same). */
+static int16_t cos_tab[SDR_COS_N];
+static bool cos_ready;
+
+static void cos_table_init(void)
+{
+	if (!__atomic_load_n(&cos_ready, __ATOMIC_ACQUIRE)) {
+		sdr_cos_init(cos_tab);
+		__atomic_store_n(&cos_ready, true, __ATOMIC_RELEASE);
+	}
 }
 
 static int32_t bit_at(const struct gfsk_modx *mod, int32_t j)
@@ -79,13 +103,17 @@ static int32_t bit_at(const struct gfsk_modx *mod, int32_t j)
 int gfsk_modx_init(struct gfsk_modx *mod, const struct gfsk_modx_cfg *cfg, const uint8_t *payload,
 		   size_t len)
 {
+	struct pulse_shape shape;
 	double half_h;
 	uint64_t nbits;
+	uint64_t pad;
+	uint64_t total;
 
 	if (mod == NULL || cfg == NULL || (payload == NULL && len > 0U)) {
 		return -EINVAL;
 	}
-	if (cfg->bit_rate_hz < BIT_RATE_MIN_HZ || cfg->sample_rate_hz < 2U * cfg->bit_rate_hz ||
+	if (cfg->bit_rate_hz < BIT_RATE_MIN_HZ || cfg->bit_rate_hz > cfg->sample_rate_hz / 2U ||
+	    cfg->sample_rate_hz > UINT32_MAX - cfg->bit_rate_hz ||
 	    !(cfg->h > 0.0f && cfg->h <= GFSK_MODX_H_MAX) ||
 	    !(cfg->bt == 0.0f || cfg->bt >= (float)BT_MIN) || cfg->amp < 1) {
 		return -EINVAL;
@@ -94,12 +122,22 @@ int gfsk_modx_init(struct gfsk_modx *mod, const struct gfsk_modx_cfg *cfg, const
 	if (nbits > (uint64_t)len * 8U || nbits > 0x7FFFFFF0ULL) {
 		return -EINVAL;
 	}
+	/* Lead and tail of the frame: carrier symbols that hold the ramps, at least the pulse's one. */
+	pad = ((uint64_t)cfg->ramp_samples * cfg->bit_rate_hz + cfg->sample_rate_hz - 1U) /
+	      cfg->sample_rate_hz;
+	pad = pad > 1U ? pad : 1U;
+	total = ((nbits + 2U * pad) * cfg->sample_rate_hz + cfg->bit_rate_hz - 1U) /
+		cfg->bit_rate_hz;
+	if (total > INT32_MAX) {
+		return -E2BIG;
+	}
 	memset(mod, 0, sizeof(*mod));
-	sdr_cos_init(mod->cos_tab);
+	cos_table_init();
+	shape = pulse_shape_of((double)cfg->bt);
 	half_h = 0.5 * (double)cfg->h;
 	for (uint32_t i = 0; i < GFSK_MODX_TABLE_N; i++) {
 		double pos = -1.0 + (double)i / (double)GRID;
-		double turns = half_h * phase_pulse(pos, (double)cfg->bt);
+		double turns = half_h * phase_pulse(pos, &shape);
 
 		mod->pulse[i] = (uint32_t)(int64_t)llround(turns * TURN_Q32);
 	}
@@ -108,7 +146,7 @@ int gfsk_modx_init(struct gfsk_modx *mod, const struct gfsk_modx_cfg *cfg, const
 	mod->lsb_first = cfg->lsb_first;
 	mod->rate = cfg->bit_rate_hz;
 	mod->fs = cfg->sample_rate_hz;
-	mod->total = ((nbits + 2U) * cfg->sample_rate_hz + cfg->bit_rate_hz - 1U) / cfg->bit_rate_hz;
+	mod->total = total;
 	mod->ramp = cfg->ramp_samples;
 	if ((uint64_t)mod->ramp * 2U > mod->total) {
 		mod->ramp = (uint32_t)(mod->total / 2U);
@@ -118,9 +156,9 @@ int gfsk_modx_init(struct gfsk_modx *mod, const struct gfsk_modx_cfg *cfg, const
 		     cfg->sample_rate_hz;
 	mod->if_step = (uint32_t)(int64_t)llround((double)cfg->if_hz * TURN_Q32 /
 						(double)cfg->sample_rate_hz);
-	mod->sym = -1;
-	mod->b_next = bit_at(mod, 0);
-	return (int)min_u64(mod->total, INT32_MAX);
+	mod->sym = -(int32_t)pad;
+	mod->b_next = bit_at(mod, mod->sym + 1);
+	return (int)total;
 }
 
 /* The pulse table at grid position base + (f16 >> 9) with the rest of f16 as the interpolation. */
@@ -143,9 +181,18 @@ static int32_t ramp_weight(const struct gfsk_modx *mod, uint32_t i)
 {
 	uint32_t idx = (uint32_t)(((uint64_t)i * RAMP_HALF_TURN) / mod->ramp);
 
-	return (Q15_ONE - mod->cos_tab[idx & (SDR_COS_N - 1U)]) >> 1;
+	return (Q15_ONE - cos_tab[idx & (SDR_COS_N - 1U)]) >> 1;
 }
 
+/*
+ * Per sample: 3 table taps (a load pair, a 64-bit multiply and an add each), a table lookup for
+ * cos and sin, 2 multiplies for the amplitude, and the symbol clock (2 adds, a compare; a 64-bit
+ * division and a bit fetch once per symbol).
+ *
+ * Placement: not marked with ZSDR_CODE(): that macro stops the build of an app whose place.h has
+ * no rule for the category, and the apps that use this modulator are not known yet. Mark it
+ * ZSDR_CODE(PACED_CHUNK, gfsk_modx_render) once an app that has such a rule places it (phase 6).
+ */
 size_t gfsk_modx_render(struct gfsk_modx *mod, struct zsdr_iq16 *out, size_t want)
 {
 	size_t count = want;
@@ -164,7 +211,7 @@ size_t gfsk_modx_render(struct gfsk_modx *mod, struct zsdr_iq16 *out, size_t wan
 		phase = signed_add(phase, mod->b_prev, tap(mod->pulse, 2U * GRID, f16));
 		phase = signed_add(phase, mod->b_cur, tap(mod->pulse, GRID, f16));
 		phase = signed_add(phase, mod->b_next, tap(mod->pulse, 0U, f16));
-		sdr_cs(mod->cos_tab, phase, &cos_v, &sin_v);
+		sdr_cs(cos_tab, phase, &cos_v, &sin_v);
 		if (index < mod->ramp) {
 			amp = (amp * ramp_weight(mod, (uint32_t)index)) >> 15;
 		} else if (index >= mod->total - mod->ramp) {
