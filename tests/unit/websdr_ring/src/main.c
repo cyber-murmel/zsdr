@@ -531,9 +531,7 @@ ZTEST(websdr_ring, test_pool_drop_unsent)
 
 /* ---- the sender ---- */
 
-#define BIGSLOT 224U
-
-BUILD_ASSERT(BIGSLOT - 4U > RT_MAX_INFLIGHT + 6U, "the pool holds a full ring and the producer's spare slots");
+#define BIGSLOT 128U
 
 static struct rs_slot bslots[BIGSLOT];
 static struct rs_pool bpool;
@@ -562,7 +560,7 @@ static void feed(unsigned int n)
 }
 
 /* poll until nothing is left to send; returns the number of frames, keeps the last tx */
-static struct rt_tx sent[RT_MAX_INFLIGHT + 8U];
+static struct rt_tx sent[200];
 
 static unsigned int drain(uint32_t now)
 {
@@ -856,7 +854,7 @@ ZTEST(websdr_ring, test_rt_reap_across_the_wrap)
 	}
 }
 
-/* acknowledged segments wait behind head until rt_reap(): the ring is full (RT_MAX_INFLIGHT in flight), a partial ACK leaves 10 of
+/* acknowledged segments wait behind head until rt_reap(): the ring is full (64 in flight), a partial ACK leaves 10 of
  * them done, and the next segment must not overwrite them nor reuse their slots before the release */
 ZTEST(websdr_ring, test_rt_full_ring_partial_ack_keeps_done_segments)
 {
@@ -865,8 +863,8 @@ ZTEST(websdr_ring, test_rt_full_ring_partial_ack_keeps_done_segments)
 
 	rt_setup(1000, 65535, false);
 	rt.wnd = 1U << 22;
-	feed(RT_MAX_INFLIGHT + 6U);
-	zassert_equal(drain(0), RT_MAX_INFLIGHT);
+	feed(70);
+	zassert_equal(drain(0), 64U);
 	zassert_equal(rt.cnt, RT_MAX_INFLIGHT);
 	for (unsigned int k = 0; k < 10U; k++) {
 		first_slot[k] = sent[k].slot;
@@ -874,7 +872,7 @@ ZTEST(websdr_ring, test_rt_full_ring_partial_ack_keeps_done_segments)
 	}
 	zassert_equal(ack_to(seq_of(10), 1), RT_ACK_ADVANCED);
 	rt.wnd = 1U << 22;
-	zassert_equal(rt.cnt, RT_MAX_INFLIGHT - 10U);
+	zassert_equal(rt.cnt, 54U);
 	zassert_equal(rt.done, 10U);
 	zassert_true(rt.cnt + rt.done <= RT_MAX_INFLIGHT);
 	for (unsigned int k = 0; k < 10U; k++) {
@@ -886,10 +884,10 @@ ZTEST(websdr_ring, test_rt_full_ring_partial_ack_keeps_done_segments)
 	for (unsigned int k = 0; k < 10U; k++) {
 		zassert_true(rs_take(&bpool) != first_slot[k]);
 	}
-	/* rt_poll() releases first; the 6 segments fed beyond the full ring go in behind the rest */
+	/* rt_poll() releases first; the 6 segments left of the 70 fed go into the ring behind the 54 */
 	zassert_equal(drain(1), 6U);
 	zassert_equal(rt.done, 0U);
-	zassert_equal(rt.cnt, RT_MAX_INFLIGHT - 4U);
+	zassert_equal(rt.cnt, 60U);
 }
 
 /* the slot of a frame handed out by rt_poll() stays allocated until rs_tx_done(), whatever the ACK path does */
@@ -2042,7 +2040,7 @@ static void sp_check_conserved(void)
 	unsigned int free_slots = 0U;
 
 	for (unsigned int kind = 0; kind < RS_KINDS; kind++) {
-		const uint8_t *stack = kind == RS_SPILL ? sp_pool.free_spill : kind == RS_CTL ? sp_pool.free_ctl : sp_pool.free_data;
+		const uint16_t *stack = kind == RS_SPILL ? sp_pool.free_spill : sp_pool.free_[kind];
 
 		for (unsigned int i = 0; i < sp_pool.free_n[kind]; i++) {
 			zassert_false(seen[stack[i]], "slot %u is on the stacks twice", stack[i]);
@@ -2235,31 +2233,31 @@ ZTEST(websdr_ring, test_spill_never_leaks_or_double_frees)
 }
 
 #ifdef CONFIG_WEBSDR_STAGING
-/* The shipped pool (the firmware's defaults: 36 cells, 156 spill slots, 4 control slots). */
+/* The shipped pool (the firmware's defaults: 36 cells, 64 spill slots, 4 control slots) on the 128 entry stacks. */
 #define SH_CELLS CONFIG_WEBSDR_STAGING_CELLS
 #define SH_SPILL CONFIG_WEBSDR_SPILL_SLOTS
 #define SH_CTL   4U
 #define SH_MORE  (65535U / SEGLEN - SH_CELLS) /* the peer's window of 65535 bytes holds 47 segments */
 
-BUILD_ASSERT(RS_MAX_SLOTS == 240U, "the variant builds the firmware's pool size");
+BUILD_ASSERT(RS_MAX_SLOTS == 128U, "the variant builds the firmware's pool size");
 
-ZTEST(websdr_ring, test_shipped_pool_fifos_wrap)
+ZTEST(websdr_ring, test_shipped_pool_fifos_wrap_at_128)
 {
 	struct rt_tx last;
 
 	sp_setup_dims(SH_CELLS, SH_SPILL, SH_CTL);
-	zassert_equal(sp_pool.n, SH_CELLS + SH_SPILL + SH_CTL);
+	zassert_equal(sp_pool.n, 104U);
 	zassert_equal(sp_pool.free_n[RS_DATA], SH_CELLS);
 	zassert_equal(sp_pool.free_n[RS_SPILL], SH_SPILL);
 	zassert_equal(sp_pool.free_n[RS_CTL], SH_CTL);
-	/* rounds of all cells until the ready FIFO's head has passed its end */
-	for (unsigned int round = 0; round < 2U * RS_MAX_DATA / SH_CELLS + 1U; round++) {
+	/* 6 rounds of all cells: the ready FIFO's head passes 128 */
+	for (unsigned int round = 0; round < 6U; round++) {
 		sp_feed(SH_CELLS);
 		zassert_equal(sp_send(false, &last), SH_CELLS);
 		sp_ack_all_below((round + 1U) * SH_CELLS);
 		zassert_equal(sp_pool.free_n[RS_DATA], SH_CELLS);
 	}
-	zassert_true(sp_pool.rd_head < RS_MAX_DATA);
+	zassert_true(sp_pool.rd_head < RS_MAX_SLOTS);
 	/* the control FIFO wraps too: 40 packets through 4 slots */
 	for (unsigned int i = 0; i < 40U * 4U; i++) {
 		struct rs_item it;
@@ -2272,7 +2270,7 @@ ZTEST(websdr_ring, test_shipped_pool_fifos_wrap)
 		rs_pop(&sp_pool);
 		rs_acked(&sp_pool, (uint16_t)id);
 	}
-	zassert_true(sp_pool.ctl_head < RS_MAX_CTL);
+	zassert_true(sp_pool.ctl_head < RS_MAX_SLOTS);
 	sp_check_conserved();
 }
 

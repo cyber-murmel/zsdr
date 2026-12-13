@@ -28,15 +28,10 @@ struct rt;
 
 /* ---- the slot pool ---- */
 
-/* The staging build holds cells + spill slots + control slots (at most 44 + 192 + 4), the PSRAM build 252 data slots +
- * 4 control. RS_MAX_SLOTS fits a slot id in a byte (struct rt_seg). RS_MAX_DATA: the data slots (cells), the length of
- * their free stack and ready FIFO; RS_MAX_CTL: the same for control slots. RS_MAX_SPILL: the spill slots the pool can
- * hold (the unit test of a build without the config sets it). */
+/* The staging build holds cells + spill slots + control slots (at most 44 + 64 + 4), the PSRAM build 252 data slots +
+ * 4 control. RS_MAX_SPILL: the spill slots the pool can hold (the unit test of a build without the config sets it). */
 #ifdef CONFIG_WEBSDR_STAGING
-#define RS_MAX_SLOTS 240U
-#ifndef RS_MAX_DATA /* the unit test of the shipped pool sets it */
-#define RS_MAX_DATA  CONFIG_WEBSDR_STAGING_CELLS
-#endif
+#define RS_MAX_SLOTS 128U
 #ifdef CONFIG_WEBSDR_SPILL
 #define RS_MAX_SPILL CONFIG_WEBSDR_SPILL_SLOTS
 #else
@@ -44,12 +39,10 @@ struct rt;
 #endif
 #else
 #define RS_MAX_SLOTS 256U
-#define RS_MAX_DATA  RS_MAX_SLOTS
 #ifndef RS_MAX_SPILL
 #define RS_MAX_SPILL 0U
 #endif
 #endif
-#define RS_MAX_CTL 8U
 
 
 enum rs_state {
@@ -67,16 +60,15 @@ enum rs_kind {
 	RS_KINDS,
 };
 
-/* 16 bytes: the slots of the spill pool are many. The sum is the ones complement sum of at most 64 KB, it fits 32 bits. */
 struct rs_slot {
-	uint32_t sum;
+	uint64_t sum;
 	uint32_t gen;
 	uint32_t prod_seq;
+	int tx_pending; /* frames of this slot the MAC holds */
 	uint16_t len;
-	uint8_t tx_pending; /* frames of this slot the MAC holds */
-	uint8_t kind : 2;
-	uint8_t state : 3;
-	uint8_t more : 1; /* data slot: a further segment of the same node (one WebSocket message) follows */
+	uint8_t kind;
+	uint8_t state;
+	bool more; /* data slot: a further segment of the same node (one WebSocket message) follows */
 };
 
 struct rs_item {
@@ -89,14 +81,10 @@ struct rs_pool {
 	struct rs_slot *s;
 	uint16_t n;    /* all slots, the last nctl are for control */
 	uint16_t nctl; /* control slots */
-	uint16_t free_n[RS_KINDS];
-	uint8_t free_data[RS_MAX_DATA]; /* stacks of free ids of the data, control and spill kinds */
-	uint8_t free_ctl[RS_MAX_CTL];
-	uint8_t free_spill[RS_MAX_SPILL];
-	uint16_t rd_head, rd_n;  /* FIFO of ready data slots */
-	uint8_t rd[RS_MAX_DATA];
-	uint16_t ctl_head, ctl_n; /* FIFO of ready control slots */
-	uint8_t ctl[RS_MAX_CTL];
+	uint16_t free_n[RS_KINDS], free_[RS_SPILL][RS_MAX_SLOTS]; /* stacks of free ids of the data and control kinds */
+	uint16_t free_spill[RS_MAX_SPILL]; /* the stack of the spill kind */
+	uint16_t rd_head, rd_n, rd[RS_MAX_SLOTS];   /* FIFO of ready data slots */
+	uint16_t ctl_head, ctl_n, ctl[RS_MAX_SLOTS]; /* FIFO of ready control slots */
 	uint32_t gen;      /* the generation the producer's slots must have */
 	bool node_open;    /* a segment with `more` went out, the node's last has not: nothing else may be sent between */
 	bool have_prod;    /* last_prod is valid */
@@ -127,11 +115,11 @@ void rs_set_gen(struct rs_pool *pool, uint32_t gen);
 int rs_take(struct rs_pool *pool);
 
 /** The producer filled the slot: `len` payload bytes, their sum, the generation and a count of its packets. */
-void rs_ready(struct rs_pool *pool, uint16_t id, uint16_t len, uint32_t sum, uint32_t gen, uint32_t prod_seq);
+void rs_ready(struct rs_pool *pool, uint16_t id, uint16_t len, uint64_t sum, uint32_t gen, uint32_t prod_seq);
 
 /** As rs_ready() for a segment of a node: `more` is set on all but the node's last. The node goes out whole and
  * uninterrupted (rs_peek() serves no control slot and drops no stale slot between its segments). */
-void rs_ready_node(struct rs_pool *pool, uint16_t id, uint16_t len, uint32_t sum, uint32_t gen, uint32_t prod_seq,
+void rs_ready_node(struct rs_pool *pool, uint16_t id, uint16_t len, uint64_t sum, uint32_t gen, uint32_t prod_seq,
 		   bool more);
 
 /** The first byte of the WebSocket frame header of segment `k` of a node of `n` segments, sent as one message
@@ -143,7 +131,7 @@ static inline uint8_t rs_ws_byte0(unsigned int k, unsigned int n)
 
 /** A control slot, or -1. */
 int rs_ctl_take(struct rs_pool *pool);
-void rs_ctl_ready(struct rs_pool *pool, uint16_t id, uint16_t len, uint32_t sum);
+void rs_ctl_ready(struct rs_pool *pool, uint16_t id, uint16_t len, uint64_t sum);
 
 /** A taken slot that is not used after all. */
 void rs_put_back(struct rs_pool *pool, uint16_t id);
@@ -188,7 +176,7 @@ bool rt_slot_sacked(const struct rt *sender, uint16_t slot);
 
 /* ---- the sender ---- */
 
-#define RT_MAX_INFLIGHT 192U /* 2.4 ms of a 40 MS/s stream (80 MB/s) */
+#define RT_MAX_INFLIGHT 64U
 #define RT_RTO_MIN_MS   100U
 #define RT_RTO_MAX_MS   2000U
 #define RT_RTO_INIT_MS  200U
@@ -229,7 +217,7 @@ extern const struct rt_ops rs_rt_ops;
 struct rt_seg {
 	uint32_t seq;
 	uint16_t len;
-	uint8_t slot; /* a pool slot id (RS_MAX_SLOTS <= 256) */
+	uint16_t slot;
 	uint8_t flags;
 };
 
