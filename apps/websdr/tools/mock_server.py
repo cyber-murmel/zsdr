@@ -26,7 +26,7 @@ from websockets.http11 import Response
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import vrt_build  # noqa: E402
 
-RATES = [640000, 800000, 1000000, 1250000, 1600000, 2000000, 2500000, 3200000, 4000000, 5000000, 8000000, 10000000, 16000000, 20000000]
+RATES = [640000, 800000, 1000000, 1250000, 1600000, 2000000, 2500000, 3200000, 4000000, 5000000, 8000000, 10000000, 16000000, 20000000, 40000000]
 FMIN, FMAX = 2200000000, 2900000000
 GAINS = ["auto", 0, 10, 20, 30, 40, 50, 60, 71]
 PKT_BYTES = 1360           # payload bytes of a data packet: one TCP segment of 20 + 1360 + 4 + 4 (WebSocket header) = 1388
