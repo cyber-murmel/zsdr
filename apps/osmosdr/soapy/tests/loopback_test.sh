@@ -9,7 +9,7 @@
 # in one and the same shell (nix-shell -p soapysdr cmake gcc libusb1 gnumake): the Zephyr dev shell mixes a newer libc's
 # headers with an older libc, and the module then does not load. The transmit checks are strict (no retries): run them
 # on a quiet host (uptime), and build the module as SoapySDR's cmake does by default (optimised).
-# ONLY=<case> runs one case; VRTHOST=<host> is the address in the device string (default 127.0.0.1); MS40=info makes the
+# ONLY=<case> runs one case; LOOPBACK_GROUP=rx|tx|hdx|all picks a block of cases (default all); VRTHOST=<host> is the address in the device string (default 127.0.0.1); MS40=info makes the
 # 40 and 80 MS/s cases and the one 20 MS/s transmit case at the real board's credit depth (tx-CS8-20) only report (CI: a
 # shared runner is too noisy for them).
 set -u
@@ -103,6 +103,12 @@ sim_not() {
 	if grep -Eq "$1" "$simlog"; then echo "$FT $cur: sim: not $1"; cat "$simlog"; bad; else echo "ok   $cur: sim: not $1"; fi
 }
 CLEAN='timeouts 0, END_BURST 0, zero samples 0, breaks 0'
+# LOOPBACK_GROUP=rx|tx|hdx|all (default all) runs one of the three blocks of cases: the receive cases up to the transmit
+# section, the transmit cases (need soapy_tx and tx_fake), the half duplex cases (need soapy_hdx). CI runs them in parallel jobs.
+want() { [ "${LOOPBACK_GROUP:-all}" = all ] || [ "$LOOPBACK_GROUP" = "$1" ]; }
+case ${LOOPBACK_GROUP:-all} in rx|tx|hdx|all) ;; *) echo "LOOPBACK_GROUP must be rx, tx, hdx or all" >&2; exit 2 ;; esac
+# the receive block runs to the "if want" of the transmit one; not indented, to keep the diff of its hundreds of lines small
+if want rx; then
 
 run clean20 -t 15 -- -r 20e6 -t 3 -s
 expect "cycle 0: [0-9]+ samples in [0-9.]+ s = (19\\.[5-9]|20\\.[0-4])[0-9]* MS/s, $CLEAN"
@@ -502,6 +508,7 @@ expect 'no answer from'
 run silentboard -t 15 -Q -- -r 8e6 -t 1
 expect 'no answer from'
 expect_not 'transmit image'
+fi
 
 # ---- the transmit stream against tx_fake (apps/vrt_49_2/tools), when given ----
 # trun <name> <tx_fake args> -- <extra device args> -- <soapy_tx args>: module output in $out, the fake's log in $simlog,
@@ -548,11 +555,12 @@ nz() {
 DEEP='-H 200'
 DEEPSIM='-T 200'
 NOWIRE=',tx_max_mbps=3000'
-if [ -n "$STX" ] && [ -n "$FAKE" ]; then
+# a clean transmit run (the transmit and the half duplex cases)
+TXCLEAN='UNDERFLOW 0, TIME_ERROR 0, END_BURST acks 1'
+if want tx && [ -n "$STX" ] && [ -n "$FAKE" ]; then
 	OKRUN='0 bad headers, 0 wrong payloads'
 	# the stream index follows the words (no jump, no repeat) and the tone's phase is the one of the index
 	OKIDX='nonzero words, 0 gaps, 0 dups, 0 slips'
-	TXCLEAN='UNDERFLOW 0, TIME_ERROR 0, END_BURST acks 1'
 	# the model board: no window closed short, no word lost or late
 	OKBOARD='board: underruns 0, lost 0, late 0'
 	for rate in 20 40; do
@@ -762,7 +770,7 @@ hrun() {
 }
 # one run of the sim's transmit side, clean: its line says so
 HDXRUN='over \(TXEN\): .* 0 bad headers, 0 wrong payloads, 0 dropped; [0-9]+ nonzero words, 0 gaps, 0 dups, 0 slips, 0 padded words, [0-9]+ zero packets, peak 1; board: underruns 0, lost 0, late 0, far 0'
-if [ -n "$STX" ] && [ -n "$HDX" ]; then
+if want hdx && [ -n "$STX" ] && [ -n "$HDX" ]; then
 	# the image is told by what it answers: a state query and a TXAK to a TXGO (before it subscribes): both is the half
 	# duplex image, with a receive and a transmit channel; it transmits like the transmit-only image
 	hrun hdx-detect $DEEPSIM -- "$STX" "$NOWIRE" -r 20e6 -t 2

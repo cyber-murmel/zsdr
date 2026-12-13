@@ -6,21 +6,106 @@
 # here they are only built. The unit tests' code coverage goes into the job
 # summary, the HTML report into the "coverage" artifact; the host tests of the Python
 # tools (tests/host) run in their own job, with their coverage the same way.
+#
+# Runs on pushes to main and on pull requests; a version tag does not start it, release.yml
+# calls it (from-release) before it publishes. The gate job skips a push to main that a version
+# tag points at, as that tag's release run builds the same commit. Board variants (twister's tag
+# "variant", conf-only images) build on main and in releases only. A pull request that touches
+# no SoapySDR paths skips the SoapySDR jobs (the changes job). Branch protection needs
+# one check only: ci-ok.
 
 name: Build
 
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      from-release:
+        description: Called by release.yml for a version tag (nothing is skipped)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
+# from-release is part of the group: the called workflow's github.workflow is the caller's name.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.from-release }}
   cancel-in-progress: true
 
 jobs:
+  # A push to main that a version tag points at is built by the release workflow.
+  # A release run itself (from-release) and every other event never skip. The tag may
+  # arrive a moment after this push: release.yml cancels this run then.
+  gate:
+    name: Gate
+    runs-on: ubuntu-24.04
+    outputs:
+      skip: ${{ steps.gate.outputs.skip }}
+      full: ${{ steps.gate.outputs.full }}
+    steps:
+      - name: Tag on this commit
+        id: gate
+        env:
+          EVENT: ${{ github.event_name }}
+          FROM_RELEASE: ${{ inputs.from-release }}
+          REF: ${{ github.ref }}
+        run: |
+          skip=false
+          if [ "$EVENT" = push ] && [ "$FROM_RELEASE" != true ]; then
+            # also the peeled lines (refs/tags/v1^{}) of annotated tags, which carry the commit
+            tags=$(git ls-remote --tags "https://github.com/$GITHUB_REPOSITORY" 'refs/tags/v*') || tags=
+            if printf '%s\n' "$tags" | awk -v sha="$GITHUB_SHA" '$1 == sha {f = 1} END {exit !f}'; then
+              skip=true
+            fi
+          fi
+          # the board variants build on main and in releases only
+          full=false
+          if [ "$REF" = refs/heads/main ] || [ "$FROM_RELEASE" = true ]; then full=true; fi
+          echo "skip=$skip" >> "$GITHUB_OUTPUT"
+          echo "full=$full" >> "$GITHUB_OUTPUT"
+
+  # Whether a pull request needs the SoapySDR jobs, from the files it changes. Main and the
+  # release (and a manual run) run everything.
+  changes:
+    name: Changed paths
+    needs: gate
+    if: needs.gate.outputs.skip != 'true'
+    runs-on: ubuntu-24.04
+    outputs:
+      soapy: ${{ steps.paths.outputs.soapy }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Changed files
+        id: paths
+        env:
+          FULL: ${{ needs.gate.outputs.full }}
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          soapy=true
+          if [ "$FULL" != true ] && [ "$EVENT" = pull_request ] &&
+             git fetch -q --no-tags --depth=1 origin "$BASE" &&
+             files=$(git diff --name-only "$BASE" HEAD); then
+            echo "$files"
+            soapy=false
+            if grep -Eq '^(apps/osmosdr/|apps/vrt_49_2/|lib/zsdr/src/txs/|include/|tests/host/vrt_49_2/|west\.yml$|\.github/)' <<< "$files"; then
+              soapy=true
+            fi
+          fi
+          echo "soapy=$soapy" >> "$GITHUB_OUTPUT"
+
   build:
     name: ${{ matrix.name }}
+    needs: gate
+    if: needs.gate.outputs.skip != 'true'
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -30,10 +115,20 @@ jobs:
           # directories are long (board, toolchain, path of the app, scenario), and the frozen modules of
           # apps/multiapp do not build in one over 255 bytes for their longest path (apps/multiapp/README.rst).
           # Nothing is read from the build directories but the reports in twister-out/.
-          - name: Build xiao_esp32s3
+          # xiao_esp32s3 and the S31 CoreBoard have the most images: three and two shards (twister --subset),
+          # each with its own ccache.
+          - name: Build xiao_esp32s3 (1 of 3)
             platforms: -p xiao_esp32s3/esp32s3/procpu
             toolchains: xtensa-espressif_esp32s3_zephyr-elf
-            twister-args: --build-only --short-build-path
+            twister-args: --build-only --short-build-path --subset 1/3
+          - name: Build xiao_esp32s3 (2 of 3)
+            platforms: -p xiao_esp32s3/esp32s3/procpu
+            toolchains: xtensa-espressif_esp32s3_zephyr-elf
+            twister-args: --build-only --short-build-path --subset 2/3
+          - name: Build xiao_esp32s3 (3 of 3)
+            platforms: -p xiao_esp32s3/esp32s3/procpu
+            toolchains: xtensa-espressif_esp32s3_zephyr-elf
+            twister-args: --build-only --short-build-path --subset 3/3
           - name: Build communicator_badge
             platforms: -p communicator_badge/esp32s3/procpu
             toolchains: xtensa-espressif_esp32s3_zephyr-elf
@@ -56,10 +151,15 @@ jobs:
             platforms: -p waveshare_esp32c5_zero/esp32c5/hpcore
             toolchains: riscv64-zephyr-elf
             twister-args: --build-only --short-build-path
-          - name: Build esp32s31_function_coreboard
+          - name: Build esp32s31_function_coreboard (1 of 2)
             platforms: -p esp32s31_function_coreboard/esp32s31/hpcore
             toolchains: riscv64-zephyr-elf
-            twister-args: --build-only --short-build-path
+            twister-args: --build-only --short-build-path --subset 1/2
+            esp-as: true
+          - name: Build esp32s31_function_coreboard (2 of 2)
+            platforms: -p esp32s31_function_coreboard/esp32s31/hpcore
+            toolchains: riscv64-zephyr-elf
+            twister-args: --build-only --short-build-path --subset 2/2
             esp-as: true
           - name: Build ues31s043h800v480c_u
             platforms: -p ues31s043h800v480c_u/esp32s31/hpcore
@@ -74,17 +174,31 @@ jobs:
             platforms: -p mch2022_rp2040/rp2040
             toolchains: arm-zephyr-eabi
             twister-args: --build-only --short-build-path
-          # Unit tests: built and run on the host. The SDK installs no
+          # Unit tests: built and run on the host, in three parallel jobs. The SDK installs no
           # cross toolchain for them, only its host tools. gcovr (Zephyr's
           # requirements) reads the host gcc's coverage data; paths in the
           # report are relative to this repository.
           - name: Unit tests
-            platforms: -p native_sim -p native_sim/native/64
+            platforms: -p native_sim/native/64
             toolchains: ""
             twister-args: >-
               --coverage --coverage-basedir zsdr
               --coverage-formats html,xml
             coverage: true
+          # The suites that must also hold on 32-bit native_sim carry the tag ilp32.
+          - name: Unit tests 32-bit
+            platforms: -p native_sim
+            toolchains: ""
+            twister-args: -t ilp32
+          # The unit tests again under UBSan, fatal on a finding (as UBSAN=1 in scripts/run-unit-tests.sh);
+          # the ASan twins (tag asan) have their own sanitizer.
+          - name: Unit tests UBSan
+            platforms: -p native_sim/native/64
+            toolchains: ""
+            testroots: -T zsdr/tests/unit
+            twister-args: >-
+              -x=CONFIG_UBSAN=y -x=EXTRA_CFLAGS=-fno-sanitize-recover=undefined
+              --exclude-tag asan
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -150,25 +264,27 @@ jobs:
       # (lib/app_common/sysbuild), which a runner does not have: it builds with MCUboot's public
       # development key, which is enough for a build that is not flashed (the configure step warns
       # about it, doc/dev/network-services.md, "The signing key").
+      #
+      # Board variants (tag variant: images that differ in their configuration only) are built
+      # on main and in releases, not for a branch or a pull request. VARIANTS is unquoted below
+      # on purpose: it is empty or two words.
       - name: Twister
         env:
           NSI_OPT: -O2
+          VARIANTS: ${{ needs.gate.outputs.full == 'true' && ' ' || '--exclude-tag variant' }}
+          TESTROOTS: ${{ matrix.testroots || '-T zsdr/apps -T zsdr/samples -T zsdr/tests' }}
         run: |
-          west twister -T zsdr/apps -T zsdr/samples -T zsdr/tests \
-            ${{ matrix.platforms }} ${{ matrix.twister-args }} \
+          # shellcheck disable=SC2086 # option lists, one word per option
+          west twister $TESTROOTS \
+            ${{ matrix.platforms }} ${{ matrix.twister-args }} $VARIANTS \
             -v --inline-logs
 
-      # The unit tests again under UBSan, fatal on a finding (as UBSAN=1 in scripts/run-unit-tests.sh).
-      - name: Unit tests under UBSan
-        if: ${{ matrix.coverage }}
-        env:
-          NSI_OPT: -O2
-        run: |
-          west twister -T zsdr/tests/unit -p native_sim/native/64 \
-            -x=CONFIG_UBSAN=y -x=EXTRA_CFLAGS=-fno-sanitize-recover=undefined \
-            --outdir twister-out-ubsan -v --inline-logs
+      - name: ccache statistics
+        if: always()
+        run: ccache -s
 
-      # From main only, as the workspace's caches; a failed build's objects are still valid.
+      # From main only, as the workspace's caches; a failed build's objects are still valid. The
+      # name has the shard in it: a cache of one shard holds that shard's objects only.
       - name: Save ccache
         if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -204,9 +320,13 @@ jobs:
           if-no-files-found: ignore
 
   # The Python tools that run in builds and CI (tests/host), with their coverage in the job
-  # summary and the HTML report in the "host-coverage" artifact.
+  # summary and the HTML report in the "host-coverage" artifact. It runs on every change:
+  # the tests read sources from all over the tree (sample.yaml, doc/, Kconfig, linker
+  # scripts, MicroPython eggs), and the job is off the critical path.
   host:
     name: Host tools
+    needs: gate
+    if: needs.gate.outputs.skip != 'true'
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout
@@ -262,14 +382,14 @@ jobs:
           if-no-files-found: ignore
 
   # The host side of apps/osmosdr, as the release builds it, and its host tool zsdr_usb, as
-  # default.nix does; then the module's loopback tests (the VRT link against vrt_sim, the transmit
-  # stream against tx_fake, nothing leaves the runner) and the transmit tools' own tests. The
-  # build takes about a minute, the loopback suite about 11 minutes (most of it fixed waits and
-  # run times, not CPU), the tools' tests another 2.
-  soapy:
-    name: SoapySDR module
+  # default.nix does, with the test tools: built once (about a minute) and handed to the test
+  # jobs as a tarball (it keeps the exec bits).
+  soapy-build:
+    name: SoapySDR module build
+    needs: [gate, changes]
+    if: needs.gate.outputs.skip != 'true' && needs.changes.outputs.soapy == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -285,6 +405,7 @@ jobs:
 
       - name: Build zsdr_usb
         run: |
+          # shellcheck disable=SC2046 # flags, one word each
           cc -O2 -Wall -Iinclude $(pkg-config --cflags libusb-1.0) \
             apps/osmosdr/tools/zsdr_usb.c $(pkg-config --libs libusb-1.0) -lm -o zsdr_usb
 
@@ -313,14 +434,70 @@ jobs:
             -Iapps/vrt_49_2/tools/stub -Ilib/zsdr/src/txs libvrt/src/vrt_*.c \
             libvrt/src/timestamp_to_calendar.c lib/zsdr/src/txs/txs_wire.c -lm
 
+      # tar, not the artifact's own files: upload-artifact drops the executable bits.
+      - name: Pack the build
+        run: tar -cf soapy-build.tar build-soapy build-tx zsdr_usb libvrt
+
+      - name: Upload the build
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: soapy-build
+          path: soapy-build.tar
+          retention-days: 1
+          if-no-files-found: error
+
+  # The module's loopback tests (the VRT link against vrt_sim, the transmit stream against
+  # tx_fake, the half duplex image, nothing leaves the runner) in three parallel groups of
+  # loopback_test.sh (receive about 6 minutes, transmit and half duplex about 3 each,
+  # most of it fixed waits and run times, not CPU), and the transmit tools' own tests.
+  soapy-test:
+    name: SoapySDR ${{ matrix.name }}
+    needs: [gate, changes, soapy-build]
+    if: needs.gate.outputs.skip != 'true' && needs.changes.outputs.soapy == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: receive loopback
+            group: rx
+          - name: transmit loopback
+            group: tx
+          - name: half duplex loopback
+            group: hdx
+          - name: transmit tool tests
+            group: txtools
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The module and the tools load SoapySDR's and libusb's libraries (the tools' tests build against them too).
+      - name: Install SoapySDR
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libsoapysdr-dev libusb-1.0-0-dev
+
+      - name: Download the build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: soapy-build
+
+      - name: Unpack the build
+        run: tar -xf soapy-build.tar
+
       # MS40=info: the 40 MS/s cases (receive and transmit) and the one 20 MS/s transmit case at the
       # real board's credit depth run and are reported, but never fail the step: a shared runner
       # stalls a thread for milliseconds now and then, and such a case fails about one run in 30
       # even on a quiet machine. Everything else is strict, without retries (the other transmit
       # cases run against a deep model board, see DEEP in loopback_test.sh).
       - name: Loopback tests
+        if: matrix.group != 'txtools'
         env:
           MS40: info
+          LOOPBACK_GROUP: ${{ matrix.group }}
         run: |
           # the model board's data socket asks for 4 MiB, the runner's net.core.rmem_max (212992) caps it at 166 packets:
           # a deep credit's catch-up burst would overflow it (tx_fake and vrt_sim clamp the depth to it, with a message)
@@ -333,10 +510,29 @@ jobs:
       # the sanitizers of gcc 13 need on some runner kernels (a known failure at start-up).
       # MS40=info as above: the 40 MS/s cases and iq8-20-real (the real board's credit depth) are
       # only reported; the other runs that should be clean use a deep model board (see DEEP in
-      # loopback_tx.sh; net.core.rmem_max stays raised from the step above).
+      # loopback_tx.sh; net.core.rmem_max is raised first, as above).
       - name: Transmit tool tests
+        if: matrix.group == 'txtools'
         env:
           MS40: info
         run: |
+          sudo sysctl -w net.core.rmem_max=8388608 || true
           sudo sysctl -w vm.mmap_rnd_bits=28 || true
           make -C tests/host/vrt_49_2 OUT="$PWD/build-tx" test
+
+  # The one check for branch protection: every job above passed or was skipped on purpose.
+  ci-ok:
+    name: CI
+    needs: [gate, changes, build, host, soapy-build, soapy-test]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Results
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          bad=$(jq -r 'to_entries[] | select(.value.result == "failure" or .value.result == "cancelled") | "\(.key): \(.value.result)"' <<< "$NEEDS")
+          if [ -n "$bad" ]; then
+            echo "$bad"
+            exit 1
+          fi

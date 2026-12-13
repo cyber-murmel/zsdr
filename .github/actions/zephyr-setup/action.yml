@@ -19,6 +19,9 @@ inputs:
   ccache-key:
     description: The job's part of the ccache key
     default: default
+  ccache-size:
+    description: The ccache size limit (a shard of a board holds half or a third of its objects)
+    default: 512MB
 
 runs:
   using: composite
@@ -29,7 +32,7 @@ runs:
         pip3 install -U pip wheel west
         sudo rm -f /var/lib/man-db/auto-update
         sudo apt-get update -y
-        sudo apt-get install -y ccache gperf libc6-dev-i386 g++-multilib
+        sudo apt-get install -y --no-install-recommends ccache gperf libc6-dev-i386 g++-multilib
 
     - name: Initialize the workspace
       shell: bash
@@ -42,6 +45,10 @@ runs:
           echo "SDK_FILE=zephyr-sdk-${sdk}_linux-x86_64_minimal.tar.xz"
           echo "CCACHE_DIR=$HOME/.cache/ccache"
           echo "CCACHE_IGNOREOPTIONS=-specs=* --specs=*"
+          # Paths relative to the workspace and no working directory in the hash: the same objects
+          # hit whatever the runner's checkout path or the twister build directory's depth.
+          echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE"
+          echo "CCACHE_NOHASHDIR=true"
         } >> "$GITHUB_ENV"
 
     # west.yml's pins fix every requirement file.
@@ -121,9 +128,11 @@ runs:
 
     - name: Set up ccache
       shell: bash
+      env:
+        CCACHE_SIZE: ${{ inputs.ccache-size }}
       run: |
         mkdir -p "$CCACHE_DIR"
-        ccache -M 512MB
+        ccache -M "$CCACHE_SIZE"
         ccache -z
 
     - name: Restore the blobs

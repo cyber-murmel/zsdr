@@ -25,9 +25,20 @@ permissions:
   contents: read
 
 jobs:
+  # The build and test workflow, on the commit that is about to be released: the release waits for it.
+  ci:
+    name: CI
+    uses: ./.github/workflows/build.yml
+    with:
+      from-release: true
+
   check:
     name: Version and boards
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      # Cancels the Build run of the push to main that came with this tag.
+      actions: write
     outputs:
       tag: ${{ steps.version.outputs.tag }}
       boards: ${{ steps.boards.outputs.boards }}
@@ -49,6 +60,19 @@ jobs:
             exit 1
           fi
           echo "tag=$v" >> "$GITHUB_OUTPUT"
+
+      # The push to main that came with the tag started a Build run of the same commit, and the
+      # gate of that run saw no tag yet; the ci job above builds it again. Nothing to cancel is no error.
+      - name: Cancel the Build run of the same commit
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ids=$(gh run list -R "$GITHUB_REPOSITORY" -w build.yml -c "$GITHUB_SHA" -e push \
+                  --json databaseId,status --jq '.[]|select(.status!="completed")|.databaseId') || ids=
+          for id in $ids; do
+            gh run cancel "$id" -R "$GITHUB_REPOSITORY" || true
+          done
 
       - name: Install Nix
         uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
@@ -157,7 +181,7 @@ jobs:
 
   release:
     name: Release
-    needs: [check, firmware, extras]
+    needs: [check, firmware, extras, ci]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -239,6 +263,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # shellcheck disable=SC2046 # --prerelease or nothing
           gh release create "$TAG" assets/*.bin assets/*.uf2 assets/*.zip firmware.json \
             "$PLUGIN" ./*-zsdr-"$TAG".svd extras/* \
             --repo "$GITHUB_REPOSITORY" \
