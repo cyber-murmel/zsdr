@@ -7,9 +7,7 @@ stream has no gap or loss. Skipped unless ZSDR_WEB_URL names the board (http://h
 
 Environment: ZSDR_WEB_URL (the board), ZSDR_E2E_SECS (run length, default 60).
 Working command (NixOS, from the repository root, inside the zsdr-qt shell; the board takes one client at a time):
-  PW=$(nix-build '<nixpkgs>' -A playwright-driver.browsers --no-out-link)
-  PLAYWRIGHT_BROWSERS_PATH=$PW PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS=true ZSDR_WEB_URL=http://BOARD/ \\
-    nix-shell web/zsdr-qt/shell.nix --run 'python3 -m pytest -q -s tests/host/test_zsdr_web_board_e2e.py'"""
+  ZSDR_WEB_URL=http://BOARD/ nix-shell web/zsdr-qt/shell.nix --run 'python3 -m pytest -q -s tests/host/test_zsdr_web_board_e2e.py'"""
 
 import os
 import socket

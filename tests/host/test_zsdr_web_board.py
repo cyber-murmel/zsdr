@@ -16,12 +16,10 @@ Environment (seconds unless noted; every duration and count is multiplied by ZSD
   ZSDR_RATES          comma list of rates in MS/s (2,10,20,40)   ZSDR_BOARD_HOST    ping target (host of the URL)
 
 Working command (NixOS, from the repository root; the dist is built when qt-cmake is present):
-  PW=$(nix-build '<nixpkgs>' -A playwright-driver.browsers --no-out-link)
-  PLAYWRIGHT_BROWSERS_PATH=$PW PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS=true ZSDR_WEB_URL=http://BOARD/ \\
-    nix-shell web/zsdr-qt/shell.nix --run \\
+  ZSDR_WEB_URL=http://BOARD/ nix-shell web/zsdr-qt/shell.nix --run \\
     'python3 -m pytest -q -rs tests/host/test_zsdr_web_board.py'
-(web/zsdr-qt/shell.nix has qt-cmake for the dist and the Python modules; the Chromium comes from
-PLAYWRIGHT_BROWSERS_PATH. Without qt-cmake every test that needs the dist skips with that reason.)
+(web/zsdr-qt/shell.nix has qt-cmake for the dist and the Python modules; the Chromium is the
+pinned one of that shell. Without qt-cmake every test that needs the dist skips with that reason.)
 The headless browser renders with software GL, so at high rates the host is a bottleneck of its own: every
 long run records the host CPU load and the page's DSP load, to tell browser loss from board loss."""
 

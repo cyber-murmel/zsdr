@@ -5,9 +5,7 @@ Every test has its own mock server (apps/zsdr-web/tools/mock_server.py options) 
 hooks of window.zsdr.
 
 Working command (NixOS, from the repository root, see test_zsdr_web_browser.py for the toolchain):
-  PW=$(nix-build '<nixpkgs>' -A playwright-driver.browsers --no-out-link)
-  PLAYWRIGHT_BROWSERS_PATH=$PW PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS=true \\
-    nix-shell web/zsdr-qt/shell.nix --run 'python3 -m pytest -q tests/host/test_zsdr_web_stability.py'
+  nix-shell web/zsdr-qt/shell.nix --run 'python3 -m pytest -q tests/host/test_zsdr_web_stability.py'
 """
 
 import shutil

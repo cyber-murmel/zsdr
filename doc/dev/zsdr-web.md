@@ -267,9 +267,7 @@ python3 apps/zsdr-web/tools/board_proxy.py 192.168.178.151 --port 8082 --www web
 Run the Qt tests inside the zsdr-qt shell:
 
 ```
-PW=$(nix-build '<nixpkgs>' -A playwright-driver.browsers --no-out-link)
-PLAYWRIGHT_BROWSERS_PATH=$PW PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS=true \
-  nix-shell web/zsdr-qt/shell.nix --run 'python3 -m pytest -q tests/host -k "zsdr_qt or zsdr_web_browser"'
+nix-shell web/zsdr-qt/shell.nix --run 'python3 -m pytest -q tests/host -k "zsdr_qt or zsdr_web_browser"'
 ```
 
 ## See also

@@ -6,9 +6,7 @@ tone and short FSK bursts at known offsets (/info tone_hz, burst_hz); the bursts
 must show in the max row and stay small in the mean row.
 
 Working command (NixOS, from the repository root):
-  PW=$(nix-build '<nixpkgs>' -A playwright-driver.browsers --no-out-link)
-  PLAYWRIGHT_BROWSERS_PATH=$PW PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS=true \\
-    nix-shell web/zsdr-qt/shell.nix --run 'python3 -m pytest -q tests/host/test_zsdr_web_browser.py'
+  nix-shell web/zsdr-qt/shell.nix --run 'python3 -m pytest -q tests/host/test_zsdr_web_browser.py'
 (Without qt-cmake the tests skip.)
 """
 

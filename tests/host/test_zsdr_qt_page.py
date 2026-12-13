@@ -4,9 +4,7 @@
 reach C++ (window.zsdr.qt_rows), the canvas must show the QML text and the console must stay free of errors.
 
 Working command (NixOS, from the repository root; the first nix-shell builds Qt for wasm, about an hour):
-  PW=$(nix-build '<nixpkgs>' -A playwright-driver.browsers --no-out-link)
-  PLAYWRIGHT_BROWSERS_PATH=$PW PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS=true \\
-    nix-shell web/zsdr-qt/shell.nix --run 'python3 -m pytest -q tests/host/test_zsdr_qt_page.py'
+  nix-shell web/zsdr-qt/shell.nix --run 'python3 -m pytest -q tests/host/test_zsdr_qt_page.py'
 """
 
 import contextlib
