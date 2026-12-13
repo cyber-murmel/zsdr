@@ -896,15 +896,24 @@ D2_HOT(emit_symbol) static void emit_symbol(struct gfsk_d2 *recv, struct gfsk_d2
 D2_HOT(symbol_step) static int64_t symbol_step(struct gfsk_d2 *recv, struct gfsk_d2_sym *out, size_t cap, size_t *nout,
 			   int32_t cur_i, int32_t cur_q, int32_t power)
 {
-	int32_t err = recv->ym_i * (cur_i - recv->yp_i) + recv->ym_q * (cur_q - recv->yp_q);
-	int32_t diff_i = cur_i * recv->yp_i + cur_q * recv->yp_q;
-	int32_t diff_q = cur_q * recv->yp_i - cur_i * recv->yp_q;
-	int32_t metric = diff_q;
+	int32_t err, diff_i, diff_q, metric;
 	int64_t corr = 0;
 
+	if (recv->state == GFSK_D2_IDLE) {
+		/* Nothing of the symbol is used: the power average is seeded when the trigger fires. */
+		FLRC_PROF_BEGIN(t_step);
+		FLRC_PROF_BEGIN(t_idle);
+		idle_step(recv, power);
+		FLRC_PROF_END(t_idle, FLRC_PROF_IDLE);
+		FLRC_PROF_END(t_step, FLRC_PROF_STEP_IDLE);
+		return 0;
+	}
+	err = recv->ym_i * (cur_i - recv->yp_i) + recv->ym_q * (cur_q - recv->yp_q);
+	diff_i = cur_i * recv->yp_i + cur_q * recv->yp_q;
+	diff_q = cur_q * recv->yp_i - cur_i * recv->yp_q;
+	metric = diff_q;
 	FLRC_PROF_BEGIN(t_step);
-	FLRC_PROF_DO(const enum flrc_prof_id step_id = recv->state == GFSK_D2_IDLE ?
-			FLRC_PROF_STEP_IDLE : FLRC_PROF_STEP_BURST;)
+	FLRC_PROF_DO(const enum flrc_prof_id step_id = FLRC_PROF_STEP_BURST;)
 	if (recv->cfg.det == GFSK_D2_DET_HALF) {
 		metric = (recv->ym_q * recv->yp_i - recv->ym_i * recv->yp_q) +
 			 (cur_q * recv->ym_i - cur_i * recv->ym_q);
@@ -916,13 +925,6 @@ D2_HOT(symbol_step) static int64_t symbol_step(struct gfsk_d2 *recv, struct gfsk
 	FLRC_PROF_BEGIN(t_emit);
 	emit_symbol(recv, out, cap, nout, metric, diff_i, diff_q);
 	FLRC_PROF_END(t_emit, FLRC_PROF_EMIT);
-	if (recv->state == GFSK_D2_IDLE) {
-		FLRC_PROF_BEGIN(t_idle);
-		idle_step(recv, power);
-		FLRC_PROF_END(t_idle, FLRC_PROF_IDLE);
-		FLRC_PROF_END(t_step, step_id);
-		return 0;
-	}
 	/* The clock is not followed once the burst is over (the power fell 12 dB below its peak). */
 	recv->ppk = power > recv->ppk ? power : recv->ppk - (recv->ppk >> 8);
 	if ((int64_t)power * 16 >= (int64_t)recv->ppk) {
@@ -987,9 +989,13 @@ D2_HOT(run_events) static void run_events(struct gfsk_d2 *recv, struct gfsk_d2_s
 {
 	while ((int32_t)(recv->nin - recv->due) >= 0) {
 		if (recv->ev == EV_MID) {
-			FLRC_PROF_BEGIN(t_filt);
-			filt(recv, recv->mid_pos, &recv->ym_i, &recv->ym_q, NULL);
-			FLRC_PROF_END(t_filt, FLRC_PROF_FILT_MID);
+			/* The midpoint is read only by the symbol steps of a burst (and the trigger of the
+			 * idle one starts a burst before its next midpoint). */
+			if (recv->state != GFSK_D2_IDLE) {
+				FLRC_PROF_BEGIN(t_filt);
+				filt(recv, recv->mid_pos, &recv->ym_i, &recv->ym_q, NULL);
+				FLRC_PROF_END(t_filt, FLRC_PROF_FILT_MID);
+			}
 			FLRC_PROF_DO(flrc_prof.mid_events++;)
 			recv->last_pos = recv->mid_pos;
 			recv->ev = EV_EDGE;
