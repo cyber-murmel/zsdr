@@ -26,6 +26,12 @@ private slots:
     void opsCarryTheirValues();
     void queuedOpsKeepTheirOrderAndValues();
     void badFrequencyLimitsDoNotBreakTuning();
+    void displaySettingsAreCheckedAndAnnounced();
+    void bandTogglesKeepTheirState();
+    void hashSettingsAreShownNotSent();
+    void hashValuesTheBoardDoesNotOfferFallBack();
+    void hashSettingsOfTheModelRoundTrip();
+    void reloadFromHashAppliesWhatDiffers();
 };
 
 namespace {
@@ -267,6 +273,117 @@ void TstControlsModel::badFrequencyLimitsDoNotBreakTuning()
     bad["freq_min_hz"] = std::nan("");
     model.applyInfo(bad, 1250000);
     QVERIFY(std::isfinite(model.freqMhz()));
+}
+
+void TstControlsModel::displaySettingsAreCheckedAndAnnounced()
+{
+    Fixture f;
+    QSignalSpy changed(&f.model, &ControlsModel::displayChanged);
+    QSignalSpy rejected(&f.model, &ControlsModel::displayRejected);
+    QVERIFY(f.model.selectFftSize(2048));
+    QVERIFY(f.model.selectWindow(3));
+    QVERIFY(f.model.selectRowsPerS(120));
+    QCOMPARE(changed.count(), 3);
+    QVERIFY(f.model.selectFftSize(2048));   // the same value again changes nothing
+    QCOMPARE(changed.count(), 3);
+    QVERIFY(!f.model.selectFftSize(3000));
+    QVERIFY(!f.model.selectWindow(4));
+    QVERIFY(!f.model.selectRowsPerS(0));
+    QVERIFY(!f.model.selectRowsPerS(241));
+    QVERIFY(!f.model.selectReduction("median"));
+    QCOMPARE(rejected.count(), 5);
+    QCOMPARE(changed.count(), 3);
+    QCOMPARE(f.model.fftSize(), 2048);
+    QCOMPARE(f.model.window(), 3);
+    QCOMPARE(f.model.rowsPerS(), 120);
+    QCOMPARE(f.model.reduction(), QString("max"));
+    QSignalSpy reduction(&f.model, &ControlsModel::reductionChanged);
+    QVERIFY(f.model.selectReduction("mean"));
+    QCOMPARE(reduction.count(), 1);
+    QCOMPARE(f.model.reduction(), QString("mean"));
+}
+
+void TstControlsModel::bandTogglesKeepTheirState()
+{
+    Fixture f;
+    QSignalSpy changed(&f.model, &ControlsModel::bandsChanged);
+    QSignalSpy rejected(&f.model, &ControlsModel::displayRejected);
+    QVERIFY(f.model.bandWifi() && f.model.bandBle() && f.model.bandZigbee());
+    QVERIFY(f.model.setBand("ble", false));
+    QVERIFY(f.model.setBand("ble", false));
+    QCOMPARE(changed.count(), 1);
+    QVERIFY(f.model.bandWifi() && !f.model.bandBle() && f.model.bandZigbee());
+    QVERIFY(!f.model.setBand("lora", true));
+    QCOMPARE(rejected.count(), 1);
+}
+
+void TstControlsModel::hashSettingsAreShownNotSent()
+{
+    BoardControl board;
+    ControlsModel model(board);
+    QStringList sent;
+    QObject::connect(&board, &BoardControl::send, [&sent, &board](const QJsonObject &op) {
+        sent.append(op["op"].toString());
+        board.handleMessage({{"op", "ack"}, {"epoch", 1}});
+    });
+    board.setOpen(true);
+    model.applyInfo(info(), 1250000, HashSettings::parse("#freq=2450&rate=2500000&gain=30&fft=4096&window=0"
+                                                         "&reduction=mean&rps=30&dbmin=-90&dbmax=-20&ble=0&running=0"));
+    QVERIFY(sent.isEmpty());   // connectionOpened() sends them
+    QCOMPARE(model.freqMhz(), 2450.0);
+    QCOMPARE(model.rate(), 2500000);
+    QCOMPARE(model.gain(), QString("30"));
+    QCOMPARE(model.fftSize(), 4096);
+    QCOMPARE(model.window(), 0);
+    QCOMPARE(model.reduction(), QString("mean"));
+    QCOMPARE(model.rowsPerS(), 30);
+    QCOMPARE(model.dbMin(), -90.0);
+    QCOMPARE(model.dbMax(), -20.0);
+    QVERIFY(!model.bandBle() && model.bandWifi());
+    QVERIFY(!model.isRunning());
+    model.connectionOpened();
+    QCOMPARE(sent, (QStringList{"tune", "rate", "gain"}));   // stopped: no start
+}
+
+void TstControlsModel::hashValuesTheBoardDoesNotOfferFallBack()
+{
+    BoardControl board;
+    ControlsModel model(board);
+    model.applyInfo(info(), 1250000, HashSettings::parse("#freq=3500&rate=12345&gain=99"));
+    QCOMPARE(model.freqMhz(), 2900.0);   // clamped to the board's range
+    QCOMPARE(model.rate(), 1250000);
+    QCOMPARE(model.gain(), QString("auto"));
+}
+
+void TstControlsModel::hashSettingsOfTheModelRoundTrip()
+{
+    Fixture f;
+    f.model.tuneTo(2450);
+    f.model.selectFftSize(512);
+    f.model.setBand("zigbee", false);
+    f.model.setRunning(false);
+    const HashSettings hash = f.model.hashSettings();
+    QCOMPARE(hash.freq_mhz, 2450.0);
+    QCOMPARE(hash.rate_sps, 1250000);
+    QCOMPARE(hash.fft_size, 512);
+    QVERIFY(!hash.zigbee && !hash.running);
+    QCOMPARE(HashSettings::parse(hash.format()).fft_size, 512);
+}
+
+void TstControlsModel::reloadFromHashAppliesWhatDiffers()
+{
+    Fixture f;
+    f.sent.clear();
+    QSignalSpy display(&f.model, &ControlsModel::displayChanged);
+    f.model.reloadFromHash(HashSettings::parse("#freq=2450&rate=640000&fft=2048&ble=0&running=0&dbmin=-80&dbmax=-30"));
+    QCOMPARE(f.sent, (QStringList{"tune", "rate", "stop"}));
+    QCOMPARE(display.count(), 1);
+    QCOMPARE(f.model.fftSize(), 2048);
+    QVERIFY(!f.model.bandBle());
+    QCOMPARE(f.model.dbMin(), -80.0);
+    f.sent.clear();
+    f.model.reloadFromHash(f.model.hashSettings());   // the same again: nothing goes out
+    QVERIFY(f.sent.isEmpty());
 }
 
 QTEST_GUILESS_MAIN(TstControlsModel)

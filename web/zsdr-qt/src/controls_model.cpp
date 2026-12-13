@@ -58,6 +58,9 @@ ControlsModel::ControlsModel(BoardControl &board, QObject *parent) : QObject(par
     connect(this, &ControlsModel::gainChanged, this, &ControlsModel::stateChanged);
     connect(this, &ControlsModel::runningChanged, this, &ControlsModel::stateChanged);
     connect(this, &ControlsModel::dbRangeChanged, this, &ControlsModel::stateChanged);
+    connect(this, &ControlsModel::displayChanged, this, &ControlsModel::stateChanged);
+    connect(this, &ControlsModel::reductionChanged, this, &ControlsModel::stateChanged);
+    connect(this, &ControlsModel::bandsChanged, this, &ControlsModel::stateChanged);
 }
 
 QVariantList ControlsModel::presets() const
@@ -76,6 +79,32 @@ QVariantList ControlsModel::steps() const
     return list;
 }
 
+QVariantList ControlsModel::fftSizes() const
+{
+    QVariantList list;
+    for (int size : {256, 512, 1024, 2048, 4096, 8192})
+        list.append(entry(size, QString::number(size)));
+    return list;
+}
+
+QVariantList ControlsModel::windows() const
+{
+    return {entry(0, "rectangular"), entry(1, "Hann"), entry(2, "Hamming"), entry(3, "Blackman-Harris")};
+}
+
+QVariantList ControlsModel::rowsPerSOptions() const
+{
+    QVariantList list;
+    for (int rows : {10, 30, 60, 120})
+        list.append(entry(rows, QString::number(rows)));
+    return list;
+}
+
+QVariantList ControlsModel::reductions() const
+{
+    return {entry("max", "max"), entry("mean", "mean")};
+}
+
 void ControlsModel::setStepMhz(double mhz)
 {
     if (mhz == m_step_mhz)
@@ -92,7 +121,7 @@ bool ControlsModel::offersRate(int sps) const
 }
 
 // Only what the board has is offered; a start value it does not have falls back, as offer_only_what_the_board_has.
-void ControlsModel::applyInfo(const QVariantMap &info, int initial_rate)
+void ControlsModel::applyInfo(const QVariantMap &info, int initial_rate, const HashSettings &hash)
 {
     m_board_name = info.value("board").toString() + " fw " + info.value("fw").toString();
     m_rates.clear();
@@ -110,15 +139,146 @@ void ControlsModel::applyInfo(const QVariantMap &info, int initial_rate)
         m_freq_min_mhz = DEFAULT_FREQ_MHZ;   // a bad /info must not make std::clamp undefined
         m_freq_max_mhz = DEFAULT_FREQ_MHZ;
     }
-    m_rate = offersRate(initial_rate) ? initial_rate
+    const int fallback_rate = offersRate(initial_rate) ? initial_rate
         : (m_rates.isEmpty() ? DEFAULT_RATE_SPS : m_rates.first().toMap().value("value").toInt());
-    m_gain = gain_names.contains("auto") || gain_names.isEmpty() ? QString("auto") : gain_names.first();
-    m_freq_mhz = clampedMhz(DEFAULT_FREQ_MHZ);
+    m_rate = offersRate(hash.rate_sps) ? hash.rate_sps : fallback_rate;
+    const QString fallback_gain = gain_names.contains("auto") || gain_names.isEmpty() ? QString("auto")
+                                                                                      : gain_names.first();
+    m_gain = gain_names.contains(hash.gain) ? hash.gain : fallback_gain;
+    m_freq_mhz = clampedMhz(hash.freq_mhz);
+    m_running = hash.running;
+    m_db_min = hash.db_min;
+    m_db_max = hash.db_max;
+    adoptDisplay(hash);
     m_ready = true;
     emit infoChanged();
     emit freqChanged();
     emit rateChanged();
     emit gainChanged();
+    emit runningChanged();
+    emit dbRangeChanged();
+    emit displayChanged();
+    emit reductionChanged();
+    emit bandsChanged();
+}
+
+void ControlsModel::adoptDisplay(const HashSettings &hash)
+{
+    m_fft_size = hash.fft_size;
+    m_window = hash.window;
+    m_rows_per_s = hash.rows_per_s;
+    m_reduction = hash.reduction;
+    m_bands = {hash.wifi, hash.ble, hash.zigbee};
+}
+
+HashSettings ControlsModel::hashSettings() const
+{
+    HashSettings hash;
+    hash.freq_mhz = m_freq_mhz;
+    hash.rate_sps = m_rate;
+    hash.gain = m_gain;
+    hash.fft_size = m_fft_size;
+    hash.window = m_window;
+    hash.reduction = m_reduction;
+    hash.rows_per_s = m_rows_per_s;
+    hash.db_min = m_db_min;
+    hash.db_max = m_db_max;
+    hash.wifi = m_bands.wifi;
+    hash.ble = m_bands.ble;
+    hash.zigbee = m_bands.zigbee;
+    hash.running = m_running;
+    return hash;
+}
+
+// Each difference goes through the user's path (tune, rate, gain, start or stop, display), as reload_from_hash does.
+void ControlsModel::reloadFromHash(const HashSettings &hash)
+{
+    if (!m_ready)
+        return;
+    if (hash.freq_mhz != m_freq_mhz)
+        tuneTo(hash.freq_mhz);
+    if (hash.rate_sps != m_rate && offersRate(hash.rate_sps))
+        selectRate(hash.rate_sps);
+    if (hash.gain != m_gain && m_gains.contains(entry(hash.gain, gainText(hash.gain))))
+        selectGain(hash.gain);
+    applyDisplayDifferences(hash);
+    setDbRange(hash.db_min, hash.db_max);
+    if (hash.running != m_running)
+        setRunning(hash.running);
+}
+
+void ControlsModel::applyDisplayDifferences(const HashSettings &hash)
+{
+    selectFftSize(hash.fft_size);
+    selectWindow(hash.window);
+    selectRowsPerS(hash.rows_per_s);
+    selectReduction(hash.reduction);
+    setBand("wifi", hash.wifi);
+    setBand("ble", hash.ble);
+    setBand("zigbee", hash.zigbee);
+}
+
+bool ControlsModel::refuse(const QString &what)
+{
+    emit displayRejected(what);
+    return false;
+}
+
+bool ControlsModel::selectFftSize(int size)
+{
+    if (!DisplayLimits::isFftSize(size))
+        return refuse(QString("FFT size %1 is not supported").arg(size));
+    if (size != m_fft_size) {
+        m_fft_size = size;
+        emit displayChanged();
+    }
+    return true;
+}
+
+bool ControlsModel::selectWindow(int window)
+{
+    if (!DisplayLimits::isWindow(window))
+        return refuse(QString("window %1 is not supported").arg(window));
+    if (window != m_window) {
+        m_window = window;
+        emit displayChanged();
+    }
+    return true;
+}
+
+bool ControlsModel::selectRowsPerS(int rows)
+{
+    if (!DisplayLimits::isRowsPerS(rows))
+        return refuse(QString("%1 rows per second is not supported").arg(rows));
+    if (rows != m_rows_per_s) {
+        m_rows_per_s = rows;
+        emit displayChanged();
+    }
+    return true;
+}
+
+bool ControlsModel::selectReduction(const QString &name)
+{
+    if (!DisplayLimits::isReduction(name))
+        return refuse(QString("row reduction %1 is not supported").arg(name));
+    if (name != m_reduction) {
+        m_reduction = name;
+        emit reductionChanged();
+    }
+    return true;
+}
+
+bool ControlsModel::setBand(const QString &group, bool enabled)
+{
+    bool *flag = group == "wifi" ? &m_bands.wifi : group == "ble" ? &m_bands.ble
+        : group == "zigbee" ? &m_bands.zigbee : nullptr;
+    if (!flag)
+        return refuse(QString("band group %1 is not known").arg(group));
+    if (*flag != enabled) {
+        *flag = enabled;
+        emit bandsChanged();
+    }
+    return true;
 }
 
 double ControlsModel::clampedMhz(double mhz) const

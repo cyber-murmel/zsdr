@@ -32,15 +32,15 @@ GL_ARGS = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-g
 LOAD_TIMEOUT_MS = 60000
 ROWS_WANTED = 100
 VIEWPORT = {"width": 960, "height": 640}
-# The layout of qml/Main.qml, in canvas pixels: the controls (two rows of 32 px and 4 px between) and the status
+# The layout of qml/Main.qml, in canvas pixels: the controls (three rows of 32 px and 4 px between) and the status
 # line above the plots, which start at the margin, and the waterfall below the spectrum.
 MARGIN_PX = 12
 PLOT_WIDTH_PX = VIEWPORT["width"] - 2 * MARGIN_PX
-CONTROLS_HEIGHT_PX = 68
+CONTROLS_HEIGHT_PX = 104
 STATUS_HEIGHT_PX = 17
 SPECTRUM_HEIGHT_PX = 200
 WATERFALL_TOP_PX = MARGIN_PX + CONTROLS_HEIGHT_PX + STATUS_HEIGHT_PX + SPECTRUM_HEIGHT_PX
-WATERFALL_ROWS_PX = 90   # of its 380 pixel rows: one history row per pixel row, ROWS_WANTED rows have arrived
+WATERFALL_ROWS_PX = 90   # of its 295 pixel rows: one history row per pixel row, ROWS_WANTED rows have arrived
 TONE_COLUMN_TOLERANCE_PX = 6
 FFT_SIZE = 1024
 TONE_BIN = FFT_SIZE // 2 + round(125000 / 1250000 * FFT_SIZE)   # the mock's defaults: tone 125 kHz at 1.25 MS/s
@@ -393,4 +393,107 @@ def test_fft_size_change_still_draws_the_tone(mock_url, open_page):
     expected = tone_x(2 * TONE_BIN + 1, 2 * FFT_SIZE)   # the same frequency in a twice as wide FFT
     assert abs(waterfall_peak_x(png, WATERFALL_TOP_PX, NEW_ROWS_PX) - expected) <= TONE_COLUMN_TOLERANCE_PX
     assert not page.evaluate("window.zsdr.qt_render_error")
+    assert errors == []
+
+
+SETTINGS_FIELDS = ("({ fft: window.zsdr.qt_fft_size, window: window.zsdr.qt_window, rps: window.zsdr.qt_rows_per_s, "
+                   "reduction: window.zsdr.qt_reduction, wifi: window.zsdr.qt_band_wifi, ble: window.zsdr.qt_band_ble, "
+                   "zigbee: window.zsdr.qt_band_zigbee, dbmin: window.zsdr.qt_db_min, dbmax: window.zsdr.qt_db_max, "
+                   "colormap: window.zsdr.qt_colormap })")
+HASH_FIELDS = "Object.fromEntries(new URLSearchParams(location.hash.slice(1)))"
+DEFAULT_HASH = {"freq": "2437", "rate": "1250000", "gain": "auto", "fft": "1024", "window": "1", "reduction": "max",
+                "rps": "60", "dbmin": "-110", "dbmax": "-10", "colormap": "turbo", "wifi": "1", "ble": "1",
+                "zigbee": "1", "running": "1"}
+HASH_KEY_ORDER = ["freq", "rate", "gain", "fft", "window", "reduction", "rps", "dbmin", "dbmax", "colormap", "wifi",
+                  "ble", "zigbee", "running"]
+
+
+def test_hash_sets_the_controls_and_the_core(mock_url, open_page):
+    page, errors = open_page(mock_url + "#freq=2450&rate=2500000&gain=30&fft=2048&window=2&reduction=mean&rps=30"
+                             "&dbmin=-90&dbmax=-20&colormap=gray&wifi=0&ble=1&zigbee=0")
+    wait_for_stream(page)
+    page.wait_for_function("window.zsdr.qt_bins === 2048", timeout=10000)
+    page.wait_for_function("window.zsdr.stats && window.zsdr.stats.freq_hz === 2450e6 "
+                           "&& window.zsdr.stats.rate_hz === 2500000", timeout=10000)
+    assert page.evaluate(SETTINGS_FIELDS) == {"fft": 2048, "window": 2, "rps": 30, "reduction": "mean", "wifi": False,
+                                              "ble": True, "zigbee": False, "dbmin": -90, "dbmax": -20,
+                                              "colormap": "gray"}
+    assert page.evaluate("[window.zsdr.qt_freq_mhz, window.zsdr.qt_rate, window.zsdr.qt_gain]") == [2450, 2500000, "30"]
+    rows = page.evaluate("window.zsdr.qt_rows")
+    page.wait_for_timeout(2000)
+    assert page.evaluate("window.zsdr.qt_rows") - rows < 90   # 30 rows/s: about 60 in 2 s, not the default 120
+    assert errors == []
+
+
+def test_invalid_hash_values_fall_back_to_the_defaults(mock_url, open_page):
+    page, errors = open_page(mock_url + "#fft=3000&window=9&rps=999&reduction=median&colormap=nope&dbmin=5&dbmax=-5"
+                             "&wifi=2&freq=abc&rate=7&gain=loud")
+    wait_for_stream(page)
+    assert page.evaluate(SETTINGS_FIELDS) == {"fft": 1024, "window": 1, "rps": 60, "reduction": "max", "wifi": True,
+                                              "ble": True, "zigbee": True, "dbmin": -110, "dbmax": -10,
+                                              "colormap": "turbo"}
+    assert page.evaluate("[window.zsdr.qt_freq_mhz, window.zsdr.qt_rate, window.zsdr.qt_gain]") == [2437, 1250000,
+                                                                                                    "auto"]
+    assert page.evaluate("window.zsdr.qt_bins") == 1024
+    assert errors == []
+
+
+def test_partial_hash_is_completed_in_the_format_of_the_js_page(mock_url, open_page):
+    page, _ = open_page(mock_url + "#window=2&ble=0")
+    wait_for_stream(page)
+    written = page.evaluate("location.hash.slice(1)")
+    assert [pair.split("=")[0] for pair in written.split("&")] == HASH_KEY_ORDER   # same keys and order as controls.js
+    assert page.evaluate(HASH_FIELDS) == {**DEFAULT_HASH, "window": "2", "ble": "0"}
+
+
+def test_a_change_updates_the_hash(mock_url, open_page):
+    page, errors = open_page(mock_url)
+    wait_for_stream(page)
+    page.evaluate("window.zsdr.configure({ fft_size: 512, window: 3, rows_per_s: 120, freq_mhz: 2450, gain: 30 })")
+    page.evaluate("window.zsdr.set_colormap('viridis'); window.zsdr.set_reduction('mean'); "
+                  "window.zsdr.set_band('zigbee', false); window.zsdr.set_db(-100, -30)")
+    page.wait_for_function("window.zsdr.qt_bins === 512", timeout=10000)
+    assert page.evaluate(HASH_FIELDS) == {**DEFAULT_HASH, "fft": "512", "window": "3", "rps": "120", "freq": "2450",
+                                          "gain": "30", "colormap": "viridis", "reduction": "mean", "zigbee": "0",
+                                          "dbmin": "-100", "dbmax": "-30"}
+    page.evaluate("window.zsdr.configure({ running: false })")
+    page.wait_for_function("window.zsdr.qt_running === false", timeout=5000)
+    assert page.evaluate(HASH_FIELDS)["running"] == "0"
+    assert errors == []
+
+
+def test_reload_keeps_the_settings(mock_url, open_page):
+    page, _ = open_page(mock_url)
+    wait_for_stream(page)
+    page.evaluate("window.zsdr.configure({ fft_size: 256 }); window.zsdr.set_band('ble', false)")
+    page.wait_for_function("window.zsdr.qt_bins === 256", timeout=10000)
+    page.reload()
+    wait_for_stream(page)
+    page.wait_for_function("window.zsdr.qt_bins === 256", timeout=10000)
+    assert page.evaluate(SETTINGS_FIELDS)["ble"] is False
+
+
+def test_invalid_settings_are_refused_as_on_the_js_page(mock_url, open_page):
+    page, _ = open_page(mock_url)
+    wait_for_stream(page)
+    before = page.evaluate(SETTINGS_FIELDS)
+    refusals = {"{ fft_size: 3000 }": "FFT size 3000", "{ window: 4 }": "window 4", "{ rows_per_s: 0 }": "0 rows",
+                "{ rows_per_s: 241 }": "241 rows"}
+    for options, what in refusals.items():
+        page.evaluate("window.zsdr.configure(" + options + ")")
+        page.wait_for_function(f"window.zsdr.qt_status.startsWith('refused: {what}')", timeout=5000)
+        assert page.evaluate(SETTINGS_FIELDS) == before
+    page.evaluate("window.zsdr.set_reduction('median'); window.zsdr.set_band('lora', true)")
+    assert page.evaluate(SETTINGS_FIELDS) == before
+    assert page.evaluate("window.zsdr.qt_bins") == 1024
+
+
+def test_hash_followed_under_the_page_is_applied(mock_url, open_page):
+    page, errors = open_page(mock_url)
+    wait_for_stream(page)
+    page.evaluate("location.hash = '#fft=512&colormap=gray&ble=0&freq=2450'")
+    page.wait_for_function("window.zsdr.qt_bins === 512", timeout=10000)
+    page.wait_for_function("window.zsdr.stats && window.zsdr.stats.freq_hz === 2450e6", timeout=10000)
+    fields = page.evaluate(SETTINGS_FIELDS)
+    assert (fields["ble"], fields["colormap"]) == (False, "gray")
     assert errors == []

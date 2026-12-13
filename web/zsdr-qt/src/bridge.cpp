@@ -5,6 +5,9 @@
 #include <emscripten/bind.h>
 #include <emscripten/val.h>
 
+#include "colormaps.h"
+#include "hash_state.h"
+
 #include <QJsonDocument>
 
 #include <algorithm>
@@ -23,6 +26,11 @@ QVariantMap toVariantMap(const val &object)
 val hook()
 {
     return val::global("zsdr");
+}
+
+HashSettings hashOfLocation()
+{
+    return HashSettings::parse(QString::fromStdString(val::global("location")["hash"].as<std::string>()));
 }
 
 // Copy a Float32Array into C++ memory with one typed-array set() (a memcpy in the engine), into a buffer that is
@@ -44,6 +52,51 @@ Bridge::Bridge()
     connect(&m_controls, &ControlsModel::reconnectRequested, this,
             [this] { command("rx", QJsonObject{{"cmd", "connect"}}); });
     connect(&m_controls, &ControlsModel::stateChanged, this, &Bridge::publishControls);
+    connect(&m_controls, &ControlsModel::stateChanged, this, &Bridge::writeHash);
+    connect(&m_controls, &ControlsModel::displayChanged, this, &Bridge::sendDisplaySettings);
+    connect(&m_controls, &ControlsModel::displayRejected, this,
+            [this](const QString &what) { onError(QStringLiteral("refused: ") + what); });
+    connect(this, &Bridge::colormapChanged, this, &Bridge::writeHash);
+}
+
+QStringList Bridge::colormaps() const
+{
+    return Colormaps::names();
+}
+
+// The hash is read and written here, through emscripten::val, and not in loader.js: the checks of the values are
+// C++ (HashSettings), so loader.js stays a relay of messages. history.replaceState does not fire hashchange.
+HashSettings Bridge::currentHash() const
+{
+    HashSettings hash = m_controls.hashSettings();
+    hash.colormap = m_colormap;
+    return hash;
+}
+
+void Bridge::writeHash()
+{
+    if (!m_controls.isReady())
+        return;   // the hash of the link must reach applyInfo() unchanged
+    const std::string text = "#" + currentHash().format().toStdString();
+    val::global("history").call<void>("replaceState", val::null(), std::string(), text);
+}
+
+// The core runs what the settings of the page say. Before its "ready" it has not been initialised: a configure
+// would arrive ahead of the init, and onReady() sends what differs.
+void Bridge::sendDisplaySettings()
+{
+    if (!m_core_ready)
+        return;
+    command("dsp", QJsonObject{{"cmd", "configure"}, {"settings", QJsonObject{
+        {"fft_size", m_controls.fftSize()}, {"window", m_controls.window()},
+        {"rows_per_s", m_controls.rowsPerS()}}}});
+}
+
+bool Bridge::displayDiffers(const QVariantMap &settings) const
+{
+    return settings.value("fft_size").toInt() != m_controls.fftSize()
+        || settings.value("window").toInt() != m_controls.window()
+        || settings.value("rows_per_s").toInt() != m_controls.rowsPerS();
 }
 
 // The controls as window.zsdr.qt_* fields, for the browser tests.
@@ -56,6 +109,13 @@ void Bridge::publishControls()
     zsdr.set("qt_running", m_controls.isRunning());
     zsdr.set("qt_db_min", m_controls.dbMin());
     zsdr.set("qt_db_max", m_controls.dbMax());
+    zsdr.set("qt_fft_size", m_controls.fftSize());
+    zsdr.set("qt_window", m_controls.window());
+    zsdr.set("qt_rows_per_s", m_controls.rowsPerS());
+    zsdr.set("qt_reduction", m_controls.reduction().toStdString());
+    zsdr.set("qt_band_wifi", m_controls.bandWifi());
+    zsdr.set("qt_band_ble", m_controls.bandBle());
+    zsdr.set("qt_band_zigbee", m_controls.bandZigbee());
 }
 
 Bridge *Bridge::instance()
@@ -94,8 +154,11 @@ void Bridge::sendToBoard(const QJsonObject &message)
 void Bridge::onReady(const QVariantMap &settings)
 {
     setSettings(settings);
+    m_core_ready = true;
     setStatus("ready");
     emit ready(settings);   // loader.js has asked the rx worker to connect
+    if (displayDiffers(settings))   // the worker started with the defaults, the hash names other settings
+        sendDisplaySettings();
 }
 
 void Bridge::onConfigured(const QVariantMap &settings)
@@ -124,7 +187,17 @@ void Bridge::setBins(int bins)
 
 void Bridge::onInfo(const QVariantMap &info, int rate_hz)
 {
-    m_controls.applyInfo(info, rate_hz);
+    const HashSettings hash = hashOfLocation();
+    setColormap(hash.colormap);
+    m_controls.applyInfo(info, rate_hz, hash);
+    writeHash();
+}
+
+void Bridge::onHashChanged()
+{
+    const HashSettings hash = hashOfLocation();
+    setColormap(hash.colormap);
+    m_controls.reloadFromHash(hash);
 }
 
 void Bridge::onRows(int bins, int count)
@@ -250,6 +323,18 @@ void zsdr_select_rate(int sps) { Bridge::instance()->controls()->selectRate(sps)
 void zsdr_select_gain(const std::string &db) { Bridge::instance()->controls()->selectGain(QString::fromStdString(db)); }
 void zsdr_set_running(bool running) { Bridge::instance()->controls()->setRunning(running); }
 void zsdr_set_db(double low, double high) { Bridge::instance()->controls()->setDbRange(low, high); }
+void zsdr_on_hash_changed() { Bridge::instance()->onHashChanged(); }
+void zsdr_select_fft_size(int size) { Bridge::instance()->controls()->selectFftSize(size); }
+void zsdr_select_window(int window) { Bridge::instance()->controls()->selectWindow(window); }
+void zsdr_select_rows_per_s(int rows) { Bridge::instance()->controls()->selectRowsPerS(rows); }
+void zsdr_select_reduction(const std::string &name)
+{
+    Bridge::instance()->controls()->selectReduction(QString::fromStdString(name));
+}
+void zsdr_set_band(const std::string &group, bool enabled)
+{
+    Bridge::instance()->controls()->setBand(QString::fromStdString(group), enabled);
+}
 void zsdr_set_paused(bool paused) { Bridge::instance()->setPaused(paused); }
 void zsdr_set_colormap(const std::string &name) { Bridge::instance()->setColormap(QString::fromStdString(name)); }
 void zsdr_auto_db() { Bridge::instance()->controls()->autoDb(); }
@@ -272,6 +357,12 @@ EMSCRIPTEN_BINDINGS(zsdr_bridge)
     emscripten::function("zsdr_select_gain", &zsdr_select_gain);
     emscripten::function("zsdr_set_running", &zsdr_set_running);
     emscripten::function("zsdr_set_db", &zsdr_set_db);
+    emscripten::function("zsdr_on_hash_changed", &zsdr_on_hash_changed);
+    emscripten::function("zsdr_select_fft_size", &zsdr_select_fft_size);
+    emscripten::function("zsdr_select_window", &zsdr_select_window);
+    emscripten::function("zsdr_select_rows_per_s", &zsdr_select_rows_per_s);
+    emscripten::function("zsdr_select_reduction", &zsdr_select_reduction);
+    emscripten::function("zsdr_set_band", &zsdr_set_band);
     emscripten::function("zsdr_set_paused", &zsdr_set_paused);
     emscripten::function("zsdr_set_colormap", &zsdr_set_colormap);
     emscripten::function("zsdr_auto_db", &zsdr_auto_db);

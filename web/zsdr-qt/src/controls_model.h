@@ -5,6 +5,8 @@
 // No emscripten here, so it builds natively.
 #pragma once
 
+#include "hash_state.h"
+
 #include <QObject>
 #include <QQmlEngine>
 #include <QString>
@@ -36,6 +38,17 @@ class ControlsModel : public QObject
     Q_PROPERTY(bool reconnectVisible READ reconnectVisible NOTIFY reconnectVisibleChanged)
     Q_PROPERTY(double dbMin READ dbMin NOTIFY dbRangeChanged)
     Q_PROPERTY(double dbMax READ dbMax NOTIFY dbRangeChanged)
+    Q_PROPERTY(QVariantList fftSizes READ fftSizes CONSTANT)
+    Q_PROPERTY(QVariantList windows READ windows CONSTANT)
+    Q_PROPERTY(QVariantList rowsPerSOptions READ rowsPerSOptions CONSTANT)
+    Q_PROPERTY(QVariantList reductions READ reductions CONSTANT)
+    Q_PROPERTY(int fftSize READ fftSize NOTIFY displayChanged)
+    Q_PROPERTY(int window READ window NOTIFY displayChanged)
+    Q_PROPERTY(int rowsPerS READ rowsPerS NOTIFY displayChanged)
+    Q_PROPERTY(QString reduction READ reduction NOTIFY reductionChanged)
+    Q_PROPERTY(bool bandWifi READ bandWifi NOTIFY bandsChanged)
+    Q_PROPERTY(bool bandBle READ bandBle NOTIFY bandsChanged)
+    Q_PROPERTY(bool bandZigbee READ bandZigbee NOTIFY bandsChanged)
 
 public:
     explicit ControlsModel(BoardControl &board, QObject *parent = nullptr);
@@ -57,9 +70,25 @@ public:
     bool reconnectVisible() const { return m_reconnect_visible; }
     double dbMin() const { return m_db_min; }
     double dbMax() const { return m_db_max; }
+    QVariantList fftSizes() const;
+    QVariantList windows() const;
+    QVariantList rowsPerSOptions() const;
+    QVariantList reductions() const;
+    int fftSize() const { return m_fft_size; }
+    int window() const { return m_window; }
+    int rowsPerS() const { return m_rows_per_s; }
+    QString reduction() const { return m_reduction; }
+    bool bandWifi() const { return m_bands.wifi; }
+    bool bandBle() const { return m_bands.ble; }
+    bool bandZigbee() const { return m_bands.zigbee; }
 
-    // /info of the board, and the sample rate the workers were started with (it is a rate of the info).
-    void applyInfo(const QVariantMap &info, int initial_rate);
+    // /info of the board, and the sample rate the workers were started with (it is a rate of the info). The hash
+    // settings are shown without being sent: connectionOpened() sends them, as a page that has just connected does.
+    void applyInfo(const QVariantMap &info, int initial_rate, const HashSettings &hash = HashSettings());
+    // The hash changed under the page: what differs is applied the way the controls would.
+    void reloadFromHash(const HashSettings &hash);
+    // The settings of this model for the hash (the colormap is Bridge's, the caller fills it in).
+    HashSettings hashSettings() const;
 
     // What the user does. The board hears about it unless the control already shows the value.
     Q_INVOKABLE void tuneTo(double mhz);
@@ -74,6 +103,13 @@ public:
     Q_INVOKABLE void setDbRange(double low, double high);
     // The range that fits the latest row (see noteRow).
     Q_INVOKABLE void autoDb();
+    // The display settings of the core; a value the core does not accept is refused (false, displayRejected).
+    Q_INVOKABLE bool selectFftSize(int size);
+    Q_INVOKABLE bool selectWindow(int window);
+    Q_INVOKABLE bool selectRowsPerS(int rows);
+    Q_INVOKABLE bool selectReduction(const QString &name);
+    // group is "wifi", "ble" or "zigbee"; the overlays that follow the toggle are drawn by a later part.
+    Q_INVOKABLE bool setBand(const QString &group, bool enabled);
 
     // The newest max and mean row, for autoDb().
     void noteRow(const float *max_row, const float *mean_row, int bins);
@@ -97,6 +133,12 @@ signals:
     void dbRangeChanged();
     // setDbRange() got a range with low not below high (or NaN): a text field must show the range again.
     void dbRangeRejected();
+    // The FFT size, window or rows per second changed: the core must be configured.
+    void displayChanged();
+    void reductionChanged();
+    void bandsChanged();
+    // A display setting or band group that is not valid; the text says which.
+    void displayRejected(const QString &what);
     // Any of the above, for a mirror of the whole state.
     void stateChanged();
     void reconnectRequested();
@@ -107,6 +149,9 @@ private:
     void showRate(int sps);
     void showRunning(bool running);
     bool offersRate(int sps) const;
+    void adoptDisplay(const HashSettings &hash);
+    void applyDisplayDifferences(const HashSettings &hash);
+    bool refuse(const QString &what);
 
     BoardControl &m_board;
     bool m_ready = false;
@@ -123,6 +168,15 @@ private:
     bool m_reconnect_visible = false;
     double m_db_min = -110;
     double m_db_max = -10;
+    int m_fft_size = 1024;
+    int m_window = 1;
+    int m_rows_per_s = 60;
+    QString m_reduction = "max";
+    struct Bands {
+        bool wifi = true;
+        bool ble = true;
+        bool zigbee = true;
+    } m_bands;
     int m_last_epoch = -1;
     std::vector<float> m_last_max;
     std::vector<float> m_last_mean;

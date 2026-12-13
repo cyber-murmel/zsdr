@@ -12,6 +12,7 @@
 #include <QQmlEngine>
 #include <QList>
 #include <QString>
+#include <QStringList>
 #include <QVariantMap>
 #include <vector>
 
@@ -27,6 +28,7 @@ class Bridge : public QObject
     Q_PROPERTY(double rowPeriodS READ rowPeriodS NOTIFY rowPeriodChanged)
     Q_PROPERTY(bool paused READ paused WRITE setPaused NOTIFY pausedChanged)
     Q_PROPERTY(QString colormap READ colormap WRITE setColormap NOTIFY colormapChanged)
+    Q_PROPERTY(QStringList colormaps READ colormaps CONSTANT)
     Q_PROPERTY(ControlsModel *controls READ controls CONSTANT)
 
 public:
@@ -44,6 +46,7 @@ public:
     void setPaused(bool paused);
     QString colormap() const { return m_colormap; }
     void setColormap(const QString &name);
+    QStringList colormaps() const;
     ControlsModel *controls() { return &m_controls; }
     // The waterfall has handed rows to the GPU (window.zsdr.qt_drawn_rows).
     void noteDrawnRows(int count);
@@ -68,6 +71,8 @@ public:
     void onError(const QString &text);
     // /info of the board, and the sample rate loader.js started the workers with.
     void onInfo(const QVariantMap &info, int rate_hz);
+    // location.hash changed under the page (a link followed, the address bar edited).
+    void onHashChanged();
 
     // A command object for one worker: target "dsp" or "rx".
     void command(const QString &target, const QJsonObject &message);
@@ -97,6 +102,10 @@ private:
     void setBins(int bins);
     void setSettings(const QVariantMap &settings);
     void publishControls();
+    HashSettings currentHash() const;
+    void writeHash();
+    void sendDisplaySettings();
+    bool displayDiffers(const QVariantMap &settings) const;
 
     QString m_status = QStringLiteral("starting");
     qint64 m_rows = 0;
@@ -104,6 +113,7 @@ private:
     int m_bins = 0;
     double m_row_period_s = 1.0 / 60;
     bool m_paused = false;
+    bool m_core_ready = false;
     QString m_colormap = QStringLiteral("turbo");
     BoardControl m_board;
     ControlsModel m_controls{m_board};

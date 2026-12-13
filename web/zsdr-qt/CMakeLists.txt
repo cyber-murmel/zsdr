@@ -23,6 +23,7 @@ qt_add_qml_module(zsdr_qt
     SOURCES src/bridge.cpp src/bridge.h src/colormaps.cpp src/colormaps.h src/ring_texture.cpp src/ring_texture.h
         src/waterfall_item.cpp src/waterfall_item.h src/spectrum_item.cpp src/spectrum_item.h
         src/board_control.cpp src/board_control.h src/controls_model.cpp src/controls_model.h
+        src/hash_state.cpp src/hash_state.h
 )
 qt_add_shaders(zsdr_qt "zsdr_shaders"
     PREFIX "/zsdr"
