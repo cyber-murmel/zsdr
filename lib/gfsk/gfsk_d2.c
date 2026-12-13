@@ -206,6 +206,16 @@ static inline uint64_t row_pos(uint64_t pos)
 	return ((pos + (1ULL << (31U - GFSK_D2_PHB))) >> (32U - GFSK_D2_PHB)) << (32U - GFSK_D2_PHB);
 }
 
+/* The rotator's frequency, and the table of the phase it adds within a sample at each row of the grid. */
+static void set_ps(struct gfsk_d2 *recv, uint32_t phase_step)
+{
+	recv->ps = phase_step;
+	for (uint32_t row = 0; row < GFSK_D2_PH; row++) {
+		recv->ps_tab[row] = (uint32_t)(((int64_t)((uint64_t)row << (32U - GFSK_D2_PHB)) *
+						(int64_t)(int32_t)phase_step) >> 32);
+	}
+}
+
 /* The rotator's phase at @p pos (input samples, Q32): pos * ps, exact over the whole stream. */
 static inline uint32_t phase_at(const struct gfsk_d2 *recv, uint64_t pos)
 {
@@ -244,7 +254,7 @@ D2_PLACE(set_cfo_at) static void set_cfo_at(struct gfsk_d2 *recv, int32_t cfo_hz
 	int32_t delta = cfo_hz - recv->cfo_now;
 
 	recv->cfo_now = cfo_hz;
-	recv->ps = turns_per_sample(recv, recv->cfg.if_hz + cfo_hz);
+	set_ps(recv, turns_per_sample(recv, recv->cfg.if_hz + cfo_hz));
 	recv->ph_off += before - phase_at(recv, row_pos(pos));
 	dh_rotate(recv, delta);
 }
@@ -271,7 +281,7 @@ void gfsk_d2_reset(struct gfsk_d2 *recv)
 	gfsk_fe_reset(&recv->fe);
 	recv->ph_off = 0;
 	recv->cfo_now = recv->cfg.cfo_hz;
-	recv->ps = turns_per_sample(recv, recv->cfg.if_hz + recv->cfg.cfo_hz);
+	set_ps(recv, turns_per_sample(recv, recv->cfg.if_hz + recv->cfg.cfo_hz));
 	recv->last_pos = 0;
 	recv->fr = 0;
 	recv->fr_avg = 0;
@@ -541,7 +551,7 @@ int gfsk_d2_init(struct gfsk_d2 *recv, const struct gfsk_d2_cfg *cfg)
 	loop_gains(recv, recv->cfg.bl_track_q12, TED_KD_TRK, &recv->kp_trk, &recv->ki_trk);
 	loop_gains(recv, SETTLE_BL * recv->cfg.bl_track_q12, TED_KD_TRK, &recv->kp_mid, &recv->ki_mid);
 	recv->lowif = cfg->if_hz != 0 ? 1U : 0U;
-	recv->ps = turns_per_sample(recv, cfg->if_hz + cfg->cfo_hz);
+	set_ps(recv, turns_per_sample(recv, cfg->if_hz + cfg->cfo_hz));
 	pulse_grid(grid, (float)cfg->bt_q8 / 256.0f);
 	for (uint32_t row_idx = 0; row_idx <= GFSK_D2_PH; row_idx++) {
 		if (build_row(recv, grid, row_idx) != 0) {
@@ -618,9 +628,11 @@ static inline void taps_real(const struct gfsk_d2 *recv, const int16_t *tap_i, c
 D2_PLACE(filt) static inline void filt(const struct gfsk_d2 *recv, uint64_t pos, int32_t *out_i, int32_t *out_q,
 			uint32_t *pwr)
 {
-	uint64_t on_row = row_pos(pos);
-	uint32_t row = (uint32_t)((on_row & 0xFFFFFFFFULL) >> (32U - GFSK_D2_PHB));
-	uint32_t first = (uint32_t)(on_row >> 32) - recv->nt / 2U + 1U;
+	/* row_pos() and the rounding of the position on 32 bit words: the carry of the half row goes to the high word */
+	const uint32_t low = (uint32_t)pos + (1U << (31U - GFSK_D2_PHB));
+	const uint32_t high = (uint32_t)(pos >> 32) + (low < (uint32_t)pos ? 1U : 0U);
+	uint32_t row = low >> (32U - GFSK_D2_PHB);
+	uint32_t first = high - recv->nt / 2U + 1U;
 	uint32_t start = first & (GFSK_D2_RS - 1U);
 	const int16_t *tap_i = &recv->taps_i[row * GFSK_D2_NT_MAX];
 	const int16_t *tap_q = &recv->taps_q[row * GFSK_D2_NT_MAX];
@@ -638,7 +650,7 @@ D2_PLACE(filt) static inline void filt(const struct gfsk_d2 *recv, uint64_t pos,
 	if (recv->ps != 0U) {
 		int32_t cosv, sinv;
 
-		sdr_cs(recv->fe.cos_tab, phase_at(recv, on_row), &cosv, &sinv);
+		sdr_cs(recv->fe.cos_tab, high * recv->ps + recv->ps_tab[row] + recv->ph_off, &cosv, &sinv);
 		*out_i = (raw_i * cosv + raw_q * sinv) >> 15;
 		*out_q = (raw_q * cosv - raw_i * sinv) >> 15;
 	} else {

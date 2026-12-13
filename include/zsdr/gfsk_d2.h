@@ -230,6 +230,7 @@ struct gfsk_d2 {
 	int16_t taps_i[(GFSK_D2_PH + 1U) * GFSK_D2_NT_MAX] __attribute__((aligned(16))); /* vector kernel: 16 byte rows, zero past nt */
 	int16_t taps_q[(GFSK_D2_PH + 1U) * GFSK_D2_NT_MAX];
 	uint32_t ps;          /* (if_hz + cfo_hz) / in_rate, turns per input sample, Q32 */
+	uint32_t ps_tab[GFSK_D2_PH]; /* the fraction of the phase at each row of the grid: (row << (32 - PHB)) * ps >> 32 */
 	uint32_t ph_off;      /* the output rotator's phase offset, turns Q32 (keeps it continuous) */
 	uint32_t rssi;        /* running mean of the filter output power at the symbol instants, before
 			       * the magnitude limiter (so linear up to the input's own saturation) */
