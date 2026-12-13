@@ -74,6 +74,8 @@ public:
     // Measures frame interval and draw time of the window (QQuickWindow) from now on.
     Q_INVOKABLE void attachWindow(QObject *window);
     // The readouts under the cursor; fraction is from the left of the plot, vertical from its top.
+    // Tune to the frequency under a fraction of the plot (rounded to Hz as the double click of axis.js does).
+    Q_INVOKABLE void tuneAtFraction(double fraction);
     Q_INVOKABLE QString spectrumReadoutAt(double fraction, double vertical) const;
     Q_INVOKABLE QString waterfallReadoutAt(double fraction, double age_rows) const;
     // The waterfall has handed rows to the GPU (window.zsdr.qt_drawn_rows).

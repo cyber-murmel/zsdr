@@ -58,6 +58,8 @@ Window {
                     anchors.fill: parent
                     dbMin: Bridge.controls.dbMin
                     dbMax: Bridge.controls.dbMax
+                    viewStart: Bridge.axis.viewStart
+                    viewEnd: Bridge.axis.viewEnd
                     gridX: Bridge.axis.gridX
                     gridY: Bridge.axis.gridY
                     paused: Bridge.paused
@@ -74,6 +76,7 @@ Window {
                                                    point.position.y / spectrumStage.height) : ""
                     onHoveredChanged: if (!hovered) Bridge.readout = ""
                 }
+                ViewInteraction { anchors.fill: parent }
             }
             Item {
                 id: waterfallStage
@@ -88,6 +91,8 @@ Window {
                     anchors.fill: parent
                     dbMin: Bridge.controls.dbMin
                     dbMax: Bridge.controls.dbMax
+                    viewStart: Bridge.axis.viewStart
+                    viewEnd: Bridge.axis.viewEnd
                     paused: Bridge.paused
                     colormap: Bridge.colormap
                     useMean: Bridge.controls.reduction === "mean"
@@ -99,6 +104,7 @@ Window {
                                                     Math.floor(point.position.y * root.devicePixelRatio)) : ""
                     onHoveredChanged: if (!hovered) Bridge.readout = ""
                 }
+                ViewInteraction { anchors.fill: parent }
             }
             AxisLabels {
                 objectName: "xAxis"

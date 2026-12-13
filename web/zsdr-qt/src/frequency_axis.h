@@ -11,6 +11,8 @@
 #include <QString>
 #include <QVariantList>
 
+#include "view_span.h"
+
 class FrequencyAxis : public QObject
 {
     Q_OBJECT
@@ -40,6 +42,8 @@ public:
     static double hzAtFraction(double center_hz, double rate_hz, int bins, double fraction);
     static int binAtFraction(double fraction, int bins);
 
+    double viewStart() const { return m_view_start; }
+    double viewEnd() const { return m_view_end; }
     double lowHz() const { return hzAtFraction(m_center_hz, m_rate_hz, m_bins, m_view_start); }
     double highHz() const { return hzAtFraction(m_center_hz, m_rate_hz, m_bins, m_view_end); }
     QVariantList xTicks() const;
@@ -53,6 +57,10 @@ public:
     // Frequency under a fraction of the plot, which shows the view; and the same position as a fraction of all bins.
     Q_INVOKABLE double hzAt(double fraction) const;
     Q_INVOKABLE double dataFraction(double fraction) const;
+    // The view as the wheel, a drag or a test hook change it (see ViewSpan); fractions of the plot, 0 at the left.
+    Q_INVOKABLE void setView(double start, double end);
+    Q_INVOKABLE void zoomAt(double fraction, bool zoom_in);
+    Q_INVOKABLE void dragView(double start_at_press, double delta_fraction);
     // "<MHz> MHz  <dB> dB  trace <dB> dB" for the spectrum; vertical is 0 at the top. NaN trace: no trace part.
     Q_INVOKABLE QString spectrumReadout(double fraction, double vertical, double trace_db) const;
     // "<MHz> MHz  -<s> s  now <dB> dB" for the waterfall; one row per canvas pixel, age_rows from the top.
@@ -63,6 +71,7 @@ signals:
     void changed();
 
 private:
+    void applyView(const ViewSpan &view);
     static int tickDecimals(double step_hz);
 
     double m_center_hz = 2437e6;

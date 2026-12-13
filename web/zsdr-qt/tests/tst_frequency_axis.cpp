@@ -22,6 +22,9 @@ private slots:
     void spectrumReadoutWithoutTraceHasNoTracePart();
     void waterfallReadoutShowsTheAgeOfTheRow();
     void viewMapsPlotFractionsToDataFractions();
+    void zoomAtKeepsTheFrequencyUnderTheCursorAndChangesTheTicks();
+    void dragViewMovesTheTicksAndTheLimitsHold();
+    void setViewClampsAndIgnoresNonNumbers();
     void changeIsEmittedWhenTheSignalChanges();
     void bogusBinCountsAreIgnored();
 };
@@ -120,6 +123,41 @@ void TstFrequencyAxis::viewMapsPlotFractionsToDataFractions()
     QCOMPARE(axis.dataFraction(0.0), 0.25);
     QCOMPARE(axis.dataFraction(1.0), 0.75);
     QCOMPARE(axis.hzAt(0.0), axis.lowHz());
+}
+
+void TstFrequencyAxis::zoomAtKeepsTheFrequencyUnderTheCursorAndChangesTheTicks()
+{
+    FrequencyAxis axis;
+    const double hz_before = axis.hzAt(0.25);
+    const QVariantList ticks_before = axis.xTicks();
+    QSignalSpy spy(&axis, &FrequencyAxis::changed);
+    axis.zoomAt(0.25, true);
+    QCOMPARE(spy.count(), 1);
+    QVERIFY(qAbs(axis.hzAt(0.25) - hz_before) < 1e-3);
+    QVERIFY(axis.property("viewEnd").toDouble() - axis.property("viewStart").toDouble() < 1);
+    QVERIFY(axis.xTicks() != ticks_before);
+    axis.zoomAt(2.0, false);   // a position outside the plot counts as its edge
+    QVERIFY(axis.property("viewEnd").toDouble() <= 1);
+}
+
+void TstFrequencyAxis::dragViewMovesTheTicksAndTheLimitsHold()
+{
+    FrequencyAxis axis;
+    axis.setView(0.25, 0.5);
+    axis.dragView(0.25, -0.4);   // the pointer moved left: the view moves right by 0.4 of its span
+    QVERIFY(qAbs(axis.property("viewStart").toDouble() - 0.35) < 1e-12);
+    axis.dragView(0.25, -100);
+    QCOMPARE(axis.property("viewEnd").toDouble(), 1.0);
+}
+
+void TstFrequencyAxis::setViewClampsAndIgnoresNonNumbers()
+{
+    FrequencyAxis axis;
+    axis.setView(0, 0.001);
+    QCOMPARE(axis.property("viewStart").toDouble(), 0.0);
+    QCOMPARE(axis.property("viewEnd").toDouble(), 1.0 / 256);
+    axis.setView(std::nan(""), 0.5);
+    QCOMPARE(axis.property("viewEnd").toDouble(), 1.0 / 256);
 }
 
 void TstFrequencyAxis::changeIsEmittedWhenTheSignalChanges()

@@ -118,7 +118,32 @@ double FrequencyAxis::hzAt(double fraction) const
 
 double FrequencyAxis::dataFraction(double fraction) const
 {
-    return m_view_start + fraction * (m_view_end - m_view_start);
+    return ViewSpan{m_view_start, m_view_end}.dataFraction(fraction);
+}
+
+void FrequencyAxis::applyView(const ViewSpan &view)
+{
+    if (view == ViewSpan{m_view_start, m_view_end})
+        return;
+    m_view_start = view.start;
+    m_view_end = view.end;
+    emit changed();
+}
+
+void FrequencyAxis::setView(double start, double end)
+{
+    if (std::isfinite(start) && std::isfinite(end))
+        applyView(ViewSpan::clamped(start, end));
+}
+
+void FrequencyAxis::zoomAt(double fraction, bool zoom_in)
+{
+    applyView(ViewSpan{m_view_start, m_view_end}.zoomedAt(std::clamp(fraction, 0.0, 1.0), zoom_in));
+}
+
+void FrequencyAxis::dragView(double start_at_press, double delta_fraction)
+{
+    applyView(ViewSpan{m_view_start, m_view_end}.draggedFrom(start_at_press, delta_fraction));
 }
 
 QString FrequencyAxis::spectrumReadout(double fraction, double vertical, double trace_db) const

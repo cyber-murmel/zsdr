@@ -948,3 +948,130 @@ def test_no_warning_while_paused(mock_url, open_page):
     page.wait_for_timeout(8000)
     assert page.evaluate("window.zsdr.qt_perf_warning") == ""
     assert errors == []
+
+
+ZOOM_STEP = 1.25
+VIEW_TOLERANCE = 1e-6
+DRAG_PX = 120
+DRAG_TOLERANCE_PX = 8   # the drag threshold of the handler is not part of the pan
+MIN_SPAN = 1 / 256
+TUNE_TOLERANCE_HZ = 5000
+SIGNAL_RATE_HZ = 1250000
+
+
+def qt_view(page):
+    start, end = (float(value) for value in page.evaluate("window.zsdr.qt_view").split(","))
+    return start, end
+
+
+def wait_for_view(page, start, end):
+    page.wait_for_function(f"window.zsdr.qt_view === '{start:.10g},{end:.10g}'", timeout=5000)
+
+
+def plot_x(fraction):
+    return PLOT_LEFT_PX + fraction * PLOT_WIDTH_PX
+
+
+def wheel_at(page, x_px, y_px, delta_y):
+    hover(page, x_px, y_px)
+    page.mouse.wheel(0, delta_y)
+    page.wait_for_timeout(300)
+
+
+@pytest.mark.parametrize("stage_top_px", [SPECTRUM_TOP_PX + 50, WATERFALL_TOP_PX + 30], ids=["spectrum", "waterfall"])
+def test_wheel_zooms_about_the_cursor_and_the_ticks_follow(mock_url, open_page, stage_top_px):
+    page, errors = open_running(open_page, mock_url)
+    ticks = page.evaluate("window.zsdr.qt_x_ticks")
+    fraction = 0.25
+    box = page.locator("canvas").first.bounding_box()
+    page.mouse.move(box["x"] + plot_x(fraction), box["y"] + stage_top_px)
+    page.mouse.wheel(0, -100)   # up: zoom in
+    page.wait_for_function("window.zsdr.qt_view !== '0,1'", timeout=5000)
+    start, end = qt_view(page)
+    assert abs((end - start) - 1 / ZOOM_STEP) < VIEW_TOLERANCE
+    assert abs((start + fraction * (end - start)) - fraction) < VIEW_TOLERANCE, "the data under the cursor stay"
+    assert page.evaluate("window.zsdr.qt_x_ticks") != ticks
+    page.mouse.wheel(0, 100)    # down: zoom out, back to the whole display
+    wait_for_view(page, 0, 1)
+    assert page.evaluate("window.zsdr.qt_x_ticks") == ticks
+    assert errors == []
+
+
+def test_zoom_in_stops_at_the_smallest_span_and_out_at_the_whole_display(mock_url, open_page):
+    page, errors = open_running(open_page, mock_url)
+    for _ in range(40):
+        page.evaluate("window.zsdr.set_view(0.3, 0.3)")   # the hook clamps as the wheel does
+    page.wait_for_function("window.zsdr.qt_view !== '0,1'", timeout=5000)
+    start, end = qt_view(page)
+    assert abs((end - start) - MIN_SPAN) < VIEW_TOLERANCE
+    page.evaluate("window.zsdr.set_view(-3, 5)")
+    wait_for_view(page, 0, 1)
+    assert errors == []
+
+
+def test_drag_pans_the_view_and_the_ticks(mock_url, open_page):
+    page, errors = open_running(open_page, mock_url)
+    page.evaluate("window.zsdr.set_view(0.25, 0.5)")
+    wait_for_view(page, 0.25, 0.5)
+    ticks = page.evaluate("window.zsdr.qt_x_ticks")
+    box = page.locator("canvas").first.bounding_box()
+    y_px = box["y"] + SPECTRUM_TOP_PX + 50
+    page.mouse.move(box["x"] + plot_x(0.6), y_px)
+    page.mouse.down()
+    page.mouse.move(box["x"] + plot_x(0.6) - DRAG_PX / 2, y_px, steps=5)
+    page.mouse.move(box["x"] + plot_x(0.6) - DRAG_PX, y_px, steps=5)
+    page.mouse.up()
+    page.wait_for_timeout(300)
+    start, end = qt_view(page)
+    assert abs((end - start) - 0.25) < VIEW_TOLERANCE, "panning keeps the span"
+    expected = 0.25 + DRAG_PX / PLOT_WIDTH_PX * 0.25   # dragging left shows what lies to the right
+    assert abs(start - expected) < DRAG_TOLERANCE_PX / PLOT_WIDTH_PX * 0.25, (start, expected)
+    assert page.evaluate("window.zsdr.qt_x_ticks") != ticks
+    page.evaluate("window.zsdr.set_view(0.05, 0.3)")
+    wait_for_view(page, 0.05, 0.3)
+    page.mouse.move(box["x"] + plot_x(0.05), y_px)
+    page.mouse.down()
+    page.mouse.move(box["x"] + plot_x(0.95), y_px, steps=10)   # 0.9 of the plot: past the left edge, clamped
+    page.mouse.up()
+    page.wait_for_function("window.zsdr.qt_view === '0,0.25'", timeout=5000)
+    assert errors == []
+
+
+def test_double_click_tunes_to_the_frequency_under_the_cursor(mock_url, open_page):
+    page, errors = open_running(open_page, mock_url)
+    page.evaluate("window.zsdr.set_view(0.25, 0.75)")
+    wait_for_view(page, 0.25, 0.75)
+    freq_hz = page.evaluate("window.zsdr.qt_freq_mhz") * 1e6
+    fraction = 0.8
+    box = page.locator("canvas").first.bounding_box()
+    page.mouse.dblclick(box["x"] + plot_x(fraction), box["y"] + SPECTRUM_TOP_PX + 50)
+    expected_hz = freq_hz + (0.25 + fraction * 0.5 - 0.5) * SIGNAL_RATE_HZ
+    page.wait_for_function(f"Math.abs(window.zsdr.qt_freq_mhz * 1e6 - {expected_hz}) < {TUNE_TOLERANCE_HZ}",
+                           timeout=10000)
+    tuned_hz = round(page.evaluate("window.zsdr.qt_freq_mhz") * 1e6)
+    page.wait_for_function(f"window.zsdr.stats && window.zsdr.stats.freq_hz === {tuned_hz}", timeout=10000)
+    assert qt_view(page) == (0.25, 0.75), "the view stays as on the JS page"
+    assert errors == []
+
+
+def test_double_click_on_the_waterfall_tunes_too(mock_url, open_page):
+    page, errors = open_running(open_page, mock_url)
+    freq_hz = page.evaluate("window.zsdr.qt_freq_mhz") * 1e6
+    box = page.locator("canvas").first.bounding_box()
+    page.mouse.dblclick(box["x"] + plot_x(0.75), box["y"] + WATERFALL_TOP_PX + 40)
+    expected_hz = freq_hz + 0.25 * SIGNAL_RATE_HZ
+    page.wait_for_function(f"Math.abs(window.zsdr.qt_freq_mhz * 1e6 - {expected_hz}) < {TUNE_TOLERANCE_HZ}",
+                           timeout=10000)
+    assert errors == []
+
+
+def test_the_view_is_not_part_of_the_hash_and_a_rate_change_keeps_it(mock_url, open_page):
+    """As on the JS page: the hash has no view, and set_signal leaves the view alone."""
+    page, errors = open_running(open_page, mock_url)
+    page.evaluate("window.zsdr.set_view(0.25, 0.5)")
+    wait_for_view(page, 0.25, 0.5)
+    assert "view" not in page.evaluate("location.hash")
+    page.evaluate(f"window.zsdr.configure({{ rate: {RATE_AFTER_CHANGE_SPS} }})")
+    page.wait_for_function(f"window.zsdr.stats && window.zsdr.stats.rate_hz === {RATE_AFTER_CHANGE_SPS}", timeout=15000)
+    assert qt_view(page) == (0.25, 0.5)
+    assert errors == []

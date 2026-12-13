@@ -349,6 +349,8 @@ void Bridge::publishAxis()
     val zsdr = hook();
     zsdr.set("qt_x_ticks", StatusFields::texts(m_axis.xTicks()).join(",").toStdString());
     zsdr.set("qt_y_ticks", StatusFields::texts(m_axis.yTicks()).join(",").toStdString());
+    zsdr.set("qt_view", QStringLiteral("%1,%2").arg(m_axis.viewStart(), 0, 'g', 10).arg(m_axis.viewEnd(), 0, 'g', 10)
+                            .toStdString());
 }
 
 void Bridge::syncBands()
@@ -381,6 +383,11 @@ double Bridge::traceDbAt(double data_fraction) const
     if (m_bins <= 0 || m_newest_row_bins != m_bins || m_max.size() < m_newest_row_offset + size_t(m_bins))
         return std::nan("");
     return m_max[m_newest_row_offset + FrequencyAxis::binAtFraction(data_fraction, m_bins)];
+}
+
+void Bridge::tuneAtFraction(double fraction)
+{
+    m_controls.tuneTo(std::round(m_axis.hzAt(fraction)) / 1e6);
 }
 
 QString Bridge::spectrumReadoutAt(double fraction, double vertical) const
@@ -476,6 +483,7 @@ void zsdr_set_freq_mhz(double mhz) { Bridge::instance()->controls()->tuneTo(mhz)
 void zsdr_select_rate(int sps) { Bridge::instance()->controls()->selectRate(sps); }
 void zsdr_select_gain(const std::string &db) { Bridge::instance()->controls()->selectGain(QString::fromStdString(db)); }
 void zsdr_set_running(bool running) { Bridge::instance()->controls()->setRunning(running); }
+void zsdr_set_view(double start, double end) { Bridge::instance()->axis()->setView(start, end); }
 void zsdr_set_db(double low, double high) { Bridge::instance()->controls()->setDbRange(low, high); }
 void zsdr_on_hash_changed() { Bridge::instance()->onHashChanged(); }
 void zsdr_select_fft_size(int size) { Bridge::instance()->controls()->selectFftSize(size); }
@@ -517,6 +525,7 @@ EMSCRIPTEN_BINDINGS(zsdr_bridge)
     emscripten::function("zsdr_select_rows_per_s", &zsdr_select_rows_per_s);
     emscripten::function("zsdr_select_reduction", &zsdr_select_reduction);
     emscripten::function("zsdr_set_band", &zsdr_set_band);
+    emscripten::function("zsdr_set_view", &zsdr_set_view);
     emscripten::function("zsdr_set_paused", &zsdr_set_paused);
     emscripten::function("zsdr_set_colormap", &zsdr_set_colormap);
     emscripten::function("zsdr_auto_db", &zsdr_auto_db);

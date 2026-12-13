@@ -19,7 +19,7 @@ const hook = { ready: false, stats: null, info: null, bins: 0, batches: 0, rows:
   rx_outstanding_bytes: 0, rx_peak_outstanding_bytes: 0, gpu: null, load: { net: null, dsp: null, main: null }, msps: 0,
   lag_ms: 0, qt_status: "", qt_freq_mhz: 0, qt_rate: 0, qt_gain: "", qt_running: false, qt_db_min: 0,
   qt_db_max: 0, qt_fft_size: 0, qt_window: 0, qt_rows_per_s: 0, qt_reduction: "", qt_band_wifi: true, qt_band_ble: true,
-  qt_band_zigbee: true, qt_colormap: "turbo", qt_x_ticks: "", qt_y_ticks: "", qt_readout: "",
+  qt_band_zigbee: true, qt_colormap: "turbo", qt_x_ticks: "", qt_view: "0,1", qt_y_ticks: "", qt_readout: "",
   qt_status_fields: "", qt_band_tip: "",
   get qt_failed() { return qt_failed; },   // the Qt app did not load: show_load_failure() ran
   get qt_pending() { return pending.length; },   // messages that wait for the Qt app
@@ -30,6 +30,7 @@ const hook = { ready: false, stats: null, info: null, bins: 0, batches: 0, rows:
   // The Qt page has no DOM controls to click: these hooks do what the controls do. Until the Qt module is up they
   // are queued like the worker messages.
   set_freq_mhz: (mhz) => void call_qt("zsdr_set_freq_mhz", mhz),
+  set_view: (start, end) => void call_qt("zsdr_set_view", start, end),
   set_db: (low, high) => void call_qt("zsdr_set_db", low, high),
   set_paused: (paused) => void call_qt("zsdr_set_paused", Boolean(paused)),
   set_colormap: (name) => void call_qt("zsdr_set_colormap", String(name)),
