@@ -1085,6 +1085,18 @@ void ring_run_end(void)
 	run_ready = false;
 }
 
+/* The cells of acknowledged segments go back to the pool here too, not only in the ring thread's close_round(): at
+ * 40 MS/s the radio core otherwise drops a node, or copies a cell to PSRAM, while freed cells wait for the other core. */
+static void reap_acked_cells(void)
+{
+	k_spinlock_key_t key = k_spin_lock(&lock);
+
+	if (rt_ready) {
+		rt_reap(&rt);
+	}
+	k_spin_unlock(&lock, key);
+}
+
 /*
  * Under ACK pressure the cells run out: a sent segment that no ACK covers yet moves to a PSRAM spill slot, which frees
  * its cell (the pack stays in internal RAM, the copy is paid only now). The copy runs outside the lock with the cell
@@ -1131,8 +1143,11 @@ void ring_node(const uint8_t *payload, uint64_t index, bool (*valid)(void *arg),
 	if (!run_ready) {
 		return;
 	}
-	if (NSPILL != 0U && pool.free_n[RS_DATA] < PER_NODE) { /* unlocked peek: spill_cells_for_node() decides under the lock */
-		spill_cells_for_node();
+	if (pool.free_n[RS_DATA] < PER_NODE) { /* unlocked peek: the helpers decide under the lock */
+		reap_acked_cells();
+		if (NSPILL != 0U) {
+			spill_cells_for_node();
+		}
 	}
 	key = k_spin_lock(&lock);
 	if (pool.free_n[RS_DATA] < PER_NODE) {
