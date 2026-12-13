@@ -8,16 +8,13 @@
 
 name: Nix
 
+# It runs on every push to main and every pull request, so that its check is always reported (a
+# required check that never reports blocks a merge); the build itself is skipped when no Nix input
+# changed, and a skipped job counts as passed.
 on:
   push:
     branches: [main]
-    paths:
-      - default.nix
-      - shell.nix
-      - west2nix.toml
-      - west.yml
-      - nix/**
-      - .github/workflows/nix.yml
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -30,8 +27,47 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Whether a Nix input changed: against the pull request's base, or the push's previous head.
+  # A manual run, a new branch or a base that cannot be fetched builds.
+  changes:
+    name: Nix paths
+    runs-on: ubuntu-24.04
+    outputs:
+      nix: ${{ steps.paths.outputs.nix }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Changed files
+        id: paths
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          nix=true
+          base=
+          case "$EVENT" in
+            pull_request) base=$PR_BASE ;;
+            push) base=$PUSH_BEFORE ;;
+          esac
+          if [ -n "$base" ] && [ "$base" != 0000000000000000000000000000000000000000 ] &&
+             git fetch -q --no-tags --depth=1 origin "$base" &&
+             files=$(git diff --name-only "$base" HEAD); then
+            echo "$files"
+            nix=false
+            if grep -Eq '^(default\.nix|shell\.nix|west2nix\.toml|west\.yml|nix/|\.github/workflows/nix\.yml)' <<< "$files"; then
+              nix=true
+            fi
+          fi
+          echo "nix=$nix" >> "$GITHUB_OUTPUT"
+
   cache:
     name: Build environment
+    needs: changes
+    if: needs.changes.outputs.nix == 'true'
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout

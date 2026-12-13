@@ -167,9 +167,12 @@ for each board it allows, one job per board:
   release run builds the same commit. If the tag arrives after the push, the `check` job of
   `release.yml` cancels the running main build of that commit. That cancelled run shows a red
   `ci-ok` on the commit, which is harmless.
-- `ci-ok` is the one check that branch protection needs. It fails if any job failed or was
-  cancelled; a job skipped on purpose passes. Branch protection must be switched to `ci-ok` by
-  hand in the repository settings.
+- `ci-ok` (its check is named `CI`) stands for the whole Build workflow. It fails if any job
+  failed or was cancelled; a job skipped on purpose passes.
+- The repository ruleset "default" makes three checks required on main: `CI`, `Build` (the
+  Documentation workflow) and `Build environment` (the Nix workflow). The maintainer may bypass
+  it and push directly. The Nix workflow therefore runs on every pull request and push to main,
+  and its `Nix paths` job skips the build when no Nix input changed.
 
 ### Workspace and caches
 
