@@ -8,7 +8,19 @@
     <style>
       html, body { padding: 0; margin: 0; overflow: hidden; height: 100%; background: #101820; }
       body { display: flex; flex-direction: column; font: 14px/1.4 system-ui, sans-serif; color: #ddd; }
-      #screen { flex: 1; min-height: 0; width: 100%; }
+      /* #screen and #loading share one slot: the loading screen lies over the Qt area, which keeps its full size */
+      #stage { flex: 1; min-height: 0; width: 100%; position: relative; }
+      #screen { width: 100%; height: 100%; isolation: isolate; }   /* Qt's windows stay under #loading */
+      #loading { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center;
+        justify-content: center; gap: 10px; padding: 12px; box-sizing: border-box; background: #101820; }
+      #loading[hidden], #loading-bar[hidden] { display: none; }
+      #loading h1 { margin: 0; font-size: 28px; font-weight: 600; letter-spacing: 2px; }
+      #loading-bar { display: flex; align-items: center; gap: 10px; width: min(420px, 100%); }
+      #loading-progress { flex: 1; min-width: 0; height: 10px; }
+      #loading-percent { min-width: 4em; text-align: right; font-variant-numeric: tabular-nums; }
+      #loading-log { box-sizing: border-box; width: min(560px, 100%); height: 11.2em; overflow-y: auto;
+        padding: 4px 8px; background: #0b1118; font: 12px/1.4 monospace; color: #9ab; overflow-wrap: anywhere; }
+      #loading-log .error { color: #f88; }
       /* the banner of gpu_check.js, above the Qt canvas */
       #gpu-hint { margin: 4px 12px; padding: 6px 10px; background: #2a2a1a; border-left: 3px solid #cc9;
         font-size: 13px; }
@@ -22,9 +34,33 @@
   <body>
     <div id="gpu-anchor"></div>
     <div id="status-message" role="alert"></div>
-    <div id="screen"></div>
-    <script src="zsdr_qt.js"></script>
-    <script src="qtloader.js"></script>
-    <script type="module" src="loader.js"></script>
+    <div id="stage">
+      <div id="screen"></div>
+      <div id="loading">
+        <h1>zsdr</h1>
+        <div id="loading-step">Loading the page</div>
+        <div id="loading-bar">
+          <progress id="loading-progress" max="100" aria-labelledby="loading-step"></progress>
+          <span id="loading-percent"></span>
+        </div>
+        <div id="loading-log" role="log"></div>
+      </div>
+    </div>
+    <script>
+      // The scripts below come over the network: one that does not load must not leave "Loading the page" for ever.
+      // loader.js (a module: its error event also fires for a module it imports) reads window.zsdr_missing_script.
+      function report_missing_script(file) {
+        window.zsdr_missing_script = window.zsdr_missing_script || file;
+        const reason = `Cannot start: ${window.zsdr_missing_script} did not load`;
+        document.getElementById("status-message").textContent = reason;
+        document.getElementById("loading").dataset.failed = "true";
+        document.getElementById("loading-step").textContent = "Failed";
+        document.getElementById("loading-bar").hidden = true;
+      }
+    </script>
+    <script src="zsdr_qt.js" onerror="report_missing_script('zsdr_qt.js')"></script>
+    <script src="qtloader.js" onerror="report_missing_script('qtloader.js')"></script>
+    <script type="module" src="loader.js"
+      onerror="report_missing_script('loader.js or a module it imports')"></script>
   </body>
 </html>

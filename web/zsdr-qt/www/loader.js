@@ -3,6 +3,8 @@
 // loads the Qt app and hands every worker message to C++ (src/bridge.cpp, the embind functions zsdr_on_*).
 // Messages that arrive before the Qt module is up are queued in order. C++ answers through zsdr_command().
 import { run_gpu_check, gpu_without_webgl2, describe_missing_webgl2 } from "./gpu_check.js";
+import { QT_WASM_BYTES } from "./qt_size.js";
+import { loading_state, show_step, show_progress, show_failure, log, log_error, hide } from "./loading_screen.js";
 
 const INFO_RETRY_FIRST_MS = 1000;
 const INFO_RETRY_MAX_MS = 8000;
@@ -10,7 +12,8 @@ const DEFAULT_SETTINGS = { fft_size: 1024, window: 1, rows_per_s: 60 };
 const DEFAULT_RATE_SPS = 1250000;
 const SUPPORTED_MAJOR = "1";
 
-// What a browser test can look at, with the fields of window.zsdr; qt_* is set from C++. load.main
+// What a browser test can look at, with the fields of window.zsdr; loading is the loading screen (step, percent,
+// visible); qt_* is set from C++. load.main
 // ({late_*, frame_*, draw_*}, the figures of the main thread) is set from C++ with every stats message; gpu is set by
 // check_gpu() once the page is up.
 const hook = { ready: false, stats: null, info: null, bins: 0, batches: 0, rows: 0, last_max: null,
@@ -21,6 +24,7 @@ const hook = { ready: false, stats: null, info: null, bins: 0, batches: 0, rows:
   qt_db_max: 0, qt_fft_size: 0, qt_window: 0, qt_rows_per_s: 0, qt_reduction: "", qt_band_wifi: true, qt_band_ble: true,
   qt_band_zigbee: true, qt_colormap: "turbo", qt_x_ticks: "", qt_view: "0,1", qt_y_ticks: "", qt_readout: "",
   qt_status_fields: "", qt_band_tip: "", qt_reconnect_visible: false, qt_board_name: "", qt_rates: [], qt_gains: [],
+  get loading() { return loading_state; },
   get qt_failed() { return qt_failed; },   // the Qt app did not load: show_load_failure() ran
   get qt_pending() { return pending.length; },   // messages that wait for the Qt app
   qt_perf_warning: "", qt_display_hz: 0, perf_draw_cap: 0, qt_rows: 0, qt_drawn_rows: 0, qt_bins: 0,
@@ -70,18 +74,24 @@ class WebGL2UnavailableError extends Error {
   }
 }
 
-// What failed, and for a browser without WebGL2 the way out. The element is #status-message.
+// What failed, and for a browser without WebGL2 the way out. The element is #status-message; the text is returned.
 function show_start_error(error) {
   const text = `Cannot start: ${error.message || error}`;
   const advice = error instanceof WebGL2UnavailableError ? `. ${describe_missing_webgl2(location.origin)}` : "";
   document.getElementById("status-message").textContent = text + advice;
+  return text + advice;
 }
+
+// Aborts the download of the wasm when the start fails for another reason: the failure is final, no step or line of
+// the download may follow it. The aborted download rejects its promise, which download_qt()'s caller has handled.
+const download_abort = new AbortController();
 
 function show_load_failure(error) {
   qt_failed = true;
+  download_abort.abort();
   pending.length = 0;
   console.error(error);
-  show_start_error(error);
+  show_failure(show_start_error(error));
 }
 
 // The options of the controls: freq_mhz, rate, gain ("auto" or dB) and running go to the board as the controls
@@ -149,6 +159,7 @@ function note_stats(message) {
 function handle_worker_message({ data: message }) {
   switch (message.type) {
     case "ready":
+      log("DSP worker ready");
       hook.ready = true;
       hook.bins = message.settings.fft_size;
       call_qt("zsdr_on_ready", message.settings);
@@ -173,7 +184,10 @@ function handle_worker_message({ data: message }) {
       call_qt("zsdr_on_closed", message.replaced);
       board_closed?.();
       break;
-    case "error": call_qt("zsdr_on_error", message.text); break;
+    case "error":
+      log_error(message.text);
+      call_qt("zsdr_on_error", message.text);
+      break;
   }
 }
 
@@ -194,7 +208,9 @@ async function fetch_info_until_answered() {
     try {
       return await fetch_info();
     } catch (error) {
-      call_qt("zsdr_on_error", `${error.message}, retrying in ${delay_ms / 1000} s`);
+      const text = `${error.message}, retrying in ${delay_ms / 1000} s`;
+      log_error(`board: ${text}`);
+      call_qt("zsdr_on_error", text);
       await new Promise((resolve) => setTimeout(resolve, delay_ms));
       delay_ms = Math.min(delay_ms * 2, INFO_RETRY_MAX_MS);
     }
@@ -249,11 +265,63 @@ function watch_the_context_of_canvases() {
   };
 }
 
+// Downloads the wasm of the Qt app, counting the bytes for the progress bar, and compiles it while it arrives.
+// The size comes from the build (qt_size.js): Content-Length is the gzip size when the board compresses.
+async function download_qt() {
+  const started_ms = performance.now();
+  let received_bytes = 0;
+  const finish_download = () => {
+    if (download_abort.signal.aborted) return;
+    if (received_bytes < QT_WASM_BYTES) {   // a display value only: the compile decides whether the file is whole
+      log_error(`download incomplete: ${megabytes(received_bytes)} of ${megabytes(QT_WASM_BYTES)} MB`);
+    } else {
+      log(`download finished, ${megabytes(received_bytes)} MB in ${seconds_since(started_ms)} s`);
+    }
+    show_step("Compiling");
+  };
+  const counter = new TransformStream({
+    transform(chunk, controller) {
+      received_bytes += chunk.byteLength;
+      show_progress(received_bytes, QT_WASM_BYTES);
+      controller.enqueue(chunk);
+    },
+    flush: finish_download });
+  show_step("Downloading the app");
+  show_progress(0, QT_WASM_BYTES);
+  log("download started");
+  const response = await fetch("zsdr_qt.wasm", { signal: download_abort.signal });
+  if (!response.ok) throw new Error(`zsdr_qt.wasm answered ${response.status}`);
+  const body = new Response(response.body.pipeThrough(counter), { headers: { "Content-Type": "application/wasm" } });
+  const module = await WebAssembly.compileStreaming(body);
+  download_abort.signal.throwIfAborted();   // the start failed meanwhile: nothing after the error
+  log(`compiled, ${seconds_since(started_ms)} s after the start of the download`);
+  show_step("Starting");
+  return module;
+}
+
+const megabytes = (bytes) => (bytes / 1e6).toFixed(1);
+const seconds_since = (start_ms) => ((performance.now() - start_ms) / 1000).toFixed(1);
+const next_animation_frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+
 async function load_qt() {
   const screen = document.getElementById("screen");
+  // index.html reports a script that did not load (its onerror); the page cannot start without it.
+  if (window.zsdr_missing_script) throw new Error(`${window.zsdr_missing_script} did not load`);
   watch_the_context_of_canvases();
-  qt_module = await qtLoad({ qt: { entryFunction: window.zsdr_qt_entry, containerElements: [screen] } });
+  const module = download_qt();
+  // Qt consumes the promise when its start is far enough; its circuit breaker rejects qtLoad when the promise fails,
+  // so the failure is reported there, once. This catch only keeps an early failure from being an unhandled rejection.
+  module.catch(() => {});
+  qt_module = await qtLoad({ qt: { entryFunction: window.zsdr_qt_entry, containerElements: [screen], module } });
+  log("app started");
   for (const [name, args] of pending.splice(0)) qt_module[name](...args);
+  await next_animation_frame();   // Qt has drawn its first frame under the loading screen
+  hide();
+}
+
+function read_renderer(gl) {
+  const info = gl.getExtension("WEBGL_debug_renderer_info");
+  return (info && gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) || "renderer unknown";
 }
 
 // The check reads the renderer of a WebGL2 context. Qt owns the one of its canvas, so this asks a context of its own
@@ -264,8 +332,14 @@ function check_gpu() {
     hook.gpu = gpu_without_webgl2();
     throw new WebGL2UnavailableError();
   }
+  log(`graphics: ${read_renderer(gl)}`);
   run_gpu_check(gl, document.getElementById("gpu-anchor"), (gpu) => { hook.gpu = gpu; });   // not awaited
   gl.getExtension("WEBGL_lose_context")?.loseContext();   // the renderer was read before run_gpu_check's first await
+}
+
+function report_worker_error(text) {
+  log_error(text);
+  call_qt("zsdr_on_error", text);
 }
 
 async function start() {
@@ -277,11 +351,12 @@ async function start() {
   }
   dsp_worker.onmessage = handle_worker_message;
   rx_worker.onmessage = handle_worker_message;   // only errors
-  dsp_worker.onerror = (event) => call_qt("zsdr_on_error", `worker: ${event.message}`);
-  rx_worker.onerror = (event) => call_qt("zsdr_on_error", `rx worker: ${event.message}`);
+  dsp_worker.onerror = (event) => report_worker_error(`worker: ${event.message}`);
+  rx_worker.onerror = (event) => report_worker_error(`rx worker: ${event.message}`);
   const qt_loaded = load_qt().catch(show_load_failure);
   const info = await fetch_info_until_answered();
   hook.info = info;
+  log(`board ${info.board}, firmware ${info.fw}, protocol ${info.proto}`);
   start_workers(info);
   window.addEventListener("hashchange", () => call_qt("zsdr_on_hash_changed"));
   await qt_loaded;

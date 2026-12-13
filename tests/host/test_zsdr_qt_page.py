@@ -9,12 +9,14 @@ Working command (NixOS, from the repository root; the first nix-shell builds Qt 
 
 import contextlib
 import gzip
+import http.server
 import json
 import re
 import shutil
 import struct
 import subprocess
 import sys
+import threading
 import zlib
 
 import pytest
@@ -57,6 +59,9 @@ ROWS_AFTER_RATE_CHANGE = 30   # new rows to wait for; the rows of the old rate s
 NEW_ROWS_PX = 10             # the top pixel rows of the waterfall, newest first
 OLD_ROWS_PX = (70, 90)       # pixel rows that still show the old tone, ROWS_AFTER_RATE_CHANGE + in flight < 70
 ROWS_IN_FLIGHT_MAX = 200   # rows the DSP worker posted that C++ has not been given yet when both are read
+DOWNLOAD_PARTS = 4   # the loading screen test releases the wasm in this many parts
+SCRIPT_FAILURE_WAIT_MS = 4000   # a failed start must stay failed while the wasm would arrive
+BROKEN_DOWNLOAD_BYTES = 100000   # of zsdr_qt.wasm, then the body ends
 GZIP_DIST_MAX_BYTES = 10 * 1000 * 1000   # every file of the dist gzipped on its own (-9), as the board serves it
 
 
@@ -1115,8 +1120,235 @@ def test_a_qt_app_that_does_not_load_shows_the_error_and_queues_nothing(mock_url
         assert page.evaluate("[window.zsdr.qt_rows, window.zsdr.qt_rows_dropped, window.zsdr.rows]") == [0, 0, 0]
         assert page.evaluate("window.zsdr.qt_pending") == 0   # call_qt queues nothing for a Qt app that is gone
         assert page.evaluate("window.zsdr.gpu !== null")   # the GPU check does not need Qt
+        assert_the_loading_screen_shows_the_failure(page, "zsdr_qt.wasm answered 404")
     finally:
         page.close()
+
+
+def assert_the_loading_screen_shows_the_failure(page, reason):
+    """The screen stays with the step Failed and no bar; the reason is in the status message (and the log, when the
+    loader ran far enough to write it)."""
+    assert reason
+    assert page.locator("#loading").is_visible()
+    assert page.locator("#loading-step").text_content() == "Failed"
+    assert page.locator("#loading-bar").is_hidden()
+    assert reason in page.locator("#status-message").text_content()
+    if page.evaluate("window.zsdr !== undefined"):
+        assert page.evaluate("window.zsdr.loading.visible") and page.evaluate("window.zsdr.loading.step") == "Failed"
+        assert reason in page.locator("#loading-log").text_content()
+
+
+def assert_nothing_follows_the_failure(page):
+    """The download goes on in the browser until the abort reaches it: no step and no download line may follow."""
+    log = page.locator("#loading-log").text_content()
+    assert "download finished" not in log and "compiled" not in log and "app started" not in log, log
+    assert page.locator("#loading-step").text_content() == "Failed"
+
+
+def test_a_download_that_breaks_off_leaves_the_loading_screen_with_the_error(mock_url, dist, browser):
+    page = browser.new_page(viewport=VIEWPORT)
+    try:
+        broken = (dist / "zsdr_qt.wasm").read_bytes()[:BROKEN_DOWNLOAD_BYTES]
+        page.route("**/zsdr_qt.wasm", lambda route: route.fulfill(body=broken, headers={"Content-Type": "application/wasm"}))
+        page.goto(mock_url)
+        page.wait_for_function("window.zsdr && window.zsdr.qt_failed", timeout=LOAD_TIMEOUT_MS)
+        assert_the_loading_screen_shows_the_failure(page, "Cannot start: WebAssembly.compileStreaming()")
+        assert page.locator("#loading-log .error", has_text="Cannot start:").count() == 1   # reported once
+        assert "download incomplete: 0.1 of 20.8 MB" in page.locator("#loading-log").text_content()
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize("missing", ["zsdr_qt.js", "qtloader.js", "qt_size.js", "loading_screen.js", "loader.js"])
+def test_a_script_that_does_not_load_ends_in_the_failed_screen_for_good(mock_url, browser, missing):
+    """The wasm still downloads normally: it must not bring a step back after the failure. qt_size.js and
+    loading_screen.js are imported by loader.js, so this also needs the error event of a module with a missing
+    import."""
+    page = browser.new_page(viewport=VIEWPORT)
+    try:
+        page.route(f"**/{missing}", lambda route: route.fulfill(status=404, body="gone"))
+        page.goto(mock_url)
+        page.wait_for_function("document.getElementById('status-message').textContent !== ''",
+                               timeout=LOAD_TIMEOUT_MS)
+        expected = {"qt_size.js": "loader.js", "loading_screen.js": "loader.js"}.get(missing, missing)
+        assert_the_loading_screen_shows_the_failure(page, f"Cannot start: {expected}")
+        page.wait_for_timeout(SCRIPT_FAILURE_WAIT_MS)   # the download of the wasm is long done by then
+        assert_nothing_follows_the_failure(page)
+        assert page.locator("#loading-step").text_content() == "Failed"
+        assert "did not load" in page.locator("#status-message").text_content()
+    finally:
+        page.close()
+
+
+def test_a_download_that_is_still_running_when_qt_fails_brings_no_step_back(mock_url, open_page):
+    """Qt's entry function throws while the wasm is held back: the failure is final when the wasm then arrives."""
+    page, _ = open_page("about:blank", init_script=PARTS_INIT)
+    page.route("**/zsdr_qt.js", lambda route: route.fulfill(
+        content_type="text/javascript", body="window.zsdr_qt_entry = () => { throw new Error('entry boom'); };"))
+    page.goto(mock_url)
+    page.wait_for_function("window.zsdr && window.zsdr.qt_failed", timeout=LOAD_TIMEOUT_MS)
+    assert_the_loading_screen_shows_the_failure(page, "entry boom")
+    for _ in range(DOWNLOAD_PARTS):
+        page.evaluate("window.test_release_part()")
+    page.wait_for_timeout(SCRIPT_FAILURE_WAIT_MS)
+    assert_nothing_follows_the_failure(page)
+    assert page.evaluate("window.zsdr.loading.percent") in (None, 0)   # no step or percentage came back
+
+
+STREAM_ERROR_INIT = """
+(() => {
+  const real_fetch = window.fetch;
+  window.fetch = async (url, ...rest) => {
+    const response = await real_fetch(url, ...rest);
+    if (!String(url).endsWith("zsdr_qt.wasm")) return response;
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    let sent = false;
+    return new Response(new ReadableStream({ pull(controller) {
+      if (sent) return controller.error(new TypeError("network error"));
+      sent = true;
+      controller.enqueue(bytes.slice(0, bytes.length / 2));
+    } }), { status: 200, headers: response.headers });
+  };
+})();
+"""
+
+
+def test_a_body_stream_that_errors_midway_is_reported_once(mock_url, open_page):
+    page, errors = open_page("about:blank", init_script=STREAM_ERROR_INIT)
+    page.goto(mock_url)
+    page.wait_for_function("window.zsdr && window.zsdr.qt_failed", timeout=LOAD_TIMEOUT_MS)
+    assert_the_loading_screen_shows_the_failure(page, "Cannot start:")
+    assert page.locator("#loading-log .error", has_text="Cannot start:").count() == 1
+    assert [error for error in errors if "Uncaught" in error] == []   # no unhandled rejection
+
+
+def test_no_webgl2_leaves_the_loading_screen_with_the_error_and_the_advice(mock_url, open_page):
+    no_webgl2 = ("const get = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = "
+                 "function (kind, ...rest) { return kind === 'webgl2' ? null : get.call(this, kind, ...rest); };")
+    page, _ = open_page(mock_url, init_script=no_webgl2)
+    page.wait_for_function("window.zsdr && window.zsdr.qt_failed", timeout=LOAD_TIMEOUT_MS)
+    assert_the_loading_screen_shows_the_failure(page, "WebGL2 is not available in this browser")
+    page.wait_for_timeout(SCRIPT_FAILURE_WAIT_MS)
+    assert_nothing_follows_the_failure(page)
+
+
+PARTS_INIT = """
+(() => {
+  const real_fetch = window.fetch;
+  window.test_released_parts = 0;
+  window.test_release_part = () => { window.test_released_parts++; };
+  window.fetch = async (url, ...rest) => {
+    const response = await real_fetch(url, ...rest);
+    if (!String(url).endsWith("zsdr_qt.wasm")) return response;
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    const part_bytes = Math.ceil(bytes.length / DOWNLOAD_PARTS);
+    let part = 0;
+    const body = new ReadableStream({ async pull(controller) {
+      while (window.test_released_parts <= part) await new Promise((resolve) => setTimeout(resolve, 20));
+      controller.enqueue(bytes.slice(part * part_bytes, (part + 1) * part_bytes));
+      if (++part === DOWNLOAD_PARTS) controller.close();
+    } });
+    return new Response(body, { status: 200, headers: response.headers });
+  };
+})();
+""".replace("DOWNLOAD_PARTS", str(DOWNLOAD_PARTS))
+
+PERCENT_HISTORY_INIT = """
+window.test_percents = [];
+setInterval(() => {
+  const percent = window.zsdr && window.zsdr.loading.percent;
+  if (percent !== null && percent !== undefined) window.test_percents.push(percent);
+}, 5);
+"""
+
+
+def test_the_progress_bar_follows_the_download_and_the_screen_goes_away_after_it(mock_url, open_page):
+    page, errors = open_page(mock_url, init_script=PARTS_INIT + PERCENT_HISTORY_INIT)
+    page.wait_for_function("window.zsdr && window.zsdr.loading.percent === 0", timeout=LOAD_TIMEOUT_MS)
+    assert page.locator("#loading").is_visible()
+    for part in range(1, DOWNLOAD_PARTS):
+        page.evaluate("window.test_release_part()")
+        expected = 100 * part // DOWNLOAD_PARTS
+        page.wait_for_function(f"window.zsdr.loading.percent >= {expected}", timeout=LOAD_TIMEOUT_MS)
+        assert expected <= page.evaluate("window.zsdr.loading.percent") <= expected + 1
+        assert page.evaluate("document.getElementById('loading-progress').value") == page.evaluate(
+            "window.zsdr.loading.percent")
+        assert page.locator("#loading").is_visible()
+    page.evaluate("window.test_release_part()")
+    page.wait_for_function("window.zsdr.loading.visible === false", timeout=LOAD_TIMEOUT_MS)
+    assert page.locator("#loading").is_hidden()
+    percents = page.evaluate("window.test_percents")
+    assert percents == sorted(percents) and max(percents) <= 100
+    assert errors == []
+
+
+@contextlib.contextmanager
+def gzip_server(wasm_path):
+    """A server that sends the wasm as the board does: gzip with the packed Content-Length. (Playwright's
+    route.fulfill passes Content-Encoding on without decoding, so a real server is needed.) Yields its URL."""
+    packed = gzip.compress(wasm_path.read_bytes(), 1)
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            for name, value in (("Content-Type", "application/wasm"), ("Content-Encoding", "gzip"),
+                                ("Content-Length", str(len(packed))), ("Access-Control-Allow-Origin", "*")):
+                self.send_header(name, value)
+            self.end_headers()
+            self.wfile.write(packed)
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        yield f"http://127.0.0.1:{server.server_port}/zsdr_qt.wasm"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_a_gzip_download_shows_a_bar_that_never_goes_down_or_past_the_end(mock_url, dist, open_page):
+    """The board sends .gz: the page counts the unpacked bytes, Content-Length is the packed size."""
+    with gzip_server(dist / "zsdr_qt.wasm") as wasm_url:
+        page, errors = open_page("about:blank", init_script=PERCENT_HISTORY_INIT)
+        page.route("**/zsdr_qt.wasm", lambda route: route.fulfill(status=302, headers={"Location": wasm_url}))
+        page.goto(mock_url)
+        page.wait_for_function("window.zsdr && window.zsdr.loading.visible === false", timeout=LOAD_TIMEOUT_MS)
+    percents = page.evaluate("window.test_percents")
+    assert percents == sorted(percents) and 0 < max(percents) <= 100, percents
+    unpacked_bytes = (dist / "zsdr_qt.wasm").stat().st_size
+    assert f"QT_WASM_BYTES = {unpacked_bytes};" in (dist / "qt_size.js").read_text()   # the unpacked size, not the .gz
+    assert f"download finished, {unpacked_bytes / 1e6:.1f} MB" in page.locator("#loading-log").text_content()
+    assert errors == []
+
+
+def test_the_log_tells_the_steps_and_the_retries_of_the_start(mock_url, open_page):
+    page, _ = open_page("about:blank")
+    answers = []
+
+    def fail_the_first_info(route):
+        answers.append(1)
+        route.abort() if len(answers) == 1 else route.continue_()
+
+    page.route("**/info", fail_the_first_info)
+    page.goto(mock_url)
+    page.wait_for_function("window.zsdr && window.zsdr.ready && window.zsdr.loading.visible === false",
+                           timeout=LOAD_TIMEOUT_MS)
+    log = page.locator("#loading-log").text_content()
+    for line in ("graphics: ", "download started", "download finished", "compiled", "app started",
+                 "board zsdr-web-mock, firmware mock-1, protocol 1.0", "DSP worker ready", "retrying in 1 s"):
+        assert line in log, (line, log)
+    assert page.locator("#loading-log .error").count() >= 1   # the retry is red
+
+
+def test_the_loading_screen_does_not_take_clicks_from_the_canvas_after_the_start(run):
+    page = run[0]
+    assert page.locator("#loading").is_hidden()
+    box = page.locator("canvas").first.bounding_box()
+    center = [box["x"] + box["width"] / 2, box["y"] + box["height"] / 2]
+    assert page.evaluate("([x, y]) => document.elementFromPoint(x, y).closest('#loading')", center) is None
 
 
 def test_the_load_figures_of_the_frame_stay_at_the_display_interval_while_paused(mock_url, open_page):
