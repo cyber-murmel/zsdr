@@ -22,14 +22,19 @@
 
 #define U(x) ((unsigned int)(x))
 
-#define TX_RATE_KHZ (APP_S3TX_RATE_HZ / 1000U)
 #define TX_CHUNK_SAMPLES APP_S3TX_CHUNK_SAMPLES
 /* The player starts once the ring holds its prebuffer: write that and a chunk of zeros first, so
  * the frame does not start while the transmitter ramps up.
  */
-#define TX_LEAD_SAMPLES (TX_RATE_KHZ * (CONFIG_ZSDR_TX_DAC_PREBUF_MS + 1U) + TX_CHUNK_SAMPLES)
+static size_t tx_lead_samples(uint32_t rate_hz)
+{
+	return (rate_hz / 1000U) * (CONFIG_ZSDR_TX_DAC_PREBUF_MS + 1U) + TX_CHUNK_SAMPLES;
+}
 /* Zeros after the frame, 1 ms. */
-#define TX_TAIL_SAMPLES TX_RATE_KHZ
+static size_t tx_tail_samples(uint32_t rate_hz)
+{
+	return rate_hz / 1000U;
+}
 /* Input queued ahead of the air at most: half the ring, so a late renderer never laps it. A small ring
  * cannot spare that: the DAC's filler reads up to one block (16380 outputs, 2048 inputs at x8)
  * ahead of the air, and the queue must not lap it, so then the ring less two blocks and a chunk.
@@ -45,13 +50,11 @@
 /* Above the shell's own priority, below the DAC's fillers (5 by default, a smaller number runs first). */
 #define TX_PRIORITY K_PRIO_PREEMPT(6)
 
-BUILD_ASSERT(TX_LEAD_SAMPLES < TX_QUEUE_MAX_SAMPLES,
-	     "the ring is too small for the prebuffer: ZSDR_TX_DAC_RING_SAMPLES or ..._PREBUF_MS");
-
 /* One frame on its way: rendered ahead (prerendered) or at the pace of the ring. */
 struct s3tx_frame {
 	size_t total_samples;
 	size_t pos;
+	uint32_t rate_hz;
 	bool prerendered;
 };
 
@@ -115,7 +118,7 @@ static int s3tx_start_stream(const struct shell *sh, const struct app_s3tx *eng,
 		return ret;
 	}
 	s3tx_lo_residual_valid = false;
-	ret = zsdr_tx_start((uint64_t)stream->lo_mhz * 1000000U, APP_S3TX_RATE_HZ);
+	ret = zsdr_tx_start((uint64_t)stream->lo_mhz * 1000000U, stream->rate_hz);
 	if (ret != 0) {
 		if (ret == -EBUSY) {
 			shell_error(sh, "tx start refused: the receiver or the player is busy");
@@ -196,7 +199,7 @@ static void s3tx_collect_stats(const struct s3tx_frame *frame, struct app_s3tx_r
 static int s3tx_feed(const struct app_s3tx *eng, struct s3tx_frame *frame,
 		     struct app_s3tx_result *result)
 {
-	int ret = s3tx_write_zeros(eng, TX_LEAD_SAMPLES);
+	int ret = s3tx_write_zeros(eng, tx_lead_samples(frame->rate_hz));
 
 	while (ret == 0 && frame->pos < frame->total_samples) {
 		const struct zsdr_iq16 *chunk;
@@ -205,7 +208,7 @@ static int s3tx_feed(const struct app_s3tx *eng, struct s3tx_frame *frame,
 		ret = chunk_samples == 0U ? -EIO : s3tx_write_paced(chunk, chunk_samples);
 	}
 	if (ret == 0) {
-		ret = s3tx_write_zeros(eng, TX_TAIL_SAMPLES);
+		ret = s3tx_write_zeros(eng, tx_tail_samples(frame->rate_hz));
 	}
 	s3tx_collect_stats(frame, result);
 	return ret;
@@ -213,7 +216,8 @@ static int s3tx_feed(const struct app_s3tx *eng, struct s3tx_frame *frame,
 
 static int s3tx_wait_playout(const struct s3tx_frame *frame)
 {
-	int64_t deadline_ms = k_uptime_get() + frame->total_samples / TX_RATE_KHZ + TX_PLAYOUT_SLACK_MS;
+	int64_t deadline_ms = k_uptime_get() + frame->total_samples / (frame->rate_hz / 1000U) +
+				 TX_PLAYOUT_SLACK_MS;
 
 	while (zsdr_tx_dac_queued() > 0U) {
 		if (k_uptime_get() > deadline_ms) {
@@ -249,13 +253,50 @@ static int s3tx_prepare_frame(const struct app_s3tx *eng, const void *cfg, const
 	return 0;
 }
 
+/* The engine's buffers are what the engine writes to: a short chunk would be overflowed. */
+static int s3tx_check_engine(const struct shell *sh, const struct app_s3tx *eng)
+{
+	if (eng->chunk == NULL || eng->chunk_samples < TX_CHUNK_SAMPLES) {
+		if (sh != NULL) {
+			shell_error(sh, "tx engine: chunk buffer of %u samples, %u needed",
+				    eng->chunk == NULL ? 0U : U(eng->chunk_samples),
+				    U(TX_CHUNK_SAMPLES));
+		}
+		return -EINVAL;
+	}
+	return 0;
+}
+
+/* The lead must fit the ring with room to spare, or the player never starts. */
+static int s3tx_check_stream(const struct shell *sh, const struct app_s3tx_stream *stream)
+{
+	if (stream->rate_hz < 1000U) {
+		shell_error(sh, "tx rate %u Hz is below 1 kS/s", U(stream->rate_hz));
+		return -EINVAL;
+	}
+	if (tx_lead_samples(stream->rate_hz) >= TX_QUEUE_MAX_SAMPLES) {
+		shell_error(sh, "the ring is too small for the prebuffer at %u Hz: "
+				"ZSDR_TX_DAC_RING_SAMPLES or ..._PREBUF_MS", U(stream->rate_hz));
+		return -EINVAL;
+	}
+	return 0;
+}
+
 int app_s3tx_transmit(const struct shell *sh, const struct app_s3tx *eng,
 		      const struct app_s3tx_stream *stream, const void *cfg, const uint8_t *payload,
 		      size_t len, struct app_s3tx_result *result)
 {
 	struct s3tx_frame frame;
-	int ret = s3tx_prepare_frame(eng, cfg, payload, len, &frame);
+	int ret = s3tx_check_engine(sh, eng);
 
+	if (ret == 0) {
+		ret = s3tx_check_stream(sh, stream);
+	}
+	if (ret != 0) {
+		return ret;
+	}
+	ret = s3tx_prepare_frame(eng, cfg, payload, len, &frame);
+	frame.rate_hz = stream->rate_hz;
 	if (ret != 0) {
 		shell_error(sh, "frame refused: %d", ret);
 		return ret;
@@ -281,6 +322,11 @@ int app_s3tx_transmit(const struct shell *sh, const struct app_s3tx *eng,
 
 int app_s3tx_claim(const struct shell *sh, const struct app_s3tx *eng)
 {
+	int ret = s3tx_check_engine(sh, eng);
+
+	if (ret != 0) {
+		return ret;
+	}
 	if (eng->rx_running()) {
 		shell_error(sh, "%s", eng->rx_busy_msg);
 		return -EBUSY;
@@ -340,8 +386,12 @@ int app_s3tx_bench_frame(const struct app_s3tx *eng, const void *cfg, const uint
 {
 	const struct app_s3tx_source *src = eng->source;
 	size_t rendered;
-	int ret = src->init(src->state, cfg, payload, len);
+	int ret = s3tx_check_engine(NULL, eng);
 
+	if (ret != 0) {
+		return ret;
+	}
+	ret = src->init(src->state, cfg, payload, len);
 	if (ret < 0) {
 		return ret;
 	}

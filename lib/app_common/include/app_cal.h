@@ -17,7 +17,11 @@
 #include <zephyr/kernel.h>
 #include <zephyr/shell/shell.h>
 
-/* What the app tells the shell about its receiver; every hook may be NULL on an app without one. */
+/* What the app tells the shell about its receiver; every hook may be NULL on an app without one
+ * (and APP_CAL_BIND may be left out). `show`, `set` and `clear` work without any; rx_busy_msg
+ * NULL gives a default text. `run` needs rx_running, lo_khz and rx_stop, and says so with
+ * -ENOTSUP when one is NULL or no ops are bound; rx_needed_msg NULL gives a default text.
+ */
 struct app_cal_ops {
 	/* zsdr_init() has run (the radio comes up on first use). */
 	bool (*radio_started)(void);

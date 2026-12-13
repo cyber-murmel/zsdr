@@ -114,6 +114,7 @@ static const struct app_s3tx s3tx_engine = {
 	.radio_up = lora_app_radio_up,
 	.radio_restore = lora_app_radio_restore,
 	.chunk = tx_chunk,
+	.chunk_samples = APP_S3TX_CHUNK_SAMPLES,
 	.prerender = tx_frame_buf,
 	.prerender_samples = PRERENDER_SAMPLES,
 	.gain_max = CONFIG_APP_LORA_TX_GAIN_MAX,
@@ -204,6 +205,7 @@ static int s3tx_transmit(const struct shell *sh, const uint8_t *payload, size_t 
 	}
 	s3tx_fill_cfg(&s3tx, &plan, &cfg);
 	stream.lo_mhz = plan.lo_mhz;
+	stream.rate_hz = TX_RATE_HZ;
 	stream.gain = s3tx.gain;
 	return app_s3tx_transmit(sh, &s3tx_engine, &stream, &cfg, payload, len, result);
 }

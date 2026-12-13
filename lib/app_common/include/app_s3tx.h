@@ -25,9 +25,11 @@
 
 #include <zsdr/zsdr.h>
 
-/* The input rate of the stream: 40 MS/s over 8, one of the integer divisors of the DAC rate. */
+/* A usual input rate of the stream (struct app_s3tx_stream.rate_hz): 40 MS/s over 8, one of the
+ * integer divisors of the DAC rate.
+ */
 #define APP_S3TX_RATE_HZ 5000000U
-/* Samples rendered and written at a time: the size of the chunk buffer the app provides. */
+/* Samples rendered and written at a time: the least size of the chunk buffer the app provides. */
 #define APP_S3TX_CHUNK_SAMPLES 512U
 
 /* The modulator the engine plays; cfg is the app's own settings struct, passed through. */
@@ -51,8 +53,11 @@ struct app_s3tx {
 	int (*radio_up)(const struct shell *sh);
 	/* The receiver's centre and gain after a transmission has moved the LO. */
 	int (*radio_restore)(const struct shell *sh);
-	/* APP_S3TX_CHUNK_SAMPLES samples; the zeros and the live-rendered frame pass through it. */
+	/* The zeros and the live-rendered frame pass through it; chunk_samples is its size, at least
+	 * APP_S3TX_CHUNK_SAMPLES (checked at claim and transmit: -EINVAL).
+	 */
 	struct zsdr_iq16 *chunk;
+	size_t chunk_samples;
 	/* A frame of at most prerender_samples is rendered into prerender before the radio is on. */
 	struct zsdr_iq16 *prerender;
 	size_t prerender_samples;
@@ -61,9 +66,14 @@ struct app_s3tx {
 	const char *gain_max_name;
 };
 
-/* Where one transmission goes: the whole MHz of the LO and the step. */
+/* Where one transmission goes: the whole MHz of the LO, the step and the sample rate. The rate
+ * belongs here (not to the engine) because it is a property of the modulation the app has set
+ * up for this frame, like the LO; the lead, tail and playout deadline follow from it.
+ */
 struct app_s3tx_stream {
 	uint32_t lo_mhz;
+	/* Input rate in Hz, at least 1 kS/s; one of the DAC's integer divisors, e.g. APP_S3TX_RATE_HZ. */
+	uint32_t rate_hz;
 	int gain;
 };
 

@@ -60,6 +60,13 @@ void app_cal_feed(float cfo_hz)
 #endif
 
 /* The ring run holds the radio's lock: a correction cannot be applied while the receiver runs. */
+/* The line for set and clear while the receiver runs; the app's, or a default when it gave none. */
+static const char *cal_busy_msg(void)
+{
+	return cal_ops != NULL && cal_ops->rx_busy_msg != NULL ? cal_ops->rx_busy_msg
+							       : "the live receiver runs: stop it first";
+}
+
 static bool rx_busy(void)
 {
 	return cal_ops != NULL && cal_ops->rx_running != NULL && cal_ops->rx_running();
@@ -165,7 +172,7 @@ static int cmd_set(const struct shell *sh, size_t argc, char **argv)
 		return -EINVAL;
 	}
 	if (rx_busy()) {
-		shell_error(sh, "%s", cal_ops->rx_busy_msg);
+		shell_error(sh, "%s", cal_busy_msg());
 		return -EBUSY;
 	}
 	meas.ppb = (int32_t)ppb;
@@ -180,7 +187,7 @@ static int cmd_clear(const struct shell *sh, size_t argc, char **argv)
 	ARG_UNUSED(argc);
 	ARG_UNUSED(argv);
 	if (rx_busy()) {
-		shell_error(sh, "%s", cal_ops->rx_busy_msg);
+		shell_error(sh, "%s", cal_busy_msg());
 		return -EBUSY;
 	}
 	ret = zsdr_cal_clear();
@@ -218,8 +225,15 @@ static int cmd_run(const struct shell *sh, size_t argc, char **argv)
 	    app_shell_long(sh, argv[2], 1, 3600, &timeout_s) != 0) {
 		return -EINVAL;
 	}
+	if (cal_ops == NULL || cal_ops->rx_running == NULL || cal_ops->lo_khz == NULL ||
+	    cal_ops->rx_stop == NULL) {
+		shell_error(sh, "cal run: this app binds no receiver (needs rx_running, lo_khz, rx_stop)");
+		return -ENOTSUP;
+	}
 	if (!rx_busy()) {
-		shell_error(sh, "%s", cal_ops->rx_needed_msg);
+		shell_error(sh, "%s", cal_ops->rx_needed_msg != NULL
+					      ? cal_ops->rx_needed_msg
+					      : "cal run: the receiver is not running: start it first");
 		return -ENODEV;
 	}
 	lo_hz = cal_ops->lo_khz() * 1000U;

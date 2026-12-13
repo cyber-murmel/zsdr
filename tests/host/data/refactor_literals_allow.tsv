@@ -226,7 +226,13 @@
 25f7c167	lib/app_common	"saved"	Moved into lib/app_common from apps/lora/src (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
 25f7c167	lib/app_common	"set by hand this boot, not stored"	Moved into lib/app_common from apps/lora/src (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
 25f7c167	lib/app_common	"stored"	Moved into lib/app_common from apps/lora/src (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
-25f7c167	lib/app_common	"the ring is too small for the prebuffer: ZSDR_TX_DAC_RING_SAMPLES or ..._PREBUF_MS"	Moved into lib/app_common from apps/lora/src (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
+25f7c167	lib/app_common	"ZSDR_TX_DAC_RING_SAMPLES or ..._PREBUF_MS"	New checks and default texts so a second app can reuse the lib/app_common TX engine and cal shell safely (no change for apps/lora)
+25f7c167	lib/app_common	"cal run: the receiver is not running: start it first"	New checks and default texts so a second app can reuse the lib/app_common TX engine and cal shell safely (no change for apps/lora)
+25f7c167	lib/app_common	"cal run: this app binds no receiver (needs rx_running, lo_khz, rx_stop)"	New checks and default texts so a second app can reuse the lib/app_common TX engine and cal shell safely (no change for apps/lora)
+25f7c167	lib/app_common	"the live receiver runs: stop it first"	New checks and default texts so a second app can reuse the lib/app_common TX engine and cal shell safely (no change for apps/lora)
+25f7c167	lib/app_common	"the ring is too small for the prebuffer at %u Hz: "	New checks and default texts so a second app can reuse the lib/app_common TX engine and cal shell safely (no change for apps/lora)
+25f7c167	lib/app_common	"tx engine: chunk buffer of %u samples, %u needed"	New checks and default texts so a second app can reuse the lib/app_common TX engine and cal shell safely (no change for apps/lora)
+25f7c167	lib/app_common	"tx rate %u Hz is below 1 kS/s"	New checks and default texts so a second app can reuse the lib/app_common TX engine and cal shell safely (no change for apps/lora)
 25f7c167	lib/app_common	"the transmitter is busy"	Moved into lib/app_common from apps/lora/src (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
 25f7c167	lib/app_common	"tx gain %d above the limit %d (%s)"	Moved into lib/app_common from apps/lora/src (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
 25f7c167	lib/app_common	"tx gain %d refused: %d"	Moved into lib/app_common from apps/lora/src (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
