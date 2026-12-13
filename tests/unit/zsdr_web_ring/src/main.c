@@ -1483,7 +1483,9 @@ static unsigned int mkframe(uint8_t *f, const struct ap_conn *c, const struct fo
 	tcp[13] = o->flags ? o->flags : TF_ACK;
 	tcp[14] = 0xfe;
 	tcp[15] = 0xff;
-	memcpy(tcp + TF_TCP_LEN, o->opts, o->nopts);
+	if (o->nopts > 0) { /* opts is NULL without options: memcpy(NULL, 0) is undefined */
+		memcpy(tcp + TF_TCP_LEN, o->opts, o->nopts);
+	}
 	memset(tcp + tcphl, 0xa5, o->paylen);
 	n = (unsigned int)(tcp - f) + tcplen;
 	{
