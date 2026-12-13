@@ -161,7 +161,8 @@ async function fetch_info() {
   if (!response.ok) throw new Error(`/info answered ${response.status}`);
   const info = await response.json();
   if (String(info.proto).split(".")[0] !== SUPPORTED_MAJOR) {
-    throw new Error(`board speaks protocol ${info.proto}, this page needs ${SUPPORTED_MAJOR}.x`);
+    throw new Error(`board speaks protocol ${info.proto}, this page needs ${SUPPORTED_MAJOR}.x: update the firmware `
+      + `(${info.fw})`);
   }
   return info;
 }

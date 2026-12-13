@@ -954,6 +954,22 @@ def test_reduction_changes_the_waterfall(mock_url, open_page):
     assert errors == []
 
 
+def test_a_board_with_another_protocol_major_says_to_update_the_firmware(mock_url, browser):
+    page = browser.new_page(viewport=VIEWPORT)
+    try:
+        def answer_with_protocol_2(route):
+            info = route.fetch().json()
+            route.fulfill(json={**info, "proto": "2.0", "fw": "fw-9.9"})
+
+        page.route("**/info", answer_with_protocol_2)
+        page.goto(mock_url)
+        page.wait_for_function("window.zsdr && window.zsdr.qt_status.includes('protocol 2.0')", timeout=LOAD_TIMEOUT_MS)
+        status = page.evaluate("window.zsdr.qt_status")
+        assert "this page needs 1.x: update the firmware (fw-9.9)" in status, status
+    finally:
+        page.close()
+
+
 def test_a_qt_app_that_does_not_load_shows_the_error_and_queues_nothing(mock_url, browser):
     page = browser.new_page(viewport=VIEWPORT)
     try:
