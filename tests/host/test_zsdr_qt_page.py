@@ -30,9 +30,15 @@ DIST = QT_DIR / "dist"
 GL_ARGS = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"]
 LOAD_TIMEOUT_MS = 60000
 ROWS_WANTED = 100
-BACKGROUND_RGB = (0x20, 0x40, 0x60)   # the QML window, not the page body (#101820)
-COUNTER_RGB = (0x80, 0xD0, 0xFF)
-BACKGROUND_SHARE_MIN = 0.5
+VIEWPORT = {"width": 960, "height": 640}
+# The layout of qml/Main.qml, in canvas pixels: the plots start at the margin and the waterfall below the spectrum.
+MARGIN_PX = 12
+PLOT_WIDTH_PX = VIEWPORT["width"] - 2 * MARGIN_PX
+STATUS_HEIGHT_PX = 17
+SPECTRUM_HEIGHT_PX = 200
+WATERFALL_TOP_PX = MARGIN_PX + STATUS_HEIGHT_PX + SPECTRUM_HEIGHT_PX
+WATERFALL_ROWS_PX = 90   # of its 380 pixel rows: one history row per pixel row, ROWS_WANTED rows have arrived
+TONE_COLUMN_TOLERANCE_PX = 6
 FFT_SIZE = 1024
 TONE_BIN = FFT_SIZE // 2 + round(125000 / 1250000 * FFT_SIZE)   # the mock's defaults: tone 125 kHz at 1.25 MS/s
 TONE_BIN_TOLERANCE = 3
@@ -68,7 +74,7 @@ def run(mock_url):
             browser = pw.chromium.launch(args=GL_ARGS)
         except Exception as error:   # no browser installed
             pytest.skip(f"no chromium: {str(error)[:100]}")
-        page = browser.new_page(viewport={"width": 640, "height": 360})
+        page = browser.new_page(viewport=VIEWPORT)
         page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
         page.on("pageerror", lambda exc: errors.append(str(exc)))
         page.goto(mock_url)
@@ -120,12 +126,6 @@ def unfilter(kind, row, prev, bpp):
         row[i] = (row[i] + predictor) & 0xFF
 
 
-def share_of_colour(png, rgb):
-    width, height, bpp, rows = decode_png(png)
-    hits = sum(1 for row in rows for x in range(width) if tuple(row[x * bpp:x * bpp + 3]) == rgb)
-    return hits / (width * height)
-
-
 def test_workers_become_ready_and_rows_reach_cpp(run):
     page = run[0]
     state = page.evaluate("""(() => { const z = window.zsdr;
@@ -138,10 +138,31 @@ def test_workers_become_ready_and_rows_reach_cpp(run):
     print(f"row copy into C++: {state['copy_ms']:.2f} ms for {state['qt_rows']} rows of {state['bins']} bins")
 
 
-def test_canvas_shows_the_qml_counter(run):
-    png = run[2]
-    assert share_of_colour(png, BACKGROUND_RGB) > BACKGROUND_SHARE_MIN
-    assert share_of_colour(png, COUNTER_RGB) > 0
+def column_distances(png, top_px, rows_px):
+    """For each x of the plot area: distance of the column's mean colour from the median column's."""
+    width, _, bpp, rows = decode_png(png)
+    sums = [[0, 0, 0] for _ in range(PLOT_WIDTH_PX)]
+    for row in rows[top_px:top_px + rows_px]:
+        for x in range(PLOT_WIDTH_PX):
+            pixel = row[(MARGIN_PX + x) * bpp:(MARGIN_PX + x) * bpp + 3]
+            for channel in range(3):
+                sums[x][channel] += pixel[channel]
+    means = [[value / rows_px for value in column] for column in sums]
+    median = [sorted(column[channel] for column in means)[len(means) // 2] for channel in range(3)]
+    return [sum(abs(column[channel] - median[channel]) for channel in range(3)) for column in means]
+
+
+def test_waterfall_rows_are_drawn(run):
+    state = run[0].evaluate("({ qt_rows: window.zsdr.qt_rows, drawn: window.zsdr.qt_drawn_rows })")
+    assert state["drawn"] > 0
+    assert 0 <= state["qt_rows"] - state["drawn"] < ROWS_IN_FLIGHT_MAX, state
+
+
+def test_tone_is_a_bright_column_at_its_bin(run):
+    distances = column_distances(run[2], WATERFALL_TOP_PX, WATERFALL_ROWS_PX)
+    tone_x = (TONE_BIN + 0.5) / FFT_SIZE * PLOT_WIDTH_PX
+    peak_x = distances.index(max(distances))
+    assert abs(peak_x - tone_x) <= TONE_COLUMN_TOLERANCE_PX, (peak_x, tone_x)
 
 
 def test_no_console_errors(run):

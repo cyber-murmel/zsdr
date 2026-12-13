@@ -4,27 +4,32 @@ import ZsdrQt
 
 Window {
     visible: true
-    width: 640
-    height: 360
-    color: "#204060"
+    width: 960
+    height: 640
+    color: "#111111"
 
     Column {
-        anchors.centerIn: parent
-        spacing: 8
+        anchors.fill: parent
+        anchors.margins: 12
+        spacing: 0
 
         Text {
             objectName: "status"
-            anchors.horizontalCenter: parent.horizontalCenter
-            text: Bridge.status
-            color: "white"
-            font.pixelSize: 20
+            text: Bridge.status + ", rows " + Bridge.rows
+            color: "#dddddd"
+            font.pixelSize: 14
         }
-        Text {
-            objectName: "rowCounter"
-            anchors.horizontalCenter: parent.horizontalCenter
-            text: "rows " + Bridge.rows
-            color: "#80d0ff"
-            font.pixelSize: 32
+        SpectrumItem {
+            objectName: "spectrum"
+            width: parent.width
+            height: 200
+            clip: true
+        }
+        WaterfallItem {
+            objectName: "waterfall"
+            width: parent.width
+            height: 380
+            clip: true
         }
     }
 }

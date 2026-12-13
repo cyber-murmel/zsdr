@@ -9,7 +9,7 @@ QT_CMAKE ?= qt-cmake
 BUILD := build
 QT_FILES := zsdr_qt.js zsdr_qt.wasm qtloader.js
 WEB_FILES := zsdr_core.wasm dsp_worker.js rx_worker.js
-SOURCES := CMakeLists.txt $(wildcard src/* qml/*)
+SOURCES := CMakeLists.txt $(wildcard src/* qml/* shaders/*)
 
 .PHONY: all clean web
 all: dist/index.html

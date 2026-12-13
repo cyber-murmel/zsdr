@@ -20,6 +20,7 @@ class Bridge : public QObject
     Q_PROPERTY(QString status READ status NOTIFY statusChanged)
     Q_PROPERTY(qint64 rows READ rows NOTIFY rowsChanged)
     Q_PROPERTY(int bins READ bins NOTIFY binsChanged)
+    Q_PROPERTY(qint64 drawnRows READ drawnRows NOTIFY drawnRowsChanged)
 
 public:
     // The one instance; created on first use, which may be before QML or the first worker message.
@@ -29,9 +30,14 @@ public:
     QString status() const { return m_status; }
     qint64 rows() const { return m_rows; }
     int bins() const { return m_bins; }
+    qint64 drawnRows() const { return m_drawn_rows; }
+    // The waterfall has handed rows to the GPU (window.zsdr.qt_drawn_rows).
+    void noteDrawnRows(int count);
     // The row buffers of the latest batch (count * bins floats), to be filled before onRows().
     std::vector<float> &maxBuffer() { return m_max; }
     std::vector<float> &meanBuffer() { return m_mean; }
+    const std::vector<float> &maxBuffer() const { return m_max; }
+    const std::vector<float> &meanBuffer() const { return m_mean; }
 
     // Called for the worker messages of the same name.
     void onReady(const QVariantMap &settings);
@@ -55,6 +61,7 @@ signals:
     void statusChanged();
     void rowsChanged();
     void binsChanged();
+    void drawnRowsChanged();
     void ready(const QVariantMap &settings);
     void configured(const QVariantMap &settings);
     void rowsReceived(int bins, int count);
@@ -74,6 +81,7 @@ private:
 
     QString m_status = QStringLiteral("starting");
     qint64 m_rows = 0;
+    qint64 m_drawn_rows = 0;
     int m_bins = 0;
     int m_rate_hz = 0;
     QList<QJsonObject> m_ops_waiting;   // board ops not sent yet; each goes out after the ack of the one before

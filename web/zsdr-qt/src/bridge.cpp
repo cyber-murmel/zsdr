@@ -116,6 +116,13 @@ void Bridge::onRows(int bins, int count)
     emit rowsChanged();
 }
 
+void Bridge::noteDrawnRows(int count)
+{
+    m_drawn_rows += count;
+    hook().set("qt_drawn_rows", double(m_drawn_rows));
+    emit drawnRowsChanged();
+}
+
 void Bridge::onStats(const QVariantMap &stats)
 {
     emit statsReceived(stats);
