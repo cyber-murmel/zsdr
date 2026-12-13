@@ -25,8 +25,10 @@ void flrc_prof_reset(void)
 #ifdef GFSK_D2_IRAM
 #include <zsdr/zsdr_place.h>
 #define D2_HOT(fn) ZSDR_HOT_WITH(NOCACHE, fn, noinline)
+#define D2_PLACE(fn) ZSDR_CODE(NOCACHE, fn)
 #else
 #define D2_HOT(fn)
+#define D2_PLACE(fn)
 #endif
 
 #define FE_SLICE     64U
@@ -202,7 +204,7 @@ static void dh_rotate(struct gfsk_d2 *recv, int32_t delta_hz)
 }
 
 /* The rotator at @p cfo_hz from the filter output at @p pos on, with the phase continuous there. */
-static void set_cfo_at(struct gfsk_d2 *recv, int32_t cfo_hz, uint64_t pos)
+D2_PLACE(set_cfo_at) static void set_cfo_at(struct gfsk_d2 *recv, int32_t cfo_hz, uint64_t pos)
 {
 	uint32_t before = phase_at(recv, row_pos(pos));
 	int32_t delta = cfo_hz - recv->cfo_now;
@@ -273,7 +275,7 @@ void gfsk_d2_reset(struct gfsk_d2 *recv)
 	schedule(recv, recv->edge_pos);
 }
 
-void gfsk_d2_acquire(struct gfsk_d2 *recv)
+D2_PLACE(gfsk_d2_acquire) void gfsk_d2_acquire(struct gfsk_d2 *recv)
 {
 	/* The carrier offset of a packet before is no knowledge about this one: back to the nominal. */
 	recv->nsym0 = recv->nsym; /* the ring of d starts again */
@@ -536,7 +538,7 @@ static inline void limit_magnitude(int32_t *out_i, int32_t *out_q)
 }
 
 /* The filter output at @p pos (input samples, Q32), rotated to baseband. */
-static inline void filt(const struct gfsk_d2 *recv, uint64_t pos, int32_t *out_i, int32_t *out_q,
+D2_PLACE(filt) static inline void filt(const struct gfsk_d2 *recv, uint64_t pos, int32_t *out_i, int32_t *out_q,
 			uint32_t *pwr)
 {
 	uint64_t on_row = row_pos(pos);
@@ -975,7 +977,7 @@ static inline int32_t wrap_q16(int32_t angle)
 #define RF_SWEEPS 16
 #define RF_PRIOR  2 /* weight (in symbols) of the prior on the main phase step */
 
-int32_t gfsk_d2_refine_cfo(struct gfsk_d2 *recv, uint32_t back, uint64_t pattern, unsigned int len,
+D2_PLACE(gfsk_d2_refine_cfo) int32_t gfsk_d2_refine_cfo(struct gfsk_d2 *recv, uint32_t back, uint64_t pattern, unsigned int len,
 			   bool apply)
 {
 	int32_t phi[GFSK_D2_RF_LEN], err[GFSK_D2_RF_LEN];
@@ -1050,7 +1052,7 @@ void gfsk_d2_hold(struct gfsk_d2 *recv)
 	recv->held = 1;
 }
 
-int gfsk_d2_ring_sym(const struct gfsk_d2 *recv, uint32_t back, int16_t *soft)
+D2_PLACE(gfsk_d2_ring_sym) int gfsk_d2_ring_sym(const struct gfsk_d2 *recv, uint32_t back, int16_t *soft)
 {
 	uint32_t slot;
 

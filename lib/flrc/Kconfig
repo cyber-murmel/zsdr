@@ -19,6 +19,15 @@ config ZSDR_FLRC_IRAM
 	  sources.cmake for apps that compile them into their own target; those define
 	  GFSK_D2_IRAM and FLRC_PHY_IRAM for the same effect.
 
+config ZSDR_FLRC_SPEED
+	bool "Soft FLRC: framer and receiver compiled for speed (-O2)"
+	depends on ZSDR_FLRC
+	default y
+	help
+	  flrc_phy.c, gfsk_d2.c and gfsk_sync.c at -O2 (without it the build's -Os) and without loop
+	  to memcpy rewriting: the ROM's memcpy copies a byte at a time. The per sample code is
+	  about a third faster, for about 2 KB more IRAM with ZSDR_FLRC_IRAM.
+
 config ZSDR_FLRC_PROF
 	bool "Soft FLRC: per-stage cycle profile"
 	help

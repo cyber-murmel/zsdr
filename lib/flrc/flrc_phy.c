@@ -16,8 +16,10 @@
 #ifdef FLRC_PHY_IRAM
 #include <zsdr/zsdr_place.h>
 #define FLRC_HOT(fn) ZSDR_HOT_WITH(NOCACHE, fn, noinline)
+#define FLRC_PLACE(fn) ZSDR_CODE(NOCACHE, fn)
 #else
 #define FLRC_HOT(fn)
+#define FLRC_PLACE(fn)
 #endif
 
 #define FLRC_PRE      0x1E4D25UL /* the fixed 21 bit preamble, MSB first */
@@ -731,7 +733,7 @@ static uint32_t bits_samples(const struct flrc_phy *rx, uint32_t bits)
  * the receiver's estimates at that time (a frame decoded again from the record is reported late, after the
  * acquisition may have reset them).
  */
-static void deliver(struct flrc_phy *rx, uint32_t t, int32_t cfo, int32_t ppm)
+FLRC_PLACE(deliver) static void deliver(struct flrc_phy *rx, uint32_t t, int32_t cfo, int32_t ppm)
 {
 	struct flrc_phy_frame *f = &rx->frame;
 
@@ -780,7 +782,7 @@ static void snap_estimates(struct flrc_phy *rx)
 }
 
 /* The framer's state for a frame whose sync word ended as @p m says (the bits behind it come next). */
-static void begin_frame(struct flrc_phy *rx, const struct gfsk_sync_match *m)
+FLRC_PLACE(begin_frame) static void begin_frame(struct flrc_phy *rx, const struct gfsk_sync_match *m)
 {
 	struct flrc_phy_frame *f = &rx->frame;
 	const struct flrc_phy_sync *sy = &rx->cfg.sync[m->slot];
@@ -820,7 +822,7 @@ static void begin_frame(struct flrc_phy *rx, const struct gfsk_sync_match *m)
 }
 
 /* The record of the bits behind the earliest candidate, for decoding them from another candidate. */
-static void raw_put(struct flrc_phy *rx, unsigned int bit)
+FLRC_PLACE(raw_put) static void raw_put(struct flrc_phy *rx, unsigned int bit)
 {
 	unsigned int n = rx->raw_n;
 
@@ -847,7 +849,7 @@ static void raw_set(struct flrc_phy *rx, unsigned int i, unsigned int bit)
  * Decode the record from candidate @p j; true when a frame came out of it (rx holds it, CRC checked or
  * not, and rx->end is the record bit behind it). Else the bits the frame needs go to cand[j].need.
  */
-static bool replay(struct flrc_phy *rx, unsigned int j)
+FLRC_PLACE(replay) static bool replay(struct flrc_phy *rx, unsigned int j)
 {
 	begin_frame(rx, &rx->cand[j].m);
 	for (unsigned int i = rx->cand[j].off; i < rx->raw_n; i++) {
@@ -873,7 +875,7 @@ enum resolved {
  * complete. Without @p final, a candidate whose frame is not all there yet (it ends earlier than the first's,
  * unless a header gave it a longer length) is waited for (alt_at is the record bit it needs).
  */
-static enum resolved resolve(struct flrc_phy *rx, bool final)
+FLRC_PLACE(resolve) static enum resolved resolve(struct flrc_phy *rx, bool final)
 {
 	bool wait = false;
 
@@ -896,7 +898,7 @@ static enum resolved resolve(struct flrc_phy *rx, bool final)
 }
 
 /* A frame is complete; @p end is the record bit behind it (candidates: the first one's frame, at @p t). */
-static void frame_done(struct flrc_phy *rx, uint32_t t, unsigned int end)
+FLRC_PLACE(frame_done) static void frame_done(struct flrc_phy *rx, uint32_t t, unsigned int end)
 {
 	if (!rx->rec) {
 		deliver_live(rx, t);
@@ -917,7 +919,7 @@ static void frame_done(struct flrc_phy *rx, uint32_t t, unsigned int end)
 }
 
 /* The burst is over (or another begins) with a frame under way. */
-static void abort_frame(struct flrc_phy *rx)
+FLRC_PLACE(abort_frame) static void abort_frame(struct flrc_phy *rx)
 {
 	if (rx->rec && rx->ncand > 1U && resolve(rx, true) == RES_OK) {
 		deliver_rec(rx, rx->end);
@@ -934,7 +936,7 @@ static void abort_frame(struct flrc_phy *rx)
  * (rx->ncand) the bits since the match come from the record (they can be more than the symbol history
  * holds, and the record is kept for the other candidates), else from the history.
  */
-static void start_frame(struct flrc_phy *rx, const struct gfsk_sync_match *m, uint32_t t)
+FLRC_PLACE(start_frame) static void start_frame(struct flrc_phy *rx, const struct gfsk_sync_match *m, uint32_t t)
 {
 	const bool recorded = rx->ncand != 0U;
 	unsigned int plen = rx->pat_len[m->slot];
@@ -998,7 +1000,7 @@ static void new_burst(struct flrc_phy *rx)
  * the bit rate, which costs the first bits of a short preamble's marker). Decide them again from
  * the receiver's ring of phase steps and run the search over them anew.
  */
-static void resync(struct flrc_phy *rx)
+FLRC_PLACE(resync) static void resync(struct flrc_phy *rx)
 {
 	uint32_t t[64];
 	uint32_t m = rx->sync.count < 64U ? (uint32_t)rx->sync.count : 64U;
@@ -1026,13 +1028,13 @@ static void resync(struct flrc_phy *rx)
 
 /* ------------------------------------------------------------------ sync candidates */
 
-static uint64_t cand_end(const struct flrc_phy *rx, const struct gfsk_sync_match *m)
+FLRC_PLACE(cand_end) static uint64_t cand_end(const struct flrc_phy *rx, const struct gfsk_sync_match *m)
 {
 	return m->bit_pos + rx->pat_len[m->slot];
 }
 
 /* A match is better with fewer errors, then a higher score. */
-static bool match_better(const struct gfsk_sync_match *a, const struct gfsk_sync_match *b)
+FLRC_PLACE(match_better) static bool match_better(const struct gfsk_sync_match *a, const struct gfsk_sync_match *b)
 {
 	return a->errors < b->errors || (a->errors == b->errors && a->score > b->score);
 }
@@ -1043,7 +1045,7 @@ static bool match_better(const struct gfsk_sync_match *a, const struct gfsk_sync
  * stays the newest): the earlier ones stay, among them the true end when at most FLRC_PHY_CANDS - 2 matches
  * precede it (a preamble of 32 bits makes 14 for the shortest pattern).
  */
-static void cand_add(struct flrc_phy *rx, const struct gfsk_sync_match *m)
+FLRC_PLACE(cand_add) static void cand_add(struct flrc_phy *rx, const struct gfsk_sync_match *m)
 {
 	uint64_t end = cand_end(rx, m);
 	unsigned int at = rx->ncand;
@@ -1091,7 +1093,7 @@ static void cand_add(struct flrc_phy *rx, const struct gfsk_sync_match *m)
  * the nine RFU bits zero, the length 1 to 127; GFSK: the zero bit zero and the length not 0. The bits
  * go through the framer's own decoding, which leaves rx in the search state again.
  */
-static bool hdr_plausible(struct flrc_phy *rx, const struct gfsk_sync_match *m, unsigned int off)
+FLRC_PLACE(hdr_plausible) static bool hdr_plausible(struct flrc_phy *rx, const struct gfsk_sync_match *m, unsigned int off)
 {
 	unsigned int hb = is_flrc(&rx->cfg) ? 16U : 9U;
 	unsigned int h;
@@ -1111,7 +1113,7 @@ static bool hdr_plausible(struct flrc_phy *rx, const struct gfsk_sync_match *m, 
  * alternation), and with a CRC the others stay for resolve(), which decodes the record of the bits again
  * from them if the CRC of the first fails.
  */
-static void judge_cands(struct flrc_phy *rx, uint32_t t)
+FLRC_PLACE(judge_cands) static void judge_cands(struct flrc_phy *rx, uint32_t t)
 {
 	struct flrc_phy_cand tmp[FLRC_PHY_CANDS];
 	unsigned int n = 0, need = rx->cfg.header ? (is_flrc(&rx->cfg) ? 16U : 9U) : 1U;
@@ -1159,7 +1161,7 @@ static void judge_cands(struct flrc_phy *rx, uint32_t t)
  * the candidates are judged when no newer one has come for rx->cand_wait bits (@p force: now, the burst
  * is over, and a word that is not near is not a frame any more).
  */
-static void search_step(struct flrc_phy *rx, uint32_t t, bool force)
+FLRC_PLACE(search_step) static void search_step(struct flrc_phy *rx, uint32_t t, bool force)
 {
 	struct gfsk_sync_match m, best;
 	bool have = false;
@@ -1326,7 +1328,7 @@ FLRC_HOT(stage) static void stage(struct flrc_phy *rx, const int16_t *iq, size_t
 	FLRC_PROF_END(t_stage, FLRC_PROF_STAGE);
 }
 
-void flrc_phy_feed(struct flrc_phy *rx, const int16_t *iq, size_t n)
+FLRC_PLACE(flrc_phy_feed) void flrc_phy_feed(struct flrc_phy *rx, const int16_t *iq, size_t n)
 {
 	stage(rx, iq, n);
 }

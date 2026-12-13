@@ -15,3 +15,8 @@ zephyr_library_include_directories(${CMAKE_CURRENT_LIST_DIR}/../../include)
 if(CONFIG_ZSDR_FLRC_IRAM)
   zephyr_library_compile_definitions(FLRC_PHY_IRAM GFSK_D2_IRAM)
 endif()
+if(CONFIG_ZSDR_FLRC_SPEED)
+  # The framer and the receiver at -O2 (the build's -Os otherwise); the ROM's memcpy is a byte loop.
+  set_source_files_properties(${FLRC_SOURCES} ${FLRC_GFSK_SOURCES}
+    PROPERTIES COMPILE_OPTIONS "-O2;-fno-tree-loop-distribute-patterns")
+endif()

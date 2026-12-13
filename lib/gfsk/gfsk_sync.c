@@ -9,6 +9,14 @@
 #include <errno.h>
 #include <string.h>
 
+/* The framers' search runs from IRAM, not through the flash cache (GFSK_D2_IRAM, set by lib/flrc). */
+#ifdef GFSK_D2_IRAM
+#include <zsdr/zsdr_place.h>
+#define SYNC_HOT(fn) ZSDR_CODE(NOCACHE, fn)
+#else
+#define SYNC_HOT(fn)
+#endif
+
 /* Byte popcounts: the target (Xtensa LX7) has no popcount instruction, a table lookup is 2 cycles. */
 #define POP2(n) (n), (n) + 1, (n) + 1, (n) + 2
 #define POP4(n) POP2(n), POP2((n) + 1), POP2((n) + 1), POP2((n) + 2)
@@ -96,7 +104,7 @@ uint64_t gfsk_sync_pattern_msb(const uint8_t *bytes, unsigned int nbytes)
  * (the newest symbol is the pattern's last bit): 1 for symbols that all agree, less by the weight
  * of the ones that do not.
  */
-static int32_t soft_score(const struct gfsk_sync *sync, const struct gfsk_sync_slot *slot)
+SYNC_HOT(soft_score) static int32_t soft_score(const struct gfsk_sync *sync, const struct gfsk_sync_slot *slot)
 {
 	int64_t cross = 0, total = 0;
 	unsigned int first = (unsigned int)(sync->head + GFSK_SYNC_BITS_MAX - slot->len) %
@@ -119,7 +127,7 @@ static inline bool better(const struct gfsk_sync_match *cand, const struct gfsk_
 }
 
 /* The match at the end of a slot's run goes to the queue the caller drains. */
-static void finish_run(struct gfsk_sync *sync, struct gfsk_sync_slot *slot)
+SYNC_HOT(finish_run) static void finish_run(struct gfsk_sync *sync, struct gfsk_sync_slot *slot)
 {
 	if (sync->nready >= GFSK_SYNC_QUEUE) {
 		sync->dropped++;
@@ -132,7 +140,7 @@ static void finish_run(struct gfsk_sync *sync, struct gfsk_sync_slot *slot)
 }
 
 /* The slot's candidate at this symbol, or false: the gate (low 16 bits first, then the rest). */
-static bool slot_gate(const struct gfsk_sync *sync, const struct gfsk_sync_slot *slot,
+SYNC_HOT(slot_gate) static bool slot_gate(const struct gfsk_sync *sync, const struct gfsk_sync_slot *slot,
 		      unsigned int *errs)
 {
 	uint64_t diff;
@@ -150,7 +158,7 @@ static bool slot_gate(const struct gfsk_sync *sync, const struct gfsk_sync_slot 
 	return *errs <= slot->max_err;
 }
 
-unsigned int gfsk_sync_push_soft(struct gfsk_sync *sync, uint8_t bit, int16_t soft, uint32_t stamp)
+SYNC_HOT(gfsk_sync_push_soft) unsigned int gfsk_sync_push_soft(struct gfsk_sync *sync, uint8_t bit, int16_t soft, uint32_t stamp)
 {
 	sync->reg = (sync->reg >> 1) | ((uint64_t)(bit & 1U) << 63);
 	sync->soft[sync->head] = soft;
@@ -190,7 +198,7 @@ unsigned int gfsk_sync_push_soft(struct gfsk_sync *sync, uint8_t bit, int16_t so
 	return sync->nready;
 }
 
-bool gfsk_sync_take(struct gfsk_sync *sync, struct gfsk_sync_match *match)
+SYNC_HOT(gfsk_sync_take) bool gfsk_sync_take(struct gfsk_sync *sync, struct gfsk_sync_match *match)
 {
 	if (sync->nready == 0U) {
 		return false;
