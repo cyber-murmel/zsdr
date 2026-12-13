@@ -797,7 +797,10 @@ static int cmd_sx_rx(const struct shell *sh, size_t argc, char **argv)
 	return 0;
 }
 
-/* The counting payload of `sx sendn` and `sflrc tx sendn`: sequence number big endian, byte k is k. */
+/*
+ * The counting payload of `sx sendn` and `sflrc tx sendn`: sequence number big endian, byte k
+ * is k.
+ */
 static bool counting_payload(const uint8_t *data, size_t len, uint16_t *seq)
 {
 	if (len < 2U) {
@@ -819,8 +822,9 @@ struct rxn_count {
 };
 
 /*
- * A frame with a bad CRC is a damaged real frame when at most a quarter of the bits of bytes 2.. differ
- * from the counting payload; otherwise the SX1280 false-synced on noise (about half the bits wrong).
+ * A frame with a bad CRC is a damaged real frame when at most a quarter of the bits of bytes 2..
+ * differ from the counting payload; otherwise the SX1280 false-synced on noise (about half the
+ * bits wrong).
  */
 static bool damaged_counting_frame(const uint8_t *data, size_t len)
 {
@@ -857,12 +861,13 @@ static void rxn_account(struct rxn_count *cnt, uint8_t *seen, long count, size_t
 }
 
 /*
- * sflrc sx rxn <n> <idle_ms> <len>: (len 3 or more: below it a damaged frame cannot be told from noise) receive in a loop and count, for `flrc_cap.py txper`: frames
+ * sflrc sx rxn <n> <idle_ms> <len>: receive in a loop and count, for `flrc_cap.py txper`: frames
  * with a good CRC and the counting payload of a sequence number below n (once), bad CRC, header
  * errors, anything else. Ends when sequence n-1 came, when n frames with our sync and length
  * (ok + crc_bad) came, or when nothing came for idle_ms (first_ms before the first frame, default
- * idle_ms: the transmitter needs a moment to start). Noise (hdr_err, wrong, dup, noise: crc errors far from the payload) is counted and
- * reported but does not end it.
+ * idle_ms: the transmitter needs a moment to start). Noise (hdr_err, wrong, dup, and noise: CRC
+ * errors far from the counting payload) is counted and reported but does not end it. len is 3 or
+ * more: a damaged frame of 2 bytes cannot be told from noise.
  */
 static int cmd_sx_rxn(const struct shell *sh, size_t argc, char **argv)
 {
@@ -919,8 +924,8 @@ SHELL_STATIC_SUBCMD_SET_CREATE(
 	SHELL_CMD_ARG(send, NULL, "<hex>|len=<n>: one frame", cmd_sx_send, 2, 0),
 	SHELL_CMD_ARG(sendn, NULL, "<n> <len> <interval_ms>: counting frames", cmd_sx_sendn, 4, 0),
 	SHELL_CMD_ARG(rx, NULL, "<timeout_ms>: receive one frame", cmd_sx_rx, 2, 0),
-	SHELL_CMD_ARG(rxn, NULL, "<n> <idle_ms> <len> [first_ms]: count the counting frames of n", cmd_sx_rxn,
-		      4, 1),
+	SHELL_CMD_ARG(rxn, NULL, "<n> <idle_ms> <len> [first_ms]: count the counting frames of n",
+		      cmd_sx_rxn, 4, 1),
 	SHELL_SUBCMD_SET_END);
 #endif /* HAS_SX */
 
@@ -935,7 +940,8 @@ SHELL_STATIC_SUBCMD_SET_CREATE(
 		      3, 1),
 	SHELL_CMD(rx, &flrc_rx_cmds, "Live receiver: start, stop, stats, frames, trace", NULL),
 #if IS_ENABLED(CONFIG_APP_FLRC_TX)
-	SHELL_CMD(tx, &flrc_s3tx_cmds, "S3 FLRC and GFSK transmitter: cfg, show, send, sendn, bench", NULL),
+	SHELL_CMD(tx, &flrc_s3tx_cmds,
+		  "S3 FLRC and GFSK transmitter: cfg, opt, show, send, sendn, bench", NULL),
 #endif
 	SHELL_CMD(cal, &app_cal_cmds, "Crystal correction: show, set, clear", NULL),
 	SHELL_SUBCMD_SET_END);

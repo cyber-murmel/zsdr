@@ -267,7 +267,8 @@ static int s3tx_transmit(const struct shell *sh, const uint8_t *payload, size_t 
 /* ---- Shell ---- */
 
 #define CFG_USAGE                                                                                  \
-	"usage: sflrc tx cfg flrc <kb/s> <bt off|0.5..> [opt..] | gfsk <kb/s> <h> <bt off|0.5..> [white] [opt..]"
+	"usage: sflrc tx cfg flrc <kb/s> <bt off|0.5..> [opt..] | "                              \
+	"gfsk <kb/s> <h> <bt off|0.5..> [white] [opt..]"
 
 /* The transmit filter's BT: off, or 0.5 to 4. */
 static int parse_tx_bt(const struct shell *sh, const char *text, struct s3tx_settings *set)
@@ -381,7 +382,7 @@ static int s3tx_need_cfg(const struct shell *sh)
 	return 0;
 }
 
-/* sflrc tx opt <gain> <cfo_hz> <amp 1..511>: the knobs that are not part of the packet, after `tx cfg` */
+/* sflrc tx opt <gain> <cfo_hz> <amp 1..511>: the knobs outside the packet, after `tx cfg` */
 static int cmd_opt(const struct shell *sh, size_t argc, char **argv)
 {
 	struct s3tx_settings next = s3tx;
