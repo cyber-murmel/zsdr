@@ -10,7 +10,8 @@ fails. Exceptions are listed with a reason in tests/host/data/refactor_literals_
 Base: $CODE_STYLE_BASE, else `git merge-base HEAD main`, else origin/main. A $CODE_STYLE_BASE that names no commit
 fails the test. Without the variable the test skips when there is no base, or when HEAD is the base and nothing
 differs (on main itself, in a shallow clone such as CI's fetch-depth 1).
-Only modules that have a path in test_code_style.CONVERTED, and include/, are compared.
+Only modules that have a path in test_code_style.CONVERTED, and include/, are compared. A module that has no
+file in the base, and none moved in, is new, not refactored, and is not compared.
 
 An allowlist entry names the base it was written against (a commit or its first characters, the first column). It
 counts only when the run's base is that commit: against another base it is ignored, neither an exception nor stale,
@@ -125,6 +126,8 @@ def changed_files(base):
             pairs.append((paths[0], paths[1]) if status.startswith("R") else (None, paths[1]))
         elif status == "D":
             pairs.append((paths[0], None))
+        elif status == "A":
+            pairs.append((None, paths[0]))
         else:
             pairs.append((paths[0], paths[0]))
     pairs += [(None, name) for name in (git("ls-files", "--others", "--exclude-standard") or "").split()]
@@ -140,8 +143,15 @@ def new_text(path):
     return file.read_text(errors="replace") if file and file.is_file() else ""
 
 
+def in_base(base, module):
+    """Whether the base has a file under the module's path."""
+    return bool(git("ls-tree", "--name-only", base, "--", module))
+
+
 def module_differences(base):
     """{module: [(kind, text, side)]} of the converted modules whose files changed against base.
+
+    A module that has no file in the base and none moved into it is new and is left out.
 
     A renamed file counts for the module of its new path, old and new text as one unit."""
     modules = {}
@@ -150,6 +160,7 @@ def module_differences(base):
         if module and is_converted(module):
             modules.setdefault(module, []).append((old, new))
     return {module: found for module, pairs in sorted(modules.items())
+            if in_base(base, module) or any(old for old, _ in pairs)
             if (found := differences([old_text(base, o) for o, _ in pairs], [new_text(n) for _, n in pairs]))}
 
 
@@ -276,6 +287,30 @@ def test_a_file_moved_across_modules_is_one_unit(tmp_path, monkeypatch):
     (tmp_path / "lib/b/x.c").write_text(body.replace("number 3", "number 33"))
     assert me.module_differences(base) == {"lib/b": [("string", '"message number 3"', "-"),
                                                        ("string", '"message number 33"', "+")]}
+
+
+def test_a_new_module_is_not_compared_but_a_new_file_in_an_old_module_is(tmp_path, monkeypatch):
+    import test_refactor_literals as me
+
+    def run(*args):
+        subprocess.run(["git", *args], cwd=tmp_path, check=True, capture_output=True)
+
+    run("init", "-q")
+    run("config", "user.email", "t@t")
+    run("config", "user.name", "t")
+    (tmp_path / "apps/a").mkdir(parents=True)
+    (tmp_path / "apps/a/x.c").write_text('void f(void) { log("old"); }\n')
+    run("add", ".")
+    run("commit", "-qm", "base")
+    base = subprocess.run(["git", "rev-parse", "HEAD"], cwd=tmp_path, capture_output=True, text=True).stdout.strip()
+    monkeypatch.setattr(me, "REPO", tmp_path)
+    monkeypatch.setattr(me, "is_converted", lambda module: True)
+    (tmp_path / "apps/new").mkdir(parents=True)
+    (tmp_path / "apps/new/y.c").write_text('void g(void) { log("brand new"); }\n')
+    run("add", "apps/new/y.c")  # a staged file is status A in git diff, as a committed new module is
+    assert me.module_differences(base) == {}
+    (tmp_path / "apps/a/z.c").write_text('void h(void) { log("added"); }\n')
+    assert me.module_differences(base) == {"apps/a": [("string", '"added"', "+")]}
 
 
 def test_modules_are_found_by_path():
