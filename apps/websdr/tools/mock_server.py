@@ -5,6 +5,7 @@ synthetic complex tone in noise as VRT 49.2 packets, paced in real time (needs `
 
   mock_server.py [--port 8080] [--www DIR] [--rate 1250000] [--tone 125000] [--burst -200000]
                 [--pkt-bytes 1360] [--pkts-per-msg 1] [--restart-ms 0] [--loss-percent 0] [--freeze-after-s S]
+                [--clock-ppm P] [--refuse-tune]
 
 Control (text JSON): tune, rate, gain, start, stop. Each setting change bumps the settings epoch, answers
 {"op":"ack","epoch":N} and sends a context packet carrying it. A context also goes out at connect and
@@ -17,7 +18,11 @@ the radio restarting behind a change (no samples, no packets). --loss-percent P 
 the way a loaded board does: the sample clock, the time stamp and the packet counter advance, nothing is sent,
 and the next packet carries the trailer loss bit. --freeze-after-s S makes the first connection go silent S
 seconds after it opened (TCP stays open, nothing is sent or answered), like a board that lost power; later
-connections are fine."""
+connections are fine.
+--clock-ppm P makes the time stamps run P ppm slow against the wall clock the stream is paced
+by: stream time falls behind wall time by P microseconds per second, as with the crystal drift of a real board
+(use a large P to see it in seconds). --refuse-tune answers every tune with an
+err, like a board that cannot reach the frequency."""
 import argparse
 import asyncio
 import json
@@ -83,7 +88,8 @@ class Session:
         self.base_ps = int(time.time()) * PS
 
     def ts(self, extra=0):
-        sec, ps = divmod(self.base_ps + (self.n0 + extra) * PS // self.rate, PS)
+        stamped = int((self.n0 + extra) * PS / (self.rate * (1 + self.a.clock_ppm / 1e6)))
+        sec, ps = divmod(self.base_ps + stamped, PS)
         return sec, ps
 
     def context(self, changed):
@@ -159,6 +165,8 @@ class Session:
         except (ValueError, KeyError, TypeError):
             return await self.err("bad message")
         if op == "tune":
+            if self.a.refuse_tune:
+                return await self.err("frequency not reachable")
             hz = m.get("hz")
             if not isinstance(hz, (int, float)) or not FMIN <= hz <= FMAX:
                 return await self.err("frequency out of range")
@@ -290,6 +298,8 @@ def parser():
     p.add_argument("--restart-ms", type=int, default=0, help="pause the stream this long after every ack, like the radio restart")
     p.add_argument("--loss-percent", type=float, default=0.0, help="share of messages shed with the loss bit set on the next packet")
     p.add_argument("--freeze-after-s", type=float, default=None, help="the first connection goes silent after this long, TCP stays open")
+    p.add_argument("--clock-ppm", type=float, default=0.0, help="time stamps run this many ppm slow against wall time")
+    p.add_argument("--refuse-tune", action="store_true", help="answer every tune with an err")
     return p
 
 

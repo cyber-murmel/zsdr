@@ -2,9 +2,9 @@
 // Owns the WebSocket to /iq and the wasm core. Every binary message is copied into wasm memory and analysed;
 // finished rows go to the main thread as transferables. Nothing is thinned silently: when the worker is more
 // than LAG_DROP_MS behind the board, a message is parsed but not analysed, and its frames are counted as dropped.
+import { LagMeter } from "./lag.js";
+
 const LAG_DROP_MS = 150;
-// A backlog this long is no queue but a new time base on the board (a restart or a resync): measure again.
-const MAX_BACKLOG_MS = 2000;
 // The board sends a context every second even when stopped (STREAM_CTX_PERIOD_MS), so three seconds of nothing
 // mean a dead link that the socket does not know about yet (power loss, cable, a rebooted board).
 const SILENCE_MS = 3000;
@@ -27,8 +27,8 @@ let last_stats_ms = performance.now();
 let last_samples = 0;
 let messages_dropped = 0;
 let messages_oversize = 0;
-let lag_anchor = null;         // {wall_ms, stream_s, epoch}: wall time and stream time of one accepted message
-let backlog_ms = 0;            // how far behind the board's stream the last message was handled
+const lag = new LagMeter();    // how far behind the board's stream the last message was handled
+let stall_ms = 0;              // test only, see the "stall" command
 let last_heard_ms = performance.now();
 let analysis_delay_ms = 0;     // test only, see the "delay" command
 
@@ -69,36 +69,13 @@ function read_stats() {
 }
 
 function restart_lag_measure() {
-  lag_anchor = null;
-  backlog_ms = 0;
+  lag.reset();
 }
 
-// How far the worker is behind the board's stream. The board stamps its data packets with sample time, and
-// the stream is paced, so a worker that keeps up sees wall time and stream time advance together. Only
-// delay counts: a radio restart after a change or samples the board shed itself move the stream time too,
-// so neither looks like lag. The anchor is taken at the first accepted message of each epoch. Called after
-// a message that carried samples, with the wall time at which it arrived.
+// Called after a message that carried samples, with the wall time at which it arrived. A radio restart after
+// a change or samples the board shed itself move the stream time too, so neither looks like lag.
 function update_backlog(arrival_ms, stats) {
-  const stream_s = stats[STAT_INDEX.stream_time_s];
-  const epoch = stats[STAT_INDEX.epoch];
-  const is_new_time_base = lag_anchor === null || lag_anchor.epoch !== epoch || stream_s < lag_anchor.stream_s;
-  if (is_new_time_base) {
-    lag_anchor = { wall_ms: arrival_ms, stream_s, epoch };
-    backlog_ms = 0;
-    return;
-  }
-  const lag_ms = arrival_ms - lag_anchor.wall_ms - (stream_s - lag_anchor.stream_s) * 1e3;
-  if (lag_ms < 0) {
-    lag_anchor.wall_ms = arrival_ms - (stream_s - lag_anchor.stream_s) * 1e3;   // data came early: no backlog
-    backlog_ms = 0;
-    return;
-  }
-  if (lag_ms > MAX_BACKLOG_MS) {
-    lag_anchor = { wall_ms: arrival_ms, stream_s, epoch };
-    backlog_ms = 0;
-    return;
-  }
-  backlog_ms = lag_ms;
+  lag.update(arrival_ms, stats[STAT_INDEX.stream_time_s], stats[STAT_INDEX.epoch]);
 }
 
 function wait_busy(duration_ms) {
@@ -124,8 +101,10 @@ function handle_binary(buffer) {
     return;
   }
   new Uint8Array(core.memory.buffer, core.input_ptr, buffer.byteLength).set(new Uint8Array(buffer));
+  wait_busy(stall_ms);   // a stall is the browser being busy: it hits whatever message comes next
+  stall_ms = 0;
   const started_ms = performance.now();
-  const behind = backlog_ms > LAG_DROP_MS;
+  const behind = lag.lag_ms > LAG_DROP_MS;
   const samples_before = view_stats()[STAT_INDEX.samples];
   if (!behind) wait_busy(analysis_delay_ms);
   const analyse = behind ? core.exports.zsdr_drop_vrt : core.exports.zsdr_push_vrt;
@@ -158,7 +137,7 @@ function post_stats(now_ms) {
   const stats = read_stats();
   const elapsed_ms = now_ms - last_stats_ms;
   postMessage({ type: "stats", stats, messages_dropped, messages_oversize,
-    busy: Math.min(1, busy_ms / elapsed_ms), msps: (stats.samples - last_samples) / elapsed_ms / 1e3,
+    lag_ms: lag.lag_ms, busy: Math.min(1, busy_ms / elapsed_ms), msps: (stats.samples - last_samples) / elapsed_ms / 1e3,
     buffered_bytes: socket ? socket.bufferedAmount : 0, open: !!socket && socket.readyState === WebSocket.OPEN });
   busy_ms = 0;
   last_stats_ms = now_ms;
@@ -232,6 +211,9 @@ async function handle_command(command) {
     }
     case "delay":
       analysis_delay_ms = command.delay_ms;
+      break;
+    case "stall":
+      stall_ms = command.stall_ms;
       break;
     case "connect":
       want_open = true;

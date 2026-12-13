@@ -21,7 +21,9 @@ const $ = (id) => document.getElementById(id);
 const hook = { ready: false, stats: null, info: null, bins: 0, batches: 0, rows: 0, last_max: null,
   last_mean: null, row_listeners: [], messages_dropped: 0, busy: 0, msps: 0,
   // Test only: the worker busy-waits this long for every message it analyses (not for one it drops).
-  set_analysis_delay_ms: (delay_ms) => worker.postMessage({ cmd: "delay", delay_ms }) };
+  set_analysis_delay_ms: (delay_ms) => worker.postMessage({ cmd: "delay", delay_ms }),
+  // Test only: the worker is busy for this long before it handles the next message, like a stalled browser.
+  stall_worker_ms: (stall_ms) => worker.postMessage({ cmd: "stall", stall_ms }), lag_ms: 0 };
 window.zsdr = hook;
 
 const status_bar = new StatusBar($("status"));
@@ -68,12 +70,20 @@ function report_failure(error) {
   status_bar.show_message(`board: ${error.message}`);
 }
 
-function send_settings() {
-  control.tune(controls.center_hz())
-    .then(() => control.set_rate(controls.rate_hz()))
-    .then(() => control.set_gain(controls.state.gain === "auto" ? "auto" : Number(controls.state.gain)))
-    .then(() => { if (controls.is_running()) control.start(); })
-    .catch(report_failure);
+// Each op stands alone and waits for its ack before the next goes out: a board that refuses one (a frequency it
+// cannot reach) must not keep the others, or the start, from going out. A refusal or a close goes to the status bar.
+async function send_settings() {
+  const gain = controls.state.gain === "auto" ? "auto" : Number(controls.state.gain);
+  const ops = [() => control.tune(controls.center_hz()), () => control.set_rate(controls.rate_hz()),
+    () => control.set_gain(gain)];
+  if (controls.is_running()) ops.push(() => control.start());
+  for (const op of ops) {
+    try {
+      await op();
+    } catch (error) {
+      report_failure(error);
+    }
+  }
 }
 
 function handle_rows(message) {
@@ -99,6 +109,7 @@ function handle_stats(message) {
   hook.messages_dropped = message.messages_dropped;
   hook.messages_oversize = message.messages_oversize;
   hook.busy = message.busy;
+  hook.lag_ms = message.lag_ms;
   hook.msps = message.msps;
   status_bar.update({ stats, connection, msps: message.msps, busy: message.busy,
     messages_dropped: message.messages_dropped, messages_oversize: message.messages_oversize });

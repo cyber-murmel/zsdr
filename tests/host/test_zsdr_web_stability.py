@@ -282,3 +282,48 @@ def test_a_new_fft_size_does_not_leak_vertex_arrays(mock_factory, open_page):
         page.select_option("#fft", size)
         time.sleep(0.5)
     assert page.evaluate("window.__vaos") == baseline
+
+
+DRIFT_PPM = 20000          # 2 percent: the lag of 20 ppm over hours in seconds, 100 ms per 5 s
+DRIFT_RUN_S = 9            # 180 ms of lag against a fixed anchor, above the 150 ms limit
+STALL_MS = 2500            # above the 2 s the old worker took for a new time base
+CATCH_UP_S = 6
+LAG_LIMIT_MS = 150
+
+
+def test_clock_drift_between_board_and_browser_is_not_lag(mock_factory, open_page):
+    mock = mock_factory("--clock-ppm", str(DRIFT_PPM))
+    page = open_page(mock)
+    wait_for_stream(page)
+    time.sleep(DRIFT_RUN_S)
+    assert page.evaluate("window.zsdr.messages_dropped") == 0
+    assert page.evaluate("window.zsdr.lag_ms") < LAG_LIMIT_MS
+    assert not page.errors, page.errors
+
+
+def test_a_stalled_browser_sheds_its_backlog_and_catches_up(mock_factory, open_page):
+    mock = mock_factory()
+    page = open_page(mock)
+    wait_for_stream(page)
+    assert page.evaluate("window.zsdr.messages_dropped") == 0
+    page.evaluate(f"window.zsdr.stall_worker_ms({STALL_MS})")
+    page.wait_for_function("window.zsdr.messages_dropped > 100", timeout=int(CATCH_UP_S * 1000) + STALL_MS)
+    page.wait_for_function(f"window.zsdr.lag_ms < {LAG_LIMIT_MS} && window.zsdr.busy < 0.9", timeout=CATCH_UP_S * 1000)
+    dropped = page.evaluate("window.zsdr.messages_dropped")
+    time.sleep(1.5)
+    assert page.evaluate("window.zsdr.messages_dropped") == dropped, "still dropping after the catch up"
+    assert_analysis_advances(page)
+
+
+def test_a_refused_tune_does_not_keep_the_stream_from_starting(mock_factory, open_page):
+    mock = mock_factory("--refuse-tune")
+    page = open_page(mock)
+    wait_for_stream(page)
+    page.wait_for_function("document.getElementById('status-message').textContent.includes('board:')", timeout=5000)
+    mock.stop()
+    page.wait_for_function("document.getElementById('status-connection').textContent.includes('closed')",
+                           timeout=10000)
+    mock.start()
+    page.wait_for_function("window.zsdr.stats.frames_analysed > 0", timeout=15000)
+    assert_analysis_advances(page)
+    assert not page.errors, page.errors
