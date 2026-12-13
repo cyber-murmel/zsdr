@@ -346,6 +346,10 @@ def test_the_wheel_does_nothing_on_a_box_that_has_no_focus(mock_url, open_page):
 NARROW_WIDTH_PX = 600
 
 
+LAYOUT_SETTLE_TRIES = 20
+LAYOUT_SETTLE_MS = 100
+
+
 def test_controls_and_status_wrap_in_a_narrow_window(mock_url, open_page):
     page, errors = open_page(mock_url)
     wait_for_stream(page)
@@ -355,12 +359,16 @@ def test_controls_and_status_wrap_in_a_narrow_window(mock_url, open_page):
     page.evaluate("window.zsdr.qt_set_status(Array(40).fill('a long message of words').join(' '))")
     page.wait_for_function("window.zsdr.qt_layout().some((item) => item.name === 'statusMessage' "
                            "&& item.height > 40)", timeout=10000)   # it wrapped into lines
-    items = page.evaluate("window.zsdr.qt_layout()")
-    names = {item["name"] for item in items}
-    assert {"freq", "dbMax", "bandZigbee", "statusField", "statusMessage"} <= names
-    margin = next(item["x"] for item in items if item["name"] == "controls")
-    right_edge = NARROW_WIDTH_PX - margin   # the content ends at the margin, as it starts at it
-    outside = [item for item in items if item["x"] < margin - 0.5 or item["x"] + item["width"] > right_edge + 0.5]
+    for _ in range(LAYOUT_SETTLE_TRIES):   # the Flow places its items a frame after the Text found its width
+        items = page.evaluate("window.zsdr.qt_layout()")
+        names = {item["name"] for item in items}
+        assert {"freq", "dbMax", "bandZigbee", "statusField", "statusMessage"} <= names
+        margin = next(item["x"] for item in items if item["name"] == "controls")
+        right_edge = NARROW_WIDTH_PX - margin   # the content ends at the margin, as it starts at it
+        outside = [item for item in items if item["x"] < margin - 0.5 or item["x"] + item["width"] > right_edge + 0.5]
+        if not outside:
+            break
+        page.wait_for_timeout(LAYOUT_SETTLE_MS)
     assert outside == []
     assert errors == []
 
@@ -532,7 +540,10 @@ LOSE_THE_CONTEXT = """async (gap_ms) => {
 def test_a_lost_webgl_context_is_rebuilt(mock_url, open_page):
     page, errors = open_page(mock_url)
     wait_for_stream(page)
-    page.evaluate(LOSE_THE_CONTEXT, CONTEXT_LOSS_GAP_MS)
+    page.evaluate("window.__old_document = true")   # a marker that only the document before the loss has
+    with page.expect_navigation(timeout=LOAD_TIMEOUT_MS):   # the restore reloads the page
+        page.evaluate(LOSE_THE_CONTEXT, CONTEXT_LOSS_GAP_MS)
+    assert page.evaluate("window.__old_document") is None
     page.wait_for_function("window.zsdr && window.zsdr.qt_drawn_rows > 50", timeout=LOAD_TIMEOUT_MS)   # rows are drawn
     assert not page.evaluate(f"({QT_GL})().isContextLost()")
     distances = column_distances(screenshot(page), WATERFALL_TOP_PX, WATERFALL_ROWS_PX)

@@ -216,6 +216,8 @@ The tests read and drive the page through `window.zsdr`, the same object the JS 
 
 ### One thread only
 
+If the browser takes the WebGL context away (a GPU reset, a long time in the background), Qt's scene graph does not rebuild its resources. The loader cancels the lost event and, when the context is restored, closes the board connection and reloads the page. The settings in the hash survive; the zoom and pan, the pause, the max-hold and the waterfall history do not.
+
 The Qt page runs single-threaded, and so does its Qt build. The board serves its page over plain `http://<ip>`, which is not a secure context. Browsers expose `SharedArrayBuffer` only to secure, cross-origin isolated contexts, so there are no wasm threads. Qt's own work (QML, scene graph) shares the main thread of the page. The rx and DSP workers are ordinary Web Workers and need no `SharedArrayBuffer`.
 
 ### Download size

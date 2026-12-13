@@ -6,7 +6,6 @@ import { run_gpu_check, gpu_without_webgl2, describe_missing_webgl2 } from "./gp
 
 const INFO_RETRY_FIRST_MS = 1000;
 const INFO_RETRY_MAX_MS = 8000;
-const CANVAS_POLL_MS = 100;
 const DEFAULT_SETTINGS = { fft_size: 1024, window: 1, rows_per_s: 60 };
 const DEFAULT_RATE_SPS = 1250000;
 const SUPPORTED_MAJOR = "1";
@@ -151,7 +150,10 @@ function handle_worker_message({ data: message }) {
       break;
     case "ctl": call_qt("zsdr_on_ctl", message.message); break;
     case "open": call_qt("zsdr_on_open"); break;
-    case "closed": call_qt("zsdr_on_closed", message.replaced); break;
+    case "closed":
+      call_qt("zsdr_on_closed", message.replaced);
+      board_closed?.();
+      break;
     case "error": call_qt("zsdr_on_error", message.text); break;
   }
 }
@@ -203,26 +205,35 @@ function start_workers(info) {
 // Qt's scene graph does not rebuild its GL resources when the browser takes the context away (a GPU reset, a tab
 // that was in the background): after the restore it fails to compile its shaders again and again. So the restore
 // starts the page again: the hash holds the settings, and the board streams again. The lost event is cancelled, or
-// the browser never restores the context.
-function qt_canvas(screen) {
-  const roots = [screen, ...[...screen.querySelectorAll("*")].map((node) => node.shadowRoot).filter(Boolean)];
-  return roots.map((root) => root.querySelector("canvas")).find(Boolean);
+// the browser never restores the context. Neither event bubbles, and Qt's canvas sits in a shadow root, so the
+// listeners go on the canvas itself, from the moment it asks for its context.
+const BOARD_CLOSE_WAIT_MS = 1000;
+let board_closed = null;   // called when the rx worker reports its socket closed
+
+function restart_page() {
+  const reload = () => location.reload();
+  board_closed = reload;
+  setTimeout(reload, BOARD_CLOSE_WAIT_MS);   // there is no "closed" message when the socket was not open
+  rx_worker.postMessage({ cmd: "close" });   // the board sees a close, not an eviction by the next connection
 }
 
-function reload_when_the_context_comes_back(screen) {
-  const canvas = qt_canvas(screen);
-  if (canvas === undefined) {
-    setTimeout(reload_when_the_context_comes_back, CANVAS_POLL_MS, screen);   // Qt makes the canvas when it starts
-    return;
-  }
-  canvas.addEventListener("webglcontextlost", (event) => event.preventDefault());
-  canvas.addEventListener("webglcontextrestored", () => location.reload());
+function watch_the_context_of_canvases() {
+  const get_context = HTMLCanvasElement.prototype.getContext;
+  const watched = new WeakSet();
+  HTMLCanvasElement.prototype.getContext = function (kind, ...rest) {
+    if (kind === "webgl2" && !watched.has(this)) {
+      watched.add(this);
+      this.addEventListener("webglcontextlost", (event) => event.preventDefault());
+      this.addEventListener("webglcontextrestored", restart_page);
+    }
+    return get_context.call(this, kind, ...rest);
+  };
 }
 
 async function load_qt() {
   const screen = document.getElementById("screen");
+  watch_the_context_of_canvases();
   qt_module = await qtLoad({ qt: { entryFunction: window.zsdr_qt_entry, containerElements: [screen] } });
-  reload_when_the_context_comes_back(screen);
   for (const [name, args] of pending.splice(0)) qt_module[name](...args);
 }
 

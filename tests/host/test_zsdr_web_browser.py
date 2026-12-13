@@ -450,7 +450,7 @@ def test_gpu_hint_missing_webgl2_is_said_with_the_command_line(open_gpu_page):
     page = open_gpu_page(GL_ARGS, init_script=NO_WEBGL2, ready=WEBGL2_MESSAGE)
     assert page.evaluate("window.zsdr.gpu.webgl_renderer") is None
     text = page.locator("#status-message").inner_text()
-    assert f"chromium {VULKAN_FLAG}" in text and "chrome://gpu" in text, text
+    assert text.startswith("Cannot start:") and f"chromium {VULKAN_FLAG}" in text and "chrome://gpu" in text, text
 
 
 def test_gpu_hint_another_start_error_gives_no_gpu_advice(open_gpu_page):
