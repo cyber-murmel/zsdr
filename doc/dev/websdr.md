@@ -128,6 +128,19 @@ Numbers are measured (M) on one CoreBoard on 2026-12-10 against a Linux host ove
 
 The ceiling is the TCP send path, not the radio. The CPU is not saturated (cpu0 83 % idle, cpu1 36 % busy at 2.5 MS/s requested). The Zephyr TCP connection lock serializes about 400 us per segment (M): the sender takes about 307 us (copy into the send queue 51, copy for the segment 30, software checksum 43, Ethernet send 92, other about 74) and each ACK about 95 us. The receive thread waits about 416 us per ACK on that lock, so the MAC misses ACKs.
 
+### Rates up to 20 MS/s
+
+`/info` offers 640 kS/s to 5 MS/s (ten steps) and 8, 10, 16 and 20 MS/s. Measured (M) on the board cb1, 60 s each, link 1 Gbit/s full duplex:
+
+| Rate | Result |
+|---|---|
+| 8 and 10 MS/s | clean (M) |
+| 16 MS/s | clean (M), 0 to 1 loss flags per 60 s |
+| 20 MS/s | 99 % delivered, 54 to 72 loss flags per minute (M), accepted |
+| 40 MS/s requested | plateaus near 19 MS/s (M), both cores saturated: not offered |
+
+The link is not the limit: the CPU of the `ws_radio` thread is. At 20 MS/s the page's FFT sees the same frames per second as before, so its cost does not grow with the rate.
+
 ### Acceptance margins
 
 The stream checks (`tests/host/test_websdr_browser.py`, `tests/host/test_websdr_stream.py`, constants in `tests/host/websdr_margins.py`) pass a run when the delivered rate is within `max(rel * requested, abs)` and loss flags and counter gaps (counted separately) each stay within `abs + rel * packets`.
