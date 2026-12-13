@@ -1492,6 +1492,7 @@ void app_usb_dfu_prepare(void)
 static void reboot_handler(struct k_work *work)
 {
 	ARG_UNUSED(work);
+	LOG_INF("rebooting now");
 	sys_reboot(SYS_REBOOT_WARM);
 }
 static K_WORK_DELAYABLE_DEFINE(reboot_work, reboot_handler);
@@ -1522,6 +1523,7 @@ static void jobs_shut(void)
 
 static void reboot_into(const char *name)
 {
+	LOG_INF("rebooting into %s in %d ms", name, REBOOT_DELAY_MS);
 	jobs_shut();
 	request.magic = REQUEST_MAGIC;
 	strncpy(request.name, name, sizeof(request.name) - 1);
@@ -1775,11 +1777,16 @@ static int multiapp_switch(const struct multiapp_embedded *app)
  * Whether going from what runs to @p app needs no reboot: the USB descriptors and the classes
  * the host registered stay as they were (the same profile; the drive, which the PC may hold, is the
  * host's and stays up through the switch, except where the app brought its own disks), and nobody
- * wants the console, which the shell gives up for good.
+ * wants the console, which the shell gives up for good. When it does, *@p why says what forces the reboot.
  */
-static bool switch_ok(const struct multiapp_embedded *app)
+static bool switch_ok(const struct multiapp_embedded *app, const char **why)
 {
-	if (app->console || !usb_profile_fits(app)) {
+	if (app->console) {
+		*why = "the app wants the console";
+		return false;
+	}
+	if (!usb_profile_fits(app)) {
+		*why = "the USB profile does not fit";
 		return false;
 	}
 #if defined(CONFIG_SOC_SERIES_ESP32S31)
@@ -1791,12 +1798,21 @@ static bool switch_ok(const struct multiapp_embedded *app)
 	 * decides the same; this keeps it so if an app with the same classes gets the flag.
 	 */
 	if (!BANK2_FIXED && bank2_held != app->bank2) {
+		*why = "the capture bank changes hands";
 		return false;
 	}
 #endif
-	if (loaded != NULL && (loaded_def == NULL || loaded_def->console ||
-			       (usb_profile & MULTIAPP_USB_OWN_DISKS) != 0U)) {
-		/* No def: an app that failed to unload, which only a reboot replaces. */
+	if (loaded != NULL && loaded_def == NULL) {
+		/* An app that failed to unload, which only a reboot replaces. */
+		*why = "the running app failed to unload";
+		return false;
+	}
+	if (loaded != NULL && loaded_def->console) {
+		*why = "the running app has the console";
+		return false;
+	}
+	if (loaded != NULL && (usb_profile & MULTIAPP_USB_OWN_DISKS) != 0U) {
+		*why = "the running app has its own USB disks";
 		return false;
 	}
 	return true;
@@ -1814,7 +1830,9 @@ static int request_now(const char *name)
 		return -EINVAL;
 	}
 #if defined(CONFIG_MULTIAPP_UNLOAD)
-	if (switch_ok(app)) {
+	const char *why = "";
+
+	if (switch_ok(app, &why)) {
 		int ret;
 
 		/*
@@ -1830,6 +1848,8 @@ static int request_now(const char *name)
 			return 0;
 		}
 		LOG_ERR("%s: switching in place failed (%d), rebooting into it", name, ret);
+	} else {
+		LOG_INF("%s: no switch in place (%s)", name, why);
 	}
 #else
 	if (loaded == NULL && usb_profile_fits(app) && (!app->area || area_app == app) &&
@@ -1850,6 +1870,7 @@ static int request_now(const char *name)
 /* A plain stop that failed leaves a half-unloaded app: only a reboot (into no app) clears it. */
 static void reboot_into_none(void)
 {
+	LOG_INF("rebooting into no app in %d ms", REBOOT_DELAY_MS);
 	jobs_shut();
 	request.magic = 0;
 	k_work_schedule(&reboot_work, K_MSEC(REBOOT_DELAY_MS));

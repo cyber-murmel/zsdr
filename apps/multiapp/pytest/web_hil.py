@@ -160,6 +160,19 @@ def web_stream_verdict(rate_sps, summary, min_delivery=0.98):
     return "; ".join(problems)
 
 
+def paused_stream_verdict(rate_sps, summary, seconds, pause_s):
+    """The empty string when a probe of `seconds` that was stopped for pause_s kept its connection and was fed again
+    after: ws_probe ends `seconds` + 3 s after it started, and a stream that went on after the pause delivers about
+    (seconds + 3 - pause_s) / (seconds + 3) of the rate on average, one that ended at the pause only 3 s of it; the
+    limit is half of the first."""
+    if summary is None:
+        return "no summary: the connection ended"
+    wanted_msps = 0.5 * rate_sps / 1e6 * (seconds - pause_s) / seconds
+    if summary["msps"] < wanted_msps:
+        return f"averaged {summary['msps']:.3f} MS/s, at least {wanted_msps:.3f} when the stream goes on after the pause"
+    return ""
+
+
 def app_states(apps_json):
     """{name: state} of the body of GET /apps."""
     return {app["name"]: app["state"] for app in json.loads(apps_json)["apps"]}
@@ -191,13 +204,14 @@ class Board:
         except OSError as error:
             return 0, str(error)
 
-    def download(self, path, limit_s):
-        """(status, body) of a GET with a limit of limit_s seconds for the whole body; status 0 on an error."""
+    def download(self, path, limit_s, stop=None):
+        """(status, body) of a GET with a limit of limit_s seconds for the whole body; status 0 on an error or when
+        the threading.Event `stop` is set."""
         deadline = time.monotonic() + limit_s
         try:
             with urllib.request.urlopen(f"http://{self.host}{path}", timeout=10.0) as reply:
                 body = bytearray()
-                while time.monotonic() < deadline:
+                while time.monotonic() < deadline and not (stop is not None and stop.is_set()):
                     chunk = reply.read(65536)
                     if not chunk:
                         return reply.status, bytes(body)
@@ -279,6 +293,37 @@ class StatePoller:
         self._stop.set()
         self._thread.join()
         return self._states
+
+
+class PageLoader:
+    """Fetches every file of the page again and again from a thread of its own, as a browser that reloads."""
+
+    def __init__(self, board, sizes, directory="/zsdr-web", file_limit_s=120):
+        self._board, self._sizes, self._directory, self._file_limit_s = board, sizes, directory, file_limit_s
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._loop)
+        self.files_done = 0
+        self.problems = []
+
+    def _loop(self):
+        while not self._stop.is_set():
+            for name, size in sorted(self._sizes.items(), key=lambda item: item[1]):
+                status, body = self._board.download(f"{self._directory}/{name}", self._file_limit_s, self._stop)
+                if self._stop.is_set():
+                    return
+                if (status, len(body)) == (200, size):
+                    self.files_done += 1
+                else:
+                    self.problems.append((name, status, len(body), size))
+
+    def start(self):
+        self._thread.start()
+
+    def finish(self):
+        """Ends the loop; (files fetched whole, [(name, status, got, wanted)] of the files that failed)."""
+        self._stop.set()
+        self._thread.join()
+        return self.files_done, self.problems
 
 
 def only_runs(apps, name):
@@ -395,6 +440,10 @@ class Client:
         """The process stops reading: its sockets stay open and unanswered."""
         self.signal_group(signal.SIGSTOP)
 
+    def thaw(self):
+        """A frozen process reads again."""
+        self.signal_group(signal.SIGCONT)
+
     def finish(self):
         self.signal_group(signal.SIGCONT)
         self.vanish()
@@ -404,8 +453,10 @@ class Client:
         return Path(self.log_path).read_text(errors="replace")
 
 
-def web_client_argv(host, rate_sps, seconds):
-    return [sys.executable, str(WS_PROBE), f"ws://{host}/zsdr-web/iq", str(seconds), str(int(rate_sps))]
+def web_client_argv(host, rate_sps, seconds, recv_limit_s=None):
+    """ws_probe; recv_limit_s is the silence it accepts (its default 5 s ends a probe that was frozen for longer)."""
+    argv = [sys.executable, str(WS_PROBE), f"ws://{host}/zsdr-web/iq", str(seconds), str(int(rate_sps))]
+    return argv + [str(recv_limit_s)] if recv_limit_s is not None else argv
 
 
 def vrt_client_argv(vrt_udp, host, rate_sps, seconds):

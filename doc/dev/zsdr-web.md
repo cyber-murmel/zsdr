@@ -140,7 +140,7 @@ Control frames are JSON text on the same socket. Each valid frame is acknowledge
 | `{"op":"start"}`, `{"op":"stop"}` | ack |
 | anything out of range or unknown | `{"op":"err","msg":"..."}` |
 
-The ack is sent before the context of the new settings. Only one client holds the stream at a time: a new connection replaces the one that holds it, which gets the close code 4001 (`replaced`). A client that is alive but no longer reads (a stopped process, a frozen background tab) keeps its TCP window shut: when data waits and the window stays shut for 10 s, the ring sender closes the connection through the normal close path (`RT_ZERO_WINDOW_MS`, `src/ring_tcp.c`), so a reader paused for a few seconds is kept. <!-- term-ok -->
+The ack is sent before the context of the new settings. Only one client holds the stream at a time: a new connection replaces the one that holds it. The old client gets the close code 4001 (`replaced`) only if it still reads: the close frame is sent without blocking and dropped after 200 ms (`CLOSE_SEND_MS`, `src/stream.c`), so a frozen client never sees it. A client that is alive but no longer reads (a stopped process, a frozen background tab) keeps its TCP window shut: when data waits and the window stays shut for 10 s (`RT_ZERO_WINDOW_MS`, `src/ring_tcp.c`), the ring sender aborts the connection (`net_tcp_ext_abort`, `src/ring.c`): the peer gets a reset, no close frame. A reader paused for a few seconds is kept. <!-- term-ok -->
 
 ## Throughput
 

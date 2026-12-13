@@ -3,8 +3,10 @@
 """Probe the zsdr-web /iq stream: set rate, tune, gain, start; count messages, bytes, delivered rate,
 stream counter gaps, VRT trailer loss flags and context packets for N seconds.
 
-  ws_probe.py ws://HOST/zsdr-web/iq [SECS] [RATE_SPS]    (apps/multiapp; the app must run)
-  ws_probe.py ws://HOST/iq [SECS] [RATE_SPS]             (the firmware apps/zsdr-web)
+  ws_probe.py ws://HOST/zsdr-web/iq [SECS] [RATE_SPS] [RECV_S]    (apps/multiapp; the app must run)
+  ws_probe.py ws://HOST/iq [SECS] [RATE_SPS] [RECV_S]             (the firmware apps/zsdr-web)
+
+RECV_S (default 5) is the silence in seconds after which the probe gives up.
 
 The last output line is the summary (bench scripts take it with tail -1). New fields are appended at its end:
   packets N gapat [[idx, sec], ...] lossat [[idx, sec], ...]   (first 10 each; idx counts data packets, sec since the first one)."""
@@ -42,7 +44,7 @@ def normalize_url(url):
     return url + "iq" if path.endswith("/") else url
 
 
-async def probe_async(url, secs=10, rate=2000000, hz=2437000000, log=None):
+async def probe_async(url, secs=10, rate=2000000, hz=2437000000, log=None, recv_s=5):
     import websockets
     r = dict(msgs=0, bytes=0, samples=0, gaps=0, lost=0, ctx=0, packets=0, gap_at=[], loss_at=[], texts=[],
              msps=0.0, dt=0.0)
@@ -52,7 +54,7 @@ async def probe_async(url, secs=10, rate=2000000, hz=2437000000, log=None):
         last = t0 = None
         end = time.time() + secs + 3
         while time.time() < end:
-            m = await asyncio.wait_for(ws.recv(), 5)
+            m = await asyncio.wait_for(ws.recv(), recv_s)
             if isinstance(m, str):
                 r["texts"].append(m)
                 continue
@@ -101,7 +103,8 @@ def main(argv):
     url = argv[1]
     secs = float(argv[2]) if len(argv) > 2 else 10
     rate = int(argv[3]) if len(argv) > 3 else 2000000
-    r = probe(url, secs, rate, log=print)
+    recv_s = float(argv[4]) if len(argv) > 4 else 5
+    r = probe(url, secs, rate, log=print, recv_s=recv_s)
     print("texts", r["texts"][:6])
     print(summary(r))
 

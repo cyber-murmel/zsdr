@@ -2,6 +2,7 @@
 """The parsers and limits of the desk scenario of the web build (apps/multiapp/pytest/web_hil.py), without a board."""
 import importlib.util
 import json
+import time
 from pathlib import Path
 
 MODULE = Path(__file__).parents[2] / "apps/multiapp/pytest/web_hil.py"
@@ -124,3 +125,53 @@ def test_the_forced_hang_limits_are_the_kconfig_timeouts():
         block = kconfig.split(f"config {symbol}\n")[1]
         default_ms = int(block.split("default ", 1)[1].split()[0])
         assert hil.WDT_TIMEOUT_S[channel] * 1000 == default_ms, channel
+
+
+def test_a_probe_that_went_on_after_its_pause_passes_and_one_that_ended_at_it_fails():
+    # 20 s probe, 6 s pause, 4 MS/s: going on averages about 3 MS/s, ending at the pause about 0.5
+    assert hil.paused_stream_verdict(4_000_000, {"msps": 3.0}, 20, 6) == ""
+    assert "pause" in hil.paused_stream_verdict(4_000_000, {"msps": 0.5}, 20, 6)
+    assert "ended" in hil.paused_stream_verdict(4_000_000, None, 20, 6)
+
+
+def test_the_web_client_argument_for_the_silence_it_accepts_is_optional():
+    assert hil.web_client_argv("h", 4e6, 10)[-2:] == ["10", "4000000"]
+    assert hil.web_client_argv("h", 4e6, 10, recv_limit_s=16)[-1] == "16"
+
+
+class FakeBoard:
+    """download() of a board that serves every file whole except those named in `broken`."""
+
+    def __init__(self, sizes, broken=()):
+        self.sizes, self.broken, self.asked = sizes, set(broken), []
+
+    def download(self, path, limit_s, stop=None):
+        name = path.rsplit("/", 1)[1]
+        self.asked.append(name)
+        if name in self.broken:
+            return 200, b"x"
+        return 200, b"x" * self.sizes[name]
+
+
+def run_loader(board, sizes, rounds):
+    loader = hil.PageLoader(board, sizes)
+    loader.start()
+    while len(board.asked) < rounds * len(sizes):
+        time.sleep(0.01)
+    return loader.finish()
+
+
+def test_the_page_loader_counts_whole_files_and_names_the_short_ones():
+    sizes = {"a": 3, "b": 5}
+    done, problems = run_loader(FakeBoard(sizes, broken=["b"]), sizes, 2)
+    assert done >= 2 and {problem[0] for problem in problems} == {"b"}
+    assert problems[0] == ("b", 200, 1, 5)
+
+
+def test_the_page_loader_does_not_count_a_file_that_the_stop_cut_off():
+    sizes = {"a": 3}
+    board = FakeBoard(sizes)
+    loader = hil.PageLoader(board, sizes)
+    loader._stop.set()
+    loader.start()
+    assert loader.finish() == (0, [])

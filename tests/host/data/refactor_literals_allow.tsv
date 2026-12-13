@@ -1009,3 +1009,13 @@ cd75f756	apps/ubertooth	#include "../../../tests/unit/ubertooth/src/txref.h"	The
 73c4c5180342	apps/multiapp	#include <zephyr/drivers/watchdog.h>	The watchdog sources of the web build (watchdog.c, wdtcore.h), new with it: no output text
 73c4c5180342	apps/multiapp	#include <zephyr/task_wdt/task_wdt.h>	The watchdog sources of the web build (watchdog.c, wdtcore.h), new with it: no output text
 73c4c5180342	apps/multiapp	"http probe failed at step %d, errno %d"	The watchdog sources of the web build (watchdog.c, wdtcore.h), new with it: no output text
+73c4c5180342	apps/multiapp	"%s: no switch in place (%s)"	Log text that says why a switch or reboot happens (apps.c switch_ok, reboot_into), new with the reboot reasons on the console
+73c4c5180342	apps/multiapp	"rebooting into %s in %d ms"	Log text that says why a switch or reboot happens (apps.c switch_ok, reboot_into), new with the reboot reasons on the console
+73c4c5180342	apps/multiapp	"rebooting into no app in %d ms"	Log text that says why a switch or reboot happens (apps.c switch_ok, reboot_into), new with the reboot reasons on the console
+73c4c5180342	apps/multiapp	"rebooting now"	Log text that says why a switch or reboot happens (apps.c switch_ok, reboot_into), new with the reboot reasons on the console
+73c4c5180342	apps/multiapp	"the USB profile does not fit"	Log text that says why a switch or reboot happens (apps.c switch_ok, reboot_into), new with the reboot reasons on the console
+73c4c5180342	apps/multiapp	"the app wants the console"	Log text that says why a switch or reboot happens (apps.c switch_ok, reboot_into), new with the reboot reasons on the console
+73c4c5180342	apps/multiapp	"the capture bank changes hands"	Log text that says why a switch or reboot happens (apps.c switch_ok, reboot_into), new with the reboot reasons on the console
+73c4c5180342	apps/multiapp	"the running app failed to unload"	Log text that says why a switch or reboot happens (apps.c switch_ok, reboot_into), new with the reboot reasons on the console
+73c4c5180342	apps/multiapp	"the running app has its own USB disks"	Log text that says why a switch or reboot happens (apps.c switch_ok, reboot_into), new with the reboot reasons on the console
+73c4c5180342	apps/multiapp	"the running app has the console"	Log text that says why a switch or reboot happens (apps.c switch_ok, reboot_into), new with the reboot reasons on the console

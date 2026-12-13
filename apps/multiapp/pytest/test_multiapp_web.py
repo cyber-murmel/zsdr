@@ -28,6 +28,10 @@ SWITCHES = 50
 BACKGROUND_STREAM_S = 600
 BACKGROUND_RATE_SPS = 8_000_000
 CLIENT_START_LIMIT_S = 20.0
+REPLACE_STREAM_S = 10
+PAUSE_S = 6
+PAUSE_RATE_SPS = 4_000_000
+PAUSE_STREAM_S = 20
 
 pytestmark = pytest.mark.skipif(HOST is None, reason="ZSDR_HIL_HOST (the board's address) is not set")
 
@@ -170,6 +174,52 @@ def test_zsdr_web_is_free_again_after_its_client_stops_reading(idle_board, clien
     assert board.switch(hil.APP_VRT, force=False) is not None
 
 
+def test_zsdr_web_serves_a_new_client_while_the_old_one_is_frozen(idle_board, console, clients):
+    """e342af47: the close to a replaced client whose window is shut used to spin on CPU 0 (the websocket's sendmsg_all
+    never looks at its deadline when poll() says ready) and hang the board. Now the new client gets the stream at
+    once, the uptime keeps rising and the console shows no boot."""
+    board = idle_board
+    assert board.switch(hil.APP_WEB) is not None
+    old = clients(hil.web_client_argv(HOST, 10_000_000, 60))
+    assert board.wait_for(lambda apps: apps[hil.APP_WEB]["in_use"], CLIENT_START_LIMIT_S) is not None, old.output()
+    time.sleep(2)
+    before = console.snapshot()
+    mark = console.mark()
+    old.freeze()
+    time.sleep(1)
+    new = clients(hil.web_client_argv(HOST, 4_000_000, REPLACE_STREAM_S))
+    new.process.wait(timeout=hil.SWITCH_LIMIT_S)
+    summary = hil.parse_probe_summary(new.output())
+    print(f"new client after the replace: {summary}")
+    assert summary is not None, new.output()
+    assert hil.web_stream_verdict(4_000_000, summary, min_delivery=0.8) == "", (summary, new.output())
+    after = console.snapshot()
+    shell_text = console.text_since(mark)
+    assert after.uptime_ms > before.uptime_ms, f"uptime {before.uptime_ms} -> {after.uptime_ms} ms: a reset"
+    assert not hil.saw_boot(shell_text), shell_text[-400:]
+
+
+def test_zsdr_web_keeps_a_reader_that_pauses_for_six_seconds(idle_board, console, clients):
+    """A reader that stops for less than RT_ZERO_WINDOW_MS (10 s) keeps its connection and is served on it after."""
+    board = idle_board
+    assert board.switch(hil.APP_WEB) is not None
+    client = clients(hil.web_client_argv(HOST, PAUSE_RATE_SPS, PAUSE_STREAM_S, recv_limit_s=PAUSE_S + 10))
+    assert board.wait_for(lambda apps: apps[hil.APP_WEB]["in_use"], CLIENT_START_LIMIT_S) is not None, client.output()
+    time.sleep(3)
+    mark = console.mark()
+    client.freeze()
+    time.sleep(PAUSE_S)
+    still_in_use = board.apps()[hil.APP_WEB]["in_use"]
+    client.thaw()
+    client.process.wait(timeout=PAUSE_STREAM_S + 30)
+    summary = hil.parse_probe_summary(client.output())
+    print(f"paused {PAUSE_S} s: {summary}")
+    assert still_in_use, "the board let go of the paused reader"
+    verdict = hil.paused_stream_verdict(PAUSE_RATE_SPS, summary, PAUSE_STREAM_S, PAUSE_S)
+    assert verdict == "", (verdict, client.output())
+    assert "peer gone" not in console.text_since(mark)
+
+
 # ---- 4. A start during a disk command ----
 
 DISK_COPY_SOURCE = "/USB:/www/zsdr-web"
@@ -262,11 +312,27 @@ def test_zsdr_web_stream_is_lossless(idle_board, clients, rate_sps):
     assert hil.web_stream_verdict(rate_sps, summary) == "", (hil.web_stream_verdict(rate_sps, summary), client.output())
 
 
+@pytest.mark.parametrize("page_loads", [False, True], ids=["alone", "with_page_loads"])
 @pytest.mark.parametrize("rate_sps", [8_000_000, 20_000_000, 40_000_000])
-def test_vrt_stream_stays_within_its_loss_limit(idle_board, clients, vrt_udp, rate_sps):
+def test_vrt_stream_stays_within_its_loss_limit(idle_board, console, clients, vrt_udp, rate_sps, page_loads):
+    """Also while a browser fetches the page again and again (the web server's thread shares the CPU with the stream)."""
     assert idle_board.switch(hil.APP_VRT) is not None
+    loader = None
+    if page_loads:
+        sizes = listing_sizes(console, DISK_COPY_SOURCE)
+        assert sizes, f"no page in {DISK_COPY_SOURCE}: is the stick in?"
+        loader = hil.PageLoader(idle_board, sizes)
+        loader.start()
     client = clients(hil.vrt_client_argv(vrt_udp, HOST, rate_sps, STREAM_S))
-    client.process.wait(timeout=STREAM_S + 60)
+    try:
+        client.process.wait(timeout=STREAM_S + 60)
+    finally:
+        if loader:
+            files_done, problems = loader.finish()
+    if loader:
+        print(f"page loads during the stream: {files_done} files whole, problems {problems}")
+        assert not problems, problems
+        assert files_done > 0, "the page did not load during the stream"
     summary = hil.parse_vrt_udp_summary(client.output())
     assert summary is not None, client.output()
     print(f"vrt_49_2 {rate_sps / 1e6:.0f} MS/s {STREAM_S} s: {summary} lost {hil.lost_fraction(summary) * 100:.5f} %")
