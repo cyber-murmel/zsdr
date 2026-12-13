@@ -282,6 +282,15 @@ def test_set_freq_mhz_hook_clamps_to_the_boards_range(mock_url, open_page):
     assert page.evaluate("window.zsdr.qt_freq_mhz") == 2900
 
 
+def test_the_max_hold_is_cleared_by_a_retune_and_by_a_rate_change(mock_url, open_page):
+    page, _ = open_page(mock_url)
+    wait_for_stream(page)
+    for change in ("window.zsdr.set_freq_mhz(2450)", "window.zsdr.configure({ rate: 2000000 })"):
+        resets = page.evaluate("window.zsdr.qt_hold_resets")
+        page.evaluate(change)
+        page.wait_for_function(f"window.zsdr.qt_hold_resets > {resets}", timeout=10000)
+
+
 def test_stop_and_start_reach_the_board(mock_url, open_page):
     page, _ = open_page(mock_url)
     wait_for_stream(page)

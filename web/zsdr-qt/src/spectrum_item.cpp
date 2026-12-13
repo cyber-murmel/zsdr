@@ -151,6 +151,7 @@ void SpectrumItem::componentComplete()
     Bridge *bridge = Bridge::instance();
     connect(bridge, &Bridge::rowsReceived, this, &SpectrumItem::takeRows);
     connect(bridge, &Bridge::binsChanged, this, [this, bridge] { resetTraces(bridge->bins()); });
+    connect(bridge, &Bridge::contextChanged, this, &SpectrumItem::resetHold);
     resetTraces(bridge->bins());
 }
 
@@ -165,6 +166,7 @@ void SpectrumItem::resetTraces(int bins)
 void SpectrumItem::resetHold()
 {
     std::fill(m_hold_db.begin(), m_hold_db.end(), NO_SIGNAL_DB);
+    Bridge::instance()->countHoldReset();
     update();
 }
 

@@ -105,6 +105,8 @@ public:
     // One measurement of the display refresh rate; the best of them counts, a busy loop only measures too slow.
     void onDisplayHz(double hertz);
     void judgePendingProbe();
+    // The spectrum cleared its max-hold (window.zsdr.qt_hold_resets counts them).
+    void countHoldReset();
     // Time spent in an entry point from JS, for the busy share of the load window.
     void noteWork(double duration_ms) { m_load.noteWork(duration_ms); }
     void onError(const QString &text);
@@ -122,6 +124,7 @@ signals:
     void statusChanged();
     void rowsChanged();
     void binsChanged();
+    void contextChanged();   // a new epoch of the board: frequency or rate changed
     void rowPeriodChanged();
     void pausedChanged();
     void colormapChanged();

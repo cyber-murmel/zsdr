@@ -385,6 +385,12 @@ void Bridge::noteContext(const QVariantMap &stats)
         return;
     m_last_epoch = epoch;
     m_axis.setSignal(stats.value("freq_hz").toDouble(), stats.value("rate_hz").toDouble());
+    emit contextChanged();
+}
+
+void Bridge::countHoldReset()
+{
+    hook().set("qt_hold_resets", hook()["qt_hold_resets"].as<int>() + 1);
 }
 
 void Bridge::setConnection(const QString &connection)
