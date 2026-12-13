@@ -331,6 +331,12 @@ ZTEST(websdr_pack, test_ctl_parse)
 	zassert_equal(r.op, CTL_RATE);
 	zassert_equal(r.sps, 1250000U);
 	zassert_equal(parse("{\"op\":\"rate\",\"sps\":1234567}", &r, &err), -EINVAL);
+	zassert_equal(parse("{\"op\":\"rate\",\"sps\":5000000}", &r, &err), 0);
+	zassert_equal(r.sps, 5000000U);
+	zassert_equal(parse("{\"op\":\"rate\",\"sps\":3200000}", &r, &err), 0);
+	zassert_equal(parse("{\"op\":\"rate\",\"sps\":4000000}", &r, &err), 0);
+	zassert_equal(parse("{\"op\":\"rate\",\"sps\":10000000}", &r, &err), -EINVAL);
+	zassert_equal(parse("{\"op\":\"rate\",\"sps\":3000000}", &r, &err), -EINVAL);
 
 	zassert_equal(parse("{\"op\":\"gain\",\"db\":7}", &r, &err), 0);
 	zassert_equal(r.op, CTL_GAIN);
@@ -371,7 +377,7 @@ ZTEST(websdr_pack, test_ctl_replies)
 	zassert_true(ctl_info(buf, sizeof(buf), "coreboard", "0.1", 2) > 0);
 	zassert_str_equal(buf,
 			  "{\"board\":\"coreboard\",\"fw\":\"0.1\",\"proto\":\"1.0\","
-			  "\"rates\":[640000,800000,1000000,1250000,1600000,2000000,2500000],"
+			  "\"rates\":[640000,800000,1000000,1250000,1600000,2000000,2500000,3200000,4000000,5000000],"
 			  "\"formats\":[\"8+8\"],\"freq_min_hz\":2200000000,\"freq_max_hz\":2900000000,"
 			  "\"gains\":[0,1,2,\"auto\"]}");
 	zassert_equal(ctl_info(buf, 40, "coreboard", "0.1", 2), -ENOSPC);
