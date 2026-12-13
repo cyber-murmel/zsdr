@@ -11,27 +11,30 @@
  * with a 65th row for the round up, Kaiser windowed sinc from sdr_taps_init() of sdrdsp.h, its cutoff at
  * 0.95 of the lower of the two Nyquist frequencies, so it decimates and interpolates alike). The
  * tap count follows the decimation ratio, 8 output samples of span: 16 taps up to a ratio of 2, then
- * 8 x ratio rounded up to a multiple of 8, 64 at most (ratio 8: 125 kb/s from 4 MS/s; a ratio above
- * 16 is refused). With them the noise that folds into +-1 bit rate at 125 kb/s from 4 MS/s costs
+ * 8 x ratio, 64 at most: a ratio above 8 is refused with -EINVAL (125 kb/s from 4 MS/s at 4 samples per
+ * symbol is the largest accepted). With them the noise that folds into +-1 bit rate at 125 kb/s from 4 MS/s costs
  * below 0.01 dB (16 fixed taps cost 0.4 dB), and the in-band droop is 0.15 dB. The output instants run on
  * a Q32 fractional position accumulator in input samples, advanced by the exact ratio in_rate / (sps x
  * bit_rate) (relative to the input count, so it never grows: any number of samples is fine; the error
  * of the ratio is 2^-32 relative, a sample in 2^32 outputs), so the symbol clock does not drift against
  * the transmitter's.
  *
- * Cost, plain C on the ESP32-S3 (no zero overhead loop, 2 loads and 2 MACs per tap and plane): about
- * 2 x NT x 3 cycles plus 25 per output, 125 cycles at 16 taps, 400 at 64. At 4 outputs per symbol
- * that is 4 x 125 x Rb cycles: only up to about 0.3 Mb/s per core at 240 MHz alongside the demodulator;
- * above it the loop wants the PIE kernel. Plan: sdr_pie_rs / sdr_pie_rs_g (SDRDSP_PIE_KERN) take the same
- * tap table (Q15, row per phase) and a Q22 position, 8 taps per instruction pair, and drop in for
- * emit_output() with the history layout unchanged; not done yet.
+ * Cost, plain C on the ESP32-S3 (no zero overhead loop, 2 loads and 2 MACs per tap and plane, about
+ * 3 cycles per tap and plane): 6 x nt + 25 cycles per output sample, so per input sample
+ * (6 x nt + 25) / ratio with ratio = in rate / out rate (at least 1 for the cost; an interpolating
+ * ratio below 1 pays per output). Examples at 240 MHz: 1 Mb/s from 4 MS/s (ratio 1, 16 taps) 121
+ * cycles per input sample, 484 Mcycles/s; 125 kb/s from 4 MS/s (ratio 8, 64 taps) 51 cycles, 204
+ * Mcycles/s; 325 kb/s from 4 MS/s (ratio 3.08, 32 taps) 70 cycles, 282 Mcycles/s. Plus the DC remover and
+ * NCO (about 30 cycles per input sample) and the demodulator: plain C does not run real time at any
+ * bit rate from 4 MS/s (from 2 MS/s only the lowest rates). Plan, not done: the PIE kernel sdr_pie_rs_g
+ * (SDRDSP_PIE_KERN) is not a drop-in for emit_output(): it needs the history as a mirrored
+ * SDR_HBUF = 512 sample buffer (not nt), an absolute Q22 position instead of rel, and the tap rows
+ * and buffers aligned(16); the history and position bookkeeping of front_sample() change with it.
  *
  * The demodulator sees blocks of GFSK_RATE_BLK output samples whatever the chunking of the
  * input was, so the symbols are identical for any split of the same samples (the demodulator's
  * decisions depend on its push boundaries, so the boundaries are the front end's, not the
- * caller's). The demodulator core is unchanged: its decisions do not depend on the modulation
- * index except through the CFO conversion, which gfsk_rate_cfo_est_hz() does with the configured
- * index. gfsk_sym.t counts output samples (4 per symbol, at the bit rate x 4).
+ * caller's). The demodulator core is unchanged. gfsk_sym.t counts output samples (4 per symbol, at the bit rate x 4).
  */
 
 #ifndef GFSK_RATE_H_
@@ -55,20 +58,23 @@
  * The DC remover and NCO stage on its own, shared with the other receive paths: int16 planar IQ
  * in, int16 planar IQ out (in place is fine). The DC remover is a single pole whose estimate is an
  * exact Q(dc_shift) accumulator with rounding (a constant input is removed to the last LSB, no dead
- * band): dc_shift 0 switches it off, otherwise it is GFSK_FE_DC_MIN..GFSK_FE_DC_MAX (time constant
+ * band), started as the mean of the first GFSK_FE_DC_SEED samples (a stream that starts on a burst
+ * does not leave its first samples as the offset): dc_shift 0 switches it off, otherwise it is GFSK_FE_DC_MIN..GFSK_FE_DC_MAX (time constant
  * 2^dc_shift samples; below 2^10 the notch eats the signal). The NCO takes the carrier offset out,
  * exp(-j 2 pi cfo t), phase continuous over set_cfo(); the DC-removed sample is saturated to 16 bit
  * before the Q15 rotation, so nothing overflows.
  */
 #define GFSK_FE_DC_MIN 10U
 #define GFSK_FE_DC_MAX 20U
+#define GFSK_FE_DC_SEED 32U /* the DC estimate starts as the mean of this many samples */
 
 struct gfsk_fe {
 	uint32_t in_rate_hz;
 	int32_t cfo_hz;
 	uint32_t ph, ph_step; /* NCO phase and step, turns in Q32 */
 	int64_t dc_i, dc_q;   /* DC estimates, Q(dc_shift) */
-	uint8_t dc_shift, dc_seeded, mix;
+	int32_t sum_i, sum_q; /* sums of the first GFSK_FE_DC_SEED samples */
+	uint8_t dc_shift, dc_seed_n, mix;
 	int16_t cos_tab[SDR_COS_N];
 };
 
@@ -171,8 +177,11 @@ size_t gfsk_rate_flush(struct gfsk_rate *rate, struct gfsk_sym *out, size_t out_
  * It is the argument of the sum of z[n] conj(z[n - 1]) over the output samples: over an alternating
  * preamble (or any balanced data) the mean frequency is the offset whatever the modulation index
  * and the Gaussian filter, and the sum is weighted by the amplitude, so noise only blurs it. The
- * range is the output Nyquist frequency less the deviation: with 4 samples per symbol at least +-1
- * bit rate for an index up to 1. Chunk-split invariant; works for sps 2 too.
+ * range is set by the resampler's passband, not by the phase wrap: the signal at the offset plus
+ * and minus half its occupied band, Rb (1 + h) / 2, must stay below the cutoff 0.475 min(in rate, out
+ * rate), so |offset| < 0.475 min(in, 4 Rb) - Rb (1 + h) / 2 (4 sps; for example 1.15 Rb at 325 kb/s
+ * from 4 MS/s with h 0.5, 0.2 Rb at 1 Mb/s from 2 MS/s); the phase step itself is unambiguous up
+ * to half the output rate. Beyond it the signal is attenuated and the estimate biased towards zero. Chunk-split invariant; works for sps 2 too.
  */
 void gfsk_rate_cfo_start(struct gfsk_rate *rate);
 void gfsk_rate_cfo_stop(struct gfsk_rate *rate);

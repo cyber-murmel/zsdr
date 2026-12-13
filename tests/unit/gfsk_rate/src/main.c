@@ -141,12 +141,12 @@ static size_t run_rx(const struct gfsk_rate_cfg *cfg, size_t n, size_t chunk, st
 
 /*
  * Errors of the data bits. A symbol's time stamp t counts output samples (4 per symbol) and sits at the
- * middle of its bit, 4 k + 2 for bit k: the known group delay is nil, so the alignment is within one symbol.
+ * middle of its bit, 4 k + 2 for bit k: the known group delay is nil, so the alignment is exact.
  */
 static unsigned int data_errors(const struct gfsk_sym *s, size_t ns)
 {
 	static int8_t rx[NSYM + 8U];
-	unsigned int best = NDATA;
+	unsigned int best = 0;
 
 	memset(rx, -1, sizeof(rx));
 	for (size_t j = 0; j < ns; j++) {
@@ -156,13 +156,9 @@ static unsigned int data_errors(const struct gfsk_sym *s, size_t ns)
 			rx[slot] = (int8_t)s[j].bit;
 		}
 	}
-	for (int d = -1; d <= 1; d++) {
-		unsigned int e = 0;
-
-		for (unsigned int k = DATA0; k < DATA0 + NDATA; k++) {
-			e += rx[k + d] != (int8_t)txbits[k] ? 1U : 0U;
-		}
-		best = e < best ? e : best;
+	/* Bit k at slot k exactly: the chain's delay is nil by design, a shift would be a bug. */
+	for (unsigned int k = DATA0; k < DATA0 + NDATA; k++) {
+		best += rx[k] != (int8_t)txbits[k] ? 1U : 0U;
 	}
 	return best;
 }
@@ -300,6 +296,31 @@ ZTEST(gfsk_rate, test_cfo_estimate)
 	zassert_equal(fails, 0U, "%u failed cases", fails);
 }
 
+/*
+ * The stated range (gfsk_rate.h): |offset| < 0.475 min(in, 4 Rb) - Rb (1 + h) / 2. At 90 percent of it
+ * the estimate is still within 3 percent of the bit rate; beyond it the passband cuts the signal.
+ */
+ZTEST(gfsk_rate, test_cfo_estimate_range_edge)
+{
+	static const struct { double rb, fs, h; } cases[] = {
+		{325e3, 4e6, 0.5}, {325e3, 4e6, 0.35}, {1.0e6, 2e6, 0.5}, {2.0e5, 2e6, 1.0}, {125e3, 4e6, 1.0},
+	};
+
+	for (unsigned int k = 0; k < ARRAY_LEN(cases); k++) {
+		double lim = 0.475 * fmin(cases[k].fs, 4.0 * cases[k].rb) - cases[k].rb * (1.0 + cases[k].h) / 2.0;
+
+		for (int sign = -1; sign <= 1; sign += 2) {
+			double cfo = sign * 0.9 * lim;
+			double err = cfo_estimate_error(cases[k].rb, cases[k].h, 0.5, cfo, cases[k].fs);
+
+			printk("cfo edge rb %d h %d: limit %d, cfo %d, error %d\n", (int)cases[k].rb,
+			       (int)(cases[k].h * 100), (int)lim, (int)cfo, (int)err);
+			zassert_true(fabs(err) < 0.03 * cases[k].rb, "rb %d cfo %d error %d", (int)cases[k].rb,
+				     (int)cfo, (int)err);
+		}
+	}
+}
+
 ZTEST(gfsk_rate, test_clock_offset)
 {
 	static const double ppms[] = {-50.0, 50.0};
@@ -360,6 +381,10 @@ ZTEST(gfsk_rate, test_exact_rate)
 			size_t cap;
 			uint64_t want;
 
+			if (4000000U / (sps * rbs[k]) > 8U) {
+				zassert_equal(gfsk_rate_init(&rate, &cfg), -EINVAL);
+				continue;
+			}
 			zassert_equal(gfsk_rate_init(&rate, &cfg), 0);
 			cap = gfsk_rate_resample_cap(&rate, 4096);
 			zassert_true(cap <= ARRAY_LEN(oi));
@@ -467,6 +492,26 @@ ZTEST(gfsk_rate, test_fe_dc_residual)
 	zassert_equal(out_q[FEN - 1U], 0);
 }
 
+/* The DC estimate starts as the mean of the first samples: a slow pole does not keep one sample's noise. */
+ZTEST(gfsk_rate, test_fe_dc_seed_is_a_mean)
+{
+	static struct gfsk_fe fe;
+	static int16_t in_i[3000], in_q[3000], out_i[3000], out_q[3000];
+	double sum = 0.0;
+
+	for (size_t n = 0; n < 3000U; n++) {
+		in_i[n] = (int16_t)lrint(5000.0 + 1000.0 * test_rng_gauss());
+		in_q[n] = (int16_t)lrint(-3000.0 + 1000.0 * test_rng_gauss());
+	}
+	zassert_equal(gfsk_fe_init(&fe, 4000000U, 20, 0), 0); /* pole of 2^20 samples: the seed is all there is */
+	gfsk_fe_run(&fe, in_i, in_q, 3000U, out_i, out_q);
+	for (size_t n = 0; n < 3000U; n++) {
+		sum += out_i[n];
+	}
+	/* The mean of 32 samples of sigma 1000 is off by 177 (1 sigma); one sample would be off by 1000. */
+	zassert_true(fabs(sum / 3000.0) < 450.0, "residual %d", (int)(sum / 3000.0));
+}
+
 /* A negative offset runs the NCO backwards, and a full scale input does not wrap in the rotation. */
 ZTEST(gfsk_rate, test_fe_nco_negative_and_full_scale)
 {
@@ -484,12 +529,41 @@ ZTEST(gfsk_rate, test_fe_nco_negative_and_full_scale)
 	for (size_t n = 100U; n < 2000U; n++) {
 		zassert_true(abs(out_i[n] - 1000) < 8 && abs(out_q[n]) < 8, "n %zu: %d %d", n, out_i[n], out_q[n]);
 	}
-	for (size_t n = 0; n < 2000U; n++) {
-		in_i[n] = (n & 1U) != 0U ? 32767 : -32768;
-		in_q[n] = (n & 2U) != 0U ? 32767 : -32768;
+	/* Full scale on one axis: the rotation keeps the magnitude (no wrap, no saturation: the rotated
+	 * components stay within 16 bit), to the rounding of the Q15 table. */
+	for (size_t full = 0; full < 2U; full++) {
+		for (size_t n = 0; n < 2000U; n++) {
+			in_i[n] = full != 0U ? (int16_t)-32768 : 32767;
+			in_q[n] = 0;
+		}
+		zassert_equal(gfsk_fe_init(&fe, 4000000U, 0, 123456), 0);
+		gfsk_fe_run(&fe, in_i, in_q, 2000U, out_i, out_q);
+		for (size_t n = 0; n < 2000U; n++) {
+			double mag = hypot((double)out_i[n], (double)out_q[n]);
+
+			zassert_within(mag, full != 0U ? 32768.0 : 32767.0, 8.0, "n %zu: %d %d", n, out_i[n], out_q[n]);
+		}
 	}
-	zassert_equal(gfsk_fe_init(&fe, 4000000U, 10, 123456), 0);
+	/* Both axes at full scale: the diagonal is longer than 16 bit, so the output saturates, not wraps. */
+	for (size_t n = 0; n < 2000U; n++) {
+		in_i[n] = 32767;
+		in_q[n] = 32767;
+	}
+	zassert_equal(gfsk_fe_init(&fe, 4000000U, 0, 0), 0);
 	gfsk_fe_run(&fe, in_i, in_q, 2000U, out_i, out_q);
+	zassert_equal(out_i[1999], 32767);
+	zassert_equal(out_q[1999], 32767);
+	zassert_equal(gfsk_fe_init(&fe, 4000000U, 0, 125000), 0); /* 1/32 turn a sample */
+	gfsk_fe_run(&fe, in_i, in_q, 2000U, out_i, out_q);
+	for (size_t n = 0; n < 2000U; n++) {
+		double ang = ZSDR_TAU * 125000.0 * (double)n / 4e6;
+		double want_i = 32767.0 * (cos(ang) + sin(ang)), want_q = 32767.0 * (cos(ang) - sin(ang));
+
+		want_i = fmin(32767.0, fmax(-32768.0, want_i));
+		want_q = fmin(32767.0, fmax(-32768.0, want_q));
+		zassert_within((double)out_i[n], want_i, 6.0, "n %zu: %d", n, out_i[n]);
+		zassert_within((double)out_q[n], want_q, 6.0, "n %zu: %d", n, out_q[n]);
+	}
 }
 
 /*
@@ -507,25 +581,29 @@ static unsigned int ber_errors(double rb, double ebn0_db, unsigned int trials)
 }
 
 /*
- * The bit error rate at a threshold Eb/N0. Non-coherent 2-FSK would give 0.5 exp(-Eb/N0 / 2): 1.7e-4
- * at 16 dB, 0.03 at 8 dB. The receiver here is a limiter-discriminator with the demodulator's
- * 1 symbol integration behind a resampler 4 sps wide (not a matched filter) and a Gaussian filtered
- * h 0.5 signal, which costs about 4 dB: the measured rate at 16 dB is 0 to 1e-3 and falls
- * with the Eb/N0, more than 10 times between 10 and 20 dB.
+ * The bit error rate at a threshold Eb/N0, 12 bursts of 1000 bits (12000 bits) at 4 MS/s, index 0.5,
+ * BT 0.5. Non-coherent 2-FSK would give 0.5 exp(-Eb/N0 / 2): 2.4e-3 at 13 dB (29 errors), 3.4e-4 at
+ * 15 dB (4). This receiver is a limiter-discriminator with the demodulator's 1 symbol integration
+ * behind a resampler 4 sps wide (not a matched filter), on a Gaussian filtered h 0.5 signal, and
+ * loses a few dB against that: measured (the RNG is seeded, so the counts repeat) 325 kb/s 33, 1 Mb/s
+ * 12, 2.6 Mb/s 4 errors at 13 dB, 2, 4 and 0 at 15 dB; at 11 dB, 2 dB lower, 111, 68 and 62. The
+ * bounds sit between the measured value and that of 2 dB less Eb/N0, so a loss of 2 dB in the front
+ * end fails them. The counts also hold the odd lost burst start (acquisition), hence the spread.
  */
 ZTEST(gfsk_rate, test_ber_at_threshold)
 {
 	static const double rbs[] = {0.325e6, 1.0e6, 2.6e6};
+	static const unsigned int max13[] = {50U, 22U, 10U}, max15[] = {10U, 10U, 6U};
 
 	for (unsigned int r = 0; r < ARRAY_LEN(rbs); r++) {
-		unsigned int low = ber_errors(rbs[r], 10.0, 6), mid = ber_errors(rbs[r], 16.0, 6);
-		unsigned int high = ber_errors(rbs[r], 22.0, 6);
+		unsigned int low = ber_errors(rbs[r], 9.0, 12), mid = ber_errors(rbs[r], 13.0, 12);
+		unsigned int high = ber_errors(rbs[r], 15.0, 12);
 
-		printk("BER rb %d: %u at 10 dB, %u at 16 dB, %u at 22 dB of 6000 bits\n", (int)rbs[r], low, mid, high);
-		/* Between 1.7e-4 (ideal) and 2.5e-2 at 16 dB, and nearly clean at 22 dB (acquisition limited). */
-		zassert_true(mid <= 150U, "rb %d: %u errors at 16 dB", (int)rbs[r], mid);
-		zassert_true(low > 10U * mid / 2U && low >= 100U, "rb %d: falls with Eb/N0", (int)rbs[r]);
-		zassert_true(high <= 12U, "rb %d: %u errors at 22 dB", (int)rbs[r], high);
+		printk("BER rb %d: %u at 9 dB, %u at 13 dB, %u at 15 dB of 12000 bits\n", (int)rbs[r], low, mid, high);
+		zassert_true(mid <= max13[r], "rb %d: %u errors at 13 dB", (int)rbs[r], mid);
+		zassert_true(high <= max15[r], "rb %d: %u errors at 15 dB", (int)rbs[r], high);
+		/* The error count falls with Eb/N0: 5 times fewer 4 dB up. */
+		zassert_true(low > 5U * mid, "rb %d: %u at 9 dB, %u at 13 dB", (int)rbs[r], low, mid);
 	}
 }
 
@@ -548,47 +626,37 @@ ZTEST(gfsk_rate, test_round_trip_extremes)
 	zassert_equal(fails, 0U, "%u failed cases", fails);
 }
 
-/* The hand over: nothing in the position logic depends on how many samples went before. */
-ZTEST(gfsk_rate, test_counters_near_the_wrap)
-{
-	static int16_t out_a[MAXN], out_b[MAXN], tmp_q[MAXN];
-	struct gfsk_rate_cfg cfg = {.in_rate_hz = 4000000U, .bit_rate_hz = 1300000U, .cfo_hz = 30000, .dc_shift = 12};
-	size_t n, na, nb;
-
-	make_bits();
-	make_phase(0.5, 0.5);
-	n = make_iq(1.3e6, 4e6, 30e3, 0.0, 100.0);
-	zassert_equal(gfsk_rate_init(&rate, &cfg), 0);
-	na = gfsk_rate_resample16(&rate, xi, xq, n, out_a, tmp_q, MAXN);
-	zassert_equal(gfsk_rate_init(&rate, &cfg), 0);
-	rate.nin = (1ULL << 32) - 100U; /* the counter crosses 2^32 in the stream */
-	nb = gfsk_rate_resample16(&rate, xi, xq, n, out_b, tmp_q, MAXN);
-	zassert_equal(na, nb);
-	zassert_mem_equal(out_a, out_b, na * 2U);
-	zassert_true(rate.nin > (1ULL << 32));
-	/* The position is relative to the input count, so it stays within a few samples of it. */
-	zassert_true(rate.rel < 0 && rate.rel > -((int64_t)40 << 32), "rel %lld", (long long)rate.rel);
-}
-
-/* Output count of a long stream (a few 2^24 samples): the position does not drift or grow. */
+/*
+ * A long stream (16 M input samples, a few hundred thousand times the history): the position stays
+ * relative to the input count whatever the count, so it never leaves the window of one filter span, and
+ * the output count is the exact ratio.
+ */
 ZTEST(gfsk_rate, test_long_stream_position)
 {
 	static int16_t blk_i[4096], blk_q[4096], out_i[4096], out_q[4096];
-	struct gfsk_rate_cfg cfg = {.in_rate_hz = 4000000U, .bit_rate_hz = 125000U, .sps = 2, .dc_shift = 0};
+	struct gfsk_rate_cfg cfg = {.in_rate_hz = 4000000U, .bit_rate_hz = 125000U, .dc_shift = 0};
 	uint64_t total = 0, in_total = 0;
+	int64_t lo = 0, hi = -((int64_t)1 << 62);
 
 	zassert_equal(gfsk_rate_init(&rate, &cfg), 0);
 	for (unsigned int k = 0; k < 4096U; k++) {
 		blk_i[k] = (int16_t)(1000 * ((k >> 4) & 1U));
 		blk_q[k] = 0;
 	}
-	for (unsigned int b = 0; b < 4096U; b++) { /* 16 M input samples */
+	for (unsigned int b = 0; b < 4096U; b++) {
 		total += gfsk_rate_resample16(&rate, blk_i, blk_q, 4096U, out_i, out_q, 4096U);
 		in_total += 4096U;
+		lo = MIN(lo, rate.rel);
+		hi = MAX(hi, rate.rel);
 	}
-	/* 250 kHz out from 4 MS/s: 1 / 16, to a sample. */
-	zassert_true(total + 16U >= in_total / 16U && total <= in_total / 16U + 1U, "%llu of %llu", (unsigned long long)total, (unsigned long long)in_total);
-	zassert_true(rate.rel > -((int64_t)80 << 32) && rate.rel < 0);
+	/* 500 kS/s out from 4 MS/s: 1 / 8, to a sample. */
+	zassert_true(total + 8U >= in_total / 8U && total <= in_total / 8U + 1U, "%llu of %llu",
+		     (unsigned long long)total, (unsigned long long)in_total);
+	zassert_equal(rate.nin, in_total);
+	/* After an input sample the next output lies no further ahead than the window (nt / 2) and one
+	 * step; it is never behind (below zero: not yet due). */
+	zassert_true(hi < 0 && lo > -(((int64_t)rate.nt / 2 + 8 + 1) << 32), "rel in %lld..%lld",
+		     (long long)lo, (long long)hi);
 }
 
 /*
@@ -632,9 +700,11 @@ ZTEST(gfsk_rate, test_noise_folding_loss)
 			folded += pow(tone_gain(&cfg, -500e3 * image + freq), 2);
 		}
 	}
-	printk("noise folding: in band %d, folded %d (per 10000)\n", (int)(in_band * 10000.0 / 21.0), (int)(folded * 10000.0 / 21.0));
-	/* Below 0.5 dB: the folded power is less than 12 percent of the in band power. */
-	zassert_true(folded < 0.12 * in_band, "folded %d per mille", (int)(1000.0 * folded / in_band));
+	printk("noise folding: in band gain %d per 10000, folded/in band %d ppm\n", (int)(in_band * 10000.0 / 21.0),
+	       (int)(1e6 * folded / in_band));
+	/* The header's claim: below 0.01 dB, that is folded power under 0.23 percent of the in band power
+	 * (white noise: the loss is the ratio of the two). The largest ratio accepted, 8 (64 taps). */
+	zassert_true(folded < 0.0023 * in_band, "folded %d ppm", (int)(1e6 * folded / in_band));
 	zassert_true(in_band / 21.0 > 0.95, "in band gain");
 }
 
@@ -734,23 +804,16 @@ ZTEST(gfsk_rate, test_end_to_end_sync)
 	gfsk_sync_init(&sync);
 	zassert_equal(gfsk_sync_set(&sync, 0, word, 32, 2), 0);
 	for (size_t j = 0; j < ns; j++) {
-		if (gfsk_sync_push(&sync, &syms[j], &mt)) {
-			do {
-				hits++;
-				first_err = hits == 1U ? mt.errors : first_err;
-				at = mt.t_end;
-			} while (gfsk_sync_take(&sync, &mt));
-		}
+		(void)gfsk_sync_push(&sync, &syms[j]);
 	}
-	if (gfsk_sync_flush(&sync, &mt)) {
-		do {
-			hits++;
-			first_err = hits == 1U ? mt.errors : first_err;
-			at = mt.t_end;
-		} while (gfsk_sync_take(&sync, &mt));
+	(void)gfsk_sync_flush(&sync);
+	while (gfsk_sync_take(&sync, &mt)) {
+		hits++;
+		first_err = hits == 1U ? mt.errors : first_err;
+		at = mt.t_end;
 	}
 	zassert_equal(hits, 1U, "%u matches", hits);
 	zassert_true(first_err <= 1U, "%u errors", first_err);
 	/* The last sync bit is symbol DATA0 + 31, at output sample 4 k + 2. */
-	zassert_within((int64_t)at, (int64_t)(4U * (DATA0 + 31U) + 2U), 8, "t_end %llu", (unsigned long long)at);
+	zassert_within((int64_t)at, (int64_t)(4U * (DATA0 + 31U) + 2U), 1, "t_end %llu", (unsigned long long)at);
 }

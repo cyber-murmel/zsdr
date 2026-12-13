@@ -17,7 +17,7 @@
 #define CUTOFF_Q8    243   /* 0.95 of the lower Nyquist frequency, Q8 */
 #define STEP_FRAC    32U
 #define ROW_ROUND    (1ULL << (STEP_FRAC - GFSK_RATE_PHB - 1U))
-#define RATIO_MAX    16U /* decimation refused above */
+#define RATIO_MAX    8U  /* decimation refused above: 8 output samples of span in 64 taps */
 #define SPAN_OUT     8U  /* output samples the filter spans */
 #define NCO_FRAC     32U
 #define FE_SLICE     64U /* input samples through the front end per call */
@@ -46,7 +46,9 @@ void gfsk_fe_reset(struct gfsk_fe *front)
 	front->ph = 0;
 	front->dc_i = 0;
 	front->dc_q = 0;
-	front->dc_seeded = 0;
+	front->dc_seed_n = 0;
+	front->sum_i = 0;
+	front->sum_q = 0;
 }
 
 int gfsk_fe_init(struct gfsk_fe *front, uint32_t in_rate_hz, uint8_t dc_shift, int32_t cfo_hz)
@@ -71,6 +73,18 @@ static inline int32_t dc_remove(int64_t *acc, int32_t value, uint32_t shift)
 	return value - est;
 }
 
+/* One plane while the mean of the first GFSK_FE_DC_SEED samples is built: it becomes the estimate. */
+static inline int32_t seed_remove(const struct gfsk_fe *front, int32_t *sum, int64_t *acc, int32_t value,
+				  uint32_t shift)
+{
+	int32_t est;
+
+	*sum += value;
+	*acc = ((int64_t)*sum * ((int64_t)1 << shift)) / (int64_t)(front->dc_seed_n + 1U);
+	est = (int32_t)((*acc + ((int64_t)1 << (shift - 1U))) >> shift);
+	return value - est;
+}
+
 void gfsk_fe_run(struct gfsk_fe *front, const int16_t *in_i, const int16_t *in_q, size_t count,
 		 int16_t *out_i, int16_t *out_q)
 {
@@ -80,13 +94,15 @@ void gfsk_fe_run(struct gfsk_fe *front, const int16_t *in_i, const int16_t *in_q
 		int32_t val_i = in_i[idx], val_q = in_q[idx];
 
 		if (dc_sh != 0U) {
-			if (!front->dc_seeded) {
-				front->dc_i = (int64_t)val_i * ((int64_t)1 << dc_sh);
-				front->dc_q = (int64_t)val_q * ((int64_t)1 << dc_sh);
-				front->dc_seeded = 1;
+			if (front->dc_seed_n < GFSK_FE_DC_SEED) {
+				/* The first samples: the estimate is their running mean, not yet the pole. */
+				val_i = sdr_sat16(seed_remove(front, &front->sum_i, &front->dc_i, val_i, dc_sh));
+				val_q = sdr_sat16(seed_remove(front, &front->sum_q, &front->dc_q, val_q, dc_sh));
+				front->dc_seed_n++;
+			} else {
+				val_i = sdr_sat16(dc_remove(&front->dc_i, val_i, dc_sh));
+				val_q = sdr_sat16(dc_remove(&front->dc_q, val_q, dc_sh));
 			}
-			val_i = sdr_sat16(dc_remove(&front->dc_i, val_i, dc_sh));
-			val_q = sdr_sat16(dc_remove(&front->dc_q, val_q, dc_sh));
 		}
 		if (front->mix) {
 			int32_t cosv, sinv;
@@ -94,8 +110,8 @@ void gfsk_fe_run(struct gfsk_fe *front, const int16_t *in_i, const int16_t *in_q
 			sdr_cs(front->cos_tab, front->ph, &cosv, &sinv);
 			front->ph += front->ph_step;
 			/* |val| <= 2^15 and cos^2 + sin^2 = 1 (Q15): the sums stay below 2^31. */
-			out_i[idx] = sdr_sat16((val_i * cosv + val_q * sinv) >> 15);
-			out_q[idx] = sdr_sat16((val_q * cosv - val_i * sinv) >> 15);
+			out_i[idx] = sdr_sat16((val_i * cosv + val_q * sinv + 16384) >> 15);
+			out_q[idx] = sdr_sat16((val_q * cosv - val_i * sinv + 16384) >> 15);
 		} else {
 			out_i[idx] = (int16_t)val_i;
 			out_q[idx] = (int16_t)val_q;
