@@ -3,7 +3,7 @@
 // display bar (FFT, window, row reduction, rows per second, dB range, colors, pause, band toggles). The state
 // lives in Bridge.controls and Bridge.
 import QtQuick
-import QtQuick.Controls.Basic
+import QtQuick.Controls.Material
 import ZsdrQt
 
 Column {
@@ -23,10 +23,12 @@ Column {
 
         Label { text: "Frequency"; color: "#dddddd"; anchors.verticalCenter: parent.verticalCenter }
         TextField {
+            leftPadding: 8   // Material sets none: the first digit would sit at the edge and clip
+            rightPadding: 8
             id: freq
             objectName: "freq"
             height: root.rowHeight
-            width: 90
+            width: 104
             // No validator: tuneTo() clamps an out of range value, as controls.js does.
             // parseFloat reads "." as the decimal point in every locale.
             text: root.model.freqMhz.toFixed(3)
@@ -41,14 +43,22 @@ Column {
         }
         Label { text: "MHz"; color: "#dddddd"; anchors.verticalCenter: parent.verticalCenter }
         Button {
+            topInset: 0   // Material insets a button by 6 px: with 32 px rows it would look flat
+            bottomInset: 0
             objectName: "freqDown"
+            leftPadding: 0   // a 32 px button: the default padding would elide the sign
+            rightPadding: 0
             height: root.rowHeight
             text: "-"
             width: 32
             onClicked: root.model.stepTune(-1)
         }
         Button {
+            topInset: 0
+            bottomInset: 0
             objectName: "freqUp"
+            leftPadding: 0   // a 32 px button: the default padding would elide the sign
+            rightPadding: 0
             height: root.rowHeight
             text: "+"
             width: 32
@@ -97,12 +107,16 @@ Column {
             onActivated: root.model.selectGain(currentValue)
         }
         Button {
+            topInset: 0
+            bottomInset: 0
             objectName: "startStop"
             height: root.rowHeight
             text: root.model.running ? "Stop" : "Start"
             onClicked: root.model.toggleRunning()
         }
         Button {
+            topInset: 0
+            bottomInset: 0
             objectName: "reconnect"
             height: root.rowHeight
             text: "Reconnect"
@@ -210,23 +224,34 @@ Column {
                 height: root.rowHeight
                 Caption { text: "dB" }
                 TextField {
+                    leftPadding: 8
+                    rightPadding: 8
                     id: dbMin
                     objectName: "dbMin"
                     height: root.rowHeight
-                    width: 64
+                    width: 74
                     text: String(root.model.dbMin)
                     onEditingFinished: root.model.setDbRange(parseFloat(text), root.model.dbMax)
                 }
                 Caption { text: "to" }
                 TextField {
+                    leftPadding: 8
+                    rightPadding: 8
                     id: dbMax
                     objectName: "dbMax"
                     height: root.rowHeight
-                    width: 64
+                    width: 74
                     text: String(root.model.dbMax)
                     onEditingFinished: root.model.setDbRange(root.model.dbMin, parseFloat(text))
                 }
-                Button { objectName: "autoDb"; height: root.rowHeight; text: "Auto"; onClicked: root.model.autoDb() }
+                Button {
+                    objectName: "autoDb"
+                    topInset: 0
+                    bottomInset: 0
+                    height: root.rowHeight
+                    text: "Auto"
+                    onClicked: root.model.autoDb()
+                }
             }
             Row {
                 id: colorsRow
@@ -243,6 +268,8 @@ Column {
                 }
             }
             Button {
+                topInset: 0
+                bottomInset: 0
                 objectName: "pause"
                 height: root.rowHeight
                 text: Bridge.paused ? "Resume" : "Pause"

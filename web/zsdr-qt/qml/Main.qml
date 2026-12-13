@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
+import QtQuick.Controls.Material
 import ZsdrQt
 
 Window {
@@ -8,6 +9,8 @@ Window {
     width: 960
     height: 640
     color: "#111111"
+    Material.theme: Material.Dark
+    Material.accent: Material.Indigo
 
     readonly property int axisWidth: 40
     readonly property int spectrumHeight: 200
