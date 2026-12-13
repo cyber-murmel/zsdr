@@ -2,8 +2,9 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * The Viterbi trellis of flrc_fec.c on the ESP32-S3 vector unit (PIE), bit for bit what
- * trellis_steps_model() in flrc_fec.c computes. The 64 path metrics are int16 (no saturation: a
- * metric stays below 0x4000 + 2 per step), eight states a vector, kept as the even-numbered
+ * trellis_steps_model() in flrc_fec.c computes. The 64 path metrics are int16 (ee.vadds saturates,
+ * the twin would wrap: they agree while a metric stays below 0x7FFF, which flrc_fec.c guarantees
+ * with 0x4000 + 2 per step and a bound on the steps), eight states a vector, kept as the even-numbered
  * (E) and the odd-numbered (O) states apart: butterfly j joins E[j] and O[j] to the next states j
  * and j + 32. The caller has the vector unit enabled and interrupts off (sdr_pie_begin()).
  *

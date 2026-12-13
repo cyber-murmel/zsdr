@@ -12,6 +12,7 @@
 #ifndef ZSDR_FLRC_FEC_H_
 #define ZSDR_FLRC_FEC_H_
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -33,8 +34,10 @@ enum flrc_fec_rate {
 /** A received bit that was not sent (punctured) or is unknown: counts for nothing. */
 #define FLRC_FEC_ERASED    0xFFU
 
-/** Coded position of mother code bit @p mother_idx (2 t is g1 and 2 t + 1 is g2 of input t), -1 when
- * punctured. */
+/**
+ * Coded position of mother code bit @p mother_idx (2 t is g1 and 2 t + 1 is g2 of input t), -1
+ * when punctured.
+ */
 long flrc_fec_pos(size_t mother_idx, enum flrc_fec_rate rate);
 
 /** The coded bits of @p n_info data bits plus the tail. */
@@ -62,17 +65,27 @@ unsigned int flrc_fec_decode(const uint8_t *coded, size_t n_coded, size_t n_info
  * Decode the start of a frame whose end has not come in: @p steps inputs (coded holds their bits),
  * the path ends in the best state, info[0 .. n_info) gets the first @p n_info data bits (the last
  * few of the steps are the least certain: let steps exceed n_info by 12 or more). @p scratch has @p
- * steps words. Returns the path metric.
+ * steps words. Returns the path metric, or UINT_MAX (nothing decoded) when @p steps is more than the
+ * 16 bit metrics hold (8191).
  */
 unsigned int flrc_fec_decode_open(const uint8_t *coded, size_t n_coded, size_t steps, size_t n_info,
 				  enum flrc_fec_rate rate, uint64_t *scratch, uint8_t *info);
 
 /**
- * On the S3 (CONFIG_ZSDR_FLRC_PIE): runs the vector trellis kernel and its C twin on @p trials random
- * pieces of trellis and returns the number of trials in which the metrics or survivor bits
+ * On the S3 (CONFIG_ZSDR_FLRC_PIE): runs the vector trellis kernel and its C twin on @p trials
+ * random pieces of trellis and returns the number of trials in which the metrics or survivor bits
  * differ (0: bit for bit the same).
  */
 unsigned int flrc_fec_pie_selftest(unsigned int trials);
+
+/**
+ * flrc_fec_pie_selftest() on a few trials; on a mismatch the decoder falls back to the C twin for
+ * good. Returns the mismatches (0: the vector kernel is in use).
+ */
+unsigned int flrc_fec_pie_check(void);
+
+/** Whether the decoder runs on the vector kernel (false: C twin, or after a failed check). */
+bool flrc_fec_pie_active(void);
 
 #ifdef __cplusplus
 }

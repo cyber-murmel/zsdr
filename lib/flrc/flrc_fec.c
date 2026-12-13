@@ -9,8 +9,10 @@
  * first.
  */
 
+#include <limits.h>
 #include <stdbool.h>
 #include <string.h>
+#include <zephyr/init.h>
 #include <zephyr/sys/util.h>
 #include <zsdr/flrc_fec.h>
 #ifdef FLRC_FEC_PIE
@@ -27,6 +29,9 @@ void flrc_fec_pie_steps(int16_t *work, const uint8_t *sel, uint32_t steps, uint6
 /* Metric of a state not yet reached: far above any path (2 per step, 1100 steps), and low enough
  * that adding a branch cost to it never wraps the 16 bits. */
 #define METRIC_INF 0x4000U
+/* The most steps whose metrics stay below the int16 limit (the vector adds saturate, the C twin
+ * would wrap: below it they agree). */
+#define MAX_STEPS ((0x7FFFU - METRIC_INF) / 2U)
 
 /* Position of mother bit r (0 to 5) of a 3/4 period among the kept bits, or -1. */
 static const int8_t PUNCT34_POS[6] = {0, 1, 2, -1, -1, 3};
@@ -128,7 +133,10 @@ static unsigned int rx_at(const uint8_t *coded, size_t n_coded, size_t mother_id
 {
 	long pos = flrc_fec_pos(mother_idx, rate);
 
-	return (pos < 0 || (size_t)pos >= n_coded || coded[pos] > 1U) ? FLRC_FEC_ERASED : coded[pos];
+	if (pos < 0 || (size_t)pos >= n_coded || coded[pos] > 1U) {
+		return FLRC_FEC_ERASED;
+	}
+	return coded[pos];
 }
 
 /* What the receiver knows of one mother bit: 0, 1 or erased (2), the three classes of a pair. */
@@ -147,6 +155,7 @@ static unsigned int rx_class(unsigned int rx)
 #define LANES       8U
 #define CHUNKS      (K_STATES / 2U / LANES)
 #define WORK_HALVES 128U /* int16 of the work area: the metrics, then the scratch of the step */
+#define PIE_CHECK_TRIALS 20U /* trials of flrc_fec_pie_check() */
 #define CHUNK_STEPS 32U  /* trellis steps a call of the kernel (a stretch with interrupts off) */
 
 /* Per received class pair (3 x 3) the branch costs of the 32 butterflies: straight (the branch
@@ -157,9 +166,8 @@ struct cost_tab {
 } __aligned(16);
 
 static struct cost_tab cost_tab;
-static bool cost_tab_ready;
 
-static void cost_tab_build(void)
+static int cost_tab_build(void)
 {
 	for (unsigned int sel = 0; sel < RX_CLASSES * RX_CLASSES; sel++) {
 		for (unsigned int node = 0; node < K_STATES / 2U; node++) {
@@ -179,7 +187,7 @@ static void cost_tab_build(void)
 	for (unsigned int lane = 0; lane < LANES; lane++) {
 		cost_tab.weight[lane] = (int16_t)(1U << lane);
 	}
-	cost_tab_ready = true;
+	return 0;
 }
 
 /* The class pair of step t's two received mother bits. */
@@ -231,16 +239,28 @@ static void trellis_steps_model(int16_t *work, const uint8_t *sel, uint32_t step
 	}
 }
 
-static void trellis_steps(int16_t *work, const uint8_t *sel, uint32_t steps, uint64_t *surv)
-{
 #ifdef FLRC_FEC_PIE
+/* False after a failed selftest (flrc_fec_pie_check()): the C twin takes over. */
+static volatile bool pie_usable = true;
+
+static void trellis_steps_pie(int16_t *work, const uint8_t *sel, uint32_t steps, uint64_t *surv)
+{
 	unsigned int key = sdr_pie_begin();
 
 	flrc_fec_pie_steps(work, sel, steps, surv, &cost_tab);
 	sdr_pie_end(key);
-#else
-	trellis_steps_model(work, sel, steps, surv);
+}
 #endif
+
+static void trellis_steps(int16_t *work, const uint8_t *sel, uint32_t steps, uint64_t *surv)
+{
+#ifdef FLRC_FEC_PIE
+	if (pie_usable) {
+		trellis_steps_pie(work, sel, steps, surv);
+		return;
+	}
+#endif
+	trellis_steps_model(work, sel, steps, surv);
 }
 
 /* The Viterbi pass over @p steps inputs; ends in state 0 (the tail) or, when @p open, in the best
@@ -252,9 +272,10 @@ static unsigned int decode_steps(const uint8_t *coded, size_t n_coded, size_t st
 	int16_t work[WORK_HALVES] __aligned(16);
 	unsigned int state = 0, metric;
 
-	if (!cost_tab_ready) {
-		cost_tab_build();
+	if (steps > MAX_STEPS) {
+		return UINT_MAX;
 	}
+
 	for (unsigned int idx = 0; idx < K_STATES; idx++) {
 		work[work_index(idx)] = idx == 0U ? 0 : (int16_t)METRIC_INF;
 	}
@@ -304,9 +325,6 @@ unsigned int flrc_fec_pie_selftest(unsigned int trials)
 	uint32_t seed = 12345U;
 	unsigned int bad = 0;
 
-	if (!cost_tab_ready) {
-		cost_tab_build();
-	}
 	for (unsigned int trial = 0; trial < trials; trial++) {
 		for (unsigned int idx = 0; idx < K_STATES; idx++) {
 			seed = seed * 1664525U + 1013904223U;
@@ -318,10 +336,27 @@ unsigned int flrc_fec_pie_selftest(unsigned int trials)
 			sel[i] = (uint8_t)((seed >> 16) % (RX_CLASSES * RX_CLASSES));
 		}
 		trellis_steps_model(work[0], sel, CHUNK_STEPS, surv[0]);
-		trellis_steps(work[1], sel, CHUNK_STEPS, surv[1]);
+		trellis_steps_pie(work[1], sel, CHUNK_STEPS, surv[1]);
 		bad += (memcmp(surv[0], surv[1], sizeof(surv[0])) != 0 ||
 			memcmp(work[0], work[1], sizeof(int16_t) * K_STATES) != 0) ? 1U : 0U;
 	}
 	return bad;
 }
+
+unsigned int flrc_fec_pie_check(void)
+{
+	const unsigned int bad = flrc_fec_pie_selftest(PIE_CHECK_TRIALS);
+
+	pie_usable = bad == 0U;
+	return bad;
+}
+
+bool flrc_fec_pie_active(void)
+{
+	return pie_usable;
+}
 #endif
+
+
+/* Before any thread runs: nothing builds the table lazily, so no thread can race on it. */
+SYS_INIT(cost_tab_build, POST_KERNEL, 0);

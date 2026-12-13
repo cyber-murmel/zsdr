@@ -169,6 +169,108 @@ ZTEST(flrc_fec, test_flip_at_the_start)
 	}
 }
 
+/*
+ * A plain Viterbi decoder that shares nothing with the library's: every state and both inputs per
+ * step straight from the generator polynomials, the same cost and tie rule (the odd predecessor
+ * wins only when strictly cheaper). The reference of test_matches_reference.
+ */
+#define REF_INF 0x4000
+
+static uint8_t ref_from[FLRC_FEC_MAX_INFO + FLRC_FEC_TAIL][64];
+
+static unsigned int ref_parity(unsigned int word)
+{
+	unsigned int ones = 0;
+
+	for (; word != 0U; word >>= 1) {
+		ones += word & 1U;
+	}
+	return ones & 1U;
+}
+
+static unsigned int ref_cost(const uint8_t *coded, size_t n_coded, size_t mother_idx,
+			     enum flrc_fec_rate rate, unsigned int bit)
+{
+	long pos = flrc_fec_pos(mother_idx, rate);
+
+	if (pos < 0 || (size_t)pos >= n_coded || coded[pos] > 1U) {
+		return 0U;
+	}
+	return coded[pos] != bit ? 1U : 0U;
+}
+
+static unsigned int ref_decode(const uint8_t *coded, size_t n_coded, size_t n_info,
+			       enum flrc_fec_rate rate, uint8_t *out)
+{
+	const size_t steps = n_info + FLRC_FEC_TAIL;
+	int metric[64], next[64];
+
+	for (unsigned int s = 0; s < 64U; s++) {
+		metric[s] = s == 0U ? 0 : REF_INF;
+	}
+	for (size_t t = 0; t < steps; t++) {
+		for (unsigned int n = 0; n < 64U; n++) {
+			int best = 0;
+
+			for (unsigned int x = 0; x < 2U; x++) {
+				const unsigned int pred = ((n & 31U) << 1) | x;
+				const unsigned int reg = ((n >> 5) << 6) | pred;
+				const unsigned int g1 = ref_parity(reg & 0133U);
+				const unsigned int g2 = ref_parity(reg & 0171U);
+				const int via = metric[pred] +
+						(int)ref_cost(coded, n_coded, 2U * t, rate, g1) +
+						(int)ref_cost(coded, n_coded, 2U * t + 1U, rate, g2);
+
+				if (x == 0U || via < best) {
+					best = via;
+					ref_from[t][n] = (uint8_t)x;
+				}
+			}
+			next[n] = best;
+		}
+		memcpy(metric, next, sizeof(metric));
+	}
+	for (size_t t = steps, s = 0; t-- > 0;) {
+		if (t < n_info) {
+			out[t] = (uint8_t)(s >> 5);
+		}
+		s = ((s & 31U) << 1) | ref_from[t][s];
+	}
+	return (unsigned int)metric[0];
+}
+
+/* Long random frames, flips and erasures at both rates: the decoder (its trellis twin) and the
+ * reference agree on the metric and every decoded bit. */
+ZTEST(flrc_fec, test_matches_reference)
+{
+	static uint8_t ref_info[FLRC_FEC_MAX_INFO];
+
+	for (unsigned int rate = 0; rate < 2U; rate++) {
+		for (unsigned int trial = 0; trial < 12U; trial++) {
+			const unsigned int n = trial < 2U ? FLRC_FEC_MAX_INFO : 40U + rnd() % 1000U;
+			unsigned int nc;
+
+			for (unsigned int i = 0; i < n; i++) {
+				info[i] = (uint8_t)(rnd() & 1U);
+			}
+			memcpy(buf, info, n);
+			nc = (unsigned int)flrc_fec_encode(buf, n, sizeof(buf),
+							   (enum flrc_fec_rate)rate);
+			for (unsigned int k = 0; k < nc / 12U; k++) {
+				buf[rnd() % nc] ^= 1U;
+			}
+			for (unsigned int k = 0; k < nc / 20U; k++) {
+				buf[rnd() % nc] = FLRC_FEC_ERASED;
+			}
+			zassert_equal(flrc_fec_decode(buf, nc, n, (enum flrc_fec_rate)rate,
+						      scratch, dec),
+				      ref_decode(buf, nc, n, (enum flrc_fec_rate)rate, ref_info),
+				      "rate %u trial %u: metric", rate, trial);
+			zassert_mem_equal(dec, ref_info, n, "rate %u trial %u: bits", rate, trial);
+		}
+	}
+}
+
 /* Erased bits (a frame cut short, or soft decisions that are not known) cost nothing. */
 ZTEST(flrc_fec, test_erasures)
 {

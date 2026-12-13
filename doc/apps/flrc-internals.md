@@ -109,6 +109,8 @@ The C framers are `lib/flrc/flrc_phy.c` (`include/zsdr/flrc_phy.h`). They put th
 - The sync search runs in the precoded stream for FLRC and in the raw stream for GFSK, with a tolerance of bit errors.
 - Several sync candidates are tried when the first one fails its CRC: a near sync word can match at a wrong position.
 - The reference builds coded frames (`flrc_frame_bits`, `fec_encode`) and decodes them with `fec_decode`; `flrc_parse` and `flrc_demod` still handle coding rate 1 only.
+- `sflrc rx start ... cr=1|3/4|1/2` selects the coding rate (1 is uncoded). The receiver then decodes header, payload and CRC through the Viterbi decoder; a coded frame without header knowledge uses the open-ended decode with a best end state.
+- With `CONFIG_ZSDR_FLRC_PIE` the Viterbi runs on the vector unit. `rx start` first runs the kernel against its C twin (`flrc_fec_pie_check`); on any mismatch the receiver falls back to the C twin (fail closed). `sflrc rx stats` names the decoder in use: `stats: fec_pie=pie|c_twin selftest_bad=<n>`.
 
 Receiver cost (cycles per sample, per stage) and the live packet error rate are not on this page yet. They are measured with the profile build of the app (`prof.conf`, `sflrc rx prof`) and will be documented here.
 

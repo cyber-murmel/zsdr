@@ -659,3 +659,6 @@
 25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	"fec: pie selftest mismatches=%u of 200"	New app apps/flrc: shell text and include of the Viterbi self test `sflrc rx fec`
 25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	"fec: rate=%s n_info=%u decode_cycles=%u metric=%u"	New app apps/flrc: shell text and include of the Viterbi self test `sflrc rx fec`
 25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	#include <zsdr/flrc_fec.h>	New app apps/flrc: shell text and include of the Viterbi self test `sflrc rx fec`
+25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	"c_twin"	New app apps/flrc: rx start runs the Viterbi vector kernel self test; %s names which decoder runs in the stats line
+25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	"pie"	New app apps/flrc: rx start runs the Viterbi vector kernel self test; %s names which decoder runs in the stats line
+25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	"stats: fec_pie=%s selftest_bad=%u"	New app apps/flrc: rx start runs the Viterbi vector kernel self test; %s names which decoder runs in the stats line

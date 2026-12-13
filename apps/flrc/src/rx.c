@@ -481,6 +481,11 @@ static void rx_loop(void)
 	}
 }
 
+/* Mismatches of the vector Viterbi kernel against its C twin at the last receiver start. */
+#ifdef CONFIG_ZSDR_FLRC_PIE
+static unsigned int fec_pie_bad;
+#endif
+
 /* Brings the framer and the ring up, reports through phy_ready, receives until stopped. */
 static void phy_run(void)
 {
@@ -494,6 +499,9 @@ static void phy_run(void)
 	if (ret == 0) {
 		ret = flrc_phy_fec_attach(&phy, fec_mem, sizeof(fec_mem));
 	}
+#ifdef CONFIG_ZSDR_FLRC_PIE
+	fec_pie_bad = flrc_fec_pie_check(); /* a vector kernel that differs from its twin is dropped */
+#endif
 	phy_valid = ret == 0;
 	if (ret == 0) {
 		zsdr_stage_init(phy_half);
@@ -838,6 +846,7 @@ static void print_d2_stats(const struct shell *sh, bool valid)
  *         cfo_hz= rssi_cdb=
  *  stats: idle_cyc_per_sample_x100= burst_cyc_per_sample_x100= burst_samples= (feeds that began or
  *         ended inside a burst count as burst)
+ *  stats: fec_pie= selftest_bad= (S3: the Viterbi on the vector kernel or the C twin; mismatches at start)
  *  stats: ring_idle_pct_x10= (the ring CPU's spare time in the runs that ended: after rx stop)
  *  stats: gate= class= opens= open_samples= fifo_fill_max= (samples) fifo_overruns= spans=
  *         rebaselines=; rej_short= rej_long= rej_envelope= rej_fifo_full= class_ok=
@@ -887,6 +896,10 @@ static int cmd_stats(const struct shell *sh, size_t argc, char **argv)
 		    U(rx.burst_samples != 0U ? (uint32_t)(rx.burst_cyc * 100U / rx.burst_samples) : 0U),
 		    U((uint32_t)rx.burst_samples));
 	rx_burst_print_stats(sh);
+#ifdef CONFIG_ZSDR_FLRC_PIE
+	shell_print(sh, "stats: fec_pie=%s selftest_bad=%u", flrc_fec_pie_active() ? "pie" : "c_twin",
+		    U(fec_pie_bad));
+#endif
 	shell_print(sh, "stats: ring_idle_pct_x10=%u",
 		    U(ring_tot.elapsed_us == 0U ? 0U : (uint32_t)(ring_tot.idle_cycles * 10U * 100U /
 			(ring_tot.elapsed_us * (sys_clock_hw_cycles_per_sec() / 1000000U)))));
