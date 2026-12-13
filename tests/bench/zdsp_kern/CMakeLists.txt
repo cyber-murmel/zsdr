@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# The vector kernels of lib/dsp with a non-C backend (core, rs, fe, copy, pow, fft16, pack, fs4) against their C
+# The vector kernels of lib/dsp with a non-C backend (core, rs, fe, copy, pow, fft16, pack, fs4) and polar (the CORDIC unit) against their C
 # models: bit equality on fixed-seed random data, and the cycles of both, and the self test of the
 # vector unit (core's smoke kernel, CONFIG_ZDSP_CORE_SMOKE). On native_sim the public names are aliases
 # of the models and the test runs. On a chip with a vector unit (the S3's, the P4's, the S31's) the
@@ -16,7 +16,7 @@ project(zdsp_kern)
 include(${CMAKE_CURRENT_LIST_DIR}/../../../lib/zsdr/place.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/../../../lib/dsp/zdsp.cmake)
 
-target_sources(app PRIVATE src/main.c)
+target_sources(app PRIVATE src/main.c src/polar.c)
 target_include_directories(app PRIVATE ${CMAKE_CURRENT_LIST_DIR}/../../../include)
 set(vector_backends "")
 if(CONFIG_ZDSP_CAP_PIE_S3)
@@ -26,4 +26,7 @@ elseif(CONFIG_ZDSP_CAP_PIE_V2P1)
 elseif(CONFIG_ZDSP_CAP_PIE_V2P2)
   list(APPEND vector_backends core:S31PIE copy:S31PIE pack:S31PIE fs4:S31PIE pow:S31PIE rs:S31PIE fe:S31PIE)
 endif()
-zdsp_add(app MODULES core rs fe copy pow fft16 pack fs4 REQUIRE ${vector_backends})
+if(CONFIG_ZDSP_CAP_CORDIC)
+  list(APPEND vector_backends polar:CORDIC)
+endif()
+zdsp_add(app MODULES core rs fe copy pow fft16 pack fs4 polar REQUIRE ${vector_backends})

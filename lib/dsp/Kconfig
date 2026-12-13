@@ -162,6 +162,21 @@ config ZDSP_ATAN2
 	  a build with ZDSP_CAP_RECIP_DIV, whose zdsp_atan2_bangle() takes the table, or a caller of
 	  zdsp_atan2_bangle_recip() must select this. No chip kernel, so no FORCE_C.
 
+config ZDSP_POLAR
+	bool
+	select ZDSP
+	select ZDSP_ATAN2
+	help
+	  Phase and magnitude of a block of I/Q samples, approximate (include/zdsp/polar.h): the C
+	  reference, and the CORDIC unit where the chip has one. Not bit exact with the C model, so it
+	  is no replacement for the atan2 module in a decoder.
+
+config ZDSP_POLAR_FORCE_C
+	bool "DSP library: phase and magnitude as the C reference"
+	depends on ZDSP_POLAR
+	help
+	  Use the C reference in place of the CORDIC unit, to compare the two on a board.
+
 config ZDSP_DESIGN
 	bool
 	select ZDSP

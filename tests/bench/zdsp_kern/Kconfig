@@ -16,5 +16,6 @@ config ZDSP_KERN_MODULES
 	select ZDSP_FFT16
 	select ZDSP_PACK
 	select ZDSP_FS4
+	select ZDSP_POLAR
 
 source "Kconfig.zephyr"

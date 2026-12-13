@@ -682,6 +682,8 @@ dc88fe7e	include	#include <zdsp/rs.h>	The generic header sdrdsp.h is split into 
 dc88fe7e	include	#include <zdsp/zdsp.h>	The generic header sdrdsp.h is split into include/zdsp/<module>.h; the file includes the headers of the modules it uses
 dc88fe7e	lib/dsp	#include <zsdr/sdrdsp_class.h>	lib/sdrdsp moved to lib/dsp and its headers to include/zdsp (zdsp_ prefix); the include names the new header
 dc88fe7e	lib/dsp	#include <zsdr/sdrdsp_gate.h>	lib/sdrdsp moved to lib/dsp and its headers to include/zdsp (zdsp_ prefix); the include names the new header
+dc88fe7e	lib/dsp	#include <hal/cordic_ll.h>	new module lib/dsp/polar (zdsp/polar.h, the CORDIC backend's HAL register layer): its own includes, no refactor
+dc88fe7e	lib/dsp	#include <zdsp/polar.h>	new module lib/dsp/polar (zdsp/polar.h, the CORDIC backend's HAL register layer): its own includes, no refactor
 dc88fe7e	lib/dsp	#include "../model.h"	lib/dsp is the new home of lib/sdrdsp: the includes of its split per-module sources (C models, backends, model.h)
 dc88fe7e	lib/dsp	#include <stdint.h>	lib/dsp is the new home of lib/sdrdsp: the includes of its split per-module sources (C models, backends, model.h)
 dc88fe7e	lib/dsp	#include <zdsp/class.h>	lib/dsp is the new home of lib/sdrdsp: the includes of its split per-module sources (C models, backends, model.h)
