@@ -441,6 +441,7 @@ static void set_tol(struct flrc_phy *rx, unsigned int slot)
 		tol = (dist - 1U) / 2U;
 	}
 	rx->tol[slot] = (uint8_t)tol;
+	rx->reach[slot] = (uint8_t)(dist == 0U ? 0U : MIN(dist - 1U, 255U));
 }
 
 /* The tolerance of every slot also stays below half the distance to the other slots' frames, so a frame of one
@@ -455,6 +456,8 @@ static void clamp_slots(struct flrc_phy *rx)
 				continue;
 			}
 			dist = false_distance(rx, a, b);
+			rx->reach[a] = (uint8_t)MIN((unsigned int)rx->reach[a],
+						    dist == 0U ? 0U : dist - 1U);
 			if (dist == 0U) {
 				rx->tol[a] = 0U;
 			} else if (rx->tol[a] > (dist - 1U) / 2U) {
@@ -465,11 +468,14 @@ static void clamp_slots(struct flrc_phy *rx)
 }
 
 /*
- * Matches are searched with more errors than the sync word is allowed (SEARCH_EXTRA): the carrier offset the
- * acquisition starts from is off after a short preamble (the trigger comes late, the marker is not
- * alternating) and the weak isolated bits of the marker are decided wrongly until the data aided fit at the
- * match (refine_cfo()). Such a match counts when the decisions, made again with the fitted offset, are within the
- * tolerance (sync_confirmed()). A tolerance that the distances limit (near the preamble) is not widened.
+ * Matches are searched with more errors than the sync word is allowed (SEARCH_EXTRA): the carrier
+ * offset the acquisition starts from is off after a short preamble (the trigger comes late, the
+ * marker is not alternating) and the weak isolated bits of the marker are decided wrongly until the
+ * data aided fit at the match (refine_cfo()). Such a match counts when the decisions, made again
+ * with the fitted offset, are within the tolerance (sync_confirmed()). A tolerance that the
+ * distances limit (near the preamble) is not widened, and the widened one stays below every
+ * distance to a window of the preamble or to another slot's frame (rx->reach): a word that far off
+ * would match them in every frame.
  */
 #define SEARCH_EXTRA 5U
 
@@ -479,6 +485,7 @@ static uint8_t search_tol(const struct flrc_phy *rx, unsigned int slot)
 
 	if (tol == rx->cfg.sync_tol && tol != 0U) {
 		tol = MIN(tol + SEARCH_EXTRA, MIN(8U, rx->pat_len[slot] / 2U));
+		tol = MAX(MIN(tol, rx->reach[slot]), rx->tol[slot]);
 	}
 	return (uint8_t)tol;
 }
@@ -503,14 +510,16 @@ static int setup_sync(struct flrc_phy *rx)
 	clamp_slots(rx);
 	for (unsigned int s = 0; s < FLRC_PHY_SYNC_SLOTS; s++) {
 		if (rx->cfg.sync[s].len != 0U &&
-		    gfsk_sync_set(&rx->sync, s, rx->pat[s], rx->pat_len[s], search_tol(rx, s)) != 0) {
+		    gfsk_sync_set(&rx->sync, s, rx->pat[s], rx->pat_len[s], search_tol(rx, s)) !=
+			    0) {
 			return -EINVAL;
 		}
 	}
 	if (!any) { /* FLRC with the sync word off: the preamble alone */
 		build_pattern(rx, 0, &none);
 		set_tol(rx, 0);
-		if (gfsk_sync_set(&rx->sync, 0, rx->pat[0], rx->pat_len[0], search_tol(rx, 0)) != 0) {
+		if (gfsk_sync_set(&rx->sync, 0, rx->pat[0], rx->pat_len[0], search_tol(rx, 0)) !=
+		    0) {
 			return -EINVAL;
 		}
 	}
@@ -752,8 +761,9 @@ static bool refine_cfo(struct flrc_phy *rx, unsigned int slot, uint32_t lag)
 	return false;
 }
 
-/* The match's bits decided again with the offset refine_cfo() fitted: within the slot's tolerance? A bit that is
- * not in the symbol history any more cannot be judged (the match stands). */
+/* The match's bits decided again with the offset refine_cfo() fitted: within the slot's tolerance?
+ * A bit that is not in the symbol history any more cannot be judged (the match does not stand: fail
+ * closed). */
 static bool sync_confirmed(struct flrc_phy *rx, unsigned int slot, uint32_t lag)
 {
 	unsigned int plen = rx->pat_len[slot], errors = 0;
@@ -763,9 +773,10 @@ static bool sync_confirmed(struct flrc_phy *rx, unsigned int slot, uint32_t lag)
 		int bit = gfsk_d2_ring_sym(&rx->d2, after + lag + (plen - 1U - k), NULL);
 
 		if (bit < 0) {
-			return true;
+			return false;
 		}
-		errors += ((unsigned int)bit ^ (rx->cfg.invert ? 1U : 0U)) != (unsigned int)((rx->pat[slot] >> k) & 1U);
+		errors += ((unsigned int)bit ^ (rx->cfg.invert ? 1U : 0U)) !=
+			  (unsigned int)((rx->pat[slot] >> k) & 1U);
 	}
 	return errors <= rx->tol[slot];
 }
@@ -1013,20 +1024,26 @@ FLRC_PLACE(abort_frame) static void abort_frame(struct flrc_phy *rx)
 
 /*
  * Start the frame behind match @p m (@p t: stamp of the symbol being processed). Behind candidates
- * (rx->ncand) the bits since the match come from the record (they can be more than the symbol history
- * holds, and the record is kept for the other candidates), else from the history.
+ * (rx->ncand) the bits since the match come from the record (they can be more than the symbol
+ * history holds, and the record is kept for the other candidates), else from the history. Returns
+ * true when the match was rejected (more errors than the tolerance after the offset fit): the
+ * receiver is then as before the call (offset, lock, re-decision) and the caller may try another
+ * match. The frame's sync_err and sync_mask are those of the search, from before the fit.
  */
-FLRC_PLACE(start_frame) static void start_frame(struct flrc_phy *rx, const struct gfsk_sync_match *m, uint32_t t)
+FLRC_PLACE(start_frame)
+static bool start_frame(struct flrc_phy *rx, const struct gfsk_sync_match *m, uint32_t t)
 {
 	const bool recorded = rx->ncand != 0U;
 	unsigned int plen = rx->pat_len[m->slot];
 	uint32_t lag = (uint32_t)(rx->sync.count - (m->bit_pos + plen));
 	bool fitted;
+	const int32_t cfo_before = gfsk_d2_cfo_hz(&rx->d2);
+	const bool locked_before = gfsk_d2_cfo_locked(&rx->d2);
+	const bool recheck_before = rx->recheck;
 
-	rx->stats.syncs++;
 	if (lag > 63U && !recorded) {
 		rx->stats.aborted++;
-		return;
+		return false;
 	}
 	/*
 	 * The acquisition's carrier offset estimate sums the products of d over about 20 symbols after the
@@ -1037,16 +1054,22 @@ FLRC_PLACE(start_frame) static void start_frame(struct flrc_phy *rx, const struc
 	 */
 	fitted = refine_cfo(rx, m->slot, lag);
 	if (m->errors > rx->tol[m->slot] && !(fitted && sync_confirmed(rx, m->slot, lag))) {
+		if (fitted) {
+			gfsk_d2_restore_cfo(&rx->d2, cfo_before, locked_before);
+			rx->recheck = recheck_before;
+		}
 		rx->stats.sync_rejected++;
-		return;
+		return true;
 	}
+	rx->stats.syncs++;
 	rx->power_cdb = gfsk_d2_power_db(&rx->d2);
 	if (rx->power_cdb != INT32_MIN) { /* no power stays no power */
 		rx->power_cdb += 602 * (int32_t)rx->cfg.in_shift; /* 6.02 dB per bit */
 	}
 	snap_estimates(rx);
 	begin_frame(rx, m);
-	if (!recorded && lag + plen <= 64U) { /* the decisions the match was found on, against its pattern */
+	if (!recorded &&
+	    lag + plen <= 64U) { /* the decisions the match was found on, against its pattern */
 		rx->frame.sync_mask = ((rx->sync.reg >> (64U - lag - plen)) ^ rx->pat[m->slot]) &
 				      (plen < 64U ? (1ULL << plen) - 1ULL : ~0ULL);
 	}
@@ -1067,11 +1090,12 @@ FLRC_PLACE(start_frame) static void start_frame(struct flrc_phy *rx, const struc
 			/* t is that of the newest symbol; the frame ended i - 1 bits before it */
 			frame_done(rx, t - bits_samples(rx, i - 1U), rx->raw_n - (i - 1U));
 			if (rx->state == FLRC_PHY_ST_SEARCH) {
-				return;
+				return false;
 			}
 			break; /* waiting for the candidates: the rest of the bits is in the record */
 		}
 	}
+	return false;
 }
 
 static void new_burst(struct flrc_phy *rx)
@@ -1230,11 +1254,17 @@ FLRC_PLACE(judge_cands) static void judge_cands(struct flrc_phy *rx, uint32_t t)
 		cand_clear(rx);
 		return;
 	}
-	rx->rec = n > 1U && flrc_phy_crc_width(rx->cfg.mode, rx->cfg.crc) != 0U;
 	memcpy(rx->cand, tmp, n * sizeof(tmp[0]));
-	rx->ncand = (uint8_t)n; /* start_frame() reads the record from the candidates on */
 	rx->snap_t = t;
-	start_frame(rx, &rx->cand[0].m, t);
+	do { /* the next candidate when the sync confirmation rejects one */
+		rx->ncand = (uint8_t)n; /* start_frame() reads the record from the candidates on */
+		rx->rec = n > 1U && flrc_phy_crc_width(rx->cfg.mode, rx->cfg.crc) != 0U;
+		if (!start_frame(rx, &rx->cand[0].m, t)) {
+			break;
+		}
+		n--;
+		memmove(&rx->cand[0], &rx->cand[1], n * sizeof(rx->cand[0]));
+	} while (n != 0U);
 	if (rx->state != FLRC_PHY_ST_SEARCH) {
 		struct gfsk_sync_match m;
 
@@ -1248,6 +1278,25 @@ FLRC_PLACE(judge_cands) static void judge_cands(struct flrc_phy *rx, uint32_t t)
 	}
 }
 
+/* Start the frame of the best of @p n matches; when the sync confirmation rejects it, of the next
+ * best. */
+FLRC_PLACE(start_best_match)
+static void start_best_match(struct flrc_phy *rx, struct gfsk_sync_match *found, unsigned int n,
+			     uint32_t t)
+{
+	while (n != 0U) {
+		unsigned int best = 0;
+
+		for (unsigned int i = 1; i < n; i++) {
+			best = match_better(&found[i], &found[best]) ? i : best;
+		}
+		if (!start_frame(rx, &found[best], t)) {
+			return;
+		}
+		found[best] = found[--n];
+	}
+}
+
 /*
  * Matches of the sync search. A match of a word that does not lie near the preamble starts the frame at
  * once (the usual case; of several the one with the fewest errors); every other match is a candidate, and
@@ -1256,28 +1305,27 @@ FLRC_PLACE(judge_cands) static void judge_cands(struct flrc_phy *rx, uint32_t t)
  */
 FLRC_PLACE(search_step) static void search_step(struct flrc_phy *rx, uint32_t t, bool force)
 {
-	struct gfsk_sync_match m, best;
-	bool have = false;
+	struct gfsk_sync_match m, found[GFSK_SYNC_QUEUE];
+	unsigned int nfound = 0;
 
 	if (force) {
 		(void)gfsk_sync_flush(&rx->sync);
 	}
 	while (gfsk_sync_take(&rx->sync, &m)) {
 		if (rx->ncand == 0U && !rx->near[m.slot]) {
-			if (!force && (!have || match_better(&m, &best))) {
-				best = m;
-				have = true;
+			if (!force && nfound < GFSK_SYNC_QUEUE) {
+				found[nfound++] = m;
 			}
 			continue;
 		}
 		cand_add(rx, &m);
 	}
-	if (have && rx->ncand == 0U) {
-		start_frame(rx, &best, t);
+	if (nfound != 0U && rx->ncand == 0U) {
+		start_best_match(rx, found, nfound, t);
 		return;
 	}
-	if (have) {
-		cand_add(rx, &best);
+	for (unsigned int i = 0; i < nfound; i++) {
+		cand_add(rx, &found[i]);
 	}
 	if (rx->ncand != 0U) {
 		uint64_t newest = 0;

@@ -681,6 +681,35 @@ ZTEST(flrc_phy, test_sync_tol_values)
 	}
 }
 
+/* The search tolerance (widened beyond cfg.sync_tol) stays below the distance to a window of the
+ * preamble: a word at distance 7 with tolerance 3 must not be searched at 8, it would match every
+ * preamble. */
+ZTEST(flrc_phy, test_search_tol_below_distance)
+{
+	unsigned int at_seven = 0;
+
+	for (unsigned int w = 0; w < 65536U; w += 3U) {
+		struct flrc_phy_cfg cfg;
+
+		flrc_phy_cfg_default(&cfg, FLRC_PHY_MODE_GFSK, 500000U);
+		cfg.sync[0].len = 2;
+		cfg.sync[0].word[0] = (uint8_t)(w >> 8);
+		cfg.sync[0].word[1] = (uint8_t)w;
+		cfg.sync_tol = 3;
+		zassert_equal(flrc_phy_init(&rx, &cfg, memory, sizeof(memory), NULL, NULL), 0);
+		zassert_true(rx.sync.slot[0].max_err <= MAX(rx.reach[0], rx.tol[0]),
+			     "word %02x: search %u reach %u", w, rx.sync.slot[0].max_err,
+			     rx.reach[0]);
+		if (rx.reach[0] == 6U &&
+		    rx.tol[0] == 3U) { /* distance 7, widened to 8 without the cap */
+			zassert_equal(rx.sync.slot[0].max_err, 6U, "word %02x searched at %u", w,
+				      rx.sync.slot[0].max_err);
+			at_seven++;
+		}
+	}
+	zassert_true(at_seven > 0U, "no word at distance 7");
+}
+
 /* A sync word the preamble reproduces in the opposite phase: the true one comes 24 bits after the last
  * look-alike (3 bytes of 0xAA behind 26 to 32 bits of preamble). */
 ZTEST(flrc_phy, test_sync_aaaaaa)

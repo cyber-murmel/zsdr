@@ -132,12 +132,14 @@ struct flrc_phy_frame {
 	bool crc_ok;
 	uint32_t crc_rx;
 	uint32_t crc_calc;
-	/** The slot that matched and its bit errors. */
+	/** The slot that matched and its bit errors, as the search counted them: before the offset
+	 * fit that confirms a match beyond cfg.sync_tol (the confirmed count is within the
+	 * tolerance). */
 	uint8_t sync_slot;
 	uint8_t sync_err;
-	/** The bits of the marker pattern the search matched that came out wrong (bit i: the i-th sent;
-	 * the pattern is the 21 bit preamble and the sync word, one bit short in FLRC), 0 if sync_err is 0
-	 * or the bits were not in the symbol history (a match behind candidates). */
+	/** The bits of the marker pattern the search matched that came out wrong (bit i: the i-th
+	 * sent; the pattern is the 21 bit preamble and the sync word, one bit short in FLRC), 0 if
+	 * sync_err is 0 or the bits were not in the symbol history (a match behind candidates). */
 	uint64_t sync_mask;
 	/** Signal power at the filter output when the sync word was found, 1/100 dB re 1 LSB^2 (INT32_MIN
 	 * when the receiver had none to report). */
@@ -165,7 +167,8 @@ struct flrc_phy_stats {
 	uint32_t frames;
 	/** Frames with a CRC that did not match. */
 	uint32_t crc_bad;
-	/** Sync words found. */
+	/** Sync words found and confirmed (not rejected after the offset fit, see sync_rejected).
+	 */
 	uint32_t syncs;
 	/** Frames cut off because the burst ended (or the sync was too late to reach the bits). */
 	uint32_t aborted;
@@ -177,8 +180,8 @@ struct flrc_phy_stats {
 	 * receiver's symbol ring or has only ones or zeros); the frame is then decoded on the
 	 * acquisition's estimate. */
 	uint32_t refine_skipped;
-	/** Sync matches beyond the tolerance (found with SEARCH_EXTRA more errors) whose bits, decided again
-	 * with the fitted carrier offset, were still beyond it. */
+	/** Sync matches beyond the tolerance (found with SEARCH_EXTRA more errors) whose bits,
+	 * decided again with the fitted carrier offset, were still beyond it. */
 	uint32_t sync_rejected;
 };
 
@@ -241,6 +244,8 @@ struct flrc_phy {
 	uint8_t marker_len[FLRC_PHY_SYNC_SLOTS];
 	uint8_t marker_last[FLRC_PHY_SYNC_SLOTS];
 	uint8_t tol[FLRC_PHY_SYNC_SLOTS];   /* effective sync tolerance, see flrc_phy_sync_tol() */
+	uint8_t reach[FLRC_PHY_SYNC_SLOTS]; /* widest search tolerance: least distance to a false
+					       word, less 1 */
 	bool near[FLRC_PHY_SYNC_SLOTS];     /* the pattern lies within cfg.sync_tol of the preamble: matches are candidates */
 	bool near_any;
 	uint8_t cand_wait;                  /* bits behind the newest candidate before the candidates are judged */

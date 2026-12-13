@@ -804,10 +804,12 @@ static int cmd_stats(const struct shell *sh, size_t argc, char **argv)
 		    U(phy_cfg.rate_hz), U(phy_cfg.fs_hz), U(phy_cfg.pre_bits),
 		    U(phy_cfg.ring_samples), U(sizeof(hot_mem)));
 	print_d2_stats(sh, phy_valid);
-	shell_print(sh, "stats: frames=%u ok=%u crc_bad=%u syncs=%u aborted=%u overrun=%u "
-			"dropped_syms=%u q_drop=%u sync_rejected=%u",
-		    U(phy_st->frames), U(rx.ok), U(rx.crc_bad), U(phy_st->syncs), U(phy_st->aborted),
-		    U(phy_st->overrun), U(phy_st->dropped_syms), U(rx.q_drop), U(phy_st->sync_rejected));
+	shell_print(sh,
+		    "stats: frames=%u ok=%u crc_bad=%u syncs=%u aborted=%u overrun=%u "
+		    "dropped_syms=%u q_drop=%u sync_rejected=%u",
+		    U(phy_st->frames), U(rx.ok), U(rx.crc_bad), U(phy_st->syncs),
+		    U(phy_st->aborted), U(phy_st->overrun), U(phy_st->dropped_syms), U(rx.q_drop),
+		    U(phy_st->sync_rejected));
 	shell_print(sh, "stats: gaps=%u lost=%u lapped=%u ring_full=%u fill_max=%u ring_runs=%u "
 			"ring_abandoned=%u ring_lost_pairs=%u ring_late_max=%u ring_stalls=%u "
 			"ring_ended=%u err=%d",
@@ -851,11 +853,12 @@ static int cmd_frames(const struct shell *sh, size_t argc, char **argv)
 		char hex[2U * FRAME_HEAD + 1U];
 
 		(void)bin2hex(rec.head, MIN((size_t)rec.len, (size_t)FRAME_HEAD), hex, sizeof(hex));
-		shell_print(sh, "FRAME n=%u len=%u crc=%s rssi_cdb=%d cfo_hz=%d ppm=%d slot=%u "
-				"serr=%u chk=%08x data=%s smask=%llx",
+		shell_print(sh,
+			    "FRAME n=%u len=%u crc=%s rssi_cdb=%d cfo_hz=%d ppm=%d slot=%u "
+			    "serr=%u chk=%08x data=%s smask=%llx",
 			    U(rec.n), U(rec.len), crc_name[rec.crc], (int)rec.rssi_cdb,
-			    (int)rec.cfo_hz, (int)rec.ppm, U(rec.slot), U(rec.serr), U(rec.chk), hex,
-			    (unsigned long long)rec.smask);
+			    (int)rec.cfo_hz, (int)rec.ppm, U(rec.slot), U(rec.serr), U(rec.chk),
+			    hex, (unsigned long long)rec.smask);
 		printed++;
 	}
 	shell_print(sh, "frames: printed=%u q_drop=%u dropped=%u", U(printed), U(rx.q_drop),
@@ -872,11 +875,13 @@ static int cmd_frames(const struct shell *sh, size_t argc, char **argv)
  * started over after a gap (b=1: the burst path went on or off);
  * FPOS: a frame's place in the stage's time base (the one of FLUSH and GAP), pos the sync word's
  * end, a the samples the framer had been fed past the frame's end when it came out, b the frame's
- * length in samples (sync end to frame end). SYNC: a and b the low and high word of the frame's sync error mask.
+ * length in samples (sync end to frame end). SYNC: a and b the low and high word of the frame's
+ * sync error mask.
  */
 static int cmd_trace(const struct shell *sh, size_t argc, char **argv)
 {
-	static const char *const ev_name[] = {"?", "FRAME", "GAP", "FULL", "FLUSH", "BURST", "FPOS", "SYNC"};
+	static const char *const ev_name[] = {"?",     "FRAME", "GAP",  "FULL",
+					      "FLUSH", "BURST", "FPOS", "SYNC"};
 	struct trace_buf *trc = &trace_buf[0];
 	uint32_t count = 32, written = trc->wr, first;
 

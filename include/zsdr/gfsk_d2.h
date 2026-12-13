@@ -148,7 +148,9 @@ struct gfsk_d2_stats {
 	uint32_t bursts;        /* bursts started by the trigger */
 	uint32_t false_starts;  /* released after fewer than GFSK_D2_FALSE_SYMS symbols, no frame ended in them */
 	uint32_t false_samples; /* samples the false starts held the receiver, trigger to release */
-	uint32_t frame_ends;    /* bursts with gfsk_d2_frame_end() called, released after it */
+	uint32_t frame_ends; /* trigger bursts with gfsk_d2_frame_end() called, ended by the release
+			      * or by a reset (the stream broke off) after it, so also those not
+			      * released yet */
 	uint32_t tail_samples;  /* samples from gfsk_d2_frame_end() to the release, summed over those bursts */
 };
 
@@ -280,6 +282,16 @@ void gfsk_d2_set_cfo(struct gfsk_d2 *recv, int32_t cfo_hz);
 
 /** The carrier offset the rotator takes out now (the estimate included), Hz. */
 int32_t gfsk_d2_cfo_hz(const struct gfsk_d2 *recv);
+
+/** Whether gfsk_d2_refine_cfo() applied an estimate in this burst. */
+static inline bool gfsk_d2_cfo_locked(const struct gfsk_d2 *recv)
+{
+	return recv->locked != 0U;
+}
+
+/** Take the offset back to @p cfo_hz (phase continuous) and set the lock as it was: undoes an
+ * applied gfsk_d2_refine_cfo() whose match the framer rejected. */
+void gfsk_d2_restore_cfo(struct gfsk_d2 *recv, int32_t cfo_hz, bool locked);
 
 /** A burst begins now: run the acquisition (timing and CFO together) on the alternating preamble.
  * The carrier offset goes back to the nominal cfg.cfo_hz first: no packet inherits the last one's. */

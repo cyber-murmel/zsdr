@@ -266,6 +266,12 @@ void gfsk_d2_set_cfo(struct gfsk_d2 *recv, int32_t cfo_hz)
 	set_cfo_at(recv, cfo_hz, recv->last_pos);
 }
 
+void gfsk_d2_restore_cfo(struct gfsk_d2 *recv, int32_t cfo_hz, bool locked)
+{
+	set_cfo_at(recv, cfo_hz, recv->last_pos);
+	recv->locked = locked ? 1U : 0U;
+}
+
 int32_t gfsk_d2_cfo_hz(const struct gfsk_d2 *recv)
 {
 	return recv->cfo_now;
@@ -278,8 +284,9 @@ static void schedule(struct gfsk_d2 *recv, uint64_t pos)
 
 void gfsk_d2_reset(struct gfsk_d2 *recv)
 {
-	if (recv->state != GFSK_D2_IDLE && recv->frame_ended != 0U) {
-		recv->stats.frame_ends++; /* the stream broke off (a gate gap) before the burst's release */
+	if (recv->state != GFSK_D2_IDLE && recv->cfg.trig_db != 0U && recv->frame_ended != 0U) {
+		/* the stream broke off (a gate gap) before the burst's release */
+		recv->stats.frame_ends++;
 	}
 	recv->nin = 0;
 	gfsk_fe_reset(&recv->fe);

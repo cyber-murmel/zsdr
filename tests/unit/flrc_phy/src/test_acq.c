@@ -37,15 +37,14 @@ static uint8_t aq_mem[16384] __aligned(8);
 static struct flrc_phy aq_rx;
 static unsigned int aq_ok;
 static unsigned int aq_lead_extra; /* samples added to the lead: the timing phase of the burst */
-static unsigned int aq_cut; /* samples of the burst's start that are missing (the PA ramp, a late trigger) */
+static unsigned int
+	aq_cut; /* samples of the burst's start that are missing (the PA ramp, a late trigger) */
 static uint64_t aq_mask;
 static uint8_t aq_serr;
-static bool aq_narrow; /* search the sync word at the configured tolerance only, as before the wider search */
-static bool aq_dbg;
-static int32_t aq_cf;
-static size_t aq_ct;
-static char aq_sb[200];
-static size_t aq_nb;
+static unsigned int aq_decoy; /* bit errors in the sync word of a frame sent before the true one */
+static bool aq_decoy_only; /* without the true frame behind it, and without the flush at the end */
+static bool aq_narrow; /* search the sync word at the configured tolerance only, as before the wider
+			  search */
 
 ZTEST_SUITE(flrc_acq, NULL, NULL, NULL, NULL, NULL);
 
@@ -97,6 +96,14 @@ static bool aq_run(uint8_t pre, double cfo_hz, double ebn0_db, uint64_t seed, bo
 	}
 	nb = flrc_phy_air_bits(&cfg, payload, LEN, aq_bits, sizeof(aq_bits));
 	zassert_true(nb > 0, "air bits %d", nb);
+	if (aq_decoy != 0U) { /* the same frame again, behind a copy whose sync word has errors */
+		zassert_true(2 * nb <= (int)sizeof(aq_bits));
+		memcpy(&aq_bits[nb], aq_bits, (size_t)nb);
+		for (unsigned int j = 0; j < aq_decoy; j++) {
+			aq_bits[pre + 3U + 4U * j] ^= 1U;
+		}
+		nb = aq_decoy_only ? nb : 2 * nb;
+	}
 	mc.nbits = (uint32_t)nb;
 	memset(aq_bytes, 0, sizeof(aq_bytes));
 	for (int k = 0; k < nb; k++) {
@@ -121,21 +128,17 @@ static bool aq_run(uint8_t pre, double cfo_hz, double ebn0_db, uint64_t seed, bo
 		aq_rx.d2.cfg.flags &= ~GFSK_D2_ACQ_RETIME;
 	}
 	if (aq_narrow) {
-		zassert_equal(gfsk_sync_set(&aq_rx.sync, 0, aq_rx.pat[0], aq_rx.pat_len[0], aq_rx.tol[0]), 0);
+		zassert_equal(
+			gfsk_sync_set(&aq_rx.sync, 0, aq_rx.pat[0], aq_rx.pat_len[0], aq_rx.tol[0]),
+			0);
 	}
 	aq_ok = 0;
 	for (size_t off = 0; off < n; off += 64U) {
 		flrc_phy_feed(&aq_rx, &aq_iq[2U * off], MIN(64U, n - off));
-		if (aq_dbg) {
-			for (uint32_t q = 0; q < aq_rx.blk_ns && aq_rx.d2.state != GFSK_D2_IDLE; q++) {
-				if (aq_nb < sizeof(aq_sb) - 2U) {
-					if ((aq_rx.sym[q].flags & GFSK_D2_SYM_RETUNE) != 0U && aq_cf == 0) { aq_cf = aq_rx.d2.cfo_now; aq_ct = aq_rx.nin; }
-					aq_sb[aq_nb++] = (char)('0' + aq_rx.sym[q].bit + 2 * ((aq_rx.sym[q].flags & GFSK_D2_SYM_RETUNE) != 0U));
-				}
-			}
-		}
 	}
-	flrc_phy_flush(&aq_rx);
+	if (!aq_decoy_only) {
+		flrc_phy_flush(&aq_rx);
+	}
 	return aq_rx.stats.syncs != 0U;
 }
 
@@ -228,9 +231,9 @@ ZTEST(flrc_acq, test_false_starts)
 }
 
 /*
- * With the start of the burst cut off (the PA ramp, a late trigger) the acquisition estimates the carrier
- * offset from the marker and the first decisions of weak bits are wrong. The search takes a few extra
- * errors and the match is confirmed after the data aided fit, so the frames still sync.
+ * With the start of the burst cut off (the PA ramp, a late trigger) the acquisition estimates the
+ * carrier offset from the marker and the first decisions of weak bits are wrong. The search takes a
+ * few extra errors and the match is confirmed after the data aided fit, so the frames still sync.
  */
 ZTEST(flrc_acq, test_sync_mask)
 {
@@ -251,20 +254,25 @@ ZTEST(flrc_acq, test_sync_mask)
 			aq_serr = 0;
 			(void)aq_run(16, -3400.0, 20.0, 0xacc0ULL + k, true);
 			got += aq_rx.stats.frames;
-			zassert_equal(__builtin_popcountll(aq_mask), aq_serr, "cut %u seed %u: mask %llx, errors %u", cut, k,
+			zassert_equal(__builtin_popcountll(aq_mask), aq_serr,
+				      "cut %u seed %u: mask %llx, errors %u", cut, k,
 				      (unsigned long long)aq_mask, (unsigned int)aq_serr);
 		}
 		zassert_true(got >= NSEEDS - 2U, "cut %u: %u of %u synced", cut, got, NSEEDS);
-		zassert_true(got >= narrow, "cut %u: %u synced, %u at the configured tolerance", cut, got, narrow);
+		zassert_true(got >= narrow, "cut %u: %u synced, %u at the configured tolerance",
+			     cut, got, narrow);
 		if (cut == 30U) {
-			zassert_true(got >= narrow + 3U, "cut 30: %u synced, only %u at the configured tolerance", got, narrow);
+			zassert_true(got >= narrow + 3U,
+				     "cut 30: %u synced, only %u at the configured tolerance", got,
+				     narrow);
 		}
 	}
 	aq_cut = 0;
 	aq_lead_extra = 0;
 }
 
-/* A stream that breaks off (a gap of the burst gate) after the frame ended and before the burst's release. */
+/* A stream that breaks off (a gap of the burst gate) after the frame ended and before the burst's
+ * release. */
 ZTEST(flrc_acq, test_frame_end_counted_at_reset)
 {
 	struct gfsk_d2_stats before, after;
@@ -279,4 +287,49 @@ ZTEST(flrc_acq, test_frame_end_counted_at_reset)
 	gfsk_d2_reset(&aq_rx.d2);
 	gfsk_d2_get_stats(&aq_rx.d2, &before);
 	zassert_equal(after.frame_ends, before.frame_ends, "counted twice");
+}
+
+/*
+ * A frame whose sync word has more errors than the tolerance but fewer than the search takes is
+ * rejected after the offset fit. The receiver must be as before it then (offset and lock undone):
+ * the true frame right behind decodes, and the reject is counted.
+ */
+ZTEST(flrc_acq, test_decoy_rejected_then_true_frame)
+{
+	unsigned int rejected = 0, good = 0;
+
+	for (unsigned int errors = 4; errors <= 7U; errors++) {
+		aq_decoy = errors;
+		for (unsigned int k = 0; k < 20U; k++) {
+			(void)aq_run(32, 1500.0 * (double)k - 15000.0, 20.0, 0xdec0ULL + k, true);
+			rejected += aq_rx.stats.sync_rejected;
+			good += aq_ok;
+		}
+	}
+	aq_decoy = 0;
+	printk("ACQ decoy: %u rejected, %u of 80 true frames decoded\n", rejected, good);
+	zassert_true(rejected >= 10U, "only %u decoys rejected", rejected);
+	zassert_true(good >= 76U, "%u of 80 true frames decoded", good);
+}
+
+/* A rejected match leaves the offset and its lock as they were: the fit that confirmed nothing is
+ * undone. */
+ZTEST(flrc_acq, test_rejected_match_undoes_cfo_fit)
+{
+	unsigned int rejected = 0, kept = 0;
+
+	aq_decoy = 6;
+	aq_decoy_only = true;
+	for (unsigned int k = 0; k < 20U; k++) {
+		(void)aq_run(32, 1500.0 * (double)k - 15000.0, 20.0, 0xdec0ULL + k, true);
+		if (aq_rx.stats.sync_rejected != 0U) {
+			rejected++;
+			kept += gfsk_d2_cfo_locked(&aq_rx.d2) ? 0U : 1U;
+		}
+	}
+	aq_decoy = 0;
+	aq_decoy_only = false;
+	zassert_true(rejected >= 10U, "only %u decoys rejected", rejected);
+	zassert_equal(kept, rejected, "%u of %u rejects left the offset locked", rejected - kept,
+		      rejected);
 }
