@@ -55,25 +55,46 @@ val toVal(const QVariantMap &map)
 }
 
 constexpr int DISPLAY_PROBE_GAPS = 30;
+constexpr int DISPLAY_PROBE_MIN_GAPS = 5;
+constexpr int DISPLAY_PROBE_MAX_MS = 4000;
 constexpr int DISPLAY_PROBE_EVERY_MS = 20000;
 
 }   // namespace
 
 // The display refresh rate: the median gap of requestAnimationFrame callbacks (the hook of the page has no other
-// source). A busy main loop only makes the gaps longer, so the owner keeps the best of the probes, which are repeated
-// when the page is shown again and every DISPLAY_PROBE_EVERY_MS. Visibility changes go to the bridge from here too.
-EM_JS(void, zsdr_start_display_probe, (int gaps_wanted, int every_ms), {
+// source). A busy main loop only makes the gaps longer, so DisplayRate keeps the best of the last probes. Probes are
+// repeated when the page is shown again and every DISPLAY_PROBE_EVERY_MS; one runs at a time and ends after
+// max_ms at the latest (a stalled loop or a hidden tab gives too few gaps: no report, the rate stays as it was).
+// Visibility changes go to the bridge from here too.
+EM_JS(void, zsdr_start_display_probe, (int gaps_wanted, int min_gaps, int max_ms, int every_ms), {
+    let probing = false;
     const probe = () => {
+        if (probing)
+            return;
+        probing = true;
         const gaps = [];
         let last = 0;
+        let finished = false;
+        const finish = () => {
+            if (finished)
+                return;
+            finished = true;
+            probing = false;
+            clearTimeout(deadline);
+            if (gaps.length >= min_gaps)
+                Module.zsdr_on_display_hz(1000 / gaps.sort((a, b) => a - b)[gaps.length >> 1]);
+        };
+        const deadline = setTimeout(finish, max_ms);
         const step = (now) => {
+            if (finished)
+                return;
             if (last && now - last < 200)
                 gaps.push(now - last);
             last = now;
             if (gaps.length < gaps_wanted)
                 requestAnimationFrame(step);
             else
-                Module.zsdr_on_display_hz(1000 / gaps.sort((a, b) => a - b)[gaps.length >> 1]);
+                finish();
         };
         requestAnimationFrame(step);
     };
@@ -93,7 +114,8 @@ Bridge::Bridge()
     connect(&m_controls, &ControlsModel::bandsChanged, this, &Bridge::syncBands);
     m_load.startTimer();
     m_hidden = val::global("document")["hidden"].as<bool>();
-    zsdr_start_display_probe(DISPLAY_PROBE_GAPS, DISPLAY_PROBE_EVERY_MS);
+    zsdr_start_display_probe(DISPLAY_PROBE_GAPS, DISPLAY_PROBE_MIN_GAPS, DISPLAY_PROBE_MAX_MS,
+                             DISPLAY_PROBE_EVERY_MS);
     connect(&m_board, &BoardControl::send, this, &Bridge::sendToBoard);
     connect(&m_board, &BoardControl::refused, this,
             [this](const QString &, const QString &reason) { onError(QStringLiteral("board: ") + reason); });
@@ -366,7 +388,7 @@ void Bridge::updatePerfWarning(const QVariantMap &message)
     const double now_ms = m_load.nowMs();
     const double period_s = (now_ms - m_last_stats_ms) / 1e3;
     const bool active = message.value("open").toBool() && m_controls.isRunning() && !m_paused && !m_hidden;
-    const PerfWarning::Settings settings{m_controls.fftSize(), m_controls.rowsPerS(), active, m_display_hz};
+    const PerfWarning::Settings settings{m_controls.fftSize(), m_controls.rowsPerS(), active, m_display_rate.hz()};
     const PerfWarning::Period period{period_s, double(m_rows - m_rows_at_last_stats), drawnRowsIn(period_s),
                                      m_main_load.value("frame_mean_ms").toDouble()};
     const QString before = m_perf.text();
@@ -400,8 +422,8 @@ void Bridge::onVisibility(bool hidden)
 
 void Bridge::onDisplayHz(double hertz)
 {
-    m_display_hz = std::max(m_display_hz, std::round(hertz));
-    hook().set("qt_display_hz", m_display_hz);
+    m_display_rate.note(hertz);
+    hook().set("qt_display_hz", m_display_rate.hz());
 }
 
 // window.zsdr.load.main of the JS page: timer lateness, frame interval and draw time, one report per stats message.

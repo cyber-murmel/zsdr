@@ -148,17 +148,25 @@ def close_the_pages_of_the_test(open_page):
 @pytest.fixture
 def alone(open_page):
     """Only the page of the test is open: the performance warning judges how fast this machine draws, and the kept
-    page of `run` (it draws every frame, also frozen) would take its share. After this, `run` is gone."""
+    page of `run` (it draws every frame, also frozen) would take its share. `run` opens its page again."""
     open_page.close_kept()
 
 
 @pytest.fixture(scope="module")
-def run(mock_url, open_page):
-    """The page after it has received ROWS_WANTED rows in C++: (page, console errors, canvas screenshot)."""
-    page, errors = open_page(mock_url, keep=True)
-    page.wait_for_function(f"window.zsdr && window.zsdr.qt_rows >= {ROWS_WANTED}", timeout=LOAD_TIMEOUT_MS)
-    page.wait_for_timeout(1000)   # the scene graph draws the counter after the signal
-    return page, errors, page.locator("canvas").first.screenshot()
+def run_cache():
+    return {}
+
+
+@pytest.fixture
+def run(mock_url, open_page, run_cache):
+    """The page after it has received ROWS_WANTED rows in C++: (page, console errors, canvas screenshot). Opened
+    again when `alone` closed it since."""
+    if "page" not in run_cache or run_cache["page"].is_closed():
+        page, errors = open_page(mock_url, keep=True)
+        page.wait_for_function(f"window.zsdr && window.zsdr.qt_rows >= {ROWS_WANTED}", timeout=LOAD_TIMEOUT_MS)
+        page.wait_for_timeout(1000)   # the scene graph draws the counter after the signal
+        run_cache.update(page=page, errors=errors, png=page.locator("canvas").first.screenshot())
+    return run_cache["page"], run_cache["errors"], run_cache["png"]
 
 
 def decode_png(data):
@@ -946,6 +954,8 @@ PERF_WARNING_TIMEOUT_MS = 30000
 PERF_QUIET_MS = 8000   # more than the 3 s window and the dropped first period
 PERF_WARNING_TEXT = re.compile(
     rf"^{PERF_ROWS_PER_S} rows/s set, \d+ of {PERF_ROWS_PER_S} rows/s drawn: lower FFT size or Rows/s$")
+PERF_BOARD_ANSWER_MS = 700   # a real board answers a reconnect or a change after 0.5 s and more
+PERF_FAST_ROWS_PER_S = 240   # more rows than any display has frames: the display rate is the limit of the frames
 # Remembers every warning the page shows from the first moment on.
 PERF_SEEN_INIT = """
 window.perf_seen = [];
@@ -978,11 +988,21 @@ def test_rows_the_machine_cannot_draw_warn_with_the_limit_and_lowering_the_rate_
     assert errors == []
 
 
-def test_the_display_rate_is_measured(mock_url, open_page, alone):
+def test_the_display_rate_is_measured_and_is_the_frame_limit(mock_url, open_page, alone):
     page, errors = open_running(open_page, mock_url)
     page.wait_for_function("window.zsdr.qt_display_hz > 0", timeout=PERF_WARNING_TIMEOUT_MS)
     assert 20 <= page.evaluate("window.zsdr.qt_display_hz") <= 500
+    page.evaluate("window.zsdr.configure({ rows_per_s: %d })" % PERF_FAST_ROWS_PER_S)
+    page.wait_for_timeout(PERF_QUIET_MS * 2)
+    # The frames wanted are the rows/s or the display rate, whichever is less: a page that draws a frame per refresh
+    # is not short of 240 frames/s.
+    assert not re.search(r"frames/s", page.evaluate("window.zsdr.qt_perf_warning"))
     assert errors == []
+
+
+def test_run_is_open_after_an_alone_test(run):
+    page, _, _ = run
+    assert page.evaluate("window.zsdr.qt_rows") > 0
 
 
 def test_no_warning_while_paused_or_stopped(mock_url, open_page, alone):
@@ -1220,3 +1240,18 @@ def test_the_view_is_not_part_of_the_hash_and_a_rate_change_keeps_it(mock_url, o
     page.wait_for_function(f"window.zsdr.stats && window.zsdr.stats.rate_hz === {RATE_AFTER_CHANGE_SPS}", timeout=15000)
     assert qt_view(page) == (0.25, 0.5)
     assert errors == []
+
+
+def test_a_board_that_answers_late_does_not_warn(dist, open_page, alone):
+    with mock_board(dist, "--restart-ms", str(PERF_BOARD_ANSWER_MS)) as url:
+        page, errors = open_page(url, init_script=PERF_SEEN_INIT)
+        page.wait_for_function(f"window.zsdr && window.zsdr.qt_rows >= {ROWS_WANTED}", timeout=LOAD_TIMEOUT_MS)
+        page.wait_for_timeout(PERF_QUIET_MS)
+        page.evaluate("window.zsdr_command('rx', {cmd: 'close'})")
+        page.wait_for_timeout(PERF_QUIET_MS / 2)
+        page.evaluate("window.zsdr_command('rx', {cmd: 'connect'})")
+        page.wait_for_timeout(PERF_QUIET_MS)
+        page.evaluate("window.zsdr.configure({ fft_size: 2048, rows_per_s: 30 })")
+        page.wait_for_timeout(PERF_QUIET_MS)
+        assert perf_seen(page) == []
+        assert errors == []

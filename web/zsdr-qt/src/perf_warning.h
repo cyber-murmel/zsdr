@@ -7,7 +7,9 @@
 // drawn or the frames drawn. Nothing is judged while the settings say inactive (paused, stopped, closed, hidden)
 // or before the display rate is known. A change of the settings, or of activity, starts the window again and drops
 // the period it falls in: that period is partly the old state (the rows of the old FFT size are thrown away undrawn,
-// the first frame after a hidden tab records the whole gap). No Quick here: unit tested.
+// the first frame after a hidden tab records the whole gap). A real board answers a change or a reconnect after a
+// while, so the window also waits for the first rows of the new state (at most MAX_WAIT_FOR_ROWS_S) and drops the
+// period they come in. No Quick here: unit tested.
 #pragma once
 
 #include <QString>
@@ -20,6 +22,7 @@ public:
     static constexpr double WINDOW_S = 3.0;
     static constexpr double WARN_RATIO = 0.85;
     static constexpr double CLEAR_RATIO = 0.95;
+    static constexpr double MAX_WAIT_FOR_ROWS_S = 5.0;   // a board that sends nothing is judged after this long
 
     struct Settings
     {
@@ -46,11 +49,11 @@ public:
 private:
     struct Rates
     {
-        double wanted_rows;
-        double wanted_frames;
-        double received;
-        double drawn;
-        double frames;
+        double wanted_rows_per_s;
+        double wanted_frames_per_s;
+        double received_per_s;
+        double drawn_per_s;
+        double frames_per_s;
     };
 
     void restart(const Settings &settings);
@@ -59,7 +62,8 @@ private:
     QString describe(const Rates &rates) const;
 
     Settings m_settings;
-    bool m_skip_period = false;
+    bool m_waiting_for_rows = false;
+    double m_waited_s = 0;
     double m_window_s = 0;
     std::deque<Period> m_window;
     bool m_warning = false;

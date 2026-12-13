@@ -5,9 +5,10 @@
 
 namespace {
 
-bool sameSettings(const PerfWarning::Settings &a, const PerfWarning::Settings &b)
+bool sameSettings(const PerfWarning::Settings &settings, const PerfWarning::Settings &previous)
 {
-    return a.fft_size == b.fft_size && a.rows_per_s == b.rows_per_s && a.active == b.active;
+    return settings.fft_size == previous.fft_size && settings.rows_per_s == previous.rows_per_s
+        && settings.active == previous.active;
 }
 
 }   // namespace
@@ -20,7 +21,8 @@ void PerfWarning::reset()
 void PerfWarning::restart(const Settings &settings)
 {
     m_settings = settings;
-    m_skip_period = settings.active;
+    m_waiting_for_rows = settings.active;
+    m_waited_s = 0;
     m_window.clear();
     m_window_s = 0;
     m_warning = false;
@@ -36,8 +38,12 @@ void PerfWarning::note(const Settings &given, const Period &period)
     m_settings.display_hz = settings.display_hz;
     if (!settings.active || period.seconds <= 0)
         return;
-    if (m_skip_period) {
-        m_skip_period = false;
+    if (m_waiting_for_rows) {
+        // The first rows of the new state come when the board has answered; the period they come in is partly the
+        // old state, so it is dropped too.
+        m_waited_s += period.seconds;
+        if (period.rows_received > 0 || m_waited_s >= MAX_WAIT_FOR_ROWS_S)
+            m_waiting_for_rows = false;
         return;
     }
     m_window.push_back(period);
@@ -68,8 +74,9 @@ PerfWarning::Rates PerfWarning::rates(const Settings &settings) const
 
 void PerfWarning::judge(const Rates &rates)
 {
-    const double worst = std::min({rates.received / rates.wanted_rows, rates.drawn / rates.wanted_rows,
-                                   rates.frames / rates.wanted_frames});
+    const double worst = std::min({rates.received_per_s / rates.wanted_rows_per_s,
+                                   rates.drawn_per_s / rates.wanted_rows_per_s,
+                                   rates.frames_per_s / rates.wanted_frames_per_s});
     if (worst < WARN_RATIO)
         m_warning = true;
     else if (worst >= CLEAR_RATIO)
@@ -77,16 +84,20 @@ void PerfWarning::judge(const Rates &rates)
     m_text = m_warning ? describe(rates) : QString();
 }
 
-// The first stage that falls short names the limit: what does not arrive cannot be drawn.
+// The stage that loses the largest share names the limit: rows that arrive of those wanted, rows drawn of those that
+// arrived, frames drawn of those the display allows.
 QString PerfWarning::describe(const Rates &rates) const
 {
     const QString set = QStringLiteral("%1 rows/s set, ").arg(m_settings.rows_per_s);
-    if (rates.received / rates.wanted_rows < CLEAR_RATIO)
+    const double arrived = rates.received_per_s / rates.wanted_rows_per_s;
+    const double drawn_of_arrived = rates.received_per_s > 0 ? rates.drawn_per_s / rates.received_per_s : 1.0;
+    const double framed = rates.frames_per_s / rates.wanted_frames_per_s;
+    if (arrived <= drawn_of_arrived && arrived <= framed)
         return set + QStringLiteral("%1 of %2 rows/s received: the board, link or DSP is the limit")
-                         .arg(qRound(rates.received)).arg(qRound(rates.wanted_rows));
-    if (rates.drawn / rates.wanted_rows <= rates.frames / rates.wanted_frames)
+                         .arg(qRound(rates.received_per_s)).arg(qRound(rates.wanted_rows_per_s));
+    if (drawn_of_arrived <= framed)
         return set + QStringLiteral("%1 of %2 rows/s drawn: lower FFT size or Rows/s")
-                         .arg(qRound(rates.drawn)).arg(qRound(rates.wanted_rows));
+                         .arg(qRound(rates.drawn_per_s)).arg(qRound(rates.wanted_rows_per_s));
     return set + QStringLiteral("%1 of %2 frames/s drawn: lower FFT size or Rows/s")
-                     .arg(qRound(rates.frames)).arg(qRound(rates.wanted_frames));
+                     .arg(qRound(rates.frames_per_s)).arg(qRound(rates.wanted_frames_per_s));
 }

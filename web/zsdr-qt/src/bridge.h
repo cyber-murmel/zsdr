@@ -7,6 +7,7 @@
 #include "band_overlay.h"
 #include "board_control.h"
 #include "controls_model.h"
+#include "display_rate.h"
 #include "frequency_axis.h"
 #include "load_meter.h"
 #include "perf_warning.h"
@@ -179,7 +180,7 @@ private:
     double m_last_stats_ms = 0;
     qint64 m_drawn_at_last_stats = 0;
     qint64 m_rows_at_last_stats = 0;
-    double m_display_hz = 0;    // the best of the rAF probes, 0 until the first
+    DisplayRate m_display_rate;   // from the rAF probes
     bool m_hidden = false;
     std::atomic<double> m_draw_started_ms{0};
     QString m_connection = QStringLiteral("connecting");

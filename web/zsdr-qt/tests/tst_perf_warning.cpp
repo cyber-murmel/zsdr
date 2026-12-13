@@ -14,6 +14,9 @@ private slots:
     void namesTheBoardWhenTheRowsDoNotArrive();
     void judgesAfterAWindowOfSecondsWhateverThePeriodLength();
     void theFirstPeriodAfterAStartIsDropped();
+    void waitsForTheFirstRowsOfTheNewState();
+    void aBoardThatSendsNothingIsJudgedAfterTheWait();
+    void namesTheStageThatLosesMoreWhenBothFallShort();
     void hysteresisKeepsTheWarningUntilTheRateIsNearlyBack();
     void pausedOrStoppedNeverWarnsAndClearsTheWarning();
     void aChangeOfSettingsStartsAgainAndDropsTheStraddlingPeriod();
@@ -93,6 +96,40 @@ void TstPerfWarning::theFirstPeriodAfterAStartIsDropped()
     QVERIFY(perf.text().isEmpty());
 }
 
+// A real board answers a change or a reconnect after 0.5 s and more: the periods before its first rows are no
+// judgement, however long they are.
+void TstPerfWarning::waitsForTheFirstRowsOfTheNewState()
+{
+    PerfWarning perf;
+    feed(perf, RUNNING, 3, 0, 16.7, 0);   // nothing arrives yet
+    feed(perf, RUNNING, 1, 60, 16.7, 20, 0.5);   // the first rows of a partial period: dropped
+    feed(perf, RUNNING, 3, 60, 16.7);
+    QVERIFY(perf.text().isEmpty());
+    perf.note({1024, 60, true, 60}, {1.0, 0, 0, 16.7});   // a change: the wait starts again
+    feed(perf, {1024, 60, true, 60}, 2, 0, 16.7, 0);
+    feed(perf, {1024, 60, true, 60}, 4, 60, 16.7);
+    QVERIFY(perf.text().isEmpty());
+}
+
+void TstPerfWarning::aBoardThatSendsNothingIsJudgedAfterTheWait()
+{
+    PerfWarning perf;
+    feed(perf, RUNNING, int(PerfWarning::MAX_WAIT_FOR_ROWS_S), 0, 16.7, 0);
+    QVERIFY(perf.text().isEmpty());
+    feed(perf, RUNNING, int(PerfWarning::WINDOW_S), 0, 16.7, 0);
+    QCOMPARE(perf.text(), QString("60 rows/s set, 0 of 60 rows/s received: the board, link or DSP is the limit"));
+}
+
+void TstPerfWarning::namesTheStageThatLosesMoreWhenBothFallShort()
+{
+    PerfWarning perf;
+    settle(perf, RUNNING, 30, 16.7, 52);   // 52 of 60 arrive, 30 of those 52 are drawn
+    QCOMPARE(perf.text(), QString("60 rows/s set, 30 of 60 rows/s drawn: lower FFT size or Rows/s"));
+    PerfWarning board;
+    settle(board, RUNNING, 30, 16.7, 36);   // 36 of 60 arrive, 30 of those 36 are drawn
+    QCOMPARE(board.text(), QString("60 rows/s set, 36 of 60 rows/s received: the board, link or DSP is the limit"));
+}
+
 void TstPerfWarning::hysteresisKeepsTheWarningUntilTheRateIsNearlyBack()
 {
     PerfWarning perf;
@@ -118,6 +155,8 @@ void TstPerfWarning::pausedOrStoppedNeverWarnsAndClearsTheWarning()
     feed(perf, RUNNING, 1, 0, 0);   // the first period of the resume is dropped, with its gap
     feed(perf, RUNNING, 2, 60, 16.7);
     QVERIFY(perf.text().isEmpty());
+    feed(perf, RUNNING, 3, 10, 16.7);   // judging is back: a shortfall of a full window warns
+    QVERIFY(!perf.text().isEmpty());
 }
 
 void TstPerfWarning::aChangeOfSettingsStartsAgainAndDropsTheStraddlingPeriod()
@@ -181,6 +220,8 @@ void TstPerfWarning::resetClearsTheWarningAndDropsTheNextPeriod()
     feed(perf, RUNNING, 1, 0, 0);
     feed(perf, RUNNING, 2, 60, 16.7);
     QVERIFY(perf.text().isEmpty());
+    feed(perf, RUNNING, 3, 10, 16.7);   // judging is back: a shortfall of a full window warns
+    QVERIFY(!perf.text().isEmpty());
 }
 
 QTEST_APPLESS_MAIN(TstPerfWarning)
