@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
-import QtQuick.Controls.Basic
+import QtQuick.Controls.Material
 import ZsdrQt
 
 // The channel marks of bands.js over the spectrum: one lane of 14 px per group, each with the title of bands.js as a

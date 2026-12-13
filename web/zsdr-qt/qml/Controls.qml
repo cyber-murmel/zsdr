@@ -22,12 +22,9 @@ Column {
         height: root.rowHeight
 
         Label { text: "Frequency"; color: "#dddddd"; anchors.verticalCenter: parent.verticalCenter }
-        TextField {
-            leftPadding: 8   // Material sets none: the first digit would sit at the edge and clip
-            rightPadding: 8
+        RowField {
             id: freq
             objectName: "freq"
-            height: root.rowHeight
             width: 104
             // No validator: tuneTo() clamps an out of range value, as controls.js does.
             // parseFloat reads "." as the decimal point in every locale.
@@ -42,24 +39,18 @@ Column {
             }
         }
         Label { text: "MHz"; color: "#dddddd"; anchors.verticalCenter: parent.verticalCenter }
-        Button {
-            topInset: 0   // Material insets a button by 6 px: with 32 px rows it would look flat
-            bottomInset: 0
+        RowButton {
             objectName: "freqDown"
             leftPadding: 0   // a 32 px button: the default padding would elide the sign
             rightPadding: 0
-            height: root.rowHeight
             text: "-"
             width: 32
             onClicked: root.model.stepTune(-1)
         }
-        Button {
-            topInset: 0
-            bottomInset: 0
+        RowButton {
             objectName: "freqUp"
             leftPadding: 0   // a 32 px button: the default padding would elide the sign
             rightPadding: 0
-            height: root.rowHeight
             text: "+"
             width: 32
             onClicked: root.model.stepTune(1)
@@ -106,19 +97,13 @@ Column {
             currentIndex: indexOfValue(root.model.gain)
             onActivated: root.model.selectGain(currentValue)
         }
-        Button {
-            topInset: 0
-            bottomInset: 0
+        RowButton {
             objectName: "startStop"
-            height: root.rowHeight
             text: root.model.running ? "Stop" : "Start"
             onClicked: root.model.toggleRunning()
         }
-        Button {
-            topInset: 0
-            bottomInset: 0
+        RowButton {
             objectName: "reconnect"
-            height: root.rowHeight
             text: "Reconnect"
             visible: root.model.reconnectVisible
             onClicked: root.model.reconnect()
@@ -128,6 +113,22 @@ Column {
     function dbRangeTexts() {
         dbMin.text = String(root.model.dbMin);
         dbMax.text = String(root.model.dbMax);
+    }
+
+    // The buttons of the rows are as high as the row. Material insets a button by 6 px at the top and the bottom:
+    // with 32 px rows it would look flat.
+    component RowButton: Button {
+        topInset: 0
+        bottomInset: 0
+        height: root.rowHeight
+    }
+
+    // Material pads a TextField by 16 px on both sides: too wide for a 104 px field of a frequency or a 74 px
+    // field of a dB limit, so 8 px.
+    component RowField: TextField {
+        leftPadding: 8
+        rightPadding: 8
+        height: root.rowHeight
     }
 
     component Caption: Label {
@@ -223,32 +224,23 @@ Column {
                 spacing: 6
                 height: root.rowHeight
                 Caption { text: "dB" }
-                TextField {
-                    leftPadding: 8
-                    rightPadding: 8
+                RowField {
                     id: dbMin
                     objectName: "dbMin"
-                    height: root.rowHeight
                     width: 74
                     text: String(root.model.dbMin)
                     onEditingFinished: root.model.setDbRange(parseFloat(text), root.model.dbMax)
                 }
                 Caption { text: "to" }
-                TextField {
-                    leftPadding: 8
-                    rightPadding: 8
+                RowField {
                     id: dbMax
                     objectName: "dbMax"
-                    height: root.rowHeight
                     width: 74
                     text: String(root.model.dbMax)
                     onEditingFinished: root.model.setDbRange(root.model.dbMin, parseFloat(text))
                 }
-                Button {
+                RowButton {
                     objectName: "autoDb"
-                    topInset: 0
-                    bottomInset: 0
-                    height: root.rowHeight
                     text: "Auto"
                     onClicked: root.model.autoDb()
                 }
@@ -267,11 +259,8 @@ Column {
                     onActivated: Bridge.colormap = currentText
                 }
             }
-            Button {
-                topInset: 0
-                bottomInset: 0
+            RowButton {
                 objectName: "pause"
-                height: root.rowHeight
                 text: Bridge.paused ? "Resume" : "Pause"
                 onClicked: Bridge.paused = !Bridge.paused
             }
@@ -281,7 +270,6 @@ Column {
                 text: "WiFi"
                 checked: root.model.bandWifi
                 onToggled: root.model.setBand("wifi", checked)
-                palette.windowText: "#dddddd"
             }
             CheckBox {
                 objectName: "bandBle"
@@ -289,7 +277,6 @@ Column {
                 text: "BLE"
                 checked: root.model.bandBle
                 onToggled: root.model.setBand("ble", checked)
-                palette.windowText: "#dddddd"
             }
             CheckBox {
                 objectName: "bandZigbee"
@@ -297,7 +284,6 @@ Column {
                 text: "802.15.4"
                 checked: root.model.bandZigbee
                 onToggled: root.model.setBand("zigbee", checked)
-                palette.windowText: "#dddddd"
             }
         }
         Connections {
