@@ -57,7 +57,7 @@ void TstLoadMeter::frameIntervalsStartWithTheSecondFrame()
     meter.endDraw(1050, 1051);
     const QVariantMap report = meter.take();
     QCOMPARE(report.value("frame_max_ms").toDouble(), 34.0);
-    QCOMPARE(report.value("frame_mean_ms").toDouble(), 50.0 / 3);   // two intervals over three frames, as the mean of the intervals
+    QCOMPARE(report.value("frame_mean_ms").toDouble(), 50.0 / 3);   // the mean of the intervals over three frames
 }
 
 void TstLoadMeter::drawTimesGiveMeanAndMax()
