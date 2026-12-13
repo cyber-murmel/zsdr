@@ -228,8 +228,8 @@ struct rt_stats {
 
 /*
  * The fields the interrupt's ACK path reads and writes come first (they end at offset 108: two cache lines of the PSRAM
- * when the struct is 64 byte aligned), the segment ring after them: an in sequence ACK touches those two lines and the line
- * of the oldest segment.
+ * when the struct is 64 byte aligned), the segment ring after them: an in sequence ACK touches those two lines and the
+ * line of the oldest segment.
  */
 struct rt {
 	const struct rt_ops *ops;
