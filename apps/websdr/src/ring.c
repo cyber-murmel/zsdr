@@ -65,6 +65,9 @@ LOG_MODULE_REGISTER(ring, LOG_LEVEL_INF);
 
 BUILD_ASSERT(ZSDR_DIAG16_PAYLOAD == PER_NODE * PKT_SAMPLE, "a node is three packets");
 BUILD_ASSERT(TCP_OFF + SEG_BYTES <= STRIDE, "a segment fits its slot");
+BUILD_ASSERT(!IS_ENABLED(CONFIG_WEBSDR_PIE) ||
+	     ((TCP_OFF + 4U + VRT_DATA_HDR_BYTES) % 16U == 0U && PKT_SAMPLE % 16U == 0U && STRIDE % 16U == 0U),
+	     "the PIE copy needs 16 byte aligned payloads in the slots");
 BUILD_ASSERT(NHDR >= CONFIG_DWMAC_NB_TX_DESCS, "a header for every descriptor");
 BUILD_ASSERT(TF_HDR6_LEN <= HDR_STRIDE, "a header fits");
 
@@ -1157,6 +1160,8 @@ static int cmd_ring(const struct shell *sh, size_t argc, char **argv)
 	}
 	shell_print(sh, "ring %s, free slots %u, inflight %u B, headers free %u, MAC frames %d", ring_active() ? "on" : "off",
 		    rs_free_count(&pool), (unsigned int)rt_inflight_bytes(&rt), hdr_n, (int)atomic_get(&outstanding));
+	shell_print(sh, "pie %s, %u packets copied with it", ws_pack_pie_active() ? "on (self-check passed)" : "off",
+		    ws_pack_pie_packets());
 	print_isr(sh);
 	if (ring_active()) {
 		print_stats();

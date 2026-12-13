@@ -6,6 +6,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include <zephyr/sys/util.h>
 #include <zephyr/toolchain.h>
 
 #include "pack.h"
@@ -105,3 +106,166 @@ bool ws_pack_clipped(const uint8_t *payload, size_t length_bytes, unsigned int s
 	return (all_nonzero & 0x80808080U) != 0x80808080U;
 }
 
+
+/* the kernel's output (pack_pie.S): eight u32 sum lanes, then the signed byte max and min of 16 lanes each */
+#define PIE_BLOCK_BYTES 16U
+#define PIE_LANES       8U
+#define PIE_OUT_WORDS   16U
+
+void ws_pack_pie_fold(const uint32_t out[PIE_OUT_WORDS], uint64_t *sum, bool *clipped)
+{
+	const int8_t *max_bytes = (const int8_t *)&out[PIE_LANES];
+	const int8_t *min_bytes = (const int8_t *)&out[PIE_LANES + 4U];
+	uint64_t lanes = 0U;
+	bool hit = false;
+
+	for (unsigned int i = 0U; i < PIE_LANES; i++) {
+		lanes += out[i];
+	}
+	/* the lanes are the sum of the 16 bit halves: as the host order words' sum, folded the same way */
+	*sum = fold_host_sum((uint32_t)lanes, (uint32_t)(lanes >> 32));
+	/* max and min start at 0: the max is 0x7f iff a byte was 0x7f, the min -128 iff a byte was 0x80 */
+	for (unsigned int i = 0U; i < PIE_BLOCK_BYTES; i++) {
+		hit |= max_bytes[i] == 0x7f || min_bytes[i] == -128;
+	}
+	*clipped = hit;
+}
+
+#ifdef CONFIG_WEBSDR_PIE
+#include <zephyr/kernel.h>
+#include <zephyr/sys/atomic.h>
+#include <riscv/rv_utils.h>
+
+/* the lanes are u32 sums of 16 bit halves: past this many bytes they could wrap (vadd.u32 saturates) */
+#define PIE_MAX_BYTES (16384U * 16U)
+
+enum pie_state { PIE_UNTESTED, PIE_OK, PIE_BAD };
+static atomic_t pie_state = ATOMIC_INIT(PIE_UNTESTED);
+static uint32_t pie_packets;
+
+void ws_pie_copy_sum(uint8_t *dst, const uint8_t *src, uint32_t blocks16, uint32_t out[PIE_OUT_WORDS]);
+
+void ws_pack_pie_refuse(void)
+{
+	atomic_set(&pie_state, PIE_BAD);
+}
+
+uint32_t ws_pack_pie_packets(void)
+{
+	return pie_packets;
+}
+
+/*
+ * The copy with its sum and over-range flag in one pass of the PIE vector unit, which only CPU 1 has (the radio thread
+ * is pinned there, ws_pack_pie_start() decided that once): 128 bit loads of the radio's ring, which no cache covers,
+ * instead of word loads.
+ */
+bool ws_pack_copy_sum_pie(uint8_t *dst, const uint8_t *src, size_t length_bytes, uint64_t *sum, bool *clipped)
+{
+	uint32_t out[PIE_OUT_WORDS] __aligned(16);
+
+	if (atomic_get(&pie_state) != PIE_OK ||
+	    (((uintptr_t)dst | (uintptr_t)src | length_bytes) & (PIE_BLOCK_BYTES - 1U)) != 0U || length_bytes == 0U ||
+	    length_bytes > PIE_MAX_BYTES) {
+		return false;
+	}
+	ws_pie_copy_sum(dst, src, length_bytes / PIE_BLOCK_BYTES, out);
+	ws_pack_pie_fold(out, sum, clipped);
+	pie_packets++;
+	return true;
+}
+
+#define CHECK_MAX 96U
+
+static bool check_one(const uint8_t *src, uint8_t *dst, size_t length_bytes)
+{
+	uint32_t out[PIE_OUT_WORDS] __aligned(16);
+	uint64_t sum;
+	bool clipped;
+
+	memset(dst, 0x55, CHECK_MAX);
+	ws_pie_copy_sum(dst, src, length_bytes / PIE_BLOCK_BYTES, out);
+	ws_pack_pie_fold(out, &sum, &clipped);
+	return memcmp(dst, src, length_bytes) == 0 &&
+	       sum % 0xffffU == ws_pack_sum_be(src, length_bytes) % 0xffffU &&
+	       clipped == ws_pack_clipped(src, length_bytes, 1U);
+}
+
+/* patterns: 0xff, an LCG (clips), the LCG without 0x7f and 0x80 (never clips); then a lone 0x7f and 0x80 at every position */
+static bool self_check(void)
+{
+	static const size_t lens[] = {16, 32, 48, 96};
+	uint8_t src[CHECK_MAX] __aligned(16);
+	uint8_t dst[CHECK_MAX] __aligned(16);
+	uint32_t lcg = 12345U;
+
+	for (unsigned int pattern = 0U; pattern < 3U; pattern++) {
+		for (size_t k = 0U; k < sizeof(src); k++) {
+			lcg = lcg * 1664525U + 1013904223U;
+			src[k] = pattern == 0U ? 0xffU : (uint8_t)(lcg >> 24);
+			if (pattern == 2U && (src[k] == 0x7fU || src[k] == 0x80U)) {
+				src[k] ^= 0x03U;
+			}
+		}
+		for (unsigned int i = 0U; i < ARRAY_SIZE(lens); i++) {
+			if (!check_one(src, dst, lens[i])) {
+				return false;
+			}
+		}
+	}
+	for (unsigned int value = 0x7fU; value <= 0x80U; value++) {
+		for (size_t position = 0U; position < CHECK_MAX; position++) {
+			memset(src, 0, sizeof(src));
+			src[position] = (uint8_t)value;
+			if (!check_one(src, dst, CHECK_MAX)) {
+				return false;
+			}
+		}
+	}
+	return true;
+}
+
+void ws_pack_pie_start(void)
+{
+	/* PIE is an illegal instruction on CPU 0: touch nothing there */
+	if (atomic_get(&pie_state) == PIE_BAD || _current_cpu->id != 1) {
+		atomic_set(&pie_state, PIE_BAD);
+		return;
+	}
+	rv_utils_enable_pie();
+	atomic_set(&pie_state, self_check() ? PIE_OK : PIE_BAD);
+}
+
+bool ws_pack_pie_active(void)
+{
+	return atomic_get(&pie_state) == PIE_OK;
+}
+#else
+void ws_pack_pie_refuse(void)
+{
+}
+
+void ws_pack_pie_start(void)
+{
+}
+
+bool ws_pack_pie_active(void)
+{
+	return false;
+}
+
+uint32_t ws_pack_pie_packets(void)
+{
+	return 0U;
+}
+
+bool ws_pack_copy_sum_pie(uint8_t *dst, const uint8_t *src, size_t length_bytes, uint64_t *sum, bool *clipped)
+{
+	ARG_UNUSED(dst);
+	ARG_UNUSED(src);
+	ARG_UNUSED(length_bytes);
+	ARG_UNUSED(sum);
+	ARG_UNUSED(clipped);
+	return false;
+}
+#endif

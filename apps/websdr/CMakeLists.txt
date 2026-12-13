@@ -36,6 +36,21 @@ if(CONFIG_WEBSDR_RING)
   target_include_directories(app PRIVATE ${ZEPHYR_BASE}/subsys/net/lib/websocket)
 endif()
 
+# the packer's PIE kernel, assembled by Espressif's assembler (xespv2p2) like apps/vrt_49_2/src/sum_pie.S
+if(CONFIG_WEBSDR_PIE)
+  find_program(ESP_AS riscv32-esp-elf-as)
+  if(NOT ESP_AS)
+    message(FATAL_ERROR "CONFIG_WEBSDR_PIE needs riscv32-esp-elf-as (the dev shell has it)")
+  endif()
+  set(pie_o ${CMAKE_CURRENT_BINARY_DIR}/pack_pie.o)
+  add_custom_command(OUTPUT ${pie_o}
+    COMMAND ${ESP_AS} -march=rv32imafc_zicsr_zifencei_xespv2p2 -mabi=ilp32f -o ${pie_o} ${CMAKE_CURRENT_LIST_DIR}/src/pack_pie.S
+    DEPENDS ${CMAKE_CURRENT_LIST_DIR}/src/pack_pie.S
+    VERBATIM)
+  target_sources(app PRIVATE ${pie_o})
+  set_source_files_properties(${pie_o} PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
+endif()
+
 # MCUmgr's arm gate (src/netsvc.c, lib/app_common/net/mcumgr.conf appended by sysbuild.cmake)
 if(CONFIG_MCUMGR)
   target_sources(app PRIVATE src/netsvc.c)

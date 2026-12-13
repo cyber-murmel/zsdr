@@ -1,8 +1,9 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /*
  * The binary side of the WebSocket: whole VRT 49.2 data packets back to back in one message
- * (apps/vrt_49_2's packet layout, vrt_pkt.c). Pure functions (no kernel calls; pack_hot.c takes only the toolchain
- * macros of Zephyr), tested in tests/unit/websdr_pack.
+ * (apps/vrt_49_2's packet layout, vrt_pkt.c). The packer, the copy and sum and the clip check have no state of the
+ * kernel's (tested in tests/unit/websdr_pack); the PIE path (CONFIG_WEBSDR_PIE) is the one part that needs the target:
+ * ws_pack_pie_start() and the kernel in pack_pie.S, the rest of it is pure (ws_pack_pie_fold()).
  */
 #ifndef WEBSDR_PACK_H_
 #define WEBSDR_PACK_H_
@@ -40,6 +41,36 @@ struct ws_pack {
  * aligned takes memcpy() and a second pass.
  */
 uint64_t ws_pack_copy_sum(uint8_t *dst, const uint8_t *src, size_t length_bytes);
+
+#define WS_PIE_OUT_WORDS 16U
+
+/**
+ * The result of the PIE kernel (8 u32 sum lanes, then the signed byte max and min of 16 lanes each) as the sum
+ * ws_pack_copy_sum() returns and the over-range flag. Pure.
+ */
+void ws_pack_pie_fold(const uint32_t out[WS_PIE_OUT_WORDS], uint64_t *sum, bool *clipped);
+
+/**
+ * Run on the thread that will call ws_pack_copy_sum_pie() (CPU 1, the only core with PIE): enable PIE and compare the
+ * kernel with the C functions on test patterns once. Until it has passed, ws_pack_copy_sum_pie() does nothing.
+ */
+void ws_pack_pie_start(void);
+
+/** The radio thread could not be pinned to CPU 1: PIE stays off. */
+void ws_pack_pie_refuse(void);
+
+/** True once the self-check has passed (and not refused). */
+bool ws_pack_pie_active(void);
+
+/** Packets copied by the PIE path since boot. */
+uint32_t ws_pack_pie_packets(void);
+
+/**
+ * ws_pack_copy_sum() and the over-range flag of 8+8 bit items in one pass of the PIE vector unit (16 byte aligned
+ * buffers and a length up to 256 KB): false, and nothing done, where that does not apply or PIE is not active. The
+ * flag covers every byte of the payload, where ws_pack_clipped() on the C path looks at every WS_CLIP_STRIDE-th word.
+ */
+bool ws_pack_copy_sum_pie(uint8_t *dst, const uint8_t *src, size_t length_bytes, uint64_t *sum, bool *clipped);
 
 /**
  * vrt_clipped() of `payload` (word aligned, a multiple of 4 bytes): every `stride`th word (0 is 1) is looked at, and

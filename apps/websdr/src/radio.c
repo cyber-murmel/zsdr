@@ -17,6 +17,7 @@
 #include <zsdr/zsdr_diag16.h>
 #include <zsdr/zsdr_rx.h>
 
+#include "pack.h"
 #include "radio.h"
 #include "stream.h"
 
@@ -202,6 +203,8 @@ static void ring_sink(void *user, uint8_t *node, uint64_t index_bytes)
 	stream_node(node + ZSDR_DIAG16_HOLE, node_index_bytes >> 1, node_valid, &node_index_bytes);
 }
 
+BUILD_ASSERT(!IS_ENABLED(CONFIG_WEBSDR_PIE) || ZSDR_DIAG16_HOLE % 16U == 0U, "the PIE copy needs 16 byte aligned nodes");
+
 static void radio_entry(void *p1, void *p2, void *p3)
 {
 	uint32_t backoff_ms = POLL_MS;
@@ -209,6 +212,8 @@ static void radio_entry(void *p1, void *p2, void *p3)
 	ARG_UNUSED(p1);
 	ARG_UNUSED(p2);
 	ARG_UNUSED(p3);
+	ws_pack_pie_start();
+	LOG_INF("radio: PIE %s", ws_pack_pie_active() ? "on (self-check passed)" : "off");
 	for (;;) {
 		struct radio_state state;
 		struct zsdr_diag16_cfg cfg = {0};
@@ -271,7 +276,16 @@ int radio_init(void)
 	gain_max = zsdr_rx_gain_max();
 	LOG_INF("radio up, gain 0 to %d", gain_max);
 	k_thread_create(&radio_thread, radio_stack, K_THREAD_STACK_SIZEOF(radio_stack), radio_entry, NULL, NULL,
-			NULL, PRIO, 0, K_NO_WAIT);
+			NULL, PRIO, 0, K_FOREVER);
 	k_thread_name_set(&radio_thread, "ws_radio");
+#if IS_ENABLED(CONFIG_SCHED_CPU_MASK)
+	if (k_thread_cpu_pin(&radio_thread, 1) != 0) {
+		LOG_ERR("pinning the radio thread to CPU 1 failed, no PIE");
+		ws_pack_pie_refuse();
+	}
+#else
+	ws_pack_pie_refuse();
+#endif
+	k_thread_start(&radio_thread);
 	return 0;
 }

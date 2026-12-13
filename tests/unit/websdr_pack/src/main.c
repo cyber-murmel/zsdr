@@ -551,3 +551,62 @@ ZTEST(websdr_pack, test_slot_hung_teardown_refuses)
 	zassert_equal(displaced_sock, SLOT_NO_SOCKET);
 	zassert_true(slot_is_busy(&slot));
 }
+
+/* A C model of the PIE kernel's output (src/pack_pie.S): lanes 0 to 3 sum the first four 16 bit halves of each 16 byte
+ * block, lanes 4 to 7 the other four; byte lane k of the max and of the min is that of the bytes k of the blocks, both
+ * starting at 0 */
+static void pie_model(const uint8_t *bytes, size_t length_bytes, uint32_t out[WS_PIE_OUT_WORDS])
+{
+	int8_t *max_bytes = (int8_t *)&out[8];
+	int8_t *min_bytes = (int8_t *)&out[12];
+
+	memset(out, 0, WS_PIE_OUT_WORDS * sizeof(out[0]));
+	for (size_t block = 0U; block < length_bytes; block += 16U) {
+		for (unsigned int half = 0U; half < 8U; half++) {
+			out[half] += (uint32_t)bytes[block + 2U * half] | ((uint32_t)bytes[block + 2U * half + 1U] << 8);
+		}
+		for (unsigned int k = 0U; k < 16U; k++) {
+			const int8_t value = (int8_t)bytes[block + k];
+
+			max_bytes[k] = MAX(max_bytes[k], value);
+			min_bytes[k] = MIN(min_bytes[k], value);
+		}
+	}
+}
+
+/* the fold of the kernel's output is cs_sum() of the payload and the clip flag every byte's, for 0xff data (all lanes full),
+ * random data and a lone 0x7f or 0x80 at every position */
+ZTEST(websdr_pack, test_pie_fold_matches_cs_sum_and_clipped)
+{
+	static uint8_t data[1360] __aligned(16);
+	static const size_t lens[] = {16, 32, 48, 1360};
+	uint32_t out[WS_PIE_OUT_WORDS];
+	uint64_t sum;
+	bool clipped;
+
+	for (unsigned int pattern = 0U; pattern < 3U; pattern++) {
+		for (size_t i = 0U; i < sizeof(data); i++) {
+			data[i] = pattern == 0U ? 0xffU : lcg_byte();
+			if (pattern == 2U && (data[i] == 0x7fU || data[i] == 0x80U)) {
+				data[i] ^= 0x03U;
+			}
+		}
+		for (unsigned int k = 0U; k < ARRAY_SIZE(lens); k++) {
+			pie_model(data, lens[k], out);
+			ws_pack_pie_fold(out, &sum, &clipped);
+			zassert_equal(cs_fold(sum) % 0xffffU, cs_fold(cs_sum(data, lens[k])) % 0xffffU, "sum pattern %u len %zu",
+				      pattern, lens[k]);
+			zassert_equal(clipped, ws_pack_clipped(data, lens[k], 1U), "clip pattern %u len %zu", pattern, lens[k]);
+		}
+	}
+	for (unsigned int value = 0x7fU; value <= 0x80U; value++) {
+		for (size_t position = 0U; position < sizeof(data); position++) {
+			memset(data, 0, sizeof(data));
+			data[position] = (uint8_t)value;
+			pie_model(data, sizeof(data), out);
+			ws_pack_pie_fold(out, &sum, &clipped);
+			zassert_true(clipped, "lone %02x at %zu", value, position);
+			zassert_equal(cs_fold(sum) % 0xffffU, cs_fold(cs_sum(data, sizeof(data))) % 0xffffU);
+		}
+	}
+}
