@@ -979,6 +979,7 @@ static void stages_drop(const struct llext *ext)
 static k_tid_t job_waiters[JOB_WAITERS_MAX];
 static struct k_spinlock job_waiters_lock;
 
+#if defined(CONFIG_MULTIAPP_WEB)
 static void job_waiter_set(k_tid_t thread, bool waiting)
 {
 	K_SPINLOCK(&job_waiters_lock) {
@@ -994,6 +995,7 @@ static void job_waiter_set(k_tid_t thread, bool waiting)
 		}
 	}
 }
+#endif /* CONFIG_MULTIAPP_WEB */
 
 /*
  * Whether a thread waits for the unload in progress, so that it cannot print its shell's log queue: the shell thread
