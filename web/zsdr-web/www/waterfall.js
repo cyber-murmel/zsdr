@@ -2,7 +2,7 @@
 // The waterfall in WebGL2. History is a ring texture of dB rows (RG32F: max in red, mean in green); the
 // fragment shader picks the trace, applies the dB range and the colormap, so a change of contrast or
 // colormap recolours all history without touching the data.
-import { create_context, create_program, create_texture, resize_canvas } from "./gl.js";
+import { create_context, create_program, create_texture, recover_from_context_loss, resize_canvas } from "./gl.js";
 import { build_colormap, COLORMAP_ENTRIES } from "./colormaps.js";
 
 export const HISTORY_ROWS = 2048;
@@ -61,20 +61,24 @@ export class Waterfall {
   constructor(canvas) {
     this.canvas = canvas;
     this.gl = create_context(canvas);
-    const gl = this.gl;
-    this.shader = create_program(gl, VERTEX, FRAGMENT);
-    this.vao = gl.createVertexArray();
-    this.colormap_texture = null;
-    this.history_texture = null;
-    this.bins = 0;
-    this.head = 0;
-    this.filled_rows = 0;
+    this.bins = 1024;
+    this.colormap_name = "turbo";
     this.use_mean = false;
     this.view = [0, 1];
     this.db_range = [-110, -10];
     this.paused = false;
-    this.set_colormap("turbo");
-    this.set_bins(1024);
+    this.build_gpu_objects();
+    recover_from_context_loss(canvas, () => this.build_gpu_objects());
+  }
+
+  // Everything that lives in the GPU. The history is gone with it: the waterfall starts over.
+  build_gpu_objects() {
+    this.shader = create_program(this.gl, VERTEX, FRAGMENT);
+    this.vao = this.gl.createVertexArray();
+    this.colormap_texture = null;
+    this.history_texture = null;
+    this.set_colormap(this.colormap_name);
+    this.set_bins(this.bins);
   }
 
   // A new FFT size: the history has another width, so it starts over.
@@ -89,6 +93,7 @@ export class Waterfall {
   }
 
   set_colormap(name) {
+    this.colormap_name = name;
     const gl = this.gl;
     if (this.colormap_texture) gl.deleteTexture(this.colormap_texture);
     this.colormap_texture = create_texture(gl, { width: COLORMAP_ENTRIES, height: 1, internal_format: gl.RGBA8,
@@ -97,7 +102,7 @@ export class Waterfall {
 
   // max_rows and mean_rows hold row_count rows of this.bins floats each, oldest first.
   push_rows(max_rows, mean_rows, row_count) {
-    if (this.paused) return;
+    if (this.paused || this.gl.isContextLost()) return;
     const gl = this.gl;
     const pair = new Float32Array(this.bins * 2);
     gl.bindTexture(gl.TEXTURE_2D, this.history_texture);
@@ -113,6 +118,7 @@ export class Waterfall {
   }
 
   draw() {
+    if (this.gl.isContextLost()) return;
     resize_canvas(this.canvas);
     const gl = this.gl;
     const { program, uniforms } = this.shader;

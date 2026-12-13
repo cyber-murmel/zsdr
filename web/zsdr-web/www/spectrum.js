@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The spectrum panel in WebGL2: three line strips (mean, max of the last row, decaying max-hold) and the grid.
 // Every bin is a vertex, so a one bin burst is a visible spike at any zoom. Pan and zoom are uniforms.
-import { create_context, create_float_buffer, create_program, resize_canvas } from "./gl.js";
+import { create_context, create_float_buffer, create_program, recover_from_context_loss, resize_canvas } from "./gl.js";
 
 const TRACE_VERTEX = `#version 300 es
 layout(location = 0) in float a_db;
@@ -35,22 +35,35 @@ export class SpectrumView {
   constructor(canvas) {
     this.canvas = canvas;
     this.gl = create_context(canvas);
-    const gl = this.gl;
-    this.trace_shader = create_program(gl, TRACE_VERTEX, FLAT_FRAGMENT);
-    this.grid_shader = create_program(gl, GRID_VERTEX, FLAT_FRAGMENT);
-    this.grid_vao = gl.createVertexArray();
-    this.grid_buffer = create_float_buffer(gl, this.grid_vao, new Float32Array(0), 2);
-    this.grid_vertex_count = 0;
+    this.grid_lines = new Float32Array(0);
     this.traces = [];
     this.view = [0, 1];
     this.db_range = [-110, -10];
     this.paused = false;
     this.row_period_s = 0.033;
-    this.set_bins(1024);
+    this.bins = 1024;
+    this.build_gpu_objects();
+    recover_from_context_loss(canvas, () => this.build_gpu_objects());
+  }
+
+  // Everything that lives in the GPU, rebuilt after a context loss from the data kept here.
+  build_gpu_objects() {
+    const gl = this.gl;
+    this.trace_shader = create_program(gl, TRACE_VERTEX, FLAT_FRAGMENT);
+    this.grid_shader = create_program(gl, GRID_VERTEX, FLAT_FRAGMENT);
+    this.grid_vao = gl.createVertexArray();
+    this.grid_buffer = create_float_buffer(gl, this.grid_vao, this.grid_lines, 2);
+    this.grid_vertex_count = this.grid_lines.length / 2;
+    this.traces = [];
+    this.set_bins(this.bins);
   }
 
   set_bins(bins) {
     const gl = this.gl;
+    for (const trace of this.traces) {
+      gl.deleteBuffer(trace.buffer);
+      gl.deleteVertexArray(trace.vao);
+    }
     this.bins = bins;
     this.mean_db = new Float32Array(bins).fill(-200);
     this.max_db = new Float32Array(bins).fill(-200);
@@ -83,8 +96,10 @@ export class SpectrumView {
     for (const x of x_fractions) lines.push(x * 2 - 1, -1, x * 2 - 1, 1);
     for (const y of y_fractions) lines.push(-1, y * 2 - 1, 1, y * 2 - 1);
     const gl = this.gl;
+    this.grid_lines = new Float32Array(lines);
+    if (gl.isContextLost()) return;
     gl.bindBuffer(gl.ARRAY_BUFFER, this.grid_buffer);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(lines), gl.DYNAMIC_DRAW);
+    gl.bufferData(gl.ARRAY_BUFFER, this.grid_lines, gl.DYNAMIC_DRAW);
     this.grid_vertex_count = lines.length / 2;
   }
 
@@ -107,6 +122,7 @@ export class SpectrumView {
   }
 
   draw() {
+    if (this.gl.isContextLost()) return;
     resize_canvas(this.canvas);
     const gl = this.gl;
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);

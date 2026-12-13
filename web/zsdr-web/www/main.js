@@ -10,6 +10,8 @@ import { ViewAxis } from "./axis.js";
 import { BandOverlay } from "./bands.js";
 import { bin_at_fraction } from "./bins.js";
 
+const INFO_RETRY_FIRST_MS = 1000;
+const INFO_RETRY_MAX_MS = 8000;
 const AUTO_DB_HEADROOM_DB = 5;
 const AUTO_DB_FLOOR_MARGIN_DB = 10;
 const AUTO_DB_MIN_SPAN_DB = 30;
@@ -24,7 +26,8 @@ window.zsdr = hook;
 
 const status_bar = new StatusBar($("status"));
 const worker = new Worker("dsp_worker.js", { type: "module" });
-const control = new BoardControl((message) => worker.postMessage({ cmd: "send", message }));
+const control = new BoardControl((message) => worker.postMessage({ cmd: "send", message }),
+  () => connection === "open");
 let controls = null;
 let waterfall = null;
 let spectrum = null;
@@ -187,17 +190,27 @@ function build_controls() {
   });
 }
 
+// The board may still be booting or the network not up: ask again, slower each time, and say so.
+async function fetch_info_until_answered() {
+  let delay_ms = INFO_RETRY_FIRST_MS;
+  for (;;) {
+    try {
+      return await fetch_info();
+    } catch (error) {
+      status_bar.show_message(`${error.message}, retrying in ${delay_ms / 1000} s`);
+      await new Promise((resolve) => setTimeout(resolve, delay_ms));
+      delay_ms = Math.min(delay_ms * 2, INFO_RETRY_MAX_MS);
+    }
+  }
+}
+
 async function start() {
   build_views();
   build_controls();
   worker.onmessage = handle_worker_message;
-  let info;
-  try {
-    info = await fetch_info();
-  } catch (error) {
-    status_bar.show_message(error.message);
-    return;
-  }
+  worker.onerror = (event) => status_bar.show_message(`worker: ${event.message}`);
+  const info = await fetch_info_until_answered();
+  status_bar.show_message("");
   hook.info = info;
   controls.apply_info(info);
   waterfall.use_mean = controls.uses_mean();

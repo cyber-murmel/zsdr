@@ -7,6 +7,13 @@ export function create_context(canvas) {
   return gl;
 }
 
+// The browser may take the context away (GPU reset, too many contexts, a driver update). Without
+// preventDefault it is never given back. on_restored rebuilds every GL object, which the loss destroyed.
+export function recover_from_context_loss(canvas, on_restored) {
+  canvas.addEventListener("webglcontextlost", (event) => event.preventDefault());
+  canvas.addEventListener("webglcontextrestored", on_restored);
+}
+
 function compile_shader(gl, type, source) {
   const shader = gl.createShader(type);
   gl.shaderSource(shader, source);

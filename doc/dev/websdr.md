@@ -64,9 +64,13 @@ pytest -q tests/host/test_websdr_mock.py        # contract: files, /info, epoch,
 scripts/run-unit-tests.sh -s tests/unit/websdr_pack   # pack.c and ctl.c on native_sim
 ```
 
-`board_proxy.py` serves `web/zsdr-web/dist` from the PC and forwards `/info` and the `/iq` WebSocket to a real board, so the page runs against hardware without a stick. It needs `aiohttp`: `nix-shell -p python3Packages.aiohttp --run 'python3 apps/websdr/tools/board_proxy.py <board-ip> [--port 8080]'`.
+`board_proxy.py` serves `web/zsdr-web/dist` from the host and forwards `/info` and the `/iq` WebSocket to a real board, so the page runs against hardware without a stick. It needs `aiohttp`: `nix-shell -p python3Packages.aiohttp --run 'python3 apps/websdr/tools/board_proxy.py <board-ip> [--port 8080]'`.
 
 The browser test (`tests/host/test_zsdr_web_browser.py`) runs zsdr-web in headless Chromium against the mock server. It needs Playwright and clang with wasm-ld to build `dist/`, and is skipped without them. Its header holds the working NixOS command. It checks the tone bin, that a burst shorter than a row shows in the max row, the stream counters (no gaps, no dropped frames, books balanced), tune and rate with the epoch (also inside one measured window), `hashchange`, load shedding with an artificially slow worker, and the DSP load in the status bar.
+
+`tests/host/test_zsdr_web_stability.py` runs the page against mock faults, each with its own server: `--restart-ms N` (no samples for N ms after every ack, like the radio restart), `--loss-percent P` (shed messages with the loss bit and the counter and time stamp advancing), `--freeze-after-s S` (the first connection goes silent, TCP stays open). It checks that a change does not freeze the waterfall, that upstream loss is not client lag, that ops while disconnected do not stall the next connection, that a silent board is dropped after 3 s and reconnected, that a broken core and a failing `/info` show up, and that a lost WebGL context is rebuilt.
+
+The worker measures its lag from the time stamps of the data packets (the board stamps sample time): wall time elapsed minus stream time elapsed since an anchor taken at the first accepted message of each epoch. A radio restart pause or samples the board shed move both clocks, so neither counts. Messages are shed only when that lag exceeds 150 ms, and the count is per connection and counts only messages that carried samples. The core counts no gap or loss bit on the first data packet after an epoch change, where the board drops its old buffers.
 
 ## Wire protocol
 

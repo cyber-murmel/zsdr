@@ -5,12 +5,16 @@
 const LAG_DROP_MS = 150;
 // A backlog this long is no queue but a new time base on the board (a restart or a resync): measure again.
 const MAX_BACKLOG_MS = 2000;
+// The board sends a context every second even when stopped (STREAM_CTX_PERIOD_MS), so three seconds of nothing
+// mean a dead link that the socket does not know about yet (power loss, cable, a rebooted board).
+const SILENCE_MS = 3000;
+const LIVENESS_CHECK_MS = 500;
 const STATS_PERIOD_MS = 500;
 const RETRY_MS = 1000;
 const REPLACED_CODE = 4001;
 const STAT_NAMES = ["packets", "bytes", "samples", "gaps", "loss", "parse_errors", "frames_analysed",
   "frames_dropped", "rows", "rows_lost", "samples_gated", "epoch", "freq_hz", "rate_hz", "gain_db", "failed",
-  "contexts", "samples_discarded"];
+  "contexts", "samples_discarded", "stream_time_s"];
 
 let core = null;
 let settings = { fft_size: 1024, window: 1, rows_per_s: 30 };
@@ -23,11 +27,15 @@ let last_stats_ms = performance.now();
 let last_samples = 0;
 let messages_dropped = 0;
 let messages_oversize = 0;
-let stream_clock = null;       // {start_ms, start_samples}: the wall time at which the sample count began
+let lag_anchor = null;         // {wall_ms, stream_s, epoch}: wall time and stream time of one accepted message
+let backlog_ms = 0;            // how far behind the board's stream the last message was handled
+let last_heard_ms = performance.now();
 let analysis_delay_ms = 0;     // test only, see the "delay" command
 
 async function load_core(wasm_url) {
-  const bytes = await (await fetch(wasm_url)).arrayBuffer();
+  const response = await fetch(wasm_url);
+  if (!response.ok) throw new Error(`${wasm_url} answered ${response.status}`);
+  const bytes = await response.arrayBuffer();
   const { instance } = await WebAssembly.instantiate(bytes, {});
   const exports = instance.exports;
   if (exports.zsdr_stat_count() !== STAT_NAMES.length) throw new Error("core and worker disagree on the counters");
@@ -44,7 +52,8 @@ function configure_core(requested, rate_hz) {
     return false;
   }
   settings = requested;
-  stream_clock = null;
+  restart_lag_measure();
+  messages_dropped = 0;
   return true;
 }
 
@@ -59,26 +68,37 @@ function read_stats() {
   return Object.fromEntries(STAT_NAMES.map((name, index) => [name, values[index]]));
 }
 
-// How far the samples received lag behind real time at the stream's rate. The event time stamp cannot tell:
-// it is made when the event is delivered. The board paces the stream, so a worker that keeps up receives
-// as many samples as the wall clock says; one that falls behind receives them late.
-function measure_backlog_ms(now_ms) {
-  const stats = view_stats();
-  const samples = stats[STAT_INDEX.samples];
-  const rate_hz = stats[STAT_INDEX.rate_hz];
-  if (stream_clock === null) stream_clock = { start_ms: now_ms, start_samples: samples };
-  if (!(rate_hz > 0)) return 0;
-  const received_ms = (samples - stream_clock.start_samples) / rate_hz * 1e3;
-  const backlog_ms = now_ms - stream_clock.start_ms - received_ms;
-  if (backlog_ms < 0) {
-    stream_clock.start_ms = now_ms - received_ms;   // data came early (a delivery burst): no backlog
-    return 0;
+function restart_lag_measure() {
+  lag_anchor = null;
+  backlog_ms = 0;
+}
+
+// How far the worker is behind the board's stream. The board stamps its data packets with sample time, and
+// the stream is paced, so a worker that keeps up sees wall time and stream time advance together. Only
+// delay counts: a radio restart after a change or samples the board shed itself move the stream time too,
+// so neither looks like lag. The anchor is taken at the first accepted message of each epoch. Called after
+// a message that carried samples, with the wall time at which it arrived.
+function update_backlog(arrival_ms, stats) {
+  const stream_s = stats[STAT_INDEX.stream_time_s];
+  const epoch = stats[STAT_INDEX.epoch];
+  const is_new_time_base = lag_anchor === null || lag_anchor.epoch !== epoch || stream_s < lag_anchor.stream_s;
+  if (is_new_time_base) {
+    lag_anchor = { wall_ms: arrival_ms, stream_s, epoch };
+    backlog_ms = 0;
+    return;
   }
-  if (backlog_ms > MAX_BACKLOG_MS) {
-    stream_clock = null;
-    return 0;
+  const lag_ms = arrival_ms - lag_anchor.wall_ms - (stream_s - lag_anchor.stream_s) * 1e3;
+  if (lag_ms < 0) {
+    lag_anchor.wall_ms = arrival_ms - (stream_s - lag_anchor.stream_s) * 1e3;   // data came early: no backlog
+    backlog_ms = 0;
+    return;
   }
-  return backlog_ms;
+  if (lag_ms > MAX_BACKLOG_MS) {
+    lag_anchor = { wall_ms: arrival_ms, stream_s, epoch };
+    backlog_ms = 0;
+    return;
+  }
+  backlog_ms = lag_ms;
 }
 
 function wait_busy(duration_ms) {
@@ -105,11 +125,16 @@ function handle_binary(buffer) {
   }
   new Uint8Array(core.memory.buffer, core.input_ptr, buffer.byteLength).set(new Uint8Array(buffer));
   const started_ms = performance.now();
-  const behind = measure_backlog_ms(started_ms) > LAG_DROP_MS;
-  if (behind) messages_dropped++;
-  else wait_busy(analysis_delay_ms);
+  const behind = backlog_ms > LAG_DROP_MS;
+  const samples_before = view_stats()[STAT_INDEX.samples];
+  if (!behind) wait_busy(analysis_delay_ms);
   const analyse = behind ? core.exports.zsdr_drop_vrt : core.exports.zsdr_push_vrt;
   const rows = analyse(core.input_ptr, buffer.byteLength);
+  const stats = view_stats();
+  if (stats[STAT_INDEX.samples] > samples_before) {
+    if (behind) messages_dropped++;
+    update_backlog(started_ms, stats);
+  }
   busy_ms += performance.now() - started_ms;
   if (rows > 0) post_rows(rows);
 }
@@ -124,7 +149,7 @@ function handle_text(text) {
   // The ack arrives before the context packet it announces, so the core is told in time.
   if (message.op === "ack") {
     core.exports.zsdr_expect_epoch(message.epoch);
-    stream_clock = null;   // the board may have restarted its time base
+    restart_lag_measure();   // the board may have restarted its time base
   }
   postMessage({ type: "ctl", message });
 }
@@ -140,39 +165,66 @@ function post_stats(now_ms) {
   last_samples = stats.samples;
 }
 
+function handle_closed(replaced) {
+  socket = null;
+  // 4001: a newer client took the stream. Reconnecting would make two tabs evict each other forever.
+  if (replaced) want_open = false;
+  postMessage({ type: "closed", replaced });
+  if (want_open) retry_timer = setTimeout(connect, RETRY_MS);
+}
+
+// A socket that stays "open" while nothing arrives never calls onclose: give it up here.
+function drop_silent_socket() {
+  const dead = socket;
+  dead.onopen = dead.onmessage = dead.onclose = dead.onerror = null;
+  dead.close();
+  handle_closed(false);
+}
+
+function check_liveness(now_ms) {
+  if (socket && now_ms - last_heard_ms > SILENCE_MS) drop_silent_socket();
+}
+
 function connect() {
   clearTimeout(retry_timer);
   if (!want_open) return;
+  last_heard_ms = performance.now();
   socket = new WebSocket(url);
   socket.binaryType = "arraybuffer";
   socket.onopen = () => {
     core.exports.zsdr_reset_stream();
-    stream_clock = null;
+    restart_lag_measure();
+    messages_dropped = 0;
+    messages_oversize = 0;
+    last_heard_ms = performance.now();
     postMessage({ type: "open" });
   };
   socket.onmessage = (event) => {
+    last_heard_ms = performance.now();
     if (typeof event.data === "string") handle_text(event.data);
     else handle_binary(event.data);
   };
-  socket.onclose = (event) => {
-    socket = null;
-    // 4001: a newer client took the stream. Reconnecting would make two tabs evict each other forever.
-    const replaced = event.code === REPLACED_CODE;
-    if (replaced) want_open = false;
-    postMessage({ type: "closed", replaced });
-    if (want_open) retry_timer = setTimeout(connect, RETRY_MS);
-  };
+  socket.onclose = (event) => handle_closed(event.code === REPLACED_CODE);
+}
+
+async function handle_init(command) {
+  try {
+    core = await load_core(command.wasm_url);
+  } catch (error) {
+    postMessage({ type: "error", text: `core failed to load: ${error.message}` });
+    return;
+  }
+  url = command.url;
+  configure_core(command.settings, command.rate_hz);
+  setInterval(() => post_stats(performance.now()), STATS_PERIOD_MS);
+  setInterval(() => check_liveness(performance.now()), LIVENESS_CHECK_MS);
+  postMessage({ type: "ready", settings });
 }
 
 async function handle_command(command) {
+  if (command.cmd === "init") return handle_init(command);
+  if (core === null) return;   // init failed and said so, or the command is for a core that is not there
   switch (command.cmd) {
-    case "init":
-      core = await load_core(command.wasm_url);
-      url = command.url;
-      configure_core(command.settings, command.rate_hz);
-      setInterval(() => post_stats(performance.now()), STATS_PERIOD_MS);
-      postMessage({ type: "ready", settings });
-      break;
     case "configure": {
       if (configure_core(command.settings, read_stats().rate_hz)) last_samples = 0;
       postMessage({ type: "configured", settings });
@@ -191,9 +243,21 @@ async function handle_command(command) {
       if (socket) socket.close();
       break;
     case "send":
+      // The page rejects ops while it is not connected; one that races a close is rejected by the "closed" message.
       if (socket && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(command.message));
       break;
   }
 }
 
-onmessage = (event) => { handle_command(event.data); };
+// One command at a time, in order: a configure that arrives while the core still loads waits for it.
+let command_chain = Promise.resolve();
+
+async function run_command(command) {
+  try {
+    await handle_command(command);
+  } catch (error) {
+    postMessage({ type: "error", text: `worker ${command.cmd}: ${error.message}` });
+  }
+}
+
+onmessage = (event) => { command_chain = command_chain.then(() => run_command(event.data)); };
