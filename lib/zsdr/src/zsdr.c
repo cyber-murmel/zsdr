@@ -428,13 +428,34 @@ int zsdr_bank_usage(uint32_t *usage)
 #endif
 
 #if defined(CONFIG_ZSDR_PHY_ONLY)
+/*
+ * The HAL starts esp_timer itself at boot (a SYS_INIT of esp_timer.c) when one of these drivers is built.
+ * esp_timer_init() logs an error for a second start, and the HAL has no call to ask whether it ran.
+ */
+#define HAL_STARTS_ESP_TIMER \
+	(IS_ENABLED(CONFIG_WIFI_ESP32) || IS_ENABLED(CONFIG_BT_ESP32) || IS_ENABLED(CONFIG_IEEE802154_ESP32))
+
+/* The PHY's PLL tracking timer needs esp_timer; started once, whether at boot or by the first radio_up(). */
+static int timer_start(void)
+{
+	static bool started;
+	esp_err_t err;
+
+	if (started || HAL_STARTS_ESP_TIMER) {
+		return 0;
+	}
+	err = esp_timer_init();
+	if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
+		return -EIO;
+	}
+	started = true;
+	return 0;
+}
+
 /* The Wi-Fi driver's power-up (wifi_init.c, esp_adapter.c) without the driver. */
 static int radio_up(void)
 {
-	/* The PHY's PLL tracking timer needs it; the radio drivers start it at boot. */
-	esp_err_t err = esp_timer_init();
-
-	if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
+	if (timer_start() != 0) {
 		return -EIO;
 	}
 	esp_wifi_bt_power_domain_on();
@@ -490,9 +511,7 @@ static void radio_down(void)
  */
 static int zsdr_timer_boot(void)
 {
-	esp_err_t err = esp_timer_init();
-
-	return err == ESP_OK || err == ESP_ERR_INVALID_STATE ? 0 : -EIO;
+	return timer_start();
 }
 SYS_INIT(zsdr_timer_boot, POST_KERNEL, CONFIG_KERNEL_INIT_PRIORITY_DEFAULT);
 #else

@@ -154,7 +154,7 @@ def test_unload_is_on_by_default_on_both_socs():
 def test_s31_down_undoes_what_radio_up_did():
     # radio_up() of the PHY-only radio, then radio_down(): each power-up step has its inverse
     # (the modem clock is reference counted by the host: a reload would take a second one).
-    up = body(ZSDR_C, r"^static int radio_up\(void\)", contains="esp_timer_init")
+    up = body(ZSDR_C, r"^static int radio_up\(void\)", contains="timer_start()")
     down = body(ZSDR_C, r"^static void radio_down\(void\)")
     for step, inverse in (("esp_phy_enable(PHY_MODEM_WIFI)", "esp_phy_disable(PHY_MODEM_WIFI)"),
                           ("phy_wifi_enable_set(1)", "phy_wifi_enable_set(0)"),
