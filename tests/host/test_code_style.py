@@ -244,6 +244,55 @@ def test_converted_modules_follow_the_style():
     assert not found, "code style violations (doc/dev/code-style.md):\n" + "\n".join(found)
 
 
+# The zsdr-qt page (C++, QML, JS, shaders): 120 columns and the SPDX header everywhere, C1 to C3 on its C++.
+QT_ROOT = "web/zsdr-qt"
+QT_TEXT_SUFFIXES = (".cpp", ".h", ".qml", ".js")
+QT_MAX_COLUMNS = 120
+QT_SKIPPED_DIRS = {"build", "dist", "nix"}   # build products (dist holds emscripten output) and nix expressions
+
+
+def qt_files(suffixes=QT_TEXT_SUFFIXES, with_shaders=True):
+    root = REPO / QT_ROOT
+    files = [p for p in root.rglob("*") if p.is_file() and p.suffix in suffixes
+             and not QT_SKIPPED_DIRS & set(p.relative_to(root).parts[:-1])]
+    if with_shaders:
+        files += [p for p in (root / "shaders").glob("*") if p.is_file()]
+    return sorted(files)
+
+
+def too_long_lines(text, path, limit=QT_MAX_COLUMNS):
+    return [f"{path}:{number}: {len(line)} columns, at most {limit}"
+            for number, line in enumerate(text.splitlines(), 1) if len(line) > limit]
+
+
+def test_zsdr_qt_sources_exist():
+    assert len(qt_files()) >= 20, "web/zsdr-qt holds fewer sources than expected, the path filter is wrong"
+
+
+def test_zsdr_qt_lines_fit_120_columns():
+    found = []
+    for path in qt_files():
+        found += too_long_lines(path.read_text(), path.relative_to(REPO).as_posix())
+    assert not found, "lines over 120 columns:\n" + "\n".join(found)
+
+
+def test_zsdr_qt_files_start_with_the_spdx_header():
+    missing = [p.relative_to(REPO).as_posix() for p in qt_files()
+               if "SPDX-License-Identifier: GPL-3.0-or-later" not in "\n".join(p.read_text().split("\n", 2)[:2])]
+    assert not missing, "no SPDX header in the first two lines (a shader starts with #version):\n" + "\n".join(missing)
+
+
+def test_zsdr_qt_cpp_follows_the_style():
+    found = []
+    for path in qt_files((".cpp", ".h"), with_shaders=False):
+        found += check_text(path.read_text(), path.relative_to(REPO).as_posix())
+    assert not found, "code style violations in the C++ of zsdr-qt:\n" + "\n".join(found)
+
+
+def test_width_check_counts_columns():
+    assert too_long_lines("a" * 120 + "\n" + "b" * 121, "x") == ["x:2: 121 columns, at most 120"]
+
+
 def test_every_converted_entry_exists_and_holds_c_files():
     """A renamed or deleted module would otherwise drop out of every check unnoticed."""
     assert len(set(CONVERTED)) == len(CONVERTED), "CONVERTED lists an entry twice"

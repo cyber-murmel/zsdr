@@ -15,6 +15,9 @@ private slots:
     void requestWithoutConnectionIsRefusedAtOnce();
     void closeRefusesEverythingThatWaits();
     void strayAckIsIgnored();
+    void unansweredOpTimesOutAndTheNextGoesOut();
+    void answerStopsTheTimer();
+    void lateTimeoutWithoutOpIsIgnored();
 };
 
 namespace {
@@ -121,5 +124,49 @@ void TstBoardControl::strayAckIsIgnored()
     QCOMPARE(acked.size(), 0);
 }
 
-QTEST_APPLESS_MAIN(TstBoardControl)
+
+void TstBoardControl::unansweredOpTimesOutAndTheNextGoesOut()
+{
+    BoardControl board;
+    QSignalSpy sent(&board, &BoardControl::send);
+    QSignalSpy refused(&board, &BoardControl::refused);
+    board.setOpen(true);
+    board.tune(2437000000);
+    board.setRate(1250000);
+    QVERIFY(board.timerActive());
+    board.handleTimeout();   // the timer of the op that got no ack
+    QCOMPARE(refused.size(), 1);
+    QCOMPARE(refused.at(0).at(0).toString(), QString("tune"));
+    QCOMPARE(refused.at(0).at(1).toString(), QString("no answer from the board"));
+    QCOMPARE(sent.size(), 2);
+    QCOMPARE(opName(sent, 1), QString("rate"));
+    QVERIFY(board.timerActive());   // the next op has its own timeout
+    board.handleMessage(ack(3));
+    QCOMPARE(board.waiting(), 0);
+}
+
+void TstBoardControl::answerStopsTheTimer()
+{
+    BoardControl board;
+    board.setOpen(true);
+    board.setTimeoutMs(30000);
+    board.start();
+    QVERIFY(board.timerActive());
+    board.handleMessage(ack(1));
+    QVERIFY(!board.timerActive());
+    board.stop();
+    board.setOpen(false);
+    QVERIFY(!board.timerActive());
+}
+
+void TstBoardControl::lateTimeoutWithoutOpIsIgnored()
+{
+    BoardControl board;
+    QSignalSpy refused(&board, &BoardControl::refused);
+    board.setOpen(true);
+    board.handleTimeout();
+    QCOMPARE(refused.size(), 0);
+}
+
+QTEST_GUILESS_MAIN(TstBoardControl)
 #include "tst_board_control.moc"

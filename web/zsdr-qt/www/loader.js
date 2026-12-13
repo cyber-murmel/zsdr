@@ -37,11 +37,14 @@ let display_settings = { ...DEFAULT_SETTINGS };   // what the core runs, as the 
 let qt_module = null;
 let qt_failed = false;
 const pending = [];   // [function name, arguments] of what arrived before the Qt module
-const PENDING_MAX = 200;   // a Qt module that never comes up must not make the queue grow without bound
+// A Qt module that never comes up must not make the queue grow without bound; only what arrives all the time
+// (rows, stats) is dropped past the cap, the open, closed, ctl and error messages are rare and must reach Qt.
+const PENDING_MAX = 200;
+const DROPPED_WHEN_FULL = new Set(["zsdr_on_rows", "zsdr_on_stats"]);
 
 function call_qt(name, ...args) {
   if (qt_module !== null) return qt_module[name](...args);
-  if (!qt_failed && pending.length < PENDING_MAX) return pending.push([name, args]);
+  if (!qt_failed && (pending.length < PENDING_MAX || !DROPPED_WHEN_FULL.has(name))) return pending.push([name, args]);
   if (name === "zsdr_on_rows") hook.qt_rows_dropped++;
 }
 

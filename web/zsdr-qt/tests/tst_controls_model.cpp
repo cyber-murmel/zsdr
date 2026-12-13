@@ -20,6 +20,12 @@ private slots:
     void dbRangeNeedsLowBelowHigh();
     void autoDbRangeRoundsToTenDb();
     void autoDbUsesTheLatestRow();
+    void autoDbMedianOfAMeanRowThatVaries();
+    void autoDbIgnoresNanBins();
+    void rejectedDbRangeIsAnnounced();
+    void opsCarryTheirValues();
+    void queuedOpsKeepTheirOrderAndValues();
+    void badFrequencyLimitsDoNotBreakTuning();
 };
 
 namespace {
@@ -34,11 +40,15 @@ struct Fixture {
     BoardControl board;
     ControlsModel model{board};
     QStringList sent;
-    Fixture(int rate = 1250000)
+    QList<QJsonObject> ops;   // every op with its values
+    // answer_at_once false: the acks come from the test, so the later ops wait in the queue.
+    Fixture(int rate = 1250000, bool answer_at_once = true)
     {
-        QObject::connect(&board, &BoardControl::send, [this](const QJsonObject &op) {
+        QObject::connect(&board, &BoardControl::send, [this, answer_at_once](const QJsonObject &op) {
             sent.append(op["op"].toString());
-            board.handleMessage({{"op", "ack"}, {"epoch", 1}});   // the board answers at once
+            ops.append(op);
+            if (answer_at_once)
+                board.handleMessage({{"op", "ack"}, {"epoch", 1}});
         });
         board.setOpen(true);
         model.applyInfo(info(), rate);
@@ -177,5 +187,87 @@ void TstControlsModel::autoDbUsesTheLatestRow()
     QCOMPARE(f.model.dbMax(), -10.0);
 }
 
-QTEST_APPLESS_MAIN(TstControlsModel)
+void TstControlsModel::autoDbMedianOfAMeanRowThatVaries()
+{
+    // Sorted mean: -100 -90 -80 -70 -60, median -80 -> floor -90 -> -90; a constant row could not tell the median
+    // from the minimum or the maximum.
+    const std::vector<float> mean{-60.0f, -100.0f, -80.0f, -70.0f, -90.0f};
+    const auto [low, high] = ControlsModel::autoDbRange(std::vector<float>(5, -50.0f), mean);
+    QCOMPARE(low, -90.0);
+    QCOMPARE(high, -40.0);
+}
+
+void TstControlsModel::autoDbIgnoresNanBins()
+{
+    const float nan = std::nanf("");
+    const std::vector<float> mean{nan, -80.0f, -80.0f};
+    const std::vector<float> max{-50.0f, nan, -50.0f};
+    const auto [low, high] = ControlsModel::autoDbRange(max, mean);
+    QCOMPARE(low, -90.0);
+    QCOMPARE(high, -40.0);
+    const auto [nan_low, nan_high] = ControlsModel::autoDbRange(std::vector<float>(3, nan), mean);
+    QVERIFY(std::isnan(nan_low) && std::isnan(nan_high));
+}
+
+void TstControlsModel::rejectedDbRangeIsAnnounced()
+{
+    Fixture f;
+    QSignalSpy rejected(&f.model, &ControlsModel::dbRangeRejected);
+    f.model.setDbRange(-40, -50);
+    f.model.setDbRange(std::nan(""), -50);
+    QCOMPARE(rejected.size(), 2);
+    f.model.setDbRange(-60, -50);
+    QCOMPARE(rejected.size(), 2);
+}
+
+void TstControlsModel::opsCarryTheirValues()
+{
+    Fixture f;
+    f.model.tuneTo(2412.0004);
+    f.model.selectRate(2500000);
+    f.model.selectGain("30");
+    f.model.selectGain("auto");
+    QCOMPARE(f.ops.at(0)["hz"].toDouble(), 2412000400.0);
+    QCOMPARE(f.ops.at(1)["sps"].toInt(), 2500000);
+    QCOMPARE(f.ops.at(2)["db"].toDouble(), 30.0);
+    QCOMPARE(f.ops.at(3)["db"].toString(), QString("auto"));
+    f.ops.clear();
+    f.model.connectionOpened();
+    QCOMPARE(f.ops.size(), 4);
+    QCOMPARE(f.ops.at(0)["hz"].toDouble(), 2412000400.0);
+    QCOMPARE(f.ops.at(1)["sps"].toInt(), 2500000);
+    QCOMPARE(f.ops.at(2)["db"].toString(), QString("auto"));
+}
+
+void TstControlsModel::queuedOpsKeepTheirOrderAndValues()
+{
+    Fixture f(1250000, false);
+    f.model.tuneTo(2450);
+    f.model.selectRate(640000);
+    f.model.selectGain("0");
+    QCOMPARE(f.sent, (QStringList{"tune"}));   // the others wait for the ack
+    f.board.handleMessage({{"op", "ack"}, {"epoch", 1}});
+    f.board.handleMessage({{"op", "err"}, {"msg", "no"}});
+    QCOMPARE(f.sent, (QStringList{"tune", "rate", "gain"}));
+    QCOMPARE(f.ops.at(0)["hz"].toDouble(), 2450e6);
+    QCOMPARE(f.ops.at(1)["sps"].toInt(), 640000);
+    QCOMPARE(f.ops.at(2)["db"].toDouble(), 0.0);
+}
+
+void TstControlsModel::badFrequencyLimitsDoNotBreakTuning()
+{
+    BoardControl board;
+    ControlsModel model(board);
+    QVariantMap bad = info();
+    bad["freq_min_hz"] = 2900e6;
+    bad["freq_max_hz"] = 2200e6;   // min above max: std::clamp would be undefined
+    model.applyInfo(bad, 1250000);
+    model.tuneTo(2500);
+    QVERIFY(std::isfinite(model.freqMhz()));
+    bad["freq_min_hz"] = std::nan("");
+    model.applyInfo(bad, 1250000);
+    QVERIFY(std::isfinite(model.freqMhz()));
+}
+
+QTEST_GUILESS_MAIN(TstControlsModel)
 #include "tst_controls_model.moc"

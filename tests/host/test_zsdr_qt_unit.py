@@ -36,13 +36,14 @@ def build_dir(tmp_path_factory):
     if host_qt_prefix():
         configure.append(f"-DCMAKE_PREFIX_PATH={host_qt_prefix()}")
     result = run(configure)
-    if result.returncode != 0:
+    if result.returncode != 0 and "Qt6Config.cmake" in result.stderr:
         pytest.skip("host Qt 6 (Core, Qml, Test) not found by cmake: " + result.stderr[-300:])
+    assert result.returncode == 0, "cmake configure failed: " + result.stdout[-2000:] + result.stderr[-2000:]
     result = run(["cmake", "--build", str(build), "-j8"])
     assert result.returncode == 0, result.stdout[-3000:] + result.stderr[-3000:]
     return build
 
 
 def test_unit_tests_pass(build_dir):
-    result = run(["ctest", "--test-dir", str(build_dir), "--output-on-failure", "-Q"])
+    result = run(["ctest", "--test-dir", str(build_dir), "--output-on-failure"])
     assert result.returncode == 0, result.stdout[-4000:] + result.stderr[-2000:]

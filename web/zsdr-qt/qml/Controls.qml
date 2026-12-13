@@ -25,9 +25,13 @@ Column {
             id: freq
             objectName: "freq"
             width: 90
-            validator: DoubleValidator { bottom: root.model.freqMinMhz; top: root.model.freqMaxMhz }
+            // No validator: tuneTo() clamps an out of range value, as controls.js does.
+            // parseFloat reads "." as the decimal point in every locale.
             text: root.model.freqMhz.toFixed(3)
-            onEditingFinished: root.model.tuneTo(parseFloat(text))
+            onEditingFinished: {
+                root.model.tuneTo(parseFloat(text));
+                text = root.model.freqMhz.toFixed(3);   // text that is no number goes back to the frequency
+            }
             Connections {
                 target: root.model
                 function onFreqChanged() { freq.text = root.model.freqMhz.toFixed(3); }
@@ -38,11 +42,12 @@ Column {
         Button { objectName: "freqUp"; text: "+"; width: 32; onClicked: root.model.stepTune(1) }
         ComboBox {
             objectName: "step"
-            width: 90
+            width: 120
             model: root.model.steps
             textRole: "text"
             valueRole: "value"
-            currentIndex: indexOfValue(root.model.stepMhz)
+            // The steps never change, so the binding must wait for the model to fill the box (count).
+            currentIndex: count > 0 ? indexOfValue(root.model.stepMhz) : -1
             onActivated: root.model.stepMhz = currentValue
         }
         ComboBox {
@@ -57,7 +62,7 @@ Column {
         }
         ComboBox {
             objectName: "rate"
-            width: 110
+            width: 140
             model: root.model.rates
             textRole: "text"
             valueRole: "value"
@@ -86,6 +91,11 @@ Column {
         }
     }
 
+    function dbRangeTexts() {
+        dbMin.text = String(root.model.dbMin);
+        dbMax.text = String(root.model.dbMax);
+    }
+
     Row {
         spacing: 6
         height: root.rowHeight
@@ -96,7 +106,6 @@ Column {
             id: dbMin
             objectName: "dbMin"
             width: 70
-            validator: DoubleValidator {}
             text: String(root.model.dbMin)
             onEditingFinished: root.model.setDbRange(parseFloat(text), root.model.dbMax)
         }
@@ -105,17 +114,14 @@ Column {
             id: dbMax
             objectName: "dbMax"
             width: 70
-            validator: DoubleValidator {}
             text: String(root.model.dbMax)
             onEditingFinished: root.model.setDbRange(root.model.dbMin, parseFloat(text))
         }
         Button { objectName: "autoDb"; text: "Auto dB"; onClicked: root.model.autoDb() }
         Connections {
             target: root.model
-            function onDbRangeChanged() {
-                dbMin.text = String(root.model.dbMin);
-                dbMax.text = String(root.model.dbMax);
-            }
+            function onDbRangeChanged() { dbRangeTexts(); }
+            function onDbRangeRejected() { dbRangeTexts(); }
         }
     }
 }

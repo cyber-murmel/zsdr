@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 
 namespace {
 
@@ -105,6 +106,10 @@ void ControlsModel::applyInfo(const QVariantMap &info, int initial_rate)
     }
     m_freq_min_mhz = info.value("freq_min_hz").toDouble() / HZ_PER_MHZ;
     m_freq_max_mhz = info.value("freq_max_hz").toDouble() / HZ_PER_MHZ;
+    if (!std::isfinite(m_freq_min_mhz) || !std::isfinite(m_freq_max_mhz) || m_freq_min_mhz > m_freq_max_mhz) {
+        m_freq_min_mhz = DEFAULT_FREQ_MHZ;   // a bad /info must not make std::clamp undefined
+        m_freq_max_mhz = DEFAULT_FREQ_MHZ;
+    }
     m_rate = offersRate(initial_rate) ? initial_rate
         : (m_rates.isEmpty() ? DEFAULT_RATE_SPS : m_rates.first().toMap().value("value").toInt());
     m_gain = gain_names.contains("auto") || gain_names.isEmpty() ? QString("auto") : gain_names.first();
@@ -174,13 +179,13 @@ void ControlsModel::selectRate(int sps)
     m_board.setRate(sps);
 }
 
-void ControlsModel::selectGain(const QString &db)
+void ControlsModel::selectGain(const QString &gain_db)
 {
     if (!m_ready)
         return;
-    m_gain = db;
+    m_gain = gain_db;
     emit gainChanged();
-    m_board.setGain(db);
+    m_board.setGain(gain_db);
 }
 
 void ControlsModel::setRunning(bool running)
@@ -199,7 +204,11 @@ void ControlsModel::toggleRunning()
 
 void ControlsModel::setDbRange(double low, double high)
 {
-    if (!(low < high) || (low == m_db_min && high == m_db_max))
+    if (!(low < high)) {
+        emit dbRangeRejected();
+        return;
+    }
+    if (low == m_db_min && high == m_db_max)
         return;
     m_db_min = low;
     m_db_max = high;
@@ -212,13 +221,28 @@ void ControlsModel::noteRow(const float *max_row, const float *mean_row, int bin
     m_last_mean.assign(mean_row, mean_row + bins);
 }
 
+namespace {
+
+std::vector<float> finiteValues(const std::vector<float> &row)
+{
+    std::vector<float> finite;
+    std::copy_if(row.begin(), row.end(), std::back_inserter(finite), [](float value) { return std::isfinite(value); });
+    return finite;
+}
+
+}   // namespace
+
+// A row without a finite value (NaN from a bad frame) gives NaN, which setDbRange() refuses.
 std::pair<double, double> ControlsModel::autoDbRange(const std::vector<float> &max_row,
                                                      const std::vector<float> &mean_row)
 {
-    std::vector<float> sorted_mean = mean_row;
+    std::vector<float> sorted_mean = finiteValues(mean_row);
+    const std::vector<float> finite_max = finiteValues(max_row);
+    if (sorted_mean.empty() || finite_max.empty())
+        return {std::nan(""), std::nan("")};
     std::sort(sorted_mean.begin(), sorted_mean.end());
     const double floor_db = sorted_mean[sorted_mean.size() >> 1] - AUTO_DB_FLOOR_MARGIN_DB;
-    const double peak_db = *std::max_element(max_row.begin(), max_row.end()) + AUTO_DB_HEADROOM_DB;
+    const double peak_db = *std::max_element(finite_max.begin(), finite_max.end()) + AUTO_DB_HEADROOM_DB;
     const double low = std::floor(floor_db / AUTO_DB_ROUND_DB) * AUTO_DB_ROUND_DB;
     const double high = std::max(std::ceil(peak_db / AUTO_DB_ROUND_DB) * AUTO_DB_ROUND_DB, low + AUTO_DB_MIN_SPAN_DB);
     return {low, high};

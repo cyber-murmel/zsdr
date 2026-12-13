@@ -66,7 +66,7 @@ public:
     Q_INVOKABLE void stepTune(int direction);
     Q_INVOKABLE void tunePreset(int index);
     Q_INVOKABLE void selectRate(int sps);
-    Q_INVOKABLE void selectGain(const QString &db);
+    Q_INVOKABLE void selectGain(const QString &gain_db);
     Q_INVOKABLE void toggleRunning();
     Q_INVOKABLE void setRunning(bool running);
     Q_INVOKABLE void reconnect() { emit reconnectRequested(); }
@@ -95,6 +95,8 @@ signals:
     void runningChanged();
     void reconnectVisibleChanged();
     void dbRangeChanged();
+    // setDbRange() got a range with low not below high (or NaN): a text field must show the range again.
+    void dbRangeRejected();
     // Any of the above, for a mirror of the whole state.
     void stateChanged();
     void reconnectRequested();
