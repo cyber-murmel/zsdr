@@ -261,3 +261,9 @@
 25f7c167	lib/gfsk	#include <zsdr/gfsk_modx.h>	new generalised modulator gfsk_modx.c includes its own header
 25f7c167	include	#include <zsdr/sdrdsp.h>	include/zsdr/gfsk_modx.h needs SDR_COS_N for its state (the cosine table), no behaviour
 25f7c167	include	#include <zsdr/zsdr.h>	include/zsdr/gfsk_modx.h writes struct zsdr_iq16 samples, no behaviour
+25f7c167	include	#include <zsdr/gfsk_demod.h>	include/zsdr/gfsk_rate.h embeds struct gfsk_demod, no behaviour
+25f7c167	lib/gfsk	"the demodulator's vector unit takes aligned blocks"	new gfsk_rate.c static assertion message, no runtime string
+25f7c167	lib/gfsk	"the history keeps the block aligned"	new gfsk_rate.c static assertion message, no runtime string
+25f7c167	lib/gfsk	#include <stdbool.h>	new gfsk_rate.c and gfsk_sync.c use bool, a system header, no behaviour
+25f7c167	lib/gfsk	#include <zsdr/gfsk_rate.h>	new rate front end gfsk_rate.c includes its own header
+25f7c167	lib/gfsk	#include <zsdr/gfsk_sync.h>	new sync correlator gfsk_sync.c includes its own header

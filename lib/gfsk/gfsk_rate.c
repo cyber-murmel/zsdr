@@ -1,0 +1,277 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * Rate front end of the generalised GFSK receiver, see gfsk_rate.h for the design.
+ */
+
+#include <zsdr/gfsk_rate.h>
+
+#include <errno.h>
+#include <stdbool.h>
+#include <string.h>
+
+/* The mean discriminator value of a modulated carrier is about 0.9 of the peak, as in the core. */
+#define DEV_Q8       230
+#define CUTOFF_Q8    243   /* 0.95 of the lower Nyquist frequency, Q8 */
+#define DC_MAX_SHIFT 20U
+#define STEP_FRAC    32U
+#define NCO_FRAC     32U
+
+_Static_assert(GFSK_RATE_BLK % 16U == 0U, "the demodulator's vector unit takes aligned blocks");
+_Static_assert((GFSK_IN_HIST % 16U) == 0U, "the history keeps the block aligned");
+
+static uint32_t nco_step(const struct gfsk_rate *rate, int32_t cfo_hz)
+{
+	/* The carrier sits at +cfo: multiply by exp(-j 2 pi cfo t), conjugating the table's turn. */
+	int64_t turns = ((int64_t)cfo_hz << NCO_FRAC) / (int64_t)rate->cfg.in_rate_hz;
+
+	return (uint32_t)turns;
+}
+
+void gfsk_rate_set_cfo(struct gfsk_rate *rate, int32_t cfo_hz)
+{
+	rate->cfg.cfo_hz = cfo_hz;
+	rate->ph_step = nco_step(rate, cfo_hz);
+	rate->mix = cfo_hz != 0 ? 1U : 0U;
+}
+
+void gfsk_rate_reset(struct gfsk_rate *rate)
+{
+	rate->next = 0;
+	rate->nin = 0;
+	rate->ph = 0;
+	rate->dc_i = 0;
+	rate->dc_q = 0;
+	rate->dc_seeded = 0;
+	rate->w = 0;
+	rate->fill = 0;
+	memset(rate->hi, 0, sizeof(rate->hi));
+	memset(rate->hq, 0, sizeof(rate->hq));
+	memset(rate->bi, 0, sizeof(rate->bi));
+	memset(rate->bq, 0, sizeof(rate->bq));
+	gfsk_demod_reset(&rate->demod);
+}
+
+int gfsk_rate_init(struct gfsk_rate *rate, const struct gfsk_rate_cfg *cfg)
+{
+	uint32_t in_hz, out_hz, lo_hz;
+
+	if (cfg->bit_rate_hz < GFSK_RATE_RATE_MIN || cfg->bit_rate_hz > GFSK_RATE_RATE_MAX ||
+	    cfg->in_rate_hz < 1000000U || cfg->in_rate_hz > 20000000U ||
+	    cfg->dc_shift > DC_MAX_SHIFT) {
+		return -EINVAL;
+	}
+	if (cfg->sps != 0U && cfg->sps != 2U && cfg->sps != 4U) {
+		return -EINVAL;
+	}
+	rate->cfg = *cfg;
+	if (rate->cfg.sps == 0U) {
+		rate->cfg.sps = 4U;
+	}
+	if (rate->cfg.gain_q8 == 0U) {
+		rate->cfg.gain_q8 = 256U;
+	}
+	in_hz = cfg->in_rate_hz;
+	out_hz = rate->cfg.sps * cfg->bit_rate_hz;
+	rate->step = ((uint64_t)in_hz << STEP_FRAC) / out_hz;
+	lo_hz = in_hz < out_hz ? in_hz : out_hz;
+	/* Cutoff in cycles per input sample: 0.5 x 0.95 x min(1, out / in). */
+	sdr_taps_init(rate->taps, 1.0, GFSK_RATE_NT, GFSK_RATE_NT, GFSK_RATE_PH,
+		      (double)GFSK_RATE_NT / 2.0,
+		      0.5 * ((double)CUTOFF_Q8 / 256.0) * (double)lo_hz / (double)in_hz,
+		      (double)(GFSK_RATE_NT / 2U - 1U));
+	sdr_cos_init(rate->cos_tab);
+	gfsk_demod_init(&rate->demod, GFSK_BLE);
+	gfsk_demod_set_squelch(&rate->demod, 0, 1, true);
+	gfsk_rate_set_cfo(rate, cfg->cfo_hz);
+	gfsk_rate_reset(rate);
+	return 0;
+}
+
+size_t gfsk_rate_out_cap(const struct gfsk_rate *rate, size_t n_in)
+{
+	uint64_t outs = ((uint64_t)n_in << STEP_FRAC) / rate->step + GFSK_RATE_BLK + 2U;
+
+	if (rate->cfg.sps != 4U) {
+		return 0;
+	}
+	uint64_t blocks = outs / GFSK_RATE_BLK + 1U;
+
+	return (size_t)(blocks * GFSK_OUT_CAP(GFSK_RATE_BLK));
+}
+
+/* One block (or the last, partial one) of staged output samples through the demodulator. */
+static size_t run_block(struct gfsk_rate *rate, size_t count, struct gfsk_sym *out, size_t cap)
+{
+	size_t got = gfsk_demod_push(&rate->demod, &rate->bi[GFSK_IN_HIST], &rate->bq[GFSK_IN_HIST], count,
+				     out, cap);
+
+	/* The next block's history: the last GFSK_IN_HIST samples of this one. */
+	memmove(rate->bi, &rate->bi[count], GFSK_IN_HIST);
+	memmove(rate->bq, &rate->bq[count], GFSK_IN_HIST);
+	return got;
+}
+
+/* Where the resampler's outputs go: the demodulator's blocks (both null), 16 bit or 8 bit planes. */
+struct sink {
+	struct gfsk_sym *syms;
+	int16_t *out16_i, *out16_q;
+	int8_t *out8_i, *out8_q;
+	size_t cap;   /* of the planes or of the symbols */
+	size_t count; /* samples (planes) or symbols (blocks) produced */
+	size_t nout;  /* samples produced, written or not */
+};
+
+/* DC remover and NCO on one input sample, into the resampler's history. */
+static inline void front_sample(struct gfsk_rate *rate, int32_t in_i, int32_t in_q)
+{
+	const uint32_t dc_sh = rate->cfg.dc_shift;
+	uint32_t write_idx = rate->w;
+
+	if (dc_sh != 0U) {
+		if (!rate->dc_seeded) {
+			rate->dc_i = in_i * 256;
+			rate->dc_q = in_q * 256;
+			rate->dc_seeded = 1;
+		}
+		rate->dc_i += (in_i * 256 - rate->dc_i) >> dc_sh;
+		rate->dc_q += (in_q * 256 - rate->dc_q) >> dc_sh;
+		in_i -= rate->dc_i >> 8;
+		in_q -= rate->dc_q >> 8;
+	}
+	if (rate->mix) {
+		int32_t cosv, sinv, mixed_i, mixed_q;
+
+		sdr_cs(rate->cos_tab, rate->ph, &cosv, &sinv);
+		rate->ph += rate->ph_step;
+		mixed_i = (in_i * cosv + in_q * sinv) >> 15;
+		mixed_q = (in_q * cosv - in_i * sinv) >> 15;
+		in_i = mixed_i;
+		in_q = mixed_q;
+	}
+	rate->hi[write_idx] = rate->hi[write_idx + GFSK_RATE_NT] = sdr_sat16(in_i);
+	rate->hq[write_idx] = rate->hq[write_idx + GFSK_RATE_NT] = sdr_sat16(in_q);
+	rate->w = (uint8_t)((write_idx + 1U) % GFSK_RATE_NT);
+	rate->nin++;
+}
+
+static inline int8_t sat8(int32_t value)
+{
+	return (int8_t)(value > 127 ? 127 : (value < -128 ? -128 : value));
+}
+
+/* The output at the position rate->next from the history window; advances the position. */
+static inline void emit_output(struct gfsk_rate *rate, struct sink *sink)
+{
+	const int16_t *taps = &rate->taps[((uint32_t)(rate->next >> (STEP_FRAC - GFSK_RATE_PHB)) &
+					 (GFSK_RATE_PH - 1U)) * GFSK_RATE_NT];
+	const int16_t *win_i = &rate->hi[rate->w], *win_q = &rate->hq[rate->w];
+	const int32_t gain = rate->cfg.gain_q8;
+	int32_t acc_i = 0, acc_q = 0;
+
+	for (uint32_t tap = 0; tap < GFSK_RATE_NT; tap++) {
+		acc_i += taps[tap] * (int32_t)win_i[tap];
+		acc_q += taps[tap] * (int32_t)win_q[tap];
+	}
+	acc_i >>= 15;
+	acc_q >>= 15;
+	rate->next += rate->step;
+	if (sink->out16_i != NULL) {
+		if (sink->nout < sink->cap) {
+			sink->out16_i[sink->nout] = sdr_sat16((acc_i * gain) >> 8);
+			sink->out16_q[sink->nout] = sdr_sat16((acc_q * gain) >> 8);
+		}
+		sink->nout++;
+		return;
+	}
+	acc_i = (acc_i * gain) >> 14;
+	acc_q = (acc_q * gain) >> 14;
+	if (sink->out8_i != NULL) {
+		if (sink->nout < sink->cap) {
+			sink->out8_i[sink->nout] = sat8(acc_i);
+			sink->out8_q[sink->nout] = sat8(acc_q);
+		}
+		sink->nout++;
+		return;
+	}
+	rate->bi[GFSK_IN_HIST + rate->fill] = sat8(acc_i);
+	rate->bq[GFSK_IN_HIST + rate->fill] = sat8(acc_q);
+	if (++rate->fill == GFSK_RATE_BLK) {
+		sink->count += run_block(rate, GFSK_RATE_BLK, sink->syms + sink->count,
+					 sink->cap > sink->count ? sink->cap - sink->count : 0U);
+		rate->fill = 0;
+	}
+}
+
+/* The chain over @p count input samples into @p sink; the samples (or symbols) written. */
+static size_t run(struct gfsk_rate *rate, const int16_t *in_i, const int16_t *in_q, size_t count,
+		  struct sink *sink)
+{
+	const uint32_t half = GFSK_RATE_NT / 2U;
+
+	for (size_t idx = 0; idx < count; idx++) {
+		front_sample(rate, in_i[idx], in_q[idx]);
+		/* Outputs whose window's newest sample (centre + NT / 2) is this one. */
+		while (((rate->next >> STEP_FRAC) + half) < rate->nin) {
+			emit_output(rate, sink);
+		}
+	}
+	if (sink->syms != NULL) {
+		return sink->count;
+	}
+	return sink->nout < sink->cap ? sink->nout : sink->cap;
+}
+
+size_t gfsk_rate_push(struct gfsk_rate *rate, const int16_t *in_i, const int16_t *in_q, size_t count,
+		      struct gfsk_sym *out, size_t out_cap)
+{
+	struct sink sink = {.syms = out, .cap = out_cap};
+
+	return rate->cfg.sps == 4U ? run(rate, in_i, in_q, count, &sink) : 0U;
+}
+
+size_t gfsk_rate_resample16(struct gfsk_rate *rate, const int16_t *in_i, const int16_t *in_q,
+			    size_t count, int16_t *out_i, int16_t *out_q, size_t cap)
+{
+	struct sink sink = {.out16_i = out_i, .out16_q = out_q, .cap = cap};
+
+	return run(rate, in_i, in_q, count, &sink);
+}
+
+size_t gfsk_rate_resample8(struct gfsk_rate *rate, const int16_t *in_i, const int16_t *in_q,
+			   size_t count, int8_t *out_i, int8_t *out_q, size_t cap)
+{
+	struct sink sink = {.out8_i = out_i, .out8_q = out_q, .cap = cap};
+
+	return run(rate, in_i, in_q, count, &sink);
+}
+
+size_t gfsk_rate_resample_cap(const struct gfsk_rate *rate, size_t n_in)
+{
+	return (size_t)(((uint64_t)n_in << STEP_FRAC) / rate->step + 2U);
+}
+
+size_t gfsk_rate_flush(struct gfsk_rate *rate, struct gfsk_sym *out, size_t out_cap)
+{
+	size_t nsym = 0;
+
+	if (rate->fill != 0U) {
+		nsym = run_block(rate, rate->fill, out, out_cap);
+		rate->fill = 0;
+	}
+	nsym += gfsk_demod_flush(&rate->demod, out + nsym, out_cap > nsym ? out_cap - nsym : 0U);
+	return nsym;
+}
+
+int32_t gfsk_rate_cfo_est_hz(const struct gfsk_rate *rate)
+{
+	const struct gfsk_demod *demod = &rate->demod;
+	/* Mean deviation in Hz: DEV_Q8 / 256 of the peak h x bit rate / 2. */
+	int64_t dev_hz = ((int64_t)rate->cfg.h_q12 * rate->cfg.bit_rate_hz * DEV_Q8) >> (12 + 1 + 8);
+	int32_t half = (demod->m0 >> 1) - (demod->m1 >> 1), mid = (demod->m0 >> 1) + (demod->m1 >> 1);
+
+	if (!demod->seeded || half <= 0) {
+		return 0;
+	}
+	return (int32_t)(-(dev_hz * mid) / half);
+}
