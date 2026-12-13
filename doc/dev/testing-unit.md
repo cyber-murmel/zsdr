@@ -102,6 +102,22 @@ With `LORA_MATRIX_DIR` set to a directory of the 18 capture matrix recordings (`
   level, floor and horizon, on 8 bit LE and BR streams, under Wi-Fi bursts and at the extremes,
   pushed in pieces of 1, 256, 3000 and random sizes, with gaps and squelch changes.
 
+#### GFSK modem and FLRC
+
+The suites of the generalised GFSK modem in `lib/gfsk` and of the FLRC and GFSK framers on it
+(`lib/flrc`):
+
+| Suite | Covers |
+|---|---|
+| `gfsk_rate` | the rate front end: round trips over bit rates, modulation indexes and Gaussian BT, a carrier offset and its estimate from the preamble, a clock offset, noise, chunk splits, the exact rate and a long stream's position, the DC remover, the NCO, gain and saturation, the limits of `init` |
+| `gfsk_d2` | the 2 samples per symbol receiver: round trips, timing and clock offset and their estimates, carrier offset (tracked, fixed, refined), a low IF, the power trigger and the sync word reach, framer detection and false syncs, the operation counts, and a sweep table |
+| `gfsk_sync` | the sync word correlator: bit errors and lengths, the soft score, false hits, up to three slots, adjacent hits as one run per slot, the queue and its dropped count |
+| `gfsk_modx` | the generalised modulator: the phase error against the ideal over rates and indexes up to 4, bit order, a frame length without drift, chunk split invariance, constant envelope and ramps, an IF offset |
+| `flrc_phy` | the FLRC and GFSK framers: CRC, whitening and MSK precoding, frame bits, the FLRC rates and the GFSK grid, impairments, two frames in a ring, noise only, the recordings of `apps/flrc/tools`, and live against fed input |
+| `sx128x_modes` | the SX1280 driver's FLRC, GFSK and BLE modes against an emulator: registers, frames, CRC codes, sync tolerance, preamble rules and a return to LoRa |
+
+The frozen Ubertooth path (`gfsk_demod`, `gfsk_mod`, `gfsk_ref`) stays in the `ubertooth_*` suites above.
+
 #### Zigbee
 
 The Zigbee stack of `lib/zigbee` has five suites:
