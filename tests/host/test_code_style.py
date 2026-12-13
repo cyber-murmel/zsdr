@@ -221,8 +221,9 @@ def check_text(text, path="<text>"):
 def files_under(entry):
     path = REPO / entry if not Path(entry).is_absolute() else Path(entry)
     if path.is_dir():
+        # Match build dirs inside the repository only: a worktree path such as wt/build-fails/ is not one.
         return sorted(p for p in path.rglob("*") if p.suffix in SUFFIXES and p.is_file()
-                      and "/build" not in p.as_posix())
+                      and "/build" not in f"/{p.relative_to(path).as_posix()}")
     return [path] if path.is_file() else []
 
 
