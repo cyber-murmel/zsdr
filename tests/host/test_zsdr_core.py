@@ -10,6 +10,7 @@ Working command (NixOS, from the repository root; the toolchain is for the wasm 
 """
 
 import ctypes
+import os
 import shutil
 import subprocess
 import sys
@@ -54,6 +55,10 @@ def load_core(path):
 def lib():
     if not shutil.which("make") or not shutil.which("cc"):
         pytest.skip("no make or cc")
+    # The Makefile's own search (west workspace or worktree) or LIBVRT=<directory> (CI fetches it there).
+    candidates = [os.environ.get("LIBVRT") or "", *(str(REPO.parents[n] / "modules/lib/libvrt") for n in (0, 2))]
+    if not any(c and os.path.isdir(c) for c in candidates):
+        pytest.skip("no libvrt checkout (west workspace modules/lib/libvrt, or set LIBVRT)")
     done = subprocess.run(["make", "-C", str(WEB), "native"], capture_output=True, text=True)
     assert done.returncode == 0, done.stdout + done.stderr
     return load_core(WEB / "build/libzsdr_core.so")

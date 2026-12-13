@@ -224,6 +224,17 @@ jobs:
       - name: Install dependencies
         run: pip install -r tests/host/requirements.txt
 
+      # tests/host/test_zsdr_core.py compiles libvrt's codec into the web core (LIBVRT=, as the Makefile reads
+      # it) and tests/host/test_vrt_49_2_c.py the C sender against it: the revision west.yml pins.
+      - name: libvrt
+        run: |
+          rev=$(awk '/name: libvrt/ {f = 1} f && /revision:/ {print $2; exit}' west.yml)
+          [[ $rev =~ ^[0-9a-f]{40}$ ]] || { echo "no libvrt revision in west.yml"; exit 1; }
+          git init -q libvrt
+          git -C libvrt fetch -q --depth 1 https://github.com/cyber-murmel/libvrt "$rev"
+          git -C libvrt checkout -q FETCH_HEAD
+          echo "LIBVRT=$PWD/libvrt" >> "$GITHUB_ENV"
+
       - name: Tests
         run: scripts/run-host-tests.sh
 
