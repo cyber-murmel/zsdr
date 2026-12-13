@@ -37,6 +37,7 @@ void gfsk_sync_reset(struct gfsk_sync *sync)
 	sync->head = 0;
 	sync->nready = 0;
 	sync->rd = 0;
+	sync->dropped = 0;
 	for (unsigned int j = 0; j < GFSK_SYNC_SLOTS; j++) {
 		sync->slot[j].pending = 0;
 		sync->slot[j].run = 0;
@@ -120,7 +121,12 @@ static inline bool better(const struct gfsk_sync_match *cand, const struct gfsk_
 /* The match at the end of a slot's run goes to the queue the caller drains. */
 static void finish_run(struct gfsk_sync *sync, struct gfsk_sync_slot *slot)
 {
-	sync->ready[sync->nready++] = slot->best;
+	if (sync->nready >= GFSK_SYNC_QUEUE) {
+		sync->dropped++;
+	} else {
+		sync->ready[(sync->rd + sync->nready) % GFSK_SYNC_QUEUE] = slot->best;
+		sync->nready++;
+	}
 	slot->pending = 0;
 	slot->run = 0;
 }
@@ -144,16 +150,13 @@ static bool slot_gate(const struct gfsk_sync *sync, const struct gfsk_sync_slot 
 	return *errs <= slot->max_err;
 }
 
-bool gfsk_sync_push_soft(struct gfsk_sync *sync, uint8_t bit, int16_t soft, uint32_t stamp,
-			 struct gfsk_sync_match *match)
+unsigned int gfsk_sync_push_soft(struct gfsk_sync *sync, uint8_t bit, int16_t soft, uint32_t stamp)
 {
 	sync->reg = (sync->reg >> 1) | ((uint64_t)(bit & 1U) << 63);
 	sync->soft[sync->head] = soft;
 	sync->tt[sync->head] = stamp;
 	sync->head = (uint8_t)((sync->head + 1U) % GFSK_SYNC_BITS_MAX);
 	sync->count++;
-	sync->nready = 0;
-	sync->rd = 0;
 
 	for (unsigned int j = 0; j < GFSK_SYNC_SLOTS; j++) {
 		struct gfsk_sync_slot *slot = &sync->slot[j];
@@ -184,33 +187,32 @@ bool gfsk_sync_push_soft(struct gfsk_sync *sync, uint8_t bit, int16_t soft, uint
 			}
 		}
 	}
-	return gfsk_sync_take(sync, match);
+	return sync->nready;
 }
 
 bool gfsk_sync_take(struct gfsk_sync *sync, struct gfsk_sync_match *match)
 {
-	if (sync->rd >= sync->nready) {
+	if (sync->nready == 0U) {
 		return false;
 	}
-	*match = sync->ready[sync->rd++];
+	*match = sync->ready[sync->rd];
+	sync->rd = (uint8_t)((sync->rd + 1U) % GFSK_SYNC_QUEUE);
+	sync->nready--;
 	return true;
 }
 
-bool gfsk_sync_push(struct gfsk_sync *sync, const struct gfsk_sym *sym, struct gfsk_sync_match *match)
+unsigned int gfsk_sync_push(struct gfsk_sync *sync, const struct gfsk_sym *sym)
 {
 	return gfsk_sync_push_soft(sync, sym->bit, sym->bit != 0U ? GFSK_SYNC_HARD : -GFSK_SYNC_HARD,
-				   sym->t, match);
+				   sym->t);
 }
 
-bool gfsk_sync_flush(struct gfsk_sync *sync, struct gfsk_sync_match *match)
-{
-	sync->nready = 0;
-	sync->rd = 0;
-	for (unsigned int j = 0; j < GFSK_SYNC_SLOTS; j++) {
+unsigned int gfsk_sync_flush(struct gfsk_sync *sync)
+{	for (unsigned int j = 0; j < GFSK_SYNC_SLOTS; j++) {
 		if (sync->slot[j].pending != 0U) {
 			finish_run(sync, &sync->slot[j]);
 		}
 		sync->slot[j].skip = 0;
 	}
-	return gfsk_sync_take(sync, match);
+	return sync->nready;
 }

@@ -28,8 +28,8 @@
  * registers), estimated: shift and xor of the 64 bit window 6 cycles, the gate on the low 16 bits by
  * two byte table lookups 6 cycles (90 percent of random positions stop here for a tolerance of 5),
  * the other 48 bits by six lookups about 16 cycles more; a candidate runs the soft correlation (about
- * 6 cycles a bit). A random stream with 3 slots costs about 50 cycles a symbol: 20 percent of a 240
- * MHz core at 2.6 Mb/s.
+ * 6 cycles a bit). A random stream with 3 slots costs about 50 cycles a symbol: 54 percent of a 240
+ * MHz core at 2.6 Mb/s (130 Mcycles/s of 240).
  */
 
 #ifndef GFSK_SYNC_H_
@@ -42,6 +42,8 @@
 #include <zsdr/gfsk_sym.h>
 
 #define GFSK_SYNC_SLOTS  3U
+/* Matches kept until the caller takes them. */
+#define GFSK_SYNC_QUEUE  8U
 #define GFSK_SYNC_BITS_MIN 8U
 #define GFSK_SYNC_BITS_MAX 64U
 /* Longest run of adjacent hits compared with each other before the best is reported. */
@@ -54,9 +56,9 @@
 struct gfsk_sync_match {
 	uint8_t slot;       /* the slot that matched */
 	uint8_t errors;     /* hard decision errors against its pattern */
-	int32_t score;      /* soft correlation, Q14: sum(s_i p_i) / (len max|s_i|), p = +-1 */
+	int32_t score;      /* soft correlation, Q14: sum(s_i p_i) / sum|s_i|, p = +-1 */
 	uint64_t bit_pos;   /* stream index of the pattern's first bit (symbols pushed before it) */
-	uint32_t t_end;     /* gfsk_sym.t of its last bit (0 for push_soft) */
+	uint32_t t_end;     /* the stamp passed with its last bit (gfsk_sym.t for push) */
 };
 
 struct gfsk_sync_slot {
@@ -77,8 +79,9 @@ struct gfsk_sync {
 	int16_t soft[GFSK_SYNC_BITS_MAX]; /* ring of the last 64 soft values */
 	uint32_t tt[GFSK_SYNC_BITS_MAX]; /* ring of their sample indices */
 	uint8_t head;     /* ring index of the next */
-	uint8_t nready, rd; /* matches finished by the last push, and how many were taken */
-	struct gfsk_sync_match ready[GFSK_SYNC_SLOTS];
+	uint8_t nready, rd; /* queued matches, and the index of the oldest */
+	uint32_t dropped;   /* matches lost because the queue was full */
+	struct gfsk_sync_match ready[GFSK_SYNC_QUEUE];
 };
 
 /** Clear the slots and the stream. */
@@ -101,20 +104,20 @@ uint64_t gfsk_sync_pattern_msb(const uint8_t *bytes, unsigned int nbytes);
 void gfsk_sync_clear(struct gfsk_sync *sync, unsigned int n);
 
 /**
- * One symbol with a soft value (sign: decision). True with @p match set when a match is final.
- * Several slots can finish a run at the same symbol: the first comes back here, the others from
- * gfsk_sync_take() (until it says false, before the next push: a push drops what was not taken).
+ * One symbol with a soft value (sign: decision). Returns the number of matches waiting in the queue
+ * (finished by this or an earlier push or flush and not taken yet); read them with
+ * `while (gfsk_sync_take(sync, &match))`. The queue holds GFSK_SYNC_QUEUE matches across pushes; one
+ * finished while it is full is counted in sync->dropped and lost. @p t is stored as the match's t_end.
  */
-bool gfsk_sync_push_soft(struct gfsk_sync *sync, uint8_t bit, int16_t soft, uint32_t t,
-			 struct gfsk_sync_match *match);
+unsigned int gfsk_sync_push_soft(struct gfsk_sync *sync, uint8_t bit, int16_t soft, uint32_t t);
 
-/** One demodulator symbol (hard: soft value +-GFSK_SYNC_HARD). */
-bool gfsk_sync_push(struct gfsk_sync *sync, const struct gfsk_sym *sym, struct gfsk_sync_match *match);
+/** One demodulator symbol (hard: soft value +-GFSK_SYNC_HARD, t_end = sym->t). Returns as above. */
+unsigned int gfsk_sync_push(struct gfsk_sync *sync, const struct gfsk_sym *sym);
 
-/** The next match finished by the last push or flush, if any. */
+/** The oldest queued match, or false when there is none. */
 bool gfsk_sync_take(struct gfsk_sync *sync, struct gfsk_sync_match *match);
 
-/** The pending matches at the end of a stream, if any: the first here, the rest by gfsk_sync_take(). */
-bool gfsk_sync_flush(struct gfsk_sync *sync, struct gfsk_sync_match *match);
+/** Finish the open runs at the end of a stream; returns the number of matches queued (take them). */
+unsigned int gfsk_sync_flush(struct gfsk_sync *sync);
 
 #endif /* GFSK_SYNC_H_ */

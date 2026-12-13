@@ -43,15 +43,15 @@ static unsigned int run_stream(size_t n, struct gfsk_sync_match *out, unsigned i
 	for (size_t k = 0; k < n; k++) {
 		struct gfsk_sym sym = {.t = (uint32_t)(4U * k), .bit = stream[k]};
 
-		bool more = gfsk_sync_push(&sy, &sym, &m);
-
-		for (; more; more = gfsk_sync_take(&sy, &m)) {
+		(void)gfsk_sync_push(&sy, &sym);
+		while (gfsk_sync_take(&sy, &m)) {
 			if (found < cap) {
 				out[found++] = m;
 			}
 		}
 	}
-	for (bool more = gfsk_sync_flush(&sy, &m); more; more = gfsk_sync_take(&sy, &m)) {
+	(void)gfsk_sync_flush(&sy);
+	while (gfsk_sync_take(&sy, &m)) {
 		if (found < cap) {
 			out[found++] = m;
 		}
@@ -132,9 +132,11 @@ ZTEST(gfsk_sync, test_score)
 	for (unsigned int k = 0; k < 40U; k++) {
 		uint8_t bit = k < 32U ? (uint8_t)((pat >> k) & 1U) : 0U;
 
-		got = gfsk_sync_push_soft(&sy, bit, bit != 0U ? 100 : -100, 0, &m) || got;
+		(void)gfsk_sync_push_soft(&sy, bit, bit != 0U ? 100 : -100, 0);
+		got = gfsk_sync_take(&sy, &m) || got;
 	}
-	got = gfsk_sync_flush(&sy, &m) || got;
+	(void)gfsk_sync_flush(&sy);
+	got = gfsk_sync_take(&sy, &m) || got;
 	zassert_true(got);
 	zassert_equal(m.score, GFSK_SYNC_SCORE_ONE);
 
@@ -148,9 +150,11 @@ ZTEST(gfsk_sync, test_score)
 			bit ^= 1U;
 			soft = bit != 0U ? 10 : -10;
 		}
-		got1 = gfsk_sync_push_soft(&sy, bit, soft, 0, &m1) || got1;
+		(void)gfsk_sync_push_soft(&sy, bit, soft, 0);
+		got1 = gfsk_sync_take(&sy, &m1) || got1;
 	}
-	got1 = gfsk_sync_flush(&sy, &m1) || got1;
+	(void)gfsk_sync_flush(&sy);
+	got1 = gfsk_sync_take(&sy, &m1) || got1;
 	zassert_true(got1);
 	zassert_equal(m1.errors, 1U);
 	zassert_true(m1.score < m.score && m1.score > 12000, "score %d", (int)m1.score);
@@ -167,7 +171,8 @@ ZTEST(gfsk_sync, test_false_hits)
 	zassert_equal(gfsk_sync_set(&sy, 0, pat32, 32, 3), 0);
 	zassert_equal(gfsk_sync_set(&sy, 2, pat53, 53, 5), 0);
 	for (unsigned int k = 0; k < 1000000U; k++) {
-		if (gfsk_sync_push_soft(&sy, (uint8_t)(test_rng_u32() >> 31), 100, 0, &m)) {
+		(void)gfsk_sync_push_soft(&sy, (uint8_t)(test_rng_u32() >> 31), 100, 0);
+		while (gfsk_sync_take(&sy, &m)) {
 			if (m.slot == 0U) {
 				hits32++;
 			} else {
@@ -242,7 +247,8 @@ ZTEST(gfsk_sync, test_adjacent_hits)
 		/* Symbol 20 is weak: the window from 21 correlates better than the one from 20. */
 		int16_t soft = bit != 0U ? (k == 20U ? 10 : 100) : -100;
 
-		if (gfsk_sync_push_soft(&sy, bit, soft, k, &m)) {
+		(void)gfsk_sync_push_soft(&sy, bit, soft, k);
+		while (gfsk_sync_take(&sy, &m)) {
 			n++;
 			last = m;
 		}
@@ -328,4 +334,51 @@ ZTEST(gfsk_sync, test_simultaneous_finish)
 	n = run_stream(80, m, 4);
 	zassert_equal(n, 2U, "%u matches", n);
 	zassert_not_equal(m[0].slot, m[1].slot);
+}
+
+/* FLRC style: slot 0 has preamble and sync word (53 bits, 5 errors), slot 1 the sync word alone (32 bits, 2). */
+ZTEST(gfsk_sync, test_preamble_and_word_slots)
+{
+	const uint64_t word = 0x8E89BED6ULL;
+	const uint64_t full = word << 21 | 0x155555ULL; /* 21 alternating bits (bit 0 first), then the word */
+	struct gfsk_sync_match m[4];
+	unsigned int n;
+
+	zassert_equal(gfsk_sync_set(&sy, 0, full, 53, 5), 0);
+	zassert_equal(gfsk_sync_set(&sy, 1, word, 32, 2), 0);
+	memset(stream, 0, sizeof(stream));
+	put_pattern(40, full, 53);
+	n = run_stream(140, m, 4);
+	zassert_equal(n, 2U, "%u matches", n);
+	zassert_not_equal(m[0].slot, m[1].slot);
+	for (unsigned int j = 0; j < n; j++) {
+		zassert_equal(m[j].errors, 0U);
+		zassert_equal(m[j].bit_pos, m[j].slot == 0U ? 40ULL : 61ULL);
+	}
+	zassert_equal(sy.dropped, 0U);
+}
+
+/* Matches stay queued across pushes until taken; an overflow is counted. */
+ZTEST(gfsk_sync, test_queue_keeps_and_counts_drops)
+{
+	struct gfsk_sync_match m;
+	unsigned int queued = 0, total = 0;
+
+	zassert_equal(gfsk_sync_set(&sy, 0, 0xA5A5ULL, 16, 0), 0);
+	memset(stream, 0, sizeof(stream));
+	for (unsigned int r = 0; r < 12U; r++) {
+		put_pattern(20U * r + 4U, 0xA5A5ULL, 16);
+	}
+	for (unsigned int k = 0; k < 20U * 12U + 20U; k++) {
+		struct gfsk_sym sym = {.t = k, .bit = stream[k]};
+
+		queued = gfsk_sync_push(&sy, &sym);
+	}
+	zassert_equal(queued, GFSK_SYNC_QUEUE);
+	zassert_true(sy.dropped >= 3U, "%u dropped", (unsigned int)sy.dropped);
+	while (gfsk_sync_take(&sy, &m)) {
+		total++;
+	}
+	zassert_equal(total, GFSK_SYNC_QUEUE);
+	zassert_equal(total + sy.dropped, 12U);
 }
