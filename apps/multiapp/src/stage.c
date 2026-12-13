@@ -319,7 +319,8 @@ static bool kernel_in_internal_ram(const struct multiapp_kernel *k)
 	       function_address - fast_start < k->fast_size;
 }
 
-static int stage_install_now(const char *stage, const char *name, const uint8_t *file, size_t len,
+/* The caller holds stage_lock. */
+static int stage_install_locked(const char *stage, const char *name, const uint8_t *file, size_t len,
 			     const char *source, uint32_t timeout_ms, struct multiapp_stage_result *res)
 {
 	struct multiapp_kernel *k = &newk;
@@ -327,21 +328,18 @@ static int stage_install_now(const char *stage, const char *name, const uint8_t 
 	int ret;
 
 	memset(res, 0, sizeof(*res));
-	k_mutex_lock(&stage_lock, K_FOREVER);
 	slot = slot_find(stage);
 	if (slot == NULL) {
-		ret = -ENOENT;
-		goto out;
+		return -ENOENT;
 	}
 	(void)strncpy(res->stage, slot->st->name, sizeof(res->stage) - 1);
 	if (stage_shared(slot)) {
 		LOG_ERR("stage %s: two threads were inside it at once, swaps are refused", slot->st->name);
-		ret = -EBUSY;
-		goto out;
+		return -EBUSY;
 	}
 	ret = multiapp_kernel_load(name, file, len, source, k);
 	if (ret != 0) {
-		goto out;
+		return ret;
 	}
 	/* The checks the build cannot make for a file that comes from anywhere. */
 	if (strcmp(k->desc->stage, slot->st->name) != 0) {
@@ -372,7 +370,7 @@ static int stage_install_now(const char *stage, const char *name, const uint8_t 
 	}
 	if (ret != 0) {
 		(void)multiapp_kernel_unload(k);
-		goto out;
+		return ret;
 	}
 	oldk = *KERNEL(slot);
 	res->replaced = slot->has_kernel;
@@ -387,31 +385,38 @@ static int stage_install_now(const char *stage, const char *name, const uint8_t 
 				res->old_ret);
 		}
 	}
-out:
+	return ret;
+}
+
+static int stage_install_now(const char *stage, const char *name, const uint8_t *file, size_t len,
+			     const char *source, uint32_t timeout_ms, struct multiapp_stage_result *res)
+{
+	int ret;
+
+	k_mutex_lock(&stage_lock, K_FOREVER);
+	ret = stage_install_locked(stage, name, file, len, source, timeout_ms, res);
 	k_mutex_unlock(&stage_lock);
 	return ret;
 }
 
-static int stage_revert_now(const char *stage, uint32_t timeout_ms, struct multiapp_stage_result *res)
+/* The caller holds stage_lock. */
+static int stage_revert_locked(const char *stage, uint32_t timeout_ms, struct multiapp_stage_result *res)
 {
 	struct slot *slot;
 	int ret;
 
 	memset(res, 0, sizeof(*res));
-	k_mutex_lock(&stage_lock, K_FOREVER);
 	slot = slot_find(stage);
 	if (slot == NULL) {
-		ret = -ENOENT;
-		goto out;
+		return -ENOENT;
 	}
 	(void)strncpy(res->stage, slot->st->name, sizeof(res->stage) - 1);
 	if (!slot->has_kernel) {
-		ret = -EALREADY;
-		goto out;
+		return -EALREADY;
 	}
 	ret = stage_request(slot, slot->st->dflt, timeout_ms, res);
 	if (ret != 0) {
-		goto out;
+		return ret;
 	}
 	res->reverted = true;
 	res->kernel = *KERNEL(slot);
@@ -422,7 +427,15 @@ static int stage_revert_now(const char *stage, uint32_t timeout_ms, struct multi
 		LOG_ERR("%s did not unload (%d): it stays loaded, unused", KERNEL(slot)->name,
 			res->old_ret);
 	}
-out:
+	return ret;
+}
+
+static int stage_revert_now(const char *stage, uint32_t timeout_ms, struct multiapp_stage_result *res)
+{
+	int ret;
+
+	k_mutex_lock(&stage_lock, K_FOREVER);
+	ret = stage_revert_locked(stage, timeout_ms, res);
 	k_mutex_unlock(&stage_lock);
 	return ret;
 }

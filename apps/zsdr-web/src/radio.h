@@ -26,6 +26,9 @@ struct radio_state {
 /** zsdr_init() and the radio thread. */
 int radio_init(void);
 
+/** Ends the run and the radio thread and joins it; 0, or the join's error (the thread still runs). */
+int radio_stop(void);
+
 int radio_gain_max(void);
 
 void radio_get(struct radio_state *state);

@@ -6,8 +6,7 @@
  * Shell: "webtest use on|off" makes in_use() answer yes or no ("use late": no once, yes from then on: the client that
  * arrives between a request and the job's turn), "webtest slow <ms>" makes info() take that long
  * (a callback that is running while the stop waits), "webtest sleep <ms>" is a shell command that takes that long (an
- * unload waits for it), "webtest keep on" makes the stop hook leave the web callbacks registered (the host removes them
- * at the unload).
+ * unload waits for it).
  */
 
 #include <errno.h>
@@ -35,7 +34,6 @@ static volatile bool quit;
 static volatile bool in_use_now;
 static volatile bool in_use_late;
 static volatile int slow_ms;
-static volatile bool keep_registered;
 
 static void tick_loop(void *cpu_ptr, void *p2, void *p3)
 {
@@ -90,8 +88,6 @@ static int cmd_webtest(const struct shell *sh, size_t argc, char **argv)
 		in_use_now = strcmp(argv[2], "on") == 0;
 	} else if (argc == 3 && strcmp(argv[1], "slow") == 0) {
 		slow_ms = atoi(argv[2]);
-	} else if (argc == 3 && strcmp(argv[1], "keep") == 0) {
-		keep_registered = strcmp(argv[2], "on") == 0;
 	} else if (argc == 3 && strcmp(argv[1], "sleep") == 0) {
 		k_msleep(atoi(argv[2]));
 	}
@@ -100,7 +96,7 @@ static int cmd_webtest(const struct shell *sh, size_t argc, char **argv)
 	return 0;
 }
 
-SHELL_CMD_ARG_REGISTER(webtest, NULL, "[use on|off|late | slow <ms> | keep on|off | sleep <ms>]: the web test app", cmd_webtest, 1, 2);
+SHELL_CMD_ARG_REGISTER(webtest, NULL, "[use on|off|late | slow <ms> | sleep <ms>]: the web test app", cmd_webtest, 1, 2);
 
 int main(void)
 {
@@ -127,7 +123,7 @@ int main(void)
  */
 int multiapp_app_stop(void)
 {
-	int ret = keep_registered ? 0 : multiapp_web_unregister(&web_app);
+	int ret = multiapp_web_unregister(&web_app);
 
 	quit = true;
 	for (int cpu = 0; ret == 0 && cpu < CPU_COUNT; cpu++) {

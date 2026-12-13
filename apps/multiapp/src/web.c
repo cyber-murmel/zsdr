@@ -59,6 +59,7 @@ struct app_page {
 
 static const struct app_page app_pages[] = {
 	{"vrt_49_2", "VITA 49.2 radio over UDP, 20 or 40 MS/s", "/vrt_49_2/"},
+	{"zsdr_web", "Browser SDR: VITA 49.2 over a WebSocket to the page", "/zsdr-web/"},
 #if defined(CONFIG_MULTIAPP_WEB_TEST)
 	{"webtest", "Test app: threads on both cores, no radio", "/webtest/info"},
 	{"hello", "Test app: the loader check, no web page", ""},
@@ -282,12 +283,13 @@ static int ws_setup(int ws_socket, struct http_request_ctx *request_ctx, void *u
  * The apps with callbacks: X(identifier, extension name, URL path). The path is not the name (zsdr-web is not a C
  * identifier and its extension may be called otherwise), and it is a literal, so that it joins the resource paths.
  */
+#define WEB_APP_SLOTS(X) X(vrt_49_2, "vrt_49_2", "vrt_49_2") X(zsdr_web, "zsdr_web", "zsdr-web")
 #define WEB_TEST_SLOTS(X) X(webtest, "webtest", "webtest")
 
 #if defined(CONFIG_MULTIAPP_WEB_TEST)
-#define WEB_SLOTS(X) X(vrt_49_2, "vrt_49_2", "vrt_49_2") WEB_TEST_SLOTS(X)
+#define WEB_SLOTS(X) WEB_APP_SLOTS(X) WEB_TEST_SLOTS(X)
 #else
-#define WEB_SLOTS(X) X(vrt_49_2, "vrt_49_2", "vrt_49_2")
+#define WEB_SLOTS(X) WEB_APP_SLOTS(X)
 #endif
 
 static uint16_t http_port = HTTP_PORT;
@@ -390,9 +392,10 @@ int multiapp_web_unregister(const struct multiapp_web_app *app)
 	K_SPINLOCK(&slot->lock) {
 		if (slot->app == app) {
 			slot->app = NULL;
-		} else {
+		} else if (slot->app != NULL) {
 			ret = -ENOENT;
 		}
+		/* NULL: the host detached the app before its stop hook ran, nothing left to do. */
 	}
 	if (ret != 0) {
 		return ret;
@@ -400,7 +403,8 @@ int multiapp_web_unregister(const struct multiapp_web_app *app)
 	return slot_wait_idle(slot);
 }
 
-int multiapp_web_drop(const char *app_name, bool (*in_ext)(const void *obj, void *ctx), void *ctx)
+static int web_drop(const char *app_name, bool (*in_ext)(const void *obj, void *ctx), void *ctx,
+		    bool warn)
 {
 	int result = 0;
 
@@ -414,7 +418,7 @@ int multiapp_web_drop(const char *app_name, bool (*in_ext)(const void *obj, void
 				dropped = true;
 			}
 		}
-		if (dropped) {
+		if (dropped && warn) {
 			LOG_WRN("%s: its web callbacks were still registered, removed", slot->name);
 		}
 		/*
@@ -426,6 +430,16 @@ int multiapp_web_drop(const char *app_name, bool (*in_ext)(const void *obj, void
 		}
 	}
 	return result;
+}
+
+int multiapp_web_drop(const char *app_name, bool (*in_ext)(const void *obj, void *ctx), void *ctx)
+{
+	return web_drop(app_name, in_ext, ctx, true);
+}
+
+int multiapp_web_detach(const char *app_name, bool (*in_ext)(const void *obj, void *ctx), void *ctx)
+{
+	return web_drop(app_name, in_ext, ctx, false);
 }
 
 bool multiapp_web_app_in_use(const char *name, char *who, size_t who_size)
@@ -443,6 +457,16 @@ bool multiapp_web_app_in_use(const char *name, char *who, size_t who_size)
 	}
 	slot_leave(slot);
 	return in_use;
+}
+
+int multiapp_web_unload_gate(bool close)
+{
+	return usb_disk_unload_check(close);
+}
+
+void multiapp_web_unload_open(void)
+{
+	usb_disk_unload_reopen();
 }
 
 /* ---- GET /apps ---- */
@@ -579,6 +603,10 @@ static void act_run(struct http_response_ctx *rsp, const struct webproto_request
 		reply_error(rsp, 409, "in use", who);
 		return;
 	}
+	if (other[0] != '\0' && multiapp_web_unload_gate(false) != 0) {
+		reply_error(rsp, 409, "busy: a command of the running app is not finished", NULL);
+		return;
+	}
 	answer_queue(rsp, multiapp_request_async(request->app, request->force));
 }
 
@@ -593,6 +621,10 @@ static void act_stop(struct http_response_ctx *rsp, const struct webproto_reques
 	}
 	if (webproto_run_status(multiapp_web_app_in_use(request->app, who, sizeof(who)), request->force) == 409) {
 		reply_error(rsp, 409, "in use", who);
+		return;
+	}
+	if (multiapp_web_unload_gate(false) != 0) {
+		reply_error(rsp, 409, "busy: a command of the app is not finished", NULL);
 		return;
 	}
 	answer_queue(rsp, multiapp_stop_async(request->app, request->force));

@@ -81,6 +81,50 @@ static bool no_page_logged;
 /* the poll thread and the shell's mkfs both change the mount */
 static K_MUTEX_DEFINE(disk_lock);
 
+/* commands that write the stick and are running, and whether the host has agreed to unload the app */
+static struct k_spinlock command_lock;
+static int commands_running;
+static bool unload_agreed;
+
+int usb_disk_command_begin(void)
+{
+	int ret = 0;
+
+	K_SPINLOCK(&command_lock) {
+		if (unload_agreed) {
+			ret = -EBUSY;
+		} else {
+			commands_running++;
+		}
+	}
+	return ret;
+}
+
+void usb_disk_command_end(void)
+{
+	K_SPINLOCK(&command_lock) {
+		commands_running--;
+	}
+}
+
+int usb_disk_unload_check(bool close)
+{
+	int ret = 0;
+
+	K_SPINLOCK(&command_lock) {
+		ret = commands_running != 0 ? -EBUSY : 0;
+		unload_agreed = unload_agreed || (close && ret == 0);
+	}
+	return ret;
+}
+
+void usb_disk_unload_reopen(void)
+{
+	K_SPINLOCK(&command_lock) {
+		unload_agreed = false;
+	}
+}
+
 static K_THREAD_STACK_DEFINE(usb_stack, STACK_SIZE);
 static struct k_thread usb_thread;
 
@@ -357,6 +401,30 @@ static int format_flash(const struct shell *sh)
 	return ret;
 }
 
+/* Start of a command that writes a volume: refused once the host has agreed to stop the app (usb_disk.h). */
+static int begin_disk_command(const struct shell *sh)
+{
+	int ret = usb_disk_command_begin();
+
+	if (ret != 0) {
+		shell_error(sh, "the app is being stopped: no disk command now");
+	}
+	return ret;
+}
+
+/* A command that writes a volume, held off from an unload of the app while it runs (usb_disk.h). */
+static int run_disk_command(const struct shell *sh, int (*command)(const struct shell *sh))
+{
+	int ret = begin_disk_command(sh);
+
+	if (ret != 0) {
+		return ret;
+	}
+	ret = command(sh);
+	usb_disk_command_end();
+	return ret;
+}
+
 static int cmd_mkfs(const struct shell *sh, size_t argc, char **argv)
 {
 	bool flash = argc > 2 && strcmp(argv[1], "flash") == 0;
@@ -366,7 +434,7 @@ static int cmd_mkfs(const struct shell *sh, size_t argc, char **argv)
 		shell_error(sh, "this erases a volume: `zsdr_web mkfs yes` (USB stick) or `zsdr_web mkfs flash yes`");
 		return -EINVAL;
 	}
-	return flash ? format_flash(sh) : format_stick(sh);
+	return run_disk_command(sh, flash ? format_flash : format_stick);
 }
 
 static int copy_file(const struct shell *sh, const char *src, const char *dst, size_t *total_bytes)
@@ -464,12 +532,88 @@ static int cmd_cp(const struct shell *sh, size_t argc, char **argv)
 	size_t total = 0;
 	int ret;
 
+	if (path_is_inside(dst, src)) {
+		shell_error(sh, "%s is %s: a tree is not copied into itself", dst, strcmp(dst, src) == 0 ? "the source" : "inside it");
+		return -EINVAL;
+	}
+	ret = begin_disk_command(sh);
+	if (ret != 0) {
+		return ret;
+	}
 	k_mutex_lock(&disk_lock, K_FOREVER);
 	ret = copy_tree(sh, src, dst, &total, 0);
 	shell_print(sh, "copied %u bytes: %d", (unsigned int)total, ret);
 	select_root(disk_access_status(CONFIG_USBH_MSC_DISK_NAME) == DISK_STATUS_OK);
 	k_mutex_unlock(&disk_lock);
+	usb_disk_command_end();
 	shell_print(sh, "the page is served from %s", root);
+	return ret;
+}
+
+/* Removes a tree, one entry at a time: the directory is read again after each removal, which FAT may reorder. */
+static int remove_tree(const struct shell *sh, const char *path, int depth)
+{
+	struct fs_dirent stat;
+	struct fs_dir_t dir;
+	struct fs_dirent ent;
+	char child[PATH_MAX_LEN];
+	int ret = fs_stat(path, &stat);
+
+	if (ret != 0) {
+		shell_error(sh, "stat %s: %d", path, ret);
+		return ret;
+	}
+	if (stat.type == FS_DIR_ENTRY_DIR && depth >= MAX_DEPTH) {
+		shell_error(sh, "too deep: %s", path);
+		return -ENAMETOOLONG;
+	}
+	while (stat.type == FS_DIR_ENTRY_DIR) {
+		fs_dir_t_init(&dir);
+		ret = fs_opendir(&dir, path);
+		if (ret != 0) {
+			shell_error(sh, "opendir %s: %d", path, ret);
+			return ret;
+		}
+		ent.name[0] = '\0';
+		(void)fs_readdir(&dir, &ent);
+		(void)fs_closedir(&dir);
+		if (ent.name[0] == '\0') {
+			break;
+		}
+		if (snprintf(child, sizeof(child), "%s/%s", path, ent.name) >= (int)sizeof(child)) {
+			shell_error(sh, "path too long: %s", ent.name);
+			return -ENAMETOOLONG;
+		}
+		ret = remove_tree(sh, child, depth + 1);
+		if (ret != 0) {
+			return ret;
+		}
+	}
+	ret = fs_unlink(path);
+	if (ret != 0) {
+		shell_error(sh, "remove %s: %d", path, ret);
+	}
+	return ret;
+}
+
+static int cmd_rm(const struct shell *sh, size_t argc, char **argv)
+{
+	int ret;
+
+	ARG_UNUSED(argc);
+	if (!path_is_removable(argv[1])) {
+		shell_error(sh, "only a path below /USB:/www/ can be removed");
+		return -EINVAL;
+	}
+	ret = begin_disk_command(sh);
+	if (ret != 0) {
+		return ret;
+	}
+	k_mutex_lock(&disk_lock, K_FOREVER);
+	ret = remove_tree(sh, argv[1], 0);
+	k_mutex_unlock(&disk_lock);
+	usb_disk_command_end();
+	shell_print(sh, "removed %s: %d", argv[1], ret);
 	return ret;
 }
 
@@ -503,6 +647,7 @@ SHELL_STATIC_SUBCMD_SET_CREATE(zsdr_web_cmds, SHELL_CMD(www, NULL, "the director
 					cmd_mkfs, 1, 2),
 			       SHELL_CMD_ARG(cp, NULL, "[src [dst]]: copy a tree, default /FLASH:/www to /USB:/www",
 					cmd_cp, 1, 2),
+			       SHELL_CMD_ARG(rm, NULL, "path: remove a file or tree below /USB:/www/", cmd_rm, 2, 0),
 			       SHELL_CMD_ARG(ls, NULL, "[path]: list a directory with sizes", cmd_ls, 1, 1),
 			       SHELL_SUBCMD_SET_END);
 SHELL_CMD_REGISTER(zsdr_web, &zsdr_web_cmds, "browser SDR", NULL);

@@ -8,24 +8,20 @@
 #include <errno.h>
 #include <string.h>
 
-#include <zephyr/app_version.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/net/http/server.h>
 #include <zephyr/net/http/service.h>
 
-#include "ctl.h"
-#include "radio.h"
-#include "stream.h"
+#include "app.h"
 #include "usb_disk.h"
 
 LOG_MODULE_REGISTER(zsdr_web, LOG_LEVEL_INF);
 
-#define BOARD_NAME "ESP32-S31 CoreBoard"
-
 static uint16_t http_port = 80;
+/* the same bytes for every request: the JSON is made once at start */
 static char info_json[512];
-static size_t info_len;
+static int info_len;
 
 static int info_handler(struct http_client_ctx *client, enum http_transaction_status status,
 			const struct http_request_ctx *request_ctx, struct http_response_ctx *response_ctx,
@@ -35,8 +31,9 @@ static int info_handler(struct http_client_ctx *client, enum http_transaction_st
 	ARG_UNUSED(request_ctx);
 	ARG_UNUSED(user_data);
 	if (status == HTTP_SERVER_REQUEST_DATA_FINAL) {
+		info_len = zsdr_web_info(info_json, sizeof(info_json));
 		response_ctx->body = (const uint8_t *)info_json;
-		response_ctx->body_len = info_len;
+		response_ctx->body_len = info_len > 0 ? (size_t)info_len : 0U;
 		response_ctx->final_chunk = true;
 	}
 	return 0;
@@ -58,7 +55,7 @@ static int iq_setup(int ws_socket, struct http_request_ctx *request_ctx, void *u
 	ARG_UNUSED(request_ctx);
 	ARG_UNUSED(user_data);
 	/* a negative result closes the connection: one client at a time */
-	return stream_accept(ws_socket);
+	return zsdr_web_accept(ws_socket);
 }
 
 /*
@@ -95,14 +92,9 @@ HTTP_SERVER_CONTENT_TYPE(txt, "text/plain")
 
 int main(void)
 {
-	int ret = radio_init();
-	int len;
+	int ret;
 
-	if (ret != 0) {
-		LOG_ERR("no radio (%d): the page is served without one", ret);
-	}
-	len = ctl_info(info_json, sizeof(info_json), BOARD_NAME, APP_VERSION_STRING, radio_gain_max());
-	info_len = len > 0 ? (size_t)len : 0U;
+	(void)zsdr_web_start();
 	(void)usb_disk_init(&page_detail.fs_path);
 	ret = http_server_start();
 	if (ret != 0) {

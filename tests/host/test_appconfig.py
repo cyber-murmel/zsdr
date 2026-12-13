@@ -131,6 +131,23 @@ def test_depends_symbol_equals_value(tmp_path, run_main):
     assert not any(l.startswith("#define CONFIG_APP_EXTRA") for l in host_missing)
 
 
+def test_depends_negated_host_symbol(tmp_path, run_main):
+    """depends on !SYMBOL (zsdr-web's PIE excludes two host options), and the ZSDR_WEB_ prefix."""
+    kconfig = ("config ZSDR_WEB_PIE\n\tbool \"pie\"\n\tdefault y\n"
+               "\tdepends on HOST_SMP && !HOST_DUMPRING && !ZSDR_WEB_OFF\n"
+               "config ZSDR_WEB_OFF\n\tbool \"off\"\n")
+    k, _, _ = setup(tmp_path, kconfig=kconfig)
+    assert appconfig.parse_kconfig(k)["ZSDR_WEB_PIE"]["depends"] == ["HOST_SMP", "!HOST_DUMPRING",
+                                                                     "!ZSDR_WEB_OFF"]
+    on = generate(tmp_path, run_main, kconfig=kconfig, host="CONFIG_HOST_SMP=y\n")
+    assert "#define CONFIG_ZSDR_WEB_PIE 1" in on
+    host_set = generate(tmp_path, run_main, kconfig=kconfig, host="CONFIG_HOST_SMP=y\nCONFIG_HOST_DUMPRING=y\n")
+    assert not any(l.startswith("#define CONFIG_ZSDR_WEB_PIE") for l in host_set)
+    app_set = generate(tmp_path, run_main, kconfig=kconfig, host="CONFIG_HOST_SMP=y\n",
+                       confs=("CONFIG_ZSDR_WEB_OFF=y\n",))
+    assert not any(l.startswith("#define CONFIG_ZSDR_WEB_PIE") for l in app_set)
+
+
 @pytest.mark.parametrize("line", ["\tdefault 5 if FOO", "\tdepends on A || B", "\timply X"])
 def test_unsupported(tmp_path, line):
     k, _, _ = setup(tmp_path, kconfig=f"config APP_X\n\tint \"x\"\n{line}\n")

@@ -12,6 +12,7 @@
 #include "../micropython/place.h"
 #include "../osmosdr/place.h"
 #include "../vrt_49_2/place.h"
+#include "../zsdr-web/place.h"
 
 /* Not zeroed at boot, llext zeroes what it needs: zeroing them would slow every boot. */
 #define ZSDR_PIN_DATA_multiapp_instr_heap ZSDR_PSRAM_NOINIT

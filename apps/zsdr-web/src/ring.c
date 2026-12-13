@@ -43,6 +43,7 @@
 #include "stream.h"
 #include "tcpframe.h"
 #include "ws_isr.h"
+#include "ws_psram.h"
 
 LOG_MODULE_REGISTER(ring, LOG_LEVEL_INF);
 
@@ -73,9 +74,16 @@ LOG_MODULE_REGISTER(ring, LOG_LEVEL_INF);
 #define MSS_MIN    SEG_BYTES
 #define STACK      2560
 #define PRIO       3
-#define DRAIN_MS   1000U
+#define DRAIN_MS   RING_DRAIN_MS
 #define POLL_MS    20U
 #define NPEERS     8U
+#define STOP_FRAMES_MS 1000 /* the MAC sends what its queue holds (CONFIG_DWMAC_NB_TX_DESCS frames) */
+/* the ring thread, told to stop after the drain, ends within a poll round: longer is a hang, not a slow peer */
+#define FORCE_JOIN_MS RING_FORCE_JOIN_MS
+/* the stack's closed callback follows a detaching one at once; this is the bound for a stack that never calls */
+#define CLOSED_WAIT_MS RING_CLOSED_WAIT_MS
+/* the callback's return path after it set `closed`: a few instructions, which a preempted callback finishes in this */
+#define CLOSED_SETTLE_MS RING_CLOSED_SETTLE_MS
 
 BUILD_ASSERT(ZSDR_DIAG16_PAYLOAD == PER_NODE * PKT_SAMPLE, "a node is three packets");
 BUILD_ASSERT(NPOOL <= RS_MAX_SLOTS, "the pool holds every slot");
@@ -90,7 +98,7 @@ BUILD_ASSERT(TF_HDR6_LEN <= HDR_STRIDE, "a header fits");
 /* PSRAM: the slots, the ring's retransmit copy. Internal RAM: their metadata, the
  * pool, the sender and the headers (the MAC reads those too); every access of them was a PSRAM access, 37 MB/s became
  * 42 at 40 MS/s requested */
-static uint8_t slot_buf[NPOOL - NCELL][STRIDE] ZSDR_PSRAM_NOINIT_ATTR __aligned(64); /* slot id - NCELL */
+WS_PSRAM_BUF(uint8_t, slot_buf, [NPOOL - NCELL][STRIDE], 64); /* slot id - NCELL */
 static struct rs_slot slot_meta[NPOOL];
 /* ZSDR_WEB_STAGING: the data slots are cells in internal RAM, the payload never visits PSRAM. Internal RAM is not
  * cached, so the pack needs no write-back, and the cell is the retransmit copy until the segment is acknowledged or spilled
@@ -123,6 +131,8 @@ static K_THREAD_STACK_DEFINE(stack, STACK);
 static struct k_thread thread;
 static bool thread_started;
 static bool thread_aborted;
+static bool abort_lost_race; /* the abort found the extension already taken: the stack is closing the connection */
+static atomic_t detach_busy; /* a thread is inside ring_detach() */
 
 /* the producer's */
 static struct ws_pack pack;
@@ -484,8 +494,9 @@ static void ops_closed(void *user, int status)
 {
 	ARG_UNUSED(user);
 	ARG_UNUSED(status);
-	atomic_set(&closed, 1);
 	k_sem_give(&wake);
+	/* last: ring_detach() waits for this flag before the module may be freed, only the return follows it */
+	atomic_set(&closed, 1);
 }
 
 static const struct net_tcp_ext_ops ops = {
@@ -736,7 +747,7 @@ static ALWAYS_INLINE void build_burst(struct dwmac_tx_frame *frames, unsigned in
 		if (plan.kind == RT_TX_ABORT) {
 			LOG_WRN("peer gone: abort");
 			thread_aborted = true;
-			(void)net_tcp_ext_abort(conn, -ETIMEDOUT);
+			abort_lost_race = net_tcp_ext_abort(conn, -ETIMEDOUT) == -ENOENT;
 			atomic_set(&stop, 1);
 			break;
 		}
@@ -906,6 +917,7 @@ static void reset_attach_state(void)
 	pack_init = false;
 	have_last_run = false;
 	thread_aborted = false;
+	abort_lost_race = false;
 	memset(&ext, 0, sizeof(ext));
 	ext.ops = &ops;
 }
@@ -1045,13 +1057,62 @@ static void print_stats(void)
 		st.node_drops, st.node_stale, st.desc_waits, st.short_sends, st.ctl_full, st.ctxs);
 }
 
-void ring_detach(void)
+/*
+ * The stack calls detaching() and closed() of a connection that closes by itself (peer FIN, reset) outside its own
+ * lock, after it took the extension away from the connection: net_tcp_ext_detach() cannot reach it any more
+ * (-ENOENT) and the stack has no barrier that waits for a callback in flight. The callback sets `closed` as its last
+ * step, so this waits for the flag, bounded, and then for the return path of the callback.
+ * -EBUSY when the flag does not come: the callback may still run, so the module must not be freed.
+ */
+static int wait_stack_callbacks(bool stack_closing)
+{
+	int waited_ms = 0;
+
+	if (!stack_closing) {
+		return 0;
+	}
+	while (atomic_get(&closed) == 0 && waited_ms < CLOSED_WAIT_MS) {
+		k_msleep(1);
+		waited_ms++;
+	}
+	if (atomic_get(&closed) == 0) {
+		return -EBUSY;
+	}
+	k_msleep(CLOSED_SETTLE_MS);
+	return 0;
+}
+
+/* The end of ring_detach(): the session ends, unless the stack's callback may still run (then a retry waits again). */
+static int detach_finish(int callbacks_ret)
+{
+	print_stats();
+	if (callbacks_ret != 0) {
+		LOG_ERR("ring: the stack's closed callback did not come");
+		thread_started = true; /* a retry goes through the join (the thread is gone) and waits again */
+		atomic_clear(&detach_busy);
+		return callbacks_ret;
+	}
+	atomic_set(&is_active, 0);
+	atomic_clear(&detach_busy);
+	return 0;
+}
+
+/*
+ * 0 when the connection is handed back or gone, -EBUSY when the ring thread does not end: a second thread must not
+ * run this at the same time, the first one has not finished (nor may the caller free the module).
+ */
+int ring_detach(void)
 {
 	bool by_stack;
+	bool closing = false;
+	int callbacks_ret;
 	uint16_t wnd;
 
 	if (atomic_get(&is_active) == 0 || !thread_started) {
-		return;
+		return 0;
+	}
+	if (!atomic_cas(&detach_busy, 0, 1)) {
+		return -EBUSY;
 	}
 	/* what was queued (the close reply) goes out and is acknowledged, unsent samples are dropped */
 	{
@@ -1064,16 +1125,21 @@ void ring_detach(void)
 		k_spin_unlock(&lock, key);
 	}
 	k_sem_give(&wake);
-	if (k_thread_join(&thread, K_MSEC(DRAIN_MS + 2000U)) != 0) {
+	if (k_thread_join(&thread, K_MSEC(RING_DRAIN_JOIN_MS)) != 0) {
 		atomic_set(&stop, 1);
 		k_sem_give(&wake);
-		(void)k_thread_join(&thread, K_FOREVER);
+		if (k_thread_join(&thread, K_MSEC(FORCE_JOIN_MS)) != 0) {
+			LOG_ERR("ring: the sender thread does not end");
+			atomic_clear(&detach_busy);
+			return -EBUSY;
+		}
 	}
 	thread_started = false;
 	by_stack = atomic_get(&closed) != 0 || thread_aborted;
 	{
 		k_spinlock_key_t key = k_spin_lock(&lock);
 
+		closing = detached || atomic_get(&closed) != 0 || abort_lost_race;
 		by_stack = by_stack || detached;
 		k_spin_unlock(&lock, key);
 	}
@@ -1092,10 +1158,16 @@ void ring_detach(void)
 		 * una == nxt: the stack goes on at snd_nxt (the FIN of the close); else the peer is not keeping up:
 		 * reset
 		 */
-		if (net_tcp_ext_detach(conn, wnd) != 0) {
-			(void)net_tcp_ext_abort(conn, -ECONNABORTED);
+		const int detach_ret = net_tcp_ext_detach(conn, wnd);
+
+		/* -ENOENT: the stack took the extension away first, its closed callback may be in flight */
+		closing = closing || detach_ret == -ENOENT;
+		if (detach_ret != 0 && !closing) {
+			/* -ENOENT again: the stack took it between the two calls, the closed callback is in flight */
+			closing = net_tcp_ext_abort(conn, -ECONNABORTED) == -ENOENT;
 		}
 	}
+	callbacks_ret = wait_stack_callbacks(closing);
 	/* a peer that did not acknowledge everything (reset): its segments count as acknowledged, the slots go back */
 	if (rt_inited) {
 		const k_spinlock_key_t key = k_spin_lock(&lock);
@@ -1103,8 +1175,35 @@ void ring_detach(void)
 		rt_flush(&rt);
 		k_spin_unlock(&lock, key);
 	}
-	print_stats();
-	atomic_set(&is_active, 0);
+	return detach_finish(callbacks_ret);
+}
+
+/*
+ * The hook of the MAC's receive interrupt and the completions of the frames in the MAC's queue are code of this
+ * module: both must be gone before it is freed. dwmac_rx_hook_set(NULL) waits for an interrupt that runs the hook.
+ */
+int ring_stop(void)
+{
+	int waited_ms = 0;
+
+	if (ring_detach() != 0 || atomic_get(&is_active) != 0) {
+		return -EBUSY;
+	}
+	if (eth != NULL) {
+		(void)dwmac_rx_hook_set(eth, NULL, NULL, NULL);
+		eth = NULL;
+	}
+	atomic_clear(&isr_armed);
+	rx_spent_release();
+	while (atomic_get(&outstanding) != 0 && waited_ms < STOP_FRAMES_MS) {
+		k_msleep(5);
+		waited_ms += 5;
+	}
+	if (atomic_get(&outstanding) != 0) {
+		LOG_ERR("ring: %d frames still in the MAC's queue", (int)atomic_get(&outstanding));
+		return -EBUSY;
+	}
+	return 0;
 }
 
 /* ---- the producer ---- */

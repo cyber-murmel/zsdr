@@ -11,7 +11,7 @@ project(zsdr_multiapp)
 include(${ZEPHYR_ZSDR_MODULE_DIR}/lib/app_common/common.cmake)
 
 target_include_directories(app PRIVATE include src)
-target_sources(app PRIVATE src/main.c src/apps.c src/drive.c src/drive_proxy.c src/runguard.c)
+target_sources(app PRIVATE src/main.c src/apps.c src/drive.c src/drive_proxy.c src/runguard.c src/log_drain.c)
 target_sources_ifdef(CONFIG_MULTIAPP_STAGES app PRIVATE src/stage.c src/stage_shell.c)
 # The host's placement rules and its apps' (place.h, zsdr_place.h); each extension's scope is
 # its name.
@@ -726,6 +726,30 @@ multiapp_extension(vrt_49_2 APP ${apps_dir}/vrt_49_2 APP_KCONFIG ${apps_dir}/vrt
           ${vrt}/sum_pie.c ${vrt_sum_o} ${CMAKE_CURRENT_LIST_DIR}/ext/vrt_stop.c)
 # -O2 as the standalone image (apps/vrt_49_2/sources.cmake), not the -Os of the extensions: the hot code is its own
 llext_compile_options(vrt_49_2_ext -O2)
+# zsdr-web: radio, stream and ring of apps/zsdr-web; the HTTP service, the stick and MCUmgr's gate are the host's. Its PIE
+# packer is assembled like vrt_49_2's sum without relaxation, in its own placement scope. Its data is in the BANK2 heap
+# (TCM group 3, shared with vrt_49_2, so a switch between them needs no reboot), the stream's buffer and the ring's
+# PSRAM slots in the host's PSRAM (src/ws_psram.h); the extension is called zsdr_web (a C identifier), its URL /zsdr-web/.
+set(zweb ${apps_dir}/zsdr-web/src)
+set(zweb_pie_s ${CMAKE_CURRENT_BINARY_DIR}/zsdr_web_pack_pie.s)
+set(zweb_pie_o ${CMAKE_CURRENT_BINARY_DIR}/zsdr_web_pack_pie.o)
+add_custom_command(OUTPUT ${zweb_pie_o}
+  COMMAND ${CMAKE_C_COMPILER} -E -P -x assembler-with-cpp -imacros ${AUTOCONF_H} -DZSDR_PLACE_SCOPE=zsdr_web
+          -I${ZEPHYR_BINARY_DIR}/include/generated -I${apps_dir}/../include
+          -o ${zweb_pie_s} ${zweb}/pack_pie.S
+  COMMAND ${ESP_AS} -mno-relax -march=rv32imafc_zicsr_zifencei_xespv2p2 -mabi=ilp32f -o ${zweb_pie_o} ${zweb_pie_s}
+  DEPENDS ${zweb}/pack_pie.S ${ZEPHYR_BINARY_DIR}/include/generated/zsdr_place_rules.h
+  VERBATIM)
+set_source_files_properties(${zweb_pie_o} PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
+set_source_files_properties(${zweb}/pack_hot.c PROPERTIES COMPILE_OPTIONS -O3)
+multiapp_extension(zsdr_web APP ${apps_dir}/zsdr-web APP_KCONFIG ${apps_dir}/zsdr-web/Kconfig STACK 2048
+  INTERNAL BANK2 REQUIRES sdr
+  INCLUDES ${zweb} ${vrt} ${apps_dir}/../include ${apps_dir}/../lib/app_common/include
+           ${ZEPHYR_BASE}/subsys/net/lib/websocket
+  SOURCES ${zweb}/app.c ${zweb}/ext_main.c ${zweb}/radio.c ${zweb}/stream.c ${zweb}/slot.c ${zweb}/ctl.c
+          ${zweb}/pack.c ${zweb}/pack_hot.c ${zweb}/ring.c ${zweb}/ring_tcp.c ${zweb}/tcpframe.c
+          ${zweb}/ackparse.c ${zweb}/macdiag.c ${vrt}/vrt_pkt.c ${vrt}/vrt_cmd.c ${zweb_pie_o})
+llext_compile_options(zsdr_web_ext -O2 -falign-functions=16)
 # The list page, gzipped into the image; usb_disk.c is zsdr-web's drive code (the flash and the stick), shared.
 generate_inc_file_for_target(app ${CMAKE_CURRENT_LIST_DIR}/web/index.html
   ${ZEPHYR_BINARY_DIR}/include/generated/multiapp_index.html.gz.inc --gzip)

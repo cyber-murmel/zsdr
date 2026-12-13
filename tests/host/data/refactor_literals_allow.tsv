@@ -785,3 +785,174 @@ c466d488	apps/multiapp	#include <zsdr/zsdr_timer.h>	wifi_glue.c starts esp_timer
 c466d488	lib/zsdr	#include <zsdr/zsdr_timer.h>	zsdr.c starts esp_timer through zsdr_esp_timer_start(), one start per boot for every module: no output text
 cd75f756	apps/ubertooth	#include "../../../tests/unit/ubertooth_tx/src/txref.h"	txcheck.c includes the reference model by path; tests/unit/ubertooth_tx was merged into tests/unit/ubertooth (same header, moved)
 cd75f756	apps/ubertooth	#include "../../../tests/unit/ubertooth/src/txref.h"	The moved path of the same txref.h after the ubertooth_core/le/tx suites became one image
+73c4c5180342	apps/multiapp	"%s"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"%s/zsdr-web/index.html"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"%s/zsdr-web/index.html.gz"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"%s: a web callback does not return"	Message of the web host's stop, unload or start path of loadable apps, new with the web build
+73c4c5180342	apps/multiapp	"%s: busy with another change, try again"	Message of the web host's stop, unload or start path of loadable apps, new with the web build
+73c4c5180342	apps/multiapp	"%s: its calls did not end (%d)"	Message of the web host's stop, unload or start path of loadable apps, new with the web build
+73c4c5180342	apps/multiapp	"%s: its web callbacks were still registered, removed"	Message of the web host's stop, unload or start path of loadable apps, new with the web build
+73c4c5180342	apps/multiapp	"%s: log messages are still queued, not unloaded"	Message of the web host's stop, unload or start path of loadable apps, new with the web build
+73c4c5180342	apps/multiapp	"%s: the app that had this command is gone"	Message of the web host's stop, unload or start path of loadable apps, new with the web build
+73c4c5180342	apps/multiapp	"%s: the board is about to reboot, try again after it"	Message of the web host's stop, unload or start path of loadable apps, new with the web build
+73c4c5180342	apps/multiapp	"%s: the failed start could not be unloaded (%d)"	Message of the web host's stop, unload or start path of loadable apps, new with the web build
+73c4c5180342	apps/multiapp	"%s: threads keep appearing, not unloaded"	Message of the web host's stop, unload or start path of loadable apps, new with the web build
+73c4c5180342	apps/multiapp	",\"description\":"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	",\"error\":"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	",\"in_use\":false,\"user\":"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	",\"in_use\":true,\"user\":"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	",\"state\":"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	",\"url\":"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	",\"user\":"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	",{\"name\":"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	".local"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"/"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"/apps"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"/apps/run"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"/apps/stop"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"/info"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"/iq"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"/vrt_49_2"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"/vrt_49_2/"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"/webtest/info"	Text of the web build's test apps (webtest, failtest, hello) or their shell commands, new with the web build
+73c4c5180342	apps/multiapp	"/zsdr-web"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"/zsdr-web/"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"/zsdr-web/index.html"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"1"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"192.0.2.77"	Text of the web build's test apps (webtest, failtest, hello) or their shell commands, new with the web build
+73c4c5180342	apps/multiapp	"<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>vrt_49_2</title></head><body>"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>zsdr-web</title></head><body>"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"<h1>The zsdr-web page is not on this board</h1><p>Its files belong in the folder www/zsdr-web of the "	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"<h1>vrt_49_2</h1><p>This app streams VITA 49.2 over UDP. It has no page of its own yet.</p>"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"<p><a href=\"/\">Back to the list of apps</a></p></body></html>\n"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"Browser SDR: VITA 49.2 over a WebSocket to the page"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"Host"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"Location"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"Origin"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"SMP needs CONFIG_SCHED_CPU_MASK and CONFIG_SCHED_CPU_MASK_PIN_ONLY for sync_text()"	Message of the web host's stop, unload or start path of loadable apps, new with the web build
+73c4c5180342	apps/multiapp	"Test app: never starts (its stack is too big)"	Text of the web build's test apps (webtest, failtest, hello) or their shell commands, new with the web build
+73c4c5180342	apps/multiapp	"Test app: the loader check, no web page"	Text of the web build's test apps (webtest, failtest, hello) or their shell commands, new with the web build
+73c4c5180342	apps/multiapp	"Test app: threads on both cores, no radio"	Text of the web build's test apps (webtest, failtest, hello) or their shell commands, new with the web build
+73c4c5180342	apps/multiapp	"VITA 49.2 radio over UDP, 20 or 40 MS/s"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"X-Zsdr-Request"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"[use on|off|late | slow <ms> | sleep <ms>]: the web test app"	Text of the web build's test apps (webtest, failtest, hello) or their shell commands, new with the web build
+73c4c5180342	apps/multiapp	"\"%s\""	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"\\u%04x"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"]}"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"a client began to use the app while the change waited, nothing was changed"	Message of the web host's stop, unload or start path of loadable apps, new with the web build
+73c4c5180342	apps/multiapp	"a shell command of the app does not return"	Message of the web host's stop, unload or start path of loadable apps, new with the web build
+73c4c5180342	apps/multiapp	"app"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"application/json"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"application/wasm"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"busy with another change, try again"	Message of the web host's stop, unload or start path of loadable apps, new with the web build
+73c4c5180342	apps/multiapp	"drive (the flash, or a USB stick). Copy them there and reload this page.</p>"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"failtest"	Text of the web build's test apps (webtest, failtest, hello) or their shell commands, new with the web build
+73c4c5180342	apps/multiapp	"failtest: this line is never reached\n"	Text of the web build's test apps (webtest, failtest, hello) or their shell commands, new with the web build
+73c4c5180342	apps/multiapp	"false"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"force"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"gzip"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"hello"	Text of the web build's test apps (webtest, failtest, hello) or their shell commands, new with the web build
+73c4c5180342	apps/multiapp	"http://"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"https://"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"image/x-icon"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"in use"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"late"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"localhost"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"no such app"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"not enough memory to load the app"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"on"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"sleep"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"slow"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"something still uses the app, it did not end"	Message of the web host's stop, unload or start path of loadable apps, new with the web build
+73c4c5180342	apps/multiapp	"starting"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"stop failed (%d), rebooting into no app"	Message of the web host's stop, unload or start path of loadable apps, new with the web build
+73c4c5180342	apps/multiapp	"stopped"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"stopping"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"text/html"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"text/plain"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"the HTTP server did not start: %d"	Message of the web host's stop, unload or start path of loadable apps, new with the web build
+73c4c5180342	apps/multiapp	"the Host header is not this board's address or name"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"the app could not be started or stopped"	Message of the web host's stop, unload or start path of loadable apps, new with the web build
+73c4c5180342	apps/multiapp	"the app did not end in time"	Message of the web host's stop, unload or start path of loadable apps, new with the web build
+73c4c5180342	apps/multiapp	"the app did not start"	Message of the web host's stop, unload or start path of loadable apps, new with the web build
+73c4c5180342	apps/multiapp	"the app has no information now"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"the app is not running"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"the app's file is unusable"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"the app's information does not fit"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"the board is about to restart, reload the page after it"	Message of the web host's stop, unload or start path of loadable apps, new with the web build
+73c4c5180342	apps/multiapp	"the drive for the pages did not come up: %d"	Message of the web host's stop, unload or start path of loadable apps, new with the web build
+73c4c5180342	apps/multiapp	"the list does not fit"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"the request header is missing"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"the request is not {\"app\":\"NAME\"}"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"the request is too long"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"the request was not queued"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"this is a WebSocket"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"true"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"use"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"vrt_49_2"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"webtest"	Text of the web build's test apps (webtest, failtest, hello) or their shell commands, new with the web build
+73c4c5180342	apps/multiapp	"webtest0"	Text of the web build's test apps (webtest, failtest, hello) or their shell commands, new with the web build
+73c4c5180342	apps/multiapp	"webtest1"	Text of the web build's test apps (webtest, failtest, hello) or their shell commands, new with the web build
+73c4c5180342	apps/multiapp	"webtest: running, web callbacks %d\n"	Text of the web build's test apps (webtest, failtest, hello) or their shell commands, new with the web build
+73c4c5180342	apps/multiapp	"webtest: ticks %ld %ld, in use %d, info takes %d ms"	Text of the web build's test apps (webtest, failtest, hello) or their shell commands, new with the web build
+73c4c5180342	apps/multiapp	"zsdr-web"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"zsdr_web"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"{\"app\":\"webtest\",\"ticks\":[%ld,%ld]}"	Text of the web build's test apps (webtest, failtest, hello) or their shell commands, new with the web build
+73c4c5180342	apps/multiapp	"{\"apps\":["	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"{\"error\":"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"{\"name\":"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"{\"ok\":true}"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	"}"	HTTP, JSON or page text of the web host (app list, run and stop requests, headers), new with the web build
+73c4c5180342	apps/multiapp	#include "../vrt_49_2/place.h"	Header for the code the S31 web build adds (new feature, not a refactor): the HTTP host, the stop and unload path, the web callback API
+73c4c5180342	apps/multiapp	#include "../zsdr-web/place.h"	Header for the code the S31 web build adds (new feature, not a refactor): the HTTP host, the stop and unload path, the web callback API
+73c4c5180342	apps/multiapp	#include "jobtable.h"	Header for the code the S31 web build adds (new feature, not a refactor): the HTTP host, the stop and unload path, the web callback API
+73c4c5180342	apps/multiapp	#include "log_drain.h"	Header for the code the S31 web build adds (new feature, not a refactor): the HTTP host, the stop and unload path, the web callback API
+73c4c5180342	apps/multiapp	#include "multiapp_index.html.gz.inc"	Header for the code the S31 web build adds (new feature, not a refactor): the HTTP host, the stop and unload path, the web callback API
+73c4c5180342	apps/multiapp	#include "usb_disk.h"	Header for the code the S31 web build adds (new feature, not a refactor): the HTTP host, the stop and unload path, the web callback API
+73c4c5180342	apps/multiapp	#include "webproto.h"	Header for the code the S31 web build adds (new feature, not a refactor): the HTTP host, the stop and unload path, the web callback API
+73c4c5180342	apps/multiapp	#include <multiapp/web.h>	Header for the code the S31 web build adds (new feature, not a refactor): the HTTP host, the stop and unload path, the web callback API
+73c4c5180342	apps/multiapp	#include <stdlib.h>	Header for the code the S31 web build adds (new feature, not a refactor): the HTTP host, the stop and unload path, the web callback API
+73c4c5180342	apps/multiapp	#include <strings.h>	Header for the code the S31 web build adds (new feature, not a refactor): the HTTP host, the stop and unload path, the web callback API
+73c4c5180342	apps/multiapp	#include <zephyr/net/hostname.h>	Header for the code the S31 web build adds (new feature, not a refactor): the HTTP host, the stop and unload path, the web callback API
+73c4c5180342	apps/multiapp	#include <zephyr/net/http/server.h>	Header for the code the S31 web build adds (new feature, not a refactor): the HTTP host, the stop and unload path, the web callback API
+73c4c5180342	apps/multiapp	#include <zephyr/net/http/service.h>	Header for the code the S31 web build adds (new feature, not a refactor): the HTTP host, the stop and unload path, the web callback API
+73c4c5180342	apps/multiapp	#include <zephyr/net/net_context.h>	Header for the code the S31 web build adds (new feature, not a refactor): the HTTP host, the stop and unload path, the web callback API
+73c4c5180342	apps/multiapp	#include <zephyr/net/net_ip.h>	Header for the code the S31 web build adds (new feature, not a refactor): the HTTP host, the stop and unload path, the web callback API
+73c4c5180342	apps/multiapp	#include <zephyr/net/socket.h>	Header for the code the S31 web build adds (new feature, not a refactor): the HTTP host, the stop and unload path, the web callback API
+73c4c5180342	apps/multiapp	#include <zephyr/shell/shell_log_backend.h>	Header for the code the S31 web build adds (new feature, not a refactor): the HTTP host, the stop and unload path, the web callback API
+73c4c5180342	apps/multiapp	#include <zephyr/sys/atomic.h>	Header for the code the S31 web build adds (new feature, not a refactor): the HTTP host, the stop and unload path, the web callback API
+73c4c5180342	apps/multiapp	#include <zephyr/sys/mpsc_pbuf.h>	Header for the code the S31 web build adds (new feature, not a refactor): the HTTP host, the stop and unload path, the web callback API
+73c4c5180342	apps/multiapp	#include <zephyr/sys/printk.h>	Header for the code the S31 web build adds (new feature, not a refactor): the HTTP host, the stop and unload path, the web callback API
+73c4c5180342	apps/vrt_49_2	"mode: ownership register 0x%08x; canary checks not present (no half duplex layout)"	Diagnostic line of vrt_49_2's mode command, added with the extension build of 4d7744bc (new text, not a rename)
+73c4c5180342	apps/vrt_49_2	"mode: the last receive start: ring consumer %u us, sender %u us, ring enable %u us"	Diagnostic line of vrt_49_2's mode command, added with the extension build of 4d7744bc (new text, not a rename)
+73c4c5180342	apps/zsdr-web	"%s"	Text of zsdr-web as an extension of the web host (name, URL and bounded stop path); new code, not a rename
+73c4c5180342	apps/zsdr-web	"/zsdr-web"	Text of zsdr-web as an extension of the web host (name, URL and bounded stop path); new code, not a rename
+73c4c5180342	apps/zsdr-web	"a client"	Text of zsdr-web as an extension of the web host (name, URL and bounded stop path); new code, not a rename
+73c4c5180342	apps/zsdr-web	"a client's teardown does not end"	Text of zsdr-web as an extension of the web host (name, URL and bounded stop path); new code, not a rename
+73c4c5180342	apps/zsdr-web	"connection thread does not end (%d)"	Text of zsdr-web as an extension of the web host (name, URL and bounded stop path); new code, not a rename
+73c4c5180342	apps/zsdr-web	"radio thread does not end (%d)"	Text of zsdr-web as an extension of the web host (name, URL and bounded stop path); new code, not a rename
+73c4c5180342	apps/zsdr-web	"ring sender does not end: no new client"	Text of zsdr-web as an extension of the web host (name, URL and bounded stop path); new code, not a rename
+73c4c5180342	apps/zsdr-web	"ring: %d frames still in the MAC's queue"	Text of zsdr-web as an extension of the web host (name, URL and bounded stop path); new code, not a rename
+73c4c5180342	apps/zsdr-web	"ring: the sender thread does not end"	Text of zsdr-web as an extension of the web host (name, URL and bounded stop path); new code, not a rename
+73c4c5180342	apps/zsdr-web	"the volume is in use by the host, try again"	Text of zsdr-web as an extension of the web host (name, URL and bounded stop path); new code, not a rename
+73c4c5180342	apps/zsdr-web	"web callbacks: %d"	Text of zsdr-web as an extension of the web host (name, URL and bounded stop path); new code, not a rename
+73c4c5180342	apps/zsdr-web	"zsdr-web up as an extension"	Text of zsdr-web as an extension of the web host (name, URL and bounded stop path); new code, not a rename
+73c4c5180342	apps/zsdr-web	"zsdr_web"	Text of zsdr-web as an extension of the web host (name, URL and bounded stop path); new code, not a rename
+73c4c5180342	apps/zsdr-web	#include "app.h"	Header for the code the S31 web build adds (new feature, not a refactor): the HTTP host, the stop and unload path, the web callback API
+73c4c5180342	apps/zsdr-web	#include "apps.h"	Header for the code the S31 web build adds (new feature, not a refactor): the HTTP host, the stop and unload path, the web callback API
+73c4c5180342	apps/zsdr-web	#include "ws_psram.h"	Header for the code the S31 web build adds (new feature, not a refactor): the HTTP host, the stop and unload path, the web callback API
+73c4c5180342	apps/zsdr-web	#include <multiapp/web.h>	Header for the code the S31 web build adds (new feature, not a refactor): the HTTP host, the stop and unload path, the web callback API
+73c4c5180342	apps/zsdr-web	"%s is %s: a tree is not copied into itself"	Shell error text of the new cp guard (a copy into its own source never ends)
+73c4c5180342	apps/zsdr-web	"inside it"	Part of the cp guard message: the destination lies inside the source
+73c4c5180342	apps/zsdr-web	"the source"	Part of the cp guard message: the destination is the source
+73c4c5180342	apps/zsdr-web	"ring: the stack's closed callback did not come"	Log text of the ring detach that now ends in -EBUSY when the stack's closed callback is not seen in time
+73c4c5180342	apps/zsdr-web	"only a path below /USB:/www/ can be removed"	Shell error of the new rm command (clears a wrong copy from the stick)
+73c4c5180342	apps/zsdr-web	"removed %s: %d"	Shell result line of the new rm command
+73c4c5180342	apps/zsdr-web	"remove %s: %d"	Shell error of the new rm command
+73c4c5180342	apps/zsdr-web	".."	Parent-directory component refused by the rm path check (new rm command)
+73c4c5180342	apps/zsdr-web	"/USB:/www/"	The stick's page directory prefix of the rm path check (new rm command)
+73c4c5180342	apps/zsdr-web	"path: remove a file or tree below /USB:/www/"	Shell help text of the new rm command
+73c4c5180342	apps/multiapp	"%s: busy, a command of the running app is not finished (it writes the stick), try again after it"	Shell answer of the new refusal to unload the app while a disk command runs
+73c4c5180342	apps/multiapp	"busy: a command of the app is not finished"	HTTP 409 body of the stop refused while a disk command runs
+73c4c5180342	apps/multiapp	"busy: a command of the running app is not finished"	HTTP 409 body of the run (a switch) refused while a disk command runs
+73c4c5180342	apps/zsdr-web	"the app is being stopped: no disk command now"	Shell error of a disk command refused once the unload was agreed

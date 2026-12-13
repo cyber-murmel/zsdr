@@ -51,4 +51,13 @@ int stream_context(const struct radio_state *state, bool changed, uint8_t *count
  */
 int stream_accept(int sock);
 
+/** Whether a client holds the stream; if so, its address in `who`. */
+bool stream_in_use(char *who, size_t size);
+
+/**
+ * No new client from here on; the live one is closed and its threads (connection, sender, ring) end and are joined.
+ * 0, or the join's error (the connection thread still runs).
+ */
+int stream_stop(void);
+
 #endif

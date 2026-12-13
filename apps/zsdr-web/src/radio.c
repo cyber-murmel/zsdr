@@ -31,11 +31,15 @@ extern bool zsdr_ready;
 /* the bandwidth the filter gets is the rate in MHz, not below this */
 #define BW_MIN_MHZ 13U
 #define POLL_MS    200U
+/* the run ends at the next node, the loops poll POLL_MS and the retry waits are shorter than this */
+#define STOP_JOIN_MS 3000
 
 static K_THREAD_STACK_DEFINE(radio_stack, STACK_SIZE);
 static struct k_thread radio_thread;
 static K_SEM_DEFINE(kick, 0, 1);
 static struct k_spinlock lock;
+static atomic_t quit;
+static bool thread_started;
 
 static struct radio_state want = {
 	.freq_hz = 2437000000ULL,
@@ -215,7 +219,7 @@ static void radio_entry(void *p1, void *p2, void *p3)
 	ARG_UNUSED(p3);
 	ws_pack_pie_start();
 	LOG_INF("radio: PIE %s", ws_pack_pie_active() ? "on (self-check passed)" : "off");
-	for (;;) {
+	while (atomic_get(&quit) == 0) {
 		struct radio_state state;
 		struct zsdr_diag16_cfg cfg = {0};
 		struct zsdr_diag16_stats stats = {0};
@@ -274,6 +278,7 @@ int radio_init(void)
 		LOG_ERR("radio: %d", ret);
 		return ret;
 	}
+	atomic_set(&quit, 0);
 	gain_max = zsdr_rx_gain_max();
 	LOG_INF("radio up, gain 0 to %d", gain_max);
 	k_thread_create(&radio_thread, radio_stack, K_THREAD_STACK_SIZEOF(radio_stack), radio_entry, NULL, NULL,
@@ -287,6 +292,28 @@ int radio_init(void)
 #else
 	ws_pack_pie_refuse();
 #endif
+	thread_started = true;
 	k_thread_start(&radio_thread);
+	return 0;
+}
+
+int radio_stop(void)
+{
+	int ret;
+
+	if (!thread_started) {
+		return 0;
+	}
+	atomic_set(&quit, 1);
+	/* a new generation ends the run at its next node (ring_sink); the stop and the kick end a wait or an idle poll */
+	(void)radio_set_on(false);
+	zsdr_diag16_stop();
+	k_sem_give(&kick);
+	ret = k_thread_join(&radio_thread, K_MSEC(STOP_JOIN_MS));
+	if (ret != 0) {
+		LOG_ERR("radio thread does not end (%d)", ret);
+		return ret;
+	}
+	thread_started = false;
 	return 0;
 }

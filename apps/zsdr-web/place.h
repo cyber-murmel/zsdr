@@ -7,3 +7,15 @@
  * the flash.
  */
 #define ZSDR_PLACE_zsdr_web_PACED_EVENT ZSDR_IRAM
+
+/*
+ * The stream's and the ring's big arrays (ws_psram.h). Standalone they are not cleared at boot; as an extension the host
+ * defines them in PSRAM and the extension finds them by name.
+ */
+#ifdef MULTIAPP_NAME
+#define ZSDR_PIN_DATA_bufs     ZSDR_PSRAM
+#define ZSDR_PIN_DATA_slot_buf ZSDR_PSRAM
+#else
+#define ZSDR_PIN_DATA_bufs     ZSDR_PSRAM_NOINIT
+#define ZSDR_PIN_DATA_slot_buf ZSDR_PSRAM_NOINIT
+#endif

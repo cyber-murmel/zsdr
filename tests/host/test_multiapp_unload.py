@@ -655,7 +655,7 @@ def test_a_stage_in_internal_ram_takes_only_internal_kernels():
     assert "stage_internal_${KERN_STAGE} AND NOT KERN_INTERNAL" in kernel and "FATAL_ERROR" in kernel
     # ... and the host refuses one whose function is not in the region the loader made internal.
     stage = (MULTIAPP / "src/stage.c").read_text()
-    install = function_body(stage, "static int stage_install_now")
+    install = function_body(stage, "static int stage_install_locked")
     assert "slot->st->internal && !kernel_in_internal_ram(k)" in install
     inside = function_body(stage, "static bool kernel_in_internal_ram")
     assert "k->fast_size" in inside and "k->fast" in inside
@@ -734,7 +734,7 @@ def test_the_stage_view_owns_its_signature_text():
 
 
 def test_the_drop_of_web_callbacks_waits_for_the_slot_of_the_app_though_its_pointer_is_gone():
-    body = function_body((MULTIAPP / "src/web.c").read_text(), "int multiapp_web_drop(")
+    body = function_body((MULTIAPP / "src/web.c").read_text(), "static int web_drop(")
     assert "strcmp(slot->name, app_name) == 0" in body and "slot_wait_idle" in body
 
 
@@ -742,3 +742,28 @@ def test_a_failed_start_that_cannot_be_unloaded_says_so():
     apps = (MULTIAPP / "src/apps.c").read_text()
     assert "unload_ret = ext_unload(" in function_body(apps, "static int start_unload(")
     assert "return start_unload(" in function_body(apps, "int multiapp_start(")
+
+
+def test_the_app_stop_closes_the_ways_in_before_its_stop_hook():
+    apps = (MULTIAPP / "src/apps.c").read_text()
+    entrances = function_body(apps, "static int app_close_entrances(")
+    assert entrances.index("roots_drop(loaded)") < entrances.index("proxy_wait_idle()") \
+        < entrances.index("multiapp_web_detach(")
+    body = function_body(apps, "static int app_stop(")
+    assert body.index("app_close_entrances()") < body.index("ret = stop();")
+
+
+def test_ext_unload_drains_the_log_last_and_frees_the_regions_only_after_it_succeeded():
+    body = function_body((MULTIAPP / "src/apps.c").read_text(), "static int ext_unload(")
+    drain = body.index("multiapp_log_drain(")
+    assert drain > body.index("threads_sweep(") and drain > body.index("work_barrier()") \
+        and drain > body.index("stages_drop(")
+    assert body.index("llext_unload(ext)") > drain
+    assert body.count("multiapp_log_drain(") == 1 and body.count("llext_unload(") == 1
+    after_drain = body[drain:body.index("llext_unload(ext)")]
+    assert "return ret" in after_drain, "a drain that ends in -EBUSY must not reach llext_unload()"
+
+
+def test_the_web_build_proxies_the_shell_roots_of_zsdr_web():
+    apps = (MULTIAPP / "src/apps.c").read_text()
+    assert "PROXY(ring);" in apps and "PROXY(macdiag);" in apps

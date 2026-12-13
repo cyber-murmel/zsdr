@@ -18,12 +18,24 @@
 
 #include "radio.h"
 
+/* The bounds of ring_detach(), whose sum is the longest it takes: ring.c uses them, stream.c's stop wait adds them. */
+#define RING_DRAIN_MS 1000U
+#define RING_DRAIN_JOIN_MS (RING_DRAIN_MS + 2000U) /* the thread sends the close reply and ends by itself */
+#define RING_FORCE_JOIN_MS 2000 /* then told to stop: it ends within a poll round */
+#define RING_CLOSED_WAIT_MS 500 /* the stack's closed callback follows a detaching one at once */
+#define RING_CLOSED_SETTLE_MS 2 /* the return path of that callback */
+#define RING_DETACH_MAX_MS \
+	(RING_DRAIN_JOIN_MS + RING_FORCE_JOIN_MS + RING_CLOSED_WAIT_MS + RING_CLOSED_SETTLE_MS)
+
 #ifdef CONFIG_ZSDR_WEB_RING
 /** The connection `ws_sock` (after the WebSocket handshake) takes the ring; 0, or an error: the old path serves it. */
 int ring_attach(int ws_sock);
 
-/** The connection ends: send what is queued (the close reply), hand the connection back or abort it. */
-void ring_detach(void);
+/** The connection ends: send what is queued (the close reply), hand the connection back or abort it. 0, or -EBUSY. */
+int ring_detach(void);
+
+/** The module ends: no ring thread, no receive hook, no frame in the MAC's queue. 0, or -EBUSY (not all gone). */
+int ring_stop(void);
 
 /** The stream goes through the ring (the producer side below is used instead of stream.c's own buffers). */
 bool ring_active(void);
@@ -39,7 +51,8 @@ void ring_kick(void);
 #else
 
 static inline int ring_attach(int ws_sock) { (void)ws_sock; return -ENOTSUP; }
-static inline void ring_detach(void) {}
+static inline int ring_detach(void) { return 0; }
+static inline int ring_stop(void) { return 0; }
 static inline bool ring_active(void) { return false; }
 static inline void ring_run_start(const struct radio_state *state, uint64_t boot_index, uint64_t ring_index)
 {

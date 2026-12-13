@@ -11,6 +11,7 @@
  */
 
 #include <errno.h>
+#include <stdio.h>
 #include <string.h>
 
 #include <zephyr/kernel.h>
@@ -32,6 +33,7 @@
 #include "slot.h"
 #include "stream.h"
 #include "vrt_cmd.h"
+#include "ws_psram.h"
 #include "websocket_internal.h"
 
 LOG_MODULE_REGISTER(stream, LOG_LEVEL_INF);
@@ -50,10 +52,30 @@ LOG_MODULE_REGISTER(stream, LOG_LEVEL_INF);
 BUILD_ASSERT(CONFIG_WEBSOCKET_MAX_CONTEXTS >= 3, "newest client wins needs a websocket context per overlapping client");
 #define SEND_STACK    1920
 #define CONN_STACK    1792
+#define PEER_BYTES    48
+/*
+ * The client's teardown at a stop, one step after the other, each bounded. The receive poll (RECV_MS) comes first;
+ * the control reply in progress then:
+ *  - with the sender thread, the sends are non-blocking (make_sends_bounded): a reply waits for the sender's send
+ *    (SEND_MS) and then makes its own (SEND_MS), then the sender thread ends (SENDER_JOIN_MS);
+ *  - with the ring, the socket stays blocking and the stack holds a send for up to CONFIG_NET_SOCKET_MAX_SEND_WAIT
+ *    (10 s) when the ring's control slots are full, then the library polls for SEND_MS; the ring's detach follows
+ *    (RING_DETACH_MAX_MS, ring.h).
+ * Then the wait for the run (RUN_WAIT_MS), the close frame (CLOSE_SEND_MS) and a margin.
+ */
+#define RUN_WAIT_MS     2000
+#define SENDER_JOIN_MS  (SEND_MS + 2000)
+#define PLAIN_TEARDOWN_MS (2 * SEND_MS + SENDER_JOIN_MS)
+#ifdef CONFIG_ZSDR_WEB_RING
+#define RING_TEARDOWN_MS (CONFIG_NET_SOCKET_MAX_SEND_WAIT + SEND_MS + RING_DETACH_MAX_MS)
+#else
+#define RING_TEARDOWN_MS 0
+#endif
+#define STOP_JOIN_MS  (RECV_MS + MAX(PLAIN_TEARDOWN_MS, RING_TEARDOWN_MS) + RUN_WAIT_MS + CLOSE_SEND_MS + 1000)
 
 BUILD_ASSERT(ZSDR_DIAG16_PAYLOAD == WS_PKT_PAYLOAD, "a node is a packet");
 
-static uint8_t bufs[NBUF][WS_MSG_BYTES] ZSDR_PSRAM_NOINIT_ATTR __aligned(4);
+WS_PSRAM_BUF(uint8_t, bufs, [NBUF][WS_MSG_BYTES], 4);
 
 struct meta {
 	size_t len;
@@ -84,12 +106,17 @@ static uint32_t slow, slow_max;
 static struct slot slot;
 static bool conn_started;
 static atomic_t stop_req;
+/* set by stream_stop(): no new client, the live one is closed, the threads end */
+static atomic_t quit;
+static char peer_text[PEER_BYTES];
 atomic_t stream_ctx_req;
 static int sock = -1;
 K_MUTEX_DEFINE(stream_tx_lock);
 
 static K_THREAD_STACK_DEFINE(send_stack, SEND_STACK);
 static struct k_thread send_thread;
+static bool send_started;  /* send_thread was created and not yet joined */
+static bool teardown_hung; /* a client's teardown did not end: the slot takes no more clients */
 static K_THREAD_STACK_DEFINE(conn_stack, CONN_STACK);
 static struct k_thread conn_thread;
 static uint8_t ws_recv_buf[CTL_MAX];
@@ -459,17 +486,17 @@ static void close_with_sender_in_flight(int ws_fd)
 }
 
 /* the ring's run ends with the setting: the buffers are the sink's until then */
-static void release_run_buffers(bool ringed)
+static int release_run_buffers(bool ringed)
 {
 	int waited_ms = 0;
 	uint8_t index;
 
-	while (atomic_get(&in_run) != 0 && waited_ms < 2000) {
+	while (atomic_get(&in_run) != 0 && waited_ms < RUN_WAIT_MS) {
 		k_msleep(10);
 		waited_ms += 10;
 	}
-	if (ringed) {
-		ring_detach();
+	if (ringed && ring_detach() != 0) {
+		return -EBUSY;
 	}
 	while (k_msgq_get(&ready_q, &index, K_NO_WAIT) == 0) {
 		recycle(index);
@@ -477,6 +504,29 @@ static void release_run_buffers(bool ringed)
 	if (atomic_get(&in_run) == 0) {
 		flush();
 	}
+	return 0;
+}
+
+/*
+ * A blocking send waits in the TCP stack for buffers up to CONFIG_NET_SOCKET_MAX_SEND_WAIT (10 s), longer than a stop
+ * may wait. On a non-blocking socket websocket_send_msg() polls for the window instead, and only up to its timeout
+ * (SEND_MS), so a client that stopped reading holds the sender for SEND_MS at most. Closing the real socket under a
+ * sender in flight is not an option: its loop goes on with the old fd number, which a new connection may have.
+ */
+static void make_sends_bounded(int ws_fd)
+{
+	(void)zsock_fcntl(ws_fd, ZVFS_F_SETFL, zsock_fcntl(ws_fd, ZVFS_F_GETFL) | ZVFS_O_NONBLOCK);
+}
+
+/* the sender thread ended, or never ran */
+static int join_sender(k_timeout_t timeout)
+{
+	int ret = send_started ? k_thread_join(&send_thread, timeout) : 0;
+
+	if (ret == 0) {
+		send_started = false;
+	}
+	return ret;
 }
 
 /* returns false when the sender does not end: the socket is closed and the slot must not take another client */
@@ -496,6 +546,8 @@ static bool serve_client(int ws_fd)
 		LOG_INF("client connected, ring sender");
 	} else {
 		/* the previous sender was joined before the slot was released, so the thread struct is free */
+		make_sends_bounded(ws_fd);
+		send_started = true;
 		(void)k_thread_create(&send_thread, send_stack, K_THREAD_STACK_SIZEOF(send_stack),
 				sender_entry, NULL, NULL,
 				NULL, K_PRIO_PREEMPT(4), 0, K_NO_WAIT);
@@ -503,7 +555,7 @@ static bool serve_client(int ws_fd)
 		LOG_INF("client connected");
 	}
 	/* a newer client ends this loop within RECV_MS: slot_evicted is polled between the receives */
-	while (atomic_get(&stop_req) == 0 && !slot_evicted(&slot)) {
+	while (atomic_get(&stop_req) == 0 && atomic_get(&quit) == 0 && !slot_evicted(&slot)) {
 		uint32_t type = 0U;
 		uint64_t remaining = 0U;
 		int received_bytes = websocket_recv_msg(ws_fd, ws_recv_buf, CTL_MAX, &type, &remaining, RECV_MS);
@@ -532,14 +584,18 @@ static bool serve_client(int ws_fd)
 	(void)radio_set_on(false);
 	/* the sender's send is bounded by SEND_MS; wait for it, never leave it running into the next connection */
 	for (int tries = 0; tries < 5 && !sender_gone; tries++) {
-		sender_gone = k_thread_join(&send_thread, K_SECONDS(SEND_MS / 1000 + 2)) == 0;
+		sender_gone = join_sender(K_MSEC(SENDER_JOIN_MS)) == 0;
 	}
 	if (!sender_gone) {
 		LOG_ERR("sender thread does not end: no new client");
 		close_with_sender_in_flight(ws_fd);
 		return false;
 	}
-	release_run_buffers(ringed);
+	if (release_run_buffers(ringed) != 0) {
+		/* the ring's thread still sends on this socket: closing it would hand its fd number to the next one */
+		LOG_ERR("ring sender does not end: no new client");
+		return false;
+	}
 	/* the ring sender is detached and the sender joined: nothing else writes frames to the socket */
 	if (slot_evicted(&slot)) {
 		send_close_replaced(ws_fd, CLOSE_SEND_MS);
@@ -557,18 +613,75 @@ static void conn_entry(void *p1, void *p2, void *p3)
 	ARG_UNUSED(p2);
 	ARG_UNUSED(p3);
 	while (serve_client(ws_fd)) {
+		if (atomic_get(&quit) != 0) {
+			/* a client that arrived during the teardown never started: told why, then closed */
+			close_socket(slot_hang(&slot));
+			return;
+		}
 		if (!slot_next(&slot, &ws_fd)) {
 			return;
 		}
 	}
 	LOG_ERR("teardown hangs: no new client");
+	teardown_hung = true;
 	close_socket(slot_hang(&slot));
+}
+
+/* the address of the client at ws_fd, for the page of apps that asks who holds the stream */
+static void note_peer(int ws_fd)
+{
+	struct websocket_context *context = zvfs_get_fd_obj(ws_fd, NULL, 0);
+	struct net_sockaddr_storage addr;
+	net_socklen_t addr_len = sizeof(addr);
+	const void *addr_bytes;
+
+	(void)snprintf(peer_text, sizeof(peer_text), "a client");
+	if (context == NULL || context->real_sock < 0 ||
+	    zsock_getpeername(context->real_sock, (struct net_sockaddr *)&addr, &addr_len) != 0) {
+		return;
+	}
+	addr_bytes = addr.ss_family == NET_AF_INET6 ? (const void *)&((struct net_sockaddr_in6 *)&addr)->sin6_addr
+					    : (const void *)&((struct net_sockaddr_in *)&addr)->sin_addr;
+	(void)zsock_inet_ntop(addr.ss_family, addr_bytes, peer_text, sizeof(peer_text));
+}
+
+bool stream_in_use(char *who, size_t size)
+{
+	if (!slot_is_busy(&slot)) {
+		return false;
+	}
+	(void)snprintf(who, size, "%s", peer_text);
+	return true;
+}
+
+int stream_stop(void)
+{
+	int ret = 0;
+
+	atomic_set(&quit, 1);
+	if (conn_started) {
+		ret = k_thread_join(&conn_thread, K_MSEC(STOP_JOIN_MS));
+	}
+	if (ret != 0) {
+		LOG_ERR("connection thread does not end (%d)", ret);
+		return ret;
+	}
+	/* a hung teardown ends the connection thread too, with the sender or the ring's thread still running */
+	if (teardown_hung || join_sender(K_NO_WAIT) != 0) {
+		LOG_ERR("a client's teardown does not end");
+		return -EBUSY;
+	}
+	return 0;
 }
 
 int stream_accept(int ws_fd)
 {
 	int displaced_sock;
 
+	if (atomic_get(&quit) != 0) {
+		return -ESHUTDOWN;
+	}
+	note_peer(ws_fd);
 	switch (slot_offer(&slot, ws_fd, &displaced_sock)) {
 	case SLOT_REFUSED:
 		return -EBUSY;

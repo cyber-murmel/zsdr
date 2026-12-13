@@ -320,8 +320,6 @@ C5	lib/app_common/src/app_rx.c	app_parse_khz	Debt: error unwind by goto, present
 C5	apps/multiapp/src/apps.c	multiapp_start	Debt: error unwind by goto, present before the maxims round; replace by early returns or a cleanup guard when the function is next touched
 C5	apps/multiapp/src/sshd.c	keys_add	Debt: error unwind by goto, present before the maxims round; replace by early returns or a cleanup guard when the function is next touched
 C5	apps/multiapp/src/sshd.c	keys_remove	Debt: error unwind by goto, present before the maxims round; replace by early returns or a cleanup guard when the function is next touched
-C5	apps/multiapp/src/stage.c	multiapp_stage_install	Debt: error unwind by goto, present before the maxims round; replace by early returns or a cleanup guard when the function is next touched
-C5	apps/multiapp/src/stage.c	multiapp_stage_revert	Debt: error unwind by goto, present before the maxims round; replace by early returns or a cleanup guard when the function is next touched
 C5	apps/ubertooth/src/ubt_le.c	collect_t	Debt: error unwind by goto, present before the maxims round; replace by early returns or a cleanup guard when the function is next touched
 C5	apps/vrt_49_2/src/net.c	recv_cb	Debt: error unwind by goto, present before the maxims round; replace by early returns or a cleanup guard when the function is next touched
 C5	apps/vrt_49_2/src/tx_stream.c	tx_loop	Debt: error unwind by goto, present before the maxims round; replace by early returns or a cleanup guard when the function is next touched

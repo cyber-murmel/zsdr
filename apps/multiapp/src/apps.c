@@ -53,6 +53,7 @@
 #include "extsig.h"
 #include "gitver.h"
 #include "jobtable.h"
+#include "log_drain.h"
 #include "profile.h"
 #include "runguard.h"
 
@@ -971,6 +972,48 @@ static void stages_drop(const struct llext *ext)
 }
 #endif
 
+#define JOB_WAITERS_MAX 4
+
+/* The threads blocked in job_submit() for their job (the web build: the worker runs it, the shell threads wait). */
+static k_tid_t job_waiters[JOB_WAITERS_MAX];
+static struct k_spinlock job_waiters_lock;
+
+static void job_waiter_set(k_tid_t thread, bool waiting)
+{
+	K_SPINLOCK(&job_waiters_lock) {
+		for (int i = 0; i < JOB_WAITERS_MAX; i++) {
+			if (waiting && job_waiters[i] == NULL) {
+				job_waiters[i] = thread;
+				break;
+			}
+			if (!waiting && job_waiters[i] == thread) {
+				job_waiters[i] = NULL;
+				break;
+			}
+		}
+	}
+}
+
+/*
+ * Whether a thread waits for the unload in progress, so that it cannot print its shell's log queue: the shell thread
+ * that asked for the stop, and any other that sits in job_submit() behind it (its `multiapp info` job is queued,
+ * and a thread that waits on the queue prints nothing). Without the web build the unload runs in the caller.
+ */
+static bool thread_waits_for_unload(k_tid_t thread)
+{
+	bool waits = false;
+
+	if (!IS_ENABLED(CONFIG_MULTIAPP_WEB)) {
+		return thread == k_current_get();
+	}
+	K_SPINLOCK(&job_waiters_lock) {
+		for (int i = 0; i < JOB_WAITERS_MAX; i++) {
+			waits = waits || job_waiters[i] == thread;
+		}
+	}
+	return waits;
+}
+
 /*
  * Unload one extension, an app or a module (the same steps for the one-kernel swap of
  * doc/apps/multiapp-internals.md): its destructors, what it left running, its shell roots, then
@@ -1011,6 +1054,12 @@ static int ext_unload(const char *name, struct llext **ext, bool constructors_ra
 	work_barrier();
 	roots_drop(target);
 	stages_drop(target);
+	/* Last of all: nothing of the extension runs now, so no message that points into it can be added. */
+	ret = multiapp_log_drain(thread_waits_for_unload, MULTIAPP_LOG_DRAIN_MS);
+	if (ret != 0) {
+		LOG_ERR("%s: log messages are still queued, not unloaded", name);
+		return ret;
+	}
 	return llext_unload(ext);
 }
 
@@ -1473,11 +1522,38 @@ static void reboot_into(const char *name)
 }
 
 #if defined(CONFIG_MULTIAPP_UNLOAD)
+/*
+ * The ways in from outside end first: shell roots and web callbacks go and the running calls end, so
+ * nothing new enters the app while its stop hook takes the rest down. An error leaves the app loaded:
+ * the caller reboots into the requested app.
+ */
+static int app_close_entrances(void)
+{
+	const char *name = loaded_def->name;
+	int ret;
+
+	roots_drop(loaded);
+	ret = proxy_wait_idle();
+	if (ret != 0) {
+		return ret;
+	}
+	if (!IS_ENABLED(CONFIG_MULTIAPP_WEB)) {
+		return 0;
+	}
+	return multiapp_web_detach(name, web_in_ext, loaded);
+}
+
 /* The app ends: its own stop hook, then main() returns and its thread with it. */
 static int app_stop(void)
 {
 	int (*stop)(void) = ext_hook(loaded, "multiapp_app_stop");
 	int ret;
+
+	ret = app_close_entrances();
+	if (ret != 0) {
+		LOG_ERR("%s: its calls did not end (%d)", loaded_def->name, ret);
+		return ret;
+	}
 
 	if (stop == NULL && llext_find_sym(&loaded->exp_tab, "multiapp_app_stop") != NULL) {
 		return -EFAULT;
@@ -1819,6 +1895,8 @@ struct job {
 	bool restart;
 	struct k_sem *done;
 	int *result;
+	/* The thread that waits for the result: the worker takes it off the waiter registry before it wakes it. */
+	k_tid_t waiter;
 	int (*call)(void *arg);
 	void *call_arg;
 };
@@ -1897,6 +1975,7 @@ static int run_app_job(const struct job *job)
 	char who[MULTIAPP_WEB_WHO_BYTES];
 	/* The app a stop names, or the one that runs when it names none (the worker alone changes it). */
 	int target = job->operation == JOB_STOP && job->name[0] == '\0' ? app_index(loaded_def) : job_app(job);
+	const struct multiapp_embedded *old = loaded_def;
 	bool in_use = loaded_def != NULL && multiapp_web_app_in_use(loaded_def->name, who, sizeof(who));
 	enum jobs_plan plan = job_begin(job, in_use);
 	int ret;
@@ -1911,9 +1990,16 @@ static int run_app_job(const struct job *job)
 	if (plan == JOBS_PLAN_REFUSE_CLOSED) {
 		return -ESHUTDOWN;
 	}
+	/* A disk command holds the unload of a running app off, whatever `force` says; a start with none running
+	 * unloads nothing and needs no gate. */
+	if (old != NULL && multiapp_web_unload_gate(true) != 0) {
+		job_end(target, -ETXTBSY);
+		return -ETXTBSY;
+	}
 	ret = plan == JOBS_PLAN_RUN ? request_now(job->name) : stop_now();
-	/* 1: a reboot was scheduled, the app stays "starting" or "stopping" until the board is gone. */
+	/* 1: a reboot was scheduled, the app stays "starting" or "stopping" until the board is gone (gate shut too). */
 	if (ret != 1) {
+		multiapp_web_unload_open();
 		job_end(target, ret);
 	}
 	return ret;
@@ -1951,6 +2037,10 @@ static void worker_main(void *p1, void *p2, void *p3)
 		if (job.result != NULL) {
 			*job.result = ret;
 		}
+		/* before the wake-up: the woken thread and the next job's drain must not print the same queue */
+		if (job.waiter != NULL) {
+			job_waiter_set(job.waiter, false);
+		}
 		if (job.done != NULL) {
 			k_sem_give(job.done);
 		}
@@ -1986,11 +2076,17 @@ static int job_submit(struct job *job, bool wait)
 	/* An async job must not point into this frame: the worker would write to it after we returned. */
 	job->done = wait ? &done : NULL;
 	job->result = wait ? &result : NULL;
+	job->waiter = wait ? k_current_get() : NULL;
 	ret = job_announce(job);
 	if (ret != 0) {
 		return ret;
 	}
+	/* known as a waiter before the worker can see the job: its unload may start at once */
+	if (wait) {
+		job_waiter_set(k_current_get(), true);
+	}
 	if (k_msgq_put(&job_queue, job, K_NO_WAIT) != 0) {
+		job_waiter_set(k_current_get(), false);
 		job_withdraw(job);
 		return -EBUSY;
 	}
@@ -1998,6 +2094,8 @@ static int job_submit(struct job *job, bool wait)
 		return 0;
 	}
 	(void)k_sem_take(&done, K_FOREVER);
+	/* the worker took it off already; this is for a job that was not run by it */
+	job_waiter_set(k_current_get(), false);
 	return result;
 }
 #else
@@ -2382,6 +2480,8 @@ PROXY(ofdm);
 #endif
 #if defined(CONFIG_MULTIAPP_WEB)
 PROXY(vrt);
+PROXY(ring);
+PROXY(macdiag);
 #endif
 #if defined(CONFIG_MULTIAPP_WEB_TEST)
 PROXY(webtest);
@@ -2441,6 +2541,8 @@ static int cmd_run(const struct shell *sh, size_t argc, char **argv)
 		ret = 0;
 	} else if (ret == -ESHUTDOWN) {
 		shell_error(sh, "%s: the board is about to reboot, try again after it", argv[1]);
+	} else if (ret == -ETXTBSY) {
+		shell_error(sh, "%s: busy, a command of the running app is not finished (it writes the stick), try again after it", argv[1]);
 	} else if (ret == -EBUSY) {
 		shell_error(sh, "%s: busy with another change, try again", argv[1]);
 	} else if (ret != 0) {

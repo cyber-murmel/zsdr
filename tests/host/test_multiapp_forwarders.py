@@ -279,7 +279,7 @@ def harness(tmp_path_factory):
     exe = work / "harness"
     subprocess.run([cc, "-O1", "-Wall", "-pthread", "-I", str(work / "shim"),
                     "-I", str(MULTIAPP / "src"), "-I", str(REPO / "apps/osmosdr/src"),
-                    "-I", str(MULTIAPP / "src"), "-o", str(exe), str(src)], check=True)
+                    "-I", str(MULTIAPP / "include"), "-o", str(exe), str(src)], check=True)
     return exe
 
 

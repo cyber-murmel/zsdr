@@ -16,8 +16,9 @@
  * A callback runs on a thread of the HTTP server, so it must not block for long. The host counts the
  * callbacks that run: multiapp_web_unregister() waits until none of this app's does, then returns, and
  * after that no callback of the app is running or will run, so the stop hook may free what they use.
- * The host never calls a callback of an app that is not registered. An app that is unloaded without
- * unregistering loses its callbacks at the unload (the host removes them and waits the same way).
+ * The host never calls a callback of an app that is not registered. Before an app's stop hook runs the host
+ * removes its callbacks itself and waits for the running ones, so the hook finds none running and
+ * multiapp_web_unregister() returns 0 at once (-ENOENT only for another app's registration).
  *
  * A callback, a shell command of an app and a stop hook must not start or stop an app: multiapp_request(),
  * multiapp_stop() and their async forms return -EDEADLK from there (the unload they would start waits for the

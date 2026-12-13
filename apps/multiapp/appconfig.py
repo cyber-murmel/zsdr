@@ -3,13 +3,13 @@
 """Give a multiapp extension its app's own Kconfig values.
 
 An extension compiles against the host's autoconf.h, which lacks the app's
-CONFIG_APP_* options (two apps may define one with different defaults). This
+CONFIG_APP_* (or CONFIG_ZSDR_WEB_*) options (two apps may define one with different defaults). This
 takes the options the app's Kconfig defines itself, their defaults and the
 app's configuration files, and writes #undef/#define lines the extension
 includes after autoconf.h.
 
 Only the Kconfig the apps use: one unconditional default per option, "depends
-on" symbols (or SYMBOL = value) joined by && (several lines join the same way), "select" only of
+on" symbols (or SYMBOL = value, or !SYMBOL) joined by && (several lines join the same way), "select" only of
 host options (which must be set).
 """
 
@@ -17,10 +17,10 @@ import argparse
 import re
 import sys
 
-CONFIG = re.compile(r"^config\s+(APP_\w+)\s*$")
+CONFIG = re.compile(r"^config\s+((?:APP|ZSDR_WEB)_\w+)\s*$")
 TYPE = re.compile(r"^\s+(bool|int|hex|string)\b")
 DEFAULT = re.compile(r"^\s+default\s+(.+?)\s*$")
-TERM = r"\w+(?:\s*=\s*-?\w+)?"
+TERM = r"!?\s*\w+(?:\s*=\s*-?\w+)?"
 DEPENDS = re.compile(rf"^\s+depends on\s+({TERM}(?:\s*&&\s*{TERM})*)\s*$")
 SELECT = re.compile(r"^\s+select\s+(\w+)\s*$")
 ASSIGN = re.compile(r"^CONFIG_(\w+)=(.*)$")
@@ -82,6 +82,8 @@ def main():
                 values[name] = value
 
     def enabled(term):
+        if term.startswith("!"):
+            return not enabled(term[1:].strip())
         symbol, equals, wanted = (t.strip() for t in term.partition("="))
         if equals:
             return (values[symbol] if symbol in options else host.get(symbol)) == wanted

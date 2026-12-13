@@ -362,7 +362,8 @@ def test_netsvc_claims_follow_the_command():
     drive = _src("apps/multiapp/src/drive.c")
     begin = _body(drive, "int multiapp_drive_fs_begin")
     assert "hide ? multiapp_drive_write_begin(timeout) : multiapp_drive_read_begin(timeout)" in begin
-    assert "fs_mount(write ? &fat_mount_wr : &fat_mount)" in begin
+    assert "volume_mount(write ? &fat_mount_wr : &fat_mount)" in begin  # a writer takes the read-write mount
+    assert "fs_mount(mount)" in _body(drive, "static int volume_mount")  # and that mount is the one made
     mounts = drive[:drive.index("/* What the boot's scan found")]
     ro = mounts[mounts.index("fat_mount = {"):]
     wr = mounts[mounts.index("fat_mount_wr = {"):mounts.index("fat_mount = {")]

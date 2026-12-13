@@ -12,6 +12,8 @@
 
 #include <zephyr/device.h>
 
+#include <multiapp/web.h>
+
 /* Where an extension's code and data go; its symbol tables stay in PSRAM. */
 enum multiapp_place {
 	MULTIAPP_PLACE_PSRAM,
@@ -228,8 +230,17 @@ enum multiapp_state multiapp_state_of(const char *name, int *last_error);
 #if defined(CONFIG_MULTIAPP_WEB)
 /* Whether the running app @p name has a client now; who in @p who (src/web.c). */
 bool multiapp_web_app_in_use(const char *name, char *who, size_t who_size);
+/*
+ * The host's gate on unloading an app, for every app: the disk commands of usb_disk.c run in the host. 0, or -EBUSY
+ * while one runs; with @p close the gate also shuts, so a command that starts later is refused until
+ * multiapp_web_unload_open().
+ */
+int multiapp_web_unload_gate(bool close);
+void multiapp_web_unload_open(void);
 /* Remove the web callbacks that lie in an extension (@p in_ext tells), and wait for the ones that run. */
 int multiapp_web_drop(const char *app_name, bool (*in_ext)(const void *obj, void *ctx), void *ctx);
+/* The same for the stop that comes before the app's own stop hook: nothing to warn about. */
+int multiapp_web_detach(const char *app_name, bool (*in_ext)(const void *obj, void *ctx), void *ctx);
 /* The calling thread is inside an app's callback or shell command, or leaves it (nested requests are refused). */
 void multiapp_call_enter(void);
 void multiapp_call_leave(void);
@@ -242,12 +253,28 @@ static inline bool multiapp_web_app_in_use(const char *name, char *who, size_t w
 	return false;
 }
 
+static inline int multiapp_web_unload_gate(bool close)
+{
+	(void)close;
+	return 0;
+}
+
+static inline void multiapp_web_unload_open(void)
+{
+}
+
 static inline int multiapp_web_drop(const char *app_name, bool (*in_ext)(const void *obj, void *ctx), void *ctx)
 {
 	(void)app_name;
 	(void)in_ext;
 	(void)ctx;
 	return 0;
+}
+
+static inline int multiapp_web_detach(const char *app_name, bool (*in_ext)(const void *obj, void *ctx),
+				      void *ctx)
+{
+	return multiapp_web_drop(app_name, in_ext, ctx);
 }
 
 static inline void multiapp_call_enter(void)

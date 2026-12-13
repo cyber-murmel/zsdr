@@ -11,6 +11,7 @@ project(zsdr_web)
 set(vrt_dir ${CMAKE_CURRENT_LIST_DIR}/../vrt_49_2/src)
 target_sources(app PRIVATE
   src/main.c
+  src/app.c
   src/radio.c
   src/stream.c
   src/slot.c
