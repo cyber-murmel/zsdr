@@ -278,6 +278,9 @@ static void schedule(struct gfsk_d2 *recv, uint64_t pos)
 
 void gfsk_d2_reset(struct gfsk_d2 *recv)
 {
+	if (recv->state != GFSK_D2_IDLE && recv->frame_ended != 0U) {
+		recv->stats.frame_ends++; /* the stream broke off (a gate gap) before the burst's release */
+	}
 	recv->nin = 0;
 	gfsk_fe_reset(&recv->fe);
 	recv->ph_off = 0;
@@ -543,6 +546,8 @@ int gfsk_d2_init(struct gfsk_d2 *recv, const struct gfsk_d2_cfg *cfg)
 		return -EINVAL;
 	}
 	memset(&recv->stats, 0, sizeof(recv->stats));
+	recv->frame_ended = 0; /* gfsk_d2_reset() reads it */
+	recv->state = GFSK_D2_IDLE;
 	memset(recv->taps_i, 0, sizeof(recv->taps_i));
 	memset(recv->taps_q, 0, sizeof(recv->taps_q));
 	recv->cfg = *cfg;

@@ -263,3 +263,20 @@ ZTEST(flrc_acq, test_sync_mask)
 	aq_cut = 0;
 	aq_lead_extra = 0;
 }
+
+/* A stream that breaks off (a gap of the burst gate) after the frame ended and before the burst's release. */
+ZTEST(flrc_acq, test_frame_end_counted_at_reset)
+{
+	struct gfsk_d2_stats before, after;
+
+	(void)aq_run(16, 0.0, 20.0, 0xacc0ULL, true);
+	aq_rx.d2.state = GFSK_D2_TRACK;
+	aq_rx.d2.frame_ended = 1U;
+	gfsk_d2_get_stats(&aq_rx.d2, &before);
+	gfsk_d2_reset(&aq_rx.d2);
+	gfsk_d2_get_stats(&aq_rx.d2, &after);
+	zassert_equal(after.frame_ends, before.frame_ends + 1U);
+	gfsk_d2_reset(&aq_rx.d2);
+	gfsk_d2_get_stats(&aq_rx.d2, &before);
+	zassert_equal(after.frame_ends, before.frame_ends, "counted twice");
+}
