@@ -80,7 +80,7 @@ def test_flrc_frame_layout():
 
 def test_flrc_options():
     with pytest.raises(NotImplementedError):
-        R.flrc_frame_bits(bytes(6), cr="1/2")
+        R.flrc_frame_bits(bytes(6), cr="2/3")
     with pytest.raises(NotImplementedError):
         R.flrc_demod(np.zeros(100, complex), 4e6, 260e3, cr="3/4")
     with pytest.raises(ValueError):
@@ -271,3 +271,58 @@ def test_burst_length_matches_toa_formula(kind, man, e):
     else:
         n = len(R.gfsk_frame_bits(p, header=e["header"], crc=e["crc"]))
     assert abs((last - first) / man["fs"] * 1e6 - R.burst_us(n, e["rate"])) < 10
+
+
+# ---------------------------------------------------------------- coding rates 1/2 and 3/4
+
+def coded_recordings():
+    return json.loads((DATA / "flrc/coded.json").read_text())
+
+
+def recorded_bits(rec):
+    return R.bytes_bits(bytes.fromhex(rec["coded"]))[: rec["nbits"]]
+
+
+def test_fec_recordings_match_encoder():
+    # Votes of three SX1280 receptions each (the S3 demod at CR 1 after the sync). Only without a
+    # CRC are all bits equal; with a CRC the hard bit of the first CRC coded pair reads 0 where the
+    # model has 1 (CRC MSB set; cause open, a Viterbi decoder absorbs it).
+    for rec in coded_recordings():
+        p = bytes.fromhex(rec["payload"])
+        model = R.flrc_frame_bits(p, header=rec["hdr"], crc=rec["crc"], cr=rec["cr"])[16 + 21 + 32:]
+        diff = np.flatnonzero(model != recorded_bits(rec))
+        assert len(diff) == 0 if not rec["crc"] else len(diff) <= 1, rec
+
+
+def test_fec_decode_recordings():
+    for rec in coded_recordings():
+        p = bytes.fromhex(rec["payload"])
+        n_info = (16 if rec["hdr"] == "var" else 0) + 8 * len(p) + (16 if rec["crc"] else 0)
+        info = R.fec_decode(recorded_bits(rec), n_info, rec["cr"])
+        want = R.flrc_frame_bits(p, header=rec["hdr"], crc=rec["crc"], cr="1")[16 + 21 + 32:]
+        assert np.array_equal(info, want), rec
+
+
+def test_fec_impulse_and_tail():
+    one = np.zeros(48, np.uint8)
+    one[0] = 1
+    e = R.fec_encode(one, "1/2")
+    assert len(e) == 2 * (48 + 6)
+    assert list(np.flatnonzero(e)) == [0, 1, 3, 4, 5, 6, 7, 10, 12, 13]    # 14 bit span
+    one[:] = 0
+    one[47] = 1
+    e = R.fec_encode(one, "1/2")
+    assert list(np.flatnonzero(e)) == [94 + i for i in (0, 1, 3, 4, 5, 6, 7, 10, 12, 13)]
+
+
+@pytest.mark.parametrize("cr,ratio", [("1/2", 2.0), ("3/4", 4 / 3)])
+def test_fec_roundtrip_and_noise(cr, ratio):
+    rng = np.random.default_rng(3)
+    for n in (48, 200, 936):
+        info = rng.integers(0, 2, n).astype(np.uint8)
+        e = R.fec_encode(info, cr)
+        assert abs(len(e) - ratio * (n + 6)) <= 1
+        assert np.array_equal(R.fec_decode(e, n, cr), info)
+        bad = e.copy()
+        bad[[5, 5 + len(e) // 2]] ^= 1                  # two isolated errors are corrected
+        assert np.array_equal(R.fec_decode(bad, n, cr), info)

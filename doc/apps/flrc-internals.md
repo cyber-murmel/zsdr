@@ -16,7 +16,7 @@ The deviation measured is 65 kHz at 260 kb/s FLRC (h = 0.5, minimum shift keying
 
 ## FLRC (coding rate 1)
 
-The modulation is two-level FSK with a phase that never jumps, h = 0.5 (MSK). The bandwidth-time product of the Gaussian filter is off, 0.5 or 1.0 (GMSK). The bit rates are 1.3, 1.04, 0.65, 0.52, 0.325 and 0.26 Mb/s. The coding rates 1/2 and 3/4 are coded and not known yet: the reference raises `NotImplementedError` for them.
+The modulation is two-level FSK with a phase that never jumps, h = 0.5 (MSK). The bandwidth-time product of the Gaussian filter is off, 0.5 or 1.0 (GMSK). The bit rates are 1.3, 1.04, 0.65, 0.52, 0.325 and 0.26 Mb/s. The coding rates 1/2 and 3/4 are convolutionally coded, see [Coding rates 1/2 and 3/4](#coding-rates-1-2-and-3-4).
 
 ### Frame
 
@@ -49,6 +49,16 @@ Verified examples (sync 8C432E8C):
 | payload 005302030405, CRC24 | E9D893 |
 | payload 005102030405, CRC32 | 0C76D56C |
 | header 0006, payload 00F002030405, CRC16 | 6AEE |
+
+### Coding rates 1/2 and 3/4
+
+Measured at 260 kb/s and -18 dBm: the SX1280 sent all-zero, single-bit and random payloads of 6, 7 and 12 bytes (fixed and variable header, CRC off and 16 bit), each three times, and the ESP32-S3 took the hard bits after the sync word with the coding-rate-1 demodulator (`rx last` dumps the whole payload, `apps/flrc/tools`). The votes of the three receptions are in `tests/host/data/flrc/coded.json`; the tests in `tests/host/test_flrc_ref.py` match every bit.
+
+- The AGC preamble, the 21 bit preamble and the sync word are not coded. Everything after the sync word (variable header, payload, CRC) is one coded stream: the header is the 16 bit payload length (0x0006 for 6 bytes), the CRC is the same CRC16 over sync word, header and payload as at coding rate 1, bytes MSB first.
+- The code is the constraint length 7 convolutional code with g1 = 133 and g2 = 171 octal (output order g1, g2). A single set bit shows as ten set coded bits within a span of 14. No scrambling and no interleaver: the all-zero payload gives all-zero coded bits (apart from a header and CRC).
+- Six zero tail bits follow the last data bit (CRC or payload): the coded length is 2 (n + 6) bits at 1/2, checked by the last payload bit, whose full 14 bit span ends at coded bit 2 (n + 6) - 1.
+- Coding rate 3/4 punctures the 1/2 output of every three input bits (g1 g2 g1 g2 g1 g2) with the keep pattern 1 1 1 0 0 1: g2 of the second and g1 of the third input are dropped. The tail is coded and punctured the same way, so 4 (n + 6) / 3 bits (rounded up) are sent.
+- With a CRC, the hard bit of the first coded pair of the CRC reads 0 where the model has 1 (when the CRC MSB is 1) in every frame except 3/4 with a variable header. It is one isolated hard bit error that a Viterbi decoder absorbs. Whether the SX1280 sends it or the S3 hard demodulator misreads it is open: a transmitter test with the SX1280 receiving settles it.
 
 ### MSK precoding
 
@@ -91,7 +101,7 @@ The C framers are `lib/flrc/flrc_phy.c` (`include/zsdr/flrc_phy.h`). They put th
 - The receiver locks its timing loop on the alternating AGC preamble and follows the clock through the frame.
 - The sync search runs in the precoded stream for FLRC and in the raw stream for GFSK, with a tolerance of bit errors.
 - Several sync candidates are tried when the first one fails its CRC: a near sync word can match at a wrong position.
-- The coding rates 1/2 and 3/4 return an error, because their layout is not measured.
+- The reference builds coded frames (`flrc_frame_bits`, `fec_encode`) and decodes them with `fec_decode`; `flrc_parse` and `flrc_demod` still handle coding rate 1 only.
 
 Receiver cost (cycles per sample, per stage) and the live packet error rate are not on this page yet. They are measured with the profile build of the app (`prof.conf`, `sflrc rx prof`) and will be documented here.
 
@@ -113,7 +123,7 @@ Measured on air with `flrc_cap.py txper` (the S3 sends at -18 dBm gain step 0, t
 
 ## Open items
 
-- FLRC coding rates 1/2 and 3/4: the coded layout is not measured.
+- Coding rates 1/2 and 3/4: the first hard bit of the CRC (see below) and CRC24/CRC32 with coding are not explained or measured; frames at other lengths than 6, 7 and 12 bytes are not recorded.
 - CRC coverage with the sync word off: the reference covers header and payload only, unmeasured.
 - The programmable CRC polynomial and seed (registers 09C6 to 09C9) and what they do to the CRC in each mode.
 - Whether the GFSK whitening seed depends on anything (it is the fixed value above in every capture so far).

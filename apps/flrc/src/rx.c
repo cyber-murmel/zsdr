@@ -168,6 +168,16 @@ static struct {
 	int err;
 } rx;
 
+/* The last frame's whole payload (`rx last`): the frames queue keeps FRAME_HEAD bytes only. For the
+ * coded FLRC analysis (receive CR 1/2 or 3/4 frames with the uncoded demodulator, hdr=fixed crc=0,
+ * and read the hard bits that followed the sync word). */
+static struct {
+	struct k_spinlock lock;
+	uint32_t n;
+	uint8_t len;
+	uint8_t data[FLRC_PHY_MAX_PAYLOAD];
+} last_frame;
+
 /* ------------------------------------------------------------------ trace */
 
 static void trace_add(enum trace_ev kind, uint64_t pos, int32_t first, int32_t second)
@@ -262,6 +272,11 @@ static void frame_cb(const struct flrc_phy_frame *frame, void *user)
 		.smask = frame->sync_mask,
 	};
 	memcpy(rec.head, frame->payload, MIN((size_t)frame->len, (size_t)FRAME_HEAD));
+	K_SPINLOCK(&last_frame.lock) {
+		last_frame.n = rx.seq;
+		last_frame.len = frame->len;
+		memcpy(last_frame.data, frame->payload, frame->len);
+	}
 	rx.seq++;
 	rx.frames++;
 	rx.cfo_hz = frame->cfo_hz;
@@ -867,6 +882,31 @@ static int cmd_frames(const struct shell *sh, size_t argc, char **argv)
 	return 0;
 }
 
+/* last: the whole payload of the newest frame, `LAST n=<seq> len=<bytes> data=<hex>` (n=none before
+ * any). */
+static int cmd_last(const struct shell *sh, size_t argc, char **argv)
+{
+	static char hex[2U * FLRC_PHY_MAX_PAYLOAD + 1U];
+	uint8_t copy[FLRC_PHY_MAX_PAYLOAD];
+	uint32_t seq;
+	uint8_t len;
+
+	ARG_UNUSED(argc);
+	ARG_UNUSED(argv);
+	K_SPINLOCK(&last_frame.lock) {
+		seq = last_frame.n;
+		len = last_frame.len;
+		memcpy(copy, last_frame.data, len);
+	}
+	if (rx.seq == 0U) {
+		shell_print(sh, "LAST n=none len=0 data=");
+		return 0;
+	}
+	(void)bin2hex(copy, len, hex, sizeof(hex));
+	shell_print(sh, "LAST n=%u len=%u data=%s", U(seq), U(len), hex);
+	return 0;
+}
+
 /*
  * trace [on|off|clear|<n>]: the last n events (default 32), oldest first.
  *  trace: i=<index> ev=<FRAME|GAP|FULL|FLUSH|BURST|FPOS|SYNC> pos=<stage sample> a=<int> b=<int>
@@ -921,6 +961,7 @@ static const struct shell_static_entry rx_entries[] = {
 	SHELL_CMD(stop, NULL, "Stop the receiver", cmd_stop),
 	SHELL_CMD(stats, NULL, "PHY, ring and CPU statistics", cmd_stats),
 	SHELL_CMD_ARG(frames, NULL, "[clear]: the queued frames, one line each", cmd_frames, 1, 1),
+	SHELL_CMD(last, NULL, "The whole payload of the newest frame", cmd_last),
 	SHELL_CMD_ARG(trace, NULL, "[on|off|clear|<n>]: event trace", cmd_trace, 1, 1),
 	SHELL_CMD_ARG(gate, NULL,
 		      "on|off|show [open_db close_db hang_us preroll_us] | class on|off|log | "

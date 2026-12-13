@@ -12,7 +12,7 @@ of that description and the model a soft receiver or transmitter is checked agai
   demodulator slice_bursts (mix, boxcar low pass, discriminator, timing), flrc_demod, gfsk_demod:
               sync search with error tolerance, frames with CRC verdict, CFO and deviation
 
-FLRC: coding rate 1 only; 1/2 and 3/4 raise NotImplementedError. CRC coverage with the sync word
+FLRC: frames of coding rate 1, 1/2 and 3/4 (fec_encode, fec_decode); parse and demod handle rate 1 only. CRC coverage with the sync word
 off is not measured (header and payload only here). GFSK: the CRC does not cover the sync word.
 """
 
@@ -118,17 +118,76 @@ def msk_precode(d, alt: int = FLRC_ALT, inv: int = FLRC_INV) -> np.ndarray:
 
 # ---------------------------------------------------------------- frames
 
+FEC_G = (0b1011011, 0b1111001)    # K = 7 taps, newest input bit first: 133 and 171 octal reversed
+FEC_TAIL = 6                      # zero bits that flush the encoder after the last data bit
+FEC_PUNCT = {"1/2": (1, 1), "3/4": (1, 1, 1, 0, 0, 1)}   # kept mother code bits, g1 g2 per input
+
+
 def _cr(cr):
     if str(cr) not in ("1", "1/1"):
         raise NotImplementedError("FLRC coding rate %s: only CR 1 is measured" % cr)
+
+
+def fec_encode(info, cr="1/2", tail: bool = True) -> np.ndarray:
+    """The coded bits of FLRC coding rate 1/2 or 3/4 for info (everything after the sync word:
+    header, payload, CRC): the K = 7 code (g1 = 133, g2 = 171 octal), six zero tail bits, no
+    scrambling and no interleaver; 3/4 keeps g1 g2 g1 g2 g1 g2 of three inputs as 1 1 1 0 0 1."""
+    mask = FEC_PUNCT[str(cr)]
+    s = 0
+    out = []
+    for b in list(np.asarray(info, dtype=np.uint8)) + [0] * (FEC_TAIL if tail else 0):
+        s = (s >> 1) | (int(b) << 6)
+        out += [bin(s & g).count("1") & 1 for g in FEC_G]
+    return np.array([x for i, x in enumerate(out) if mask[i % len(mask)]], np.uint8)
+
+
+def fec_decode(coded, n_info: int, cr="1/2") -> np.ndarray:
+    """Hard decision Viterbi decoder for fec_encode (n_info data bits plus the tail); punctured
+    positions count as erasures. Returns the n_info data bits."""
+    mask = FEC_PUNCT[str(cr)]
+    n = n_info + FEC_TAIL
+    rx = np.full(2 * n, -1, np.int8)
+    pos = [i for i in range(2 * n) if mask[i % len(mask)]]
+    k = min(len(pos), len(coded))
+    rx[pos[:k]] = np.asarray(coded[:k], np.int8)
+    # state: the six older inputs; the newest input enters the register at bit 6
+    metric = np.full(64, 1 << 30, np.int64)
+    metric[0] = 0
+    back = np.zeros((n, 64, 2), np.int16)
+    for t in range(n):
+        new = np.full(64, 1 << 30, np.int64)
+        for st in range(64):
+            if metric[st] >= 1 << 30:
+                continue
+            for b in (0, 1):
+                r = (b << 6) | st
+                ns = r >> 1
+                cost = 0
+                for j, g in enumerate(FEC_G):
+                    x = rx[2 * t + j]
+                    if x >= 0 and (bin(r & g).count("1") & 1) != x:
+                        cost += 1
+                m = metric[st] + cost
+                if m < new[ns]:
+                    new[ns] = m
+                    back[t, ns] = (st, b)
+        metric = new
+    st = 0                                # the tail ends in state 0
+    bits = np.zeros(n, np.uint8)
+    for t in range(n - 1, -1, -1):
+        st, bits[t] = back[t, st]
+    return bits[:n_info]
 
 
 def flrc_frame_bits(payload: bytes, agc_pre: int = 16, sync: Optional[int] = FLRC_SYNC,
                     header: str = "fixed", crc: int = 0, cr="1") -> np.ndarray:
     """Data domain bits (before the MSK precoding) of an FLRC frame: AGC preamble 1010..., the fixed
     21 bit preamble, the sync word (None: absent), the header ('var': 9 zero bits and the 7 bit
-    length), the payload and the CRC (covers sync bytes, header and payload)."""
-    _cr(cr)
+    length), the payload and the CRC (covers sync bytes, header and payload). Coding rate 1/2 and 3/4
+    send header, payload and CRC through fec_encode (the AGC preamble, preamble and sync stay
+    uncoded)."""
+    if str(cr) not in FEC_PUNCT:
+        _cr(cr)
     if not 8 <= agc_pre <= 32 or agc_pre % 4:
         raise ValueError("agc_pre is 8 to 32 in steps of 4")
     if not 6 <= len(payload) <= 127:
@@ -144,10 +203,12 @@ def flrc_frame_bits(payload: bytes, agc_pre: int = 16, sync: Optional[int] = FLR
     parts = [np.tile(np.array([1, 0], np.uint8), agc_pre // 2), int_bits(FLRC_PRE, FLRC_PRE_BITS)]
     if sync is not None:
         parts.append(int_bits(sync, 32))
-    parts.append(bytes_bits(covered[(0 if sync is None else 4):]))
+    info = [bytes_bits(covered[(0 if sync is None else 4):])]
     if crc:
         w, p = FLRC_CRC[crc]
-        parts.append(int_bits(crc_bytes(covered, w, p), w))
+        info.append(int_bits(crc_bytes(covered, w, p), w))
+    info = np.concatenate(info)
+    parts.append(fec_encode(info, cr) if str(cr) in FEC_PUNCT else info)
     return np.concatenate(parts)
 
 
