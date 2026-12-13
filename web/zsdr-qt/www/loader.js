@@ -4,13 +4,20 @@
 // Messages that arrive before the Qt module is up are queued in order. C++ answers through zsdr_command().
 import { run_gpu_check, gpu_without_webgl2, describe_missing_webgl2 } from "./gpu_check.js";
 import { QT_WASM_BYTES } from "./qt_size.js";
-import { loading_state, show_step, show_progress, show_failure, log, log_error, hide } from "./loading_screen.js";
+import { loading_state, show_step, show_progress, show_failure, show_back_link, log, log_error, hide }
+  from "./loading_screen.js";
+import { LIST_PATH, probe_app_list, start_app, stop_app } from "./app_list.js";
 
 const INFO_RETRY_FIRST_MS = 1000;
 const INFO_RETRY_MAX_MS = 8000;
 const DEFAULT_SETTINGS = { fft_size: 1024, window: 1, rows_per_s: 60 };
 const DEFAULT_RATE_SPS = 1250000;
 const SUPPORTED_MAJOR = "1";
+const APP_NAME = "zsdr_web";   // the name of this page's app in the list of apps/multiapp
+
+// /info and /iq are the page's own: next to it, whether it is served at "/" (apps/zsdr-web) or at "/zsdr-web/".
+const PAGE_DIRECTORY = new URL(".", location.href);
+const board_url = (name) => new URL(name, PAGE_DIRECTORY);
 
 // What a browser test can look at, with the fields of window.zsdr; loading is the loading screen (step, percent,
 // visible); qt_* is set from C++. load.main
@@ -86,12 +93,18 @@ function show_start_error(error) {
 // the download may follow it. The aborted download rejects its promise, which download_qt()'s caller has handled.
 const download_abort = new AbortController();
 
+// Whether the board has a list of apps (apps/multiapp): then the page can start its app, stop it, and a failed load
+// leads back to the list. The standalone firmware has none.
+const has_app_list = probe_app_list();
+
 function show_load_failure(error) {
+  if (qt_failed) return;   // the first failure is the cause; the abort of the download below makes load_qt() fail again
   qt_failed = true;
   download_abort.abort();
   pending.length = 0;
   console.error(error);
   show_failure(show_start_error(error));
+  has_app_list.then((listed) => listed && show_back_link(LIST_PATH));
 }
 
 // The options of the controls: freq_mhz, rate, gain ("auto" or dB) and running go to the board as the controls
@@ -179,7 +192,10 @@ function handle_worker_message({ data: message }) {
       call_qt("zsdr_on_stats", message);
       break;
     case "ctl": call_qt("zsdr_on_ctl", message.message); break;
-    case "open": call_qt("zsdr_on_open"); break;
+    case "open":
+      call_qt("zsdr_on_open");   // clears the status line
+      if (exit_failure) call_qt("zsdr_on_error", exit_failure);   // the page connected again: the refusal stays visible
+      break;
     case "closed":
       call_qt("zsdr_on_closed", message.replaced);
       board_closed?.();
@@ -192,8 +208,8 @@ function handle_worker_message({ data: message }) {
 }
 
 async function fetch_info() {
-  const response = await fetch("/info");
-  if (!response.ok) throw new Error(`/info answered ${response.status}`);
+  const response = await fetch(board_url("info"));
+  if (!response.ok) throw new Error(`${board_url("info").pathname} answered ${response.status}`);
   const info = await response.json();
   if (String(info.proto).split(".")[0] !== SUPPORTED_MAJOR) {
     throw new Error(`board speaks protocol ${info.proto}, this page needs ${SUPPORTED_MAJOR}.x: update the firmware `
@@ -228,10 +244,11 @@ function choose_rate(info) {
 function start_workers(info) {
   const rate_hz = choose_rate(info);
   call_qt("zsdr_on_info", info, rate_hz);
-  const scheme = location.protocol === "https:" ? "wss:" : "ws:";
+  const socket_url = board_url("iq");
+  socket_url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
   // The socket's data goes from the rx worker to the dsp worker over this channel, not through this thread.
   const channel = new MessageChannel();
-  rx_worker.postMessage({ cmd: "init", url: `${scheme}//${location.host}/iq`, port: channel.port1 },
+  rx_worker.postMessage({ cmd: "init", url: socket_url.href, port: channel.port1 },
     [channel.port1]);
   dsp_worker.postMessage({ cmd: "init", wasm_url: "zsdr_core.wasm", port: channel.port2,
     settings: DEFAULT_SETTINGS, rate_hz }, [channel.port2]);
@@ -245,12 +262,47 @@ function start_workers(info) {
 const BOARD_CLOSE_WAIT_MS = 1000;
 let board_closed = null;   // called when the rx worker reports its socket closed
 
-function restart_page() {
-  const reload = () => location.reload();
-  board_closed = reload;
-  setTimeout(reload, BOARD_CLOSE_WAIT_MS);   // there is no "closed" message when the socket was not open
-  rx_worker.postMessage({ cmd: "close" });   // the board sees a close, not an eviction by the next connection
+// Closes the socket and resolves when it is closed (or after BOARD_CLOSE_WAIT_MS: there is no "closed" message when
+// the socket was not open). The board sees a close, not an eviction by the next connection.
+function close_board() {
+  return new Promise((resolve) => {
+    board_closed = resolve;
+    setTimeout(resolve, BOARD_CLOSE_WAIT_MS);
+    rx_worker.postMessage({ cmd: "close" });
+  });
 }
+
+function restart_page() {
+  close_board().then(() => location.reload());
+}
+
+// App > Exit: the app stops, the page goes back to the list. The socket is closed first: an app with a client is in
+// use and is not stopped. A refusal or a failure stays on the page, in the status line, and the page connects again.
+// The standalone firmware has no list and no stop: the page only starts again.
+let exiting = false;
+let exit_failure = "";
+
+async function exit_app() {
+  if (exiting) return;
+  exiting = true;
+  exit_failure = "";
+  try {
+    if (!(await has_app_list)) {
+      location.reload();
+      return;
+    }
+    await close_board();
+    await stop_app(APP_NAME);
+    location.assign(LIST_PATH);
+  } catch (error) {
+    exiting = false;
+    log_error(`exit: ${error.message}`);
+    exit_failure = `Exit: ${error.message}`;
+    call_qt("zsdr_on_error", exit_failure);
+    rx_worker.postMessage({ cmd: "connect" });
+  }
+}
+window.zsdr_exit_app = exit_app;
 
 function watch_the_context_of_canvases() {
   const get_context = HTMLCanvasElement.prototype.getContext;
@@ -354,6 +406,12 @@ async function start() {
   dsp_worker.onerror = (event) => report_worker_error(`worker: ${event.message}`);
   rx_worker.onerror = (event) => report_worker_error(`rx worker: ${event.message}`);
   const qt_loaded = load_qt().catch(show_load_failure);
+  try {
+    if (await has_app_list) await start_app(APP_NAME, log);   // the download goes on meanwhile
+  } catch (error) {
+    show_load_failure(error);
+    return;
+  }
   const info = await fetch_info_until_answered();
   hook.info = info;
   log(`board ${info.board}, firmware ${info.fw}, protocol ${info.proto}`);

@@ -8,6 +8,8 @@ import re
 import struct
 import subprocess
 import sys
+import time
+import urllib.error
 import urllib.request
 
 import pytest
@@ -233,3 +235,60 @@ def test_install_www_refuses_unbuilt_dist(tmp_path):
 def load_install():
     from conftest import load
     return load("apps/zsdr-web/tools/install_www.py")
+
+
+def test_install_www_writes_into_the_zsdr_web_folder_unless_standalone(tmp_path, www):
+    for flags, folder in (([], tmp_path / "multi" / "zsdr-web"), (["--standalone"], tmp_path / "alone")):
+        target = folder.parent if flags == [] else folder
+        subprocess.run([sys.executable, str(TOOLS / "install_www.py"), "--www", str(www), str(target), *flags],
+                       check=True, capture_output=True)
+        assert (folder / "index.html").is_file()
+    assert not (tmp_path / "alone" / "zsdr-web").exists()
+
+
+@pytest.mark.parametrize("given, expected", [
+    ("192.168.1.5", "ws://192.168.1.5/iq"),
+    ("http://192.168.1.5/", "ws://192.168.1.5/iq"),
+    ("http://192.168.1.5", "ws://192.168.1.5/iq"),
+    ("http://192.168.1.5/zsdr-web/", "ws://192.168.1.5/zsdr-web/iq"),
+    ("ws://192.168.1.5/zsdr-web/iq", "ws://192.168.1.5/zsdr-web/iq"),
+])
+def test_ws_probe_finds_the_iq_of_the_page_directory(given, expected):
+    from conftest import load
+    assert load("apps/zsdr-web/tools/ws_probe.py").normalize_url(given) == expected
+
+
+MULTIAPP_START_WAIT_S = 3
+
+
+def request_json(url, body=None, header=True):
+    headers = {"Content-Type": "application/json", **({"X-Zsdr-Request": "1"} if header else {})}
+    req = urllib.request.Request(url, data=None if body is None else json.dumps(body).encode(), headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=5) as response:
+            return response.status, json.load(response)
+    except urllib.error.HTTPError as error:
+        return error.code, json.load(error)
+
+
+def test_the_multiapp_mock_lists_runs_and_stops_the_page_app(www):
+    p = subprocess.Popen([sys.executable, str(TOOLS / "mock_server.py"), "--port", "0", "--multiapp", "--www", str(www),
+                          "--running", "vrt_49_2", "--in-use-by", "10.0.0.5", "--start-ms", "10", "--stop-ms", "10"],
+                         stdout=subprocess.PIPE, text=True)
+    try:
+        base = f"http://127.0.0.1:{re.search(r':(\d+)/', p.stdout.readline()).group(1)}/"
+        apps = {app["name"]: app for app in request_json(base + "apps")[1]["apps"]}
+        assert apps["vrt_49_2"]["state"] == "running" and apps["vrt_49_2"]["user"] == "10.0.0.5"
+        assert request_json(base + "zsdr-web/info")[0] == 503   # stopped
+        assert request_json(base + "apps/run", {"app": "zsdr_web", "force": False}, header=False)[0] == 403
+        status, body = request_json(base + "apps/run", {"app": "zsdr_web", "force": False})
+        assert (status, body["error"], body["user"]) == (409, "in use", "10.0.0.5")
+        assert request_json(base + "apps/run", {"app": "zsdr_web", "force": True})[0] == 202
+        deadline = time.time() + MULTIAPP_START_WAIT_S
+        while request_json(base + "zsdr-web/info")[0] != 200 and time.time() < deadline:
+            time.sleep(0.05)
+        assert request_json(base + "zsdr-web/info")[0] == 200
+        assert {app["name"]: app["state"] for app in request_json(base + "apps")[1]["apps"]}["vrt_49_2"] == "stopped"
+    finally:
+        p.terminate()
+        p.wait(5)

@@ -80,6 +80,9 @@ public:
     void setBandTip(const QString &text);
     // Measures frame interval and draw time of the window (QQuickWindow) from now on.
     Q_INVOKABLE void attachWindow(QObject *window);
+    // App > Exit: stops the app of the board and goes back to the list of apps (zsdr_exit_app of loader.js); on the
+    // standalone firmware, which has no list, the page starts again.
+    Q_INVOKABLE void exitApp();
     // The named, visible items of the window as a JSON array of {name, x, y, width, height} in window pixels (the
     // test hook window.zsdr.qt_layout()).
     QString layoutJson() const;

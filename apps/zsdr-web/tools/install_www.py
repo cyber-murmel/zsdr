@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Copy the web app to a target directory (the stick's /www) and write .gz next to the compressible
-files, keeping the originals: Zephyr's HTTP_SERVER_COMPRESSION serves foo.js.gz by Accept-Encoding."""
+"""Copy the web app to the folder zsdr-web of a target directory (the www folder of the flash or the stick, where
+apps/multiapp serves /zsdr-web/ from) and write .gz next to the compressible files, keeping the originals: Zephyr's
+HTTP_SERVER_COMPRESSION serves foo.js.gz by Accept-Encoding. With --standalone the files go into the target
+directory itself, which the firmware apps/zsdr-web serves at /."""
 import argparse
 import gzip
 import shutil
@@ -33,8 +35,10 @@ def install(src, dst):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("target", help="directory to write, e.g. /run/media/USB/www")
+    ap.add_argument("target", help="the www directory to write into, e.g. /run/media/USB/www")
+    ap.add_argument("--standalone", action="store_true", help="write into the target itself, for apps/zsdr-web")
     ap.add_argument("--www", default=str(Path(__file__).resolve().parents[3] / "web" / "zsdr-qt" / "dist"))
     a = ap.parse_args()
-    for p in install(a.www, a.target):
+    target = Path(a.target) if a.standalone else Path(a.target) / "zsdr-web"
+    for p in install(a.www, target):
         print(p)

@@ -6,6 +6,8 @@ synthetic complex tone in noise as VRT 49.2 packets, paced in real time (needs `
   mock_server.py [--port 8080] [--www DIR] [--rate 1250000] [--tone 125000] [--burst -200000]
                 [--pkt-bytes 1360] [--pkts-per-msg 3] [--restart-ms 0] [--loss-percent 0] [--freeze-after-s S]
                 [--clock-ppm P] [--refuse-tune] [--bad-every N]
+                [--multiapp [--running APP] [--in-use-by WHO] [--drive-busy] [--fail-start]
+                 [--start-ms N] [--stop-ms N]]
 
 Control (text JSON): tune, rate, gain, start, stop. Each setting change bumps the settings epoch, answers
 {"op":"ack","epoch":N} and sends a context packet carrying it. A context also goes out at connect and
@@ -23,7 +25,11 @@ connections are fine.
 by: stream time falls behind wall time by P microseconds per second, as with the crystal drift of a real board
 (use a large P to see it in seconds). --refuse-tune answers every tune with an
 err, like a board that cannot reach the frequency. --bad-every N ends every Nth data message with two stray bytes
-(a mis-sized message: its packets are good, the message does not end on a packet boundary)."""
+(a mis-sized message: its packets are good, the message does not end on a packet boundary).
+
+--multiapp plays the web build of apps/multiapp (mock_apps.py) in place of the standalone firmware apps/zsdr-web: the
+list of apps at /, /apps with run and stop, the page at /zsdr-web/ with /zsdr-web/info and /zsdr-web/iq (the
+stream above, while the app zsdr_web runs). Without it the page is at / with /info and /iq and there is no /apps."""
 import argparse
 import asyncio
 import json
@@ -39,6 +45,7 @@ from websockets.datastructures import Headers
 from websockets.http11 import Response
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import mock_apps  # noqa: E402
 import vrt_build  # noqa: E402
 
 RATES = [640000, 800000, 1000000, 1250000, 1600000, 2000000, 2500000, 3200000, 4000000, 5000000, 8000000, 10000000, 16000000, 20000000, 40000000]
@@ -287,8 +294,13 @@ def make_handlers(a):
 
 async def main(a, ready=None):
     http, iq = make_handlers(a)
-    async with serve(iq, a.host, a.port, process_request=http, max_size=1 << 16, compression=None) as srv:
+    host, port = (a.host, a.port) if not a.multiapp else ("127.0.0.1", 0)   # the router takes the public port
+    async with serve(iq, host, port, process_request=http, max_size=1 << 16, compression=None) as srv:
         port = srv.sockets[0].getsockname()[1]
+        if a.multiapp:
+            board = mock_apps.AppBoard(a, a.www, lambda: info(a))
+            router = await board.serve(a.host, a.port, port)
+            port = router.sockets[0].getsockname()[1]
         print(f"mock board on http://{a.host}:{port}/", flush=True)
         if ready:
             ready(port)
@@ -311,6 +323,13 @@ def parser():
     p.add_argument("--clock-ppm", type=float, default=0.0, help="time stamps run this many ppm slow against wall time")
     p.add_argument("--bad-every", type=int, default=0, help="end every Nth data message with two stray bytes")
     p.add_argument("--refuse-tune", action="store_true", help="answer every tune with an err")
+    p.add_argument("--multiapp", action="store_true", help="play the web build of apps/multiapp (list, /apps, /zsdr-web/)")
+    p.add_argument("--running", choices=[name for name, _, _ in mock_apps.APPS], help="multiapp: this app runs at the start")
+    p.add_argument("--in-use-by", help="multiapp: the running app is in use by a client of this address")
+    p.add_argument("--drive-busy", action="store_true", help="multiapp: run and stop answer 409 busy, force or not")
+    p.add_argument("--fail-start", action="store_true", help="multiapp: a start ends stopped, with an error")
+    p.add_argument("--start-ms", type=int, default=300, help="multiapp: a start takes this long")
+    p.add_argument("--stop-ms", type=int, default=100, help="multiapp: a stop takes this long")
     return p
 
 

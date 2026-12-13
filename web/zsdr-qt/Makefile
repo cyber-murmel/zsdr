@@ -9,7 +9,7 @@ CORE := ../zsdr-core
 QT_CMAKE ?= qt-cmake
 BUILD := build
 QT_FILES := zsdr_qt.js zsdr_qt.wasm qtloader.js
-WWW_FILES := www/index.html www/loader.js www/loading_screen.js
+WWW_FILES := www/index.html www/loader.js www/loading_screen.js www/app_list.js
 CORE_FILES := zsdr_core.wasm dsp_worker.js rx_worker.js gpu_check.js
 SOURCES := CMakeLists.txt $(wildcard src/* qml/* shaders/*)
 

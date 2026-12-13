@@ -28,6 +28,21 @@ Window {
         anchors.fill: parent
         spacing: 0
 
+        MenuBar {
+            objectName: "menuBar"
+            Layout.fillWidth: true
+
+            Menu {
+                objectName: "appMenu"
+                title: qsTr("&App")
+
+                MenuItem {
+                    objectName: "exitItem"
+                    text: qsTr("E&xit")
+                    onTriggered: Bridge.exitApp()
+                }
+            }
+        }
         RowLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true

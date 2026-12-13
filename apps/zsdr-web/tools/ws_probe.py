@@ -3,7 +3,8 @@
 """Probe the zsdr-web /iq stream: set rate, tune, gain, start; count messages, bytes, delivered rate,
 stream counter gaps, VRT trailer loss flags and context packets for N seconds.
 
-  ws_probe.py ws://HOST/iq [SECS] [RATE_SPS]
+  ws_probe.py ws://HOST/zsdr-web/iq [SECS] [RATE_SPS]    (apps/multiapp; the app must run)
+  ws_probe.py ws://HOST/iq [SECS] [RATE_SPS]             (the firmware apps/zsdr-web)
 
 The last output line is the summary (bench scripts take it with tail -1). New fields are appended at its end:
   packets N gapat [[idx, sec], ...] lossat [[idx, sec], ...]   (first 10 each; idx counts data packets, sec since the first one)."""
@@ -29,14 +30,16 @@ def vrt_packets(msg):
 
 
 def normalize_url(url):
-    """http://host/ or host -> ws://host/iq; ws:// URLs pass."""
+    """http://host/ or host -> ws://host/iq, http://host/zsdr-web/ -> ws://host/zsdr-web/iq (the iq of the page's
+    directory); a ws:// URL of a file passes."""
     if url.startswith("http://"):
         url = "ws://" + url[7:]
     elif "://" not in url:
         url = "ws://" + url
-    if "/" not in url.split("://", 1)[1].rstrip("/"):
-        url = url.rstrip("/") + "/iq"
-    return url
+    path = url.split("://", 1)[1].partition("/")[2]
+    if path == "":
+        return url.rstrip("/") + "/iq"
+    return url + "iq" if path.endswith("/") else url
 
 
 async def probe_async(url, secs=10, rate=2000000, hz=2437000000, log=None):

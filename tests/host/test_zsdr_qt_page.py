@@ -17,6 +17,8 @@ import struct
 import subprocess
 import sys
 import threading
+import time
+import urllib.request
 import zlib
 
 import pytest
@@ -46,7 +48,8 @@ X_AXIS_HEIGHT_PX = 22
 PLOT_LEFT_PX = MARGIN_PX + Y_AXIS_WIDTH_PX
 PLOT_WIDTH_PX = VIEWPORT["width"] - MARGIN_PX - PLOT_LEFT_PX - DOCK_WIDTH_PX
 SPECTRUM_HEIGHT_PX = 200
-SPECTRUM_TOP_PX = MARGIN_PX
+MENU_BAR_HEIGHT_PX = 43   # the menu bar and the spacing below it, measured in the layout
+SPECTRUM_TOP_PX = MARGIN_PX + MENU_BAR_HEIGHT_PX
 WATERFALL_TOP_PX = SPECTRUM_TOP_PX + SPECTRUM_HEIGHT_PX
 WATERFALL_ROWS_PX = 90   # of its pixel rows: one history row per pixel row, ROWS_WANTED rows have arrived
 TONE_COLUMN_TOLERANCE_PX = 6
@@ -103,6 +106,19 @@ def browser():
         chromium.close()
 
 
+APP_LIST_PROBE_PATH = "/apps"
+
+
+def is_standalone_probe(msg):
+    """The standalone firmware has no app list: the page's probe of /apps ends in a 404 that Chrome logs."""
+    return msg.location.get("url", "").endswith(APP_LIST_PROBE_PATH) and "404" in msg.text
+
+
+def record_console_errors(page, errors):
+    page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" and not is_standalone_probe(msg) else None)
+    page.on("pageerror", lambda exc: errors.append(str(exc)))
+
+
 @pytest.fixture(scope="module")
 def open_page(browser):
     """open_page(url, keep=False, init_script=None) -> (page, console errors); a page closes with its test unless it
@@ -119,8 +135,7 @@ def open_page(browser):
         pages.append(page)
         if keep:
             kept.append(page)
-        page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
-        page.on("pageerror", lambda exc: errors.append(str(exc)))
+        record_console_errors(page, errors)
         page.goto(url)
         return page, errors
 
@@ -1148,13 +1163,14 @@ def assert_nothing_follows_the_failure(page):
 def test_a_download_that_breaks_off_leaves_the_loading_screen_with_the_error(mock_url, dist, browser):
     page = browser.new_page(viewport=VIEWPORT)
     try:
-        broken = (dist / "zsdr_qt.wasm").read_bytes()[:BROKEN_DOWNLOAD_BYTES]
+        wasm = (dist / "zsdr_qt.wasm").read_bytes()
+        broken = wasm[:BROKEN_DOWNLOAD_BYTES]
         page.route("**/zsdr_qt.wasm", lambda route: route.fulfill(body=broken, headers={"Content-Type": "application/wasm"}))
         page.goto(mock_url)
         page.wait_for_function("window.zsdr && window.zsdr.qt_failed", timeout=LOAD_TIMEOUT_MS)
         assert_the_loading_screen_shows_the_failure(page, "Cannot start: WebAssembly.compileStreaming()")
         assert page.locator("#loading-log .error", has_text="Cannot start:").count() == 1   # reported once
-        assert "download incomplete: 0.1 of 20.8 MB" in page.locator("#loading-log").text_content()
+        assert f"download incomplete: 0.1 of {len(wasm) / 1e6:.1f} MB" in page.locator("#loading-log").text_content()
     finally:
         page.close()
 
@@ -1453,8 +1469,7 @@ REPLACE_CALLS_PER_EVENT_MAX = 2
 def test_the_hash_is_written_once_per_event_and_a_refused_write_does_not_kill_the_page(mock_url, browser):
     page = browser.new_page(viewport=VIEWPORT)
     errors = []
-    page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
-    page.on("pageerror", lambda exc: errors.append(str(exc)))
+    record_console_errors(page, errors)
     try:
         page.add_init_script(REPLACE_STATE_LIMITED % REPLACE_CALLS_AT_START_MAX)
         page.goto(mock_url)
@@ -1897,6 +1912,9 @@ def test_dragging_a_header_to_the_other_area_moves_the_panel(mock_url, open_page
     assert errors == []
 
 
+DROP_PAST_MIDDLE = 0.55   # of the lower panel: past its middle, and above the status bar that covers the panel foot
+
+
 def panel_drop_point(page, panel, fy):
     item = item_box(page, f"dockPanel_{panel}")
     return item["x"] + item["width"] / 2, item["y"] + item["height"] * fy
@@ -1906,7 +1924,7 @@ def test_a_drag_within_a_stacked_area_reorders_only_past_the_other_panel(mock_ur
     page, errors = open_with_panels(open_page, mock_url)
     drag_header(page, "radio", *panel_drop_point(page, "radio", 0.8))   # still over itself
     assert item_box(page, "dockPanel_radio")["y"] < item_box(page, "dockPanel_view")["y"]
-    drag_header(page, "radio", *panel_drop_point(page, "view", 0.6))
+    drag_header(page, "radio", *panel_drop_point(page, "view", DROP_PAST_MIDDLE))
     assert item_box(page, "dockPanel_view")["y"] < item_box(page, "dockPanel_radio")["y"]
     assert errors == []
 
@@ -1943,3 +1961,178 @@ def test_hiding_a_side_gives_the_plots_its_width_and_the_strip_brings_it_back(mo
     wait_for_item(page, "dockPanel_radio")
     assert item_box(page, "plots")["width"] == before
     assert errors == []
+
+
+# The page as the web build of apps/multiapp serves it: the app list at /, the page at /zsdr-web/, the menu App > Exit.
+
+PAGE_PATH = "zsdr-web/"
+OTHER_USER = "10.0.0.5"
+MENU_ITEM_WAIT_MS = 10000
+EXIT_WAIT_MS = 20000
+APP_STATE_TRIES = 60
+APP_STATE_WAIT_S = 0.25
+
+
+def app_state(base_url, name):
+    """The entry of an app in the board's /apps."""
+    with urllib.request.urlopen(base_url + "apps", timeout=5) as response:
+        return next(app for app in json.load(response)["apps"] if app["name"] == name)
+
+
+def wait_for_app_state(base_url, name, state):
+    for _ in range(APP_STATE_TRIES):
+        entry = app_state(base_url, name)
+        if entry["state"] == state:
+            return entry
+        time.sleep(APP_STATE_WAIT_S)
+    raise AssertionError(f"{name} is {entry['state']}, not {state}")
+
+
+def open_page_rows(open_page, url):
+    page, errors = open_page(url)
+    page.wait_for_function(f"window.zsdr && window.zsdr.qt_rows >= {ROWS_WANTED}", timeout=LOAD_TIMEOUT_MS)
+    return page, errors
+
+
+def open_app_menu_by_mouse(page):
+    bar = item_box(page, "menuBar")
+    page.mouse.click(*canvas_point(page, bar, 0.02))   # the first menu title, "App", at the left end of the bar
+    wait_for_item(page, "exitItem")
+
+
+def choose_exit_by_mouse(page):
+    open_app_menu_by_mouse(page)
+    page.mouse.click(*canvas_point(page, item_box(page, "exitItem")))
+
+
+def choose_exit_by_keyboard(page):
+    page.keyboard.press("Alt+a")   # the mnemonic of "&App"
+    wait_for_item(page, "exitItem")
+    page.keyboard.press("ArrowDown")
+    page.keyboard.press("Enter")
+
+
+def test_the_menu_bar_has_one_menu_with_exit_and_leaves_the_layout_alone(dist, open_page):
+    with mock_board(dist, "--multiapp", "--running", "zsdr_web") as base_url:
+        page, errors = open_page_rows(open_page, base_url + PAGE_PATH)
+        bar = item_box(page, "menuBar")
+        assert (bar["x"], bar["y"], bar["width"]) == (0, 0, VIEWPORT["width"])
+        assert item_box(page, "spectrum")["y"] == bar["height"] + MARGIN_PX
+        open_app_menu_by_mouse(page)
+        assert item_box(page, "exitItem")["y"] >= bar["height"]   # the menu opens below the bar, over the plots
+        assert item_box(page, "dockPanel_radio")["x"] >= item_box(page, "spectrum")["x"] + item_box(page, "spectrum")["width"]
+        assert errors == []
+
+
+@pytest.mark.parametrize("choose_exit", [choose_exit_by_mouse, choose_exit_by_keyboard], ids=["mouse", "keyboard"])
+def test_exit_stops_the_app_and_lands_on_the_app_list(dist, open_page, choose_exit):
+    with mock_board(dist, "--multiapp", "--running", "zsdr_web") as base_url:
+        page, errors = open_page_rows(open_page, base_url + PAGE_PATH)
+        choose_exit(page)
+        page.wait_for_url(base_url, timeout=EXIT_WAIT_MS)
+        assert wait_for_app_state(base_url, "zsdr_web", "stopped")["in_use"] is False
+        assert page.locator("body").text_content().count("zsdr_web") > 0   # the list of apps
+        assert errors == []
+
+
+def test_a_refused_stop_is_shown_and_the_page_goes_on(dist, open_page):
+    with mock_board(dist, "--multiapp", "--running", "zsdr_web", "--drive-busy") as base_url:
+        page, errors = open_page_rows(open_page, base_url + PAGE_PATH)
+        choose_exit_by_mouse(page)
+        page.wait_for_function("window.zsdr.qt_status.includes('Exit')", timeout=EXIT_WAIT_MS)
+        assert page.url.split("#")[0] == base_url + PAGE_PATH + "index.html"   # not on the list
+        assert "busy" in page.evaluate("window.zsdr.qt_status")
+        assert app_state(base_url, "zsdr_web")["state"] == "running"
+        rows_before = page.evaluate("window.zsdr.qt_rows")
+        page.wait_for_function(f"window.zsdr.qt_rows > {rows_before}", timeout=LOAD_TIMEOUT_MS)   # the stream came back
+        assert page.evaluate("window.zsdr.qt_status").startswith("Exit:")   # and the reason stays
+
+
+def test_a_bookmark_to_the_page_starts_the_stopped_app(dist, open_page):
+    with mock_board(dist, "--multiapp") as base_url:
+        assert app_state(base_url, "zsdr_web")["state"] == "stopped"
+        page, errors = open_page_rows(open_page, base_url + PAGE_PATH)
+        assert app_state(base_url, "zsdr_web")["state"] == "running"
+        assert page.locator("#loading-back").is_hidden()
+        assert errors == []
+
+
+def test_the_page_asks_before_it_takes_the_board_from_another_app_and_goes_on_with_a_yes(dist, open_page):
+    questions = []
+    with mock_board(dist, "--multiapp", "--running", "vrt_49_2", "--in-use-by", OTHER_USER) as base_url:
+        page, errors = open_page(base_url + PAGE_PATH)
+        page.on("dialog", lambda dialog: (questions.append(dialog.message), dialog.accept()))
+        page.wait_for_function(f"window.zsdr && window.zsdr.qt_rows >= {ROWS_WANTED}", timeout=LOAD_TIMEOUT_MS)
+        assert len(questions) == 1 and OTHER_USER in questions[0] and "vrt_49_2" in questions[0]
+        assert app_state(base_url, "zsdr_web")["state"] == "running"
+        assert app_state(base_url, "vrt_49_2")["state"] == "stopped"
+        assert [error for error in errors if "409" not in error] == []   # the refusal that the question follows
+
+
+def test_a_no_to_the_question_leaves_the_other_app_alone_and_offers_the_way_back(dist, open_page):
+    questions = []
+    with mock_board(dist, "--multiapp", "--running", "vrt_49_2", "--in-use-by", OTHER_USER) as base_url:
+        page, errors = open_page(base_url + PAGE_PATH)
+        page.on("dialog", lambda dialog: (questions.append(dialog.message), dialog.dismiss()))
+        page.wait_for_selector("#loading-back:visible", timeout=LOAD_TIMEOUT_MS)
+        assert len(questions) == 1
+        assert app_state(base_url, "vrt_49_2")["state"] == "running"
+        assert app_state(base_url, "zsdr_web")["state"] == "stopped"
+        assert page.locator("#loading-step").text_content() == "Failed"
+        assert OTHER_USER in page.locator("#status-message").text_content()
+        page.locator("#loading-back").click()
+        page.wait_for_url(base_url, timeout=EXIT_WAIT_MS)
+
+
+def test_an_app_that_fails_to_start_leaves_the_loading_screen_with_the_link(dist, open_page):
+    with mock_board(dist, "--multiapp", "--fail-start") as base_url:
+        page, errors = open_page(base_url + PAGE_PATH)
+        page.wait_for_selector("#loading-back:visible", timeout=LOAD_TIMEOUT_MS)
+        assert page.locator("#loading-back").get_attribute("href") == "/"
+        assert page.locator("#loading-back").text_content() == "Back to the apps"
+        assert "out of memory" in page.locator("#status-message").text_content()
+
+
+def test_a_failed_load_has_no_link_where_there_is_no_app_list(dist, mock_url, browser):
+    page = browser.new_page(viewport=VIEWPORT)
+    try:
+        page.route("**/zsdr_qt.wasm", lambda route: route.fulfill(status=404))
+        page.goto(mock_url)
+        page.wait_for_function("window.zsdr && window.zsdr.qt_failed", timeout=LOAD_TIMEOUT_MS)
+        page.wait_for_timeout(APP_LIST_SETTLE_MS)
+        assert page.locator("#loading-step").text_content() == "Failed"
+        assert page.locator("#loading-back").is_hidden()
+    finally:
+        page.close()
+
+
+def test_a_failed_load_next_to_an_app_list_has_the_link(dist, browser):
+    with mock_board(dist, "--multiapp", "--running", "zsdr_web") as base_url:
+        page = browser.new_page(viewport=VIEWPORT)
+        try:
+            page.route("**/zsdr_qt.wasm", lambda route: route.fulfill(status=404))
+            page.goto(base_url + PAGE_PATH)
+            page.wait_for_selector("#loading-back:visible", timeout=LOAD_TIMEOUT_MS)
+        finally:
+            page.close()
+
+
+APP_LIST_SETTLE_MS = 1500   # the probe of /apps answers well within this; the link must still be hidden after it
+
+
+def test_exit_on_the_standalone_firmware_reloads_the_page(mock_url, open_page):
+    page, errors = open_running(open_page, mock_url)
+    page.evaluate("window.marker_of_the_first_load = true")
+    choose_exit_by_mouse(page)
+    page.wait_for_function(f"window.marker_of_the_first_load === undefined && window.zsdr && window.zsdr.qt_rows >= {ROWS_WANTED}",
+                           timeout=LOAD_TIMEOUT_MS)
+    assert page.url.split("#")[0] == mock_url
+    assert errors == []
+
+
+def test_the_page_works_below_the_standalone_root_too(dist, open_page):
+    """The relative /info and /iq: the page at /zsdr-web/index.html reads the same stream as at /zsdr-web/."""
+    with mock_board(dist, "--multiapp", "--running", "zsdr_web") as base_url:
+        page, errors = open_page_rows(open_page, base_url + PAGE_PATH + "index.html")
+        assert page.evaluate("window.zsdr.info.board") == "zsdr-web-mock"
+        assert errors == []

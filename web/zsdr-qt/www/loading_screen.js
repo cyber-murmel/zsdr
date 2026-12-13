@@ -62,9 +62,18 @@ export function hide() {
 
 // The screen stays, the bar goes, the reason is in the log.
 export function show_failure(text) {
+  state.visible = true;   // a start that fails after the app has drawn its first frame still brings the screen back
+  element("loading").hidden = false;
   element("loading").dataset.failed = "true";
   state.step = "Failed";
   element("loading-step").textContent = "Failed";
   element("loading-bar").hidden = true;
   log_error(text);
+}
+
+// A plain link out of the failed screen, to the list of apps: the menu bar of the page is not there to leave by.
+export function show_back_link(href) {
+  const link = element("loading-back");
+  link.href = href;
+  link.hidden = false;
 }

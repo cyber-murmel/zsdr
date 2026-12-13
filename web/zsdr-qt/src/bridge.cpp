@@ -270,6 +270,11 @@ void Bridge::command(const QString &target, const QJsonObject &message)
     val::global("zsdr_command")(target.toStdString(), parsed);
 }
 
+void Bridge::exitApp()
+{
+    val::global("zsdr_exit_app")();
+}
+
 void Bridge::sendToBoard(const QJsonObject &message)
 {
     command("rx", QJsonObject{{"cmd", "send"}, {"message", message}});

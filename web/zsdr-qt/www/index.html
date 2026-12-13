@@ -13,7 +13,8 @@
       #screen { width: 100%; height: 100%; isolation: isolate; }   /* Qt's windows stay under #loading */
       #loading { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center;
         justify-content: center; gap: 10px; padding: 12px; box-sizing: border-box; background: #101820; }
-      #loading[hidden], #loading-bar[hidden] { display: none; }
+      #loading[hidden], #loading-bar[hidden], #loading-back[hidden] { display: none; }
+      #loading-back { color: #8cf; }
       #loading h1 { margin: 0; font-size: 28px; font-weight: 600; letter-spacing: 2px; }
       #loading-bar { display: flex; align-items: center; gap: 10px; width: min(420px, 100%); }
       #loading-progress { flex: 1; min-width: 0; height: 10px; }
@@ -44,6 +45,7 @@
           <span id="loading-percent"></span>
         </div>
         <div id="loading-log" role="log"></div>
+        <a id="loading-back" href="/" hidden>Back to the apps</a>
       </div>
     </div>
     <script>
