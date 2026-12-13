@@ -153,6 +153,14 @@ ZTEST(flrc_phy, test_cfg_check)
 	cfg.sync_tol = 7;
 	cfg.sync[0].len = 4;
 	zassert_equal(flrc_phy_cfg_check(&cfg), -EINVAL);
+	/* the ingest ring is at most 2^28 samples */
+	flrc_phy_cfg_default(&cfg, FLRC_PHY_MODE_GFSK, 250000U);
+	cfg.ring_samples = 1U << 28;
+	zassert_equal(flrc_phy_cfg_check(&cfg), 0);
+	cfg.ring_samples = (1U << 28) + 1U;
+	zassert_equal(flrc_phy_cfg_check(&cfg), -EINVAL);
+	cfg.ring_samples = 0xFFFFFFFFU;
+	zassert_equal(flrc_phy_cfg_check(&cfg), -EINVAL);
 	/* FLRC with the sync word off keeps the 21 bit marker */
 	flrc_phy_cfg_default(&cfg, FLRC_PHY_MODE_FLRC, 1300000U);
 	cfg.sync[0].len = 0;
@@ -173,6 +181,10 @@ struct scen {
 	double amp;       /* signal amplitude, 0: AMP */
 	uint8_t slen;     /* sync word bytes, 0: the default word, SYNC_OFF: none (FLRC) */
 	uint8_t sw[5];
+	/* a second sync word of the receiver (slot 1; slot 0 with swap, the transmitter's then in slot 1) */
+	uint8_t xlen;
+	uint8_t xw[5];
+	bool swap;
 };
 
 #define SYNC_OFF 0xFFU
@@ -198,6 +210,13 @@ static struct flrc_phy_cfg rx_cfg(const struct scen *s)
 		cfg.sync[0].len = s->slen;
 		memcpy(cfg.sync[0].word, s->sw, 5);
 	}
+	if (s->xlen != 0U) {
+		struct flrc_phy_sync x = {.len = s->xlen};
+
+		memcpy(x.word, s->xw, 5);
+		cfg.sync[1] = s->swap ? cfg.sync[0] : x;
+		cfg.sync[0] = s->swap ? x : cfg.sync[0];
+	}
 	return cfg;
 }
 
@@ -205,7 +224,12 @@ static struct flrc_phy_cfg rx_cfg(const struct scen *s)
 static void render(const struct scen *s, const uint8_t *payload)
 {
 	struct flrc_phy_cfg cfg = rx_cfg(s);
-	int nb = flrc_phy_air_bits(&cfg, payload, s->len, txbits, sizeof(txbits));
+	int nb;
+
+	if (s->xlen != 0U && s->swap) { /* the transmitter sends the word the receiver has in slot 1 */
+		cfg.sync[0] = cfg.sync[1];
+	}
+	nb = flrc_phy_air_bits(&cfg, payload, s->len, txbits, sizeof(txbits));
 	struct gfsk_modx_cfg mc = {
 		.bit_rate_hz = s->rate,
 		.sample_rate_hz = (uint32_t)lrint(s->fs * (1.0 + s->ppm * 1e-6)),
@@ -620,6 +644,166 @@ ZTEST(flrc_phy, test_flrc_sync_pre)
 	run_variants(v, ARRAY_LEN(v), "flrc sync/pre");
 }
 
+/* ------------------------------------------------------------------ words the preamble can reproduce */
+
+#define GS(r, ...) .mode = FLRC_PHY_MODE_GFSK, .rate = (r), .fs = 4000000, .h = 0.5, .bt = 0.5, __VA_ARGS__
+
+/* The expected tolerances are those of flrc_phy_sync_tol(): (distance - 1) / 2 at most. */
+ZTEST(flrc_phy, test_sync_tol_values)
+{
+	static const struct {
+		uint8_t len, w[2];
+		uint8_t tol;
+	} v[] = {
+		{1, {0xD3}, 0}, {1, {0x55}, 0}, {1, {0xAA}, 0}, {2, {0x55, 0x57}, 0}, {1, {0x2D}, 1},
+	};
+
+	for (size_t i = 0; i < ARRAY_LEN(v); i++) {
+		struct flrc_phy_cfg cfg;
+
+		flrc_phy_cfg_default(&cfg, FLRC_PHY_MODE_GFSK, 500000U);
+		cfg.sync[0].len = v[i].len;
+		memcpy(cfg.sync[0].word, v[i].w, 2);
+		zassert_equal(flrc_phy_init(&rx, &cfg, memory, sizeof(memory), NULL, NULL), 0);
+		zassert_equal(flrc_phy_sync_tol(&rx, 0), v[i].tol, "word %zu: tol %u", i, flrc_phy_sync_tol(&rx, 0));
+		zassert_equal(flrc_phy_sync_tol(&rx, 1), 0U); /* an unused slot */
+		zassert_equal(flrc_phy_sync_tol(&rx, 9), 0U);
+	}
+}
+
+/* A sync word the preamble reproduces in the opposite phase: the true one comes 24 bits after the last
+ * look-alike (3 bytes of 0xAA behind 26 to 32 bits of preamble). */
+ZTEST(flrc_phy, test_sync_aaaaaa)
+{
+	for (unsigned int pre = 26; pre <= 32U; pre += 2U) {
+		for (unsigned int hdr = 0; hdr < 2U; hdr++) {
+			struct scen s = {GS(500000, .header = hdr != 0U, .crc = 2, .len = 20, .ebn0_db = 17,
+					   .slen = 3, .sw = {0xAA, 0xAA, 0xAA}, .pre = (uint8_t)pre)};
+			const uint8_t *p = test_payload(s.len, 90U + pre);
+			char what[48];
+
+			snprintf(what, sizeof(what), "aaaaaa pre %u hdr %u", pre, hdr);
+			expect_one(&s, receive(&s, p, 0), p, what);
+			zassert_equal(rx.stats.syncs, 1U, "%s: %u syncs", what, rx.stats.syncs);
+		}
+	}
+}
+
+/* Header or payload bits that continue the alternation after the word 0x55: the frame must not start late. */
+ZTEST(flrc_phy, test_sync_55_continued)
+{
+	static const uint8_t len[] = {64, 100, 20, 127};
+
+	for (size_t i = 0; i < ARRAY_LEN(len); i++) { /* header bits 0, 1 for lengths 64 to 127 */
+		struct scen s = {GS(500000, .header = true, .crc = 2, .len = len[i], .ebn0_db = 20, .slen = 1,
+				   .sw = {0x55})};
+		const uint8_t *p = test_payload(s.len, 100U + (unsigned int)i);
+		char what[48];
+
+		snprintf(what, sizeof(what), "55 hdr len %u", len[i]);
+		expect_one(&s, receive(&s, p, 0), p, what);
+		zassert_equal(rx.stats.syncs, 1U, "%s: %u syncs", what, rx.stats.syncs);
+	}
+	for (unsigned int first = 0; first < 3U; first++) { /* no header: the first byte 0x55, 0x7F, 0x2A */
+		static const uint8_t b[] = {0x55, 0x7F, 0x2A};
+		struct scen s = {GS(500000, .crc = 2, .len = 20, .ebn0_db = 20, .slen = 1, .sw = {0x55})};
+		uint8_t p[20];
+		char what[48];
+
+		memcpy(p, test_payload(s.len, 110U + first), sizeof(p));
+		p[0] = b[first];
+		snprintf(what, sizeof(what), "55 no hdr first %02x", b[first]);
+		expect_one(&s, receive(&s, p, 0), p, what);
+	}
+	/* whitened header (the bits depend on the seed) */
+	for (size_t i = 0; i < 2U; i++) {
+		struct scen s = {GS(500000, .header = true, .whiten = true, .crc = 1, .len = len[i], .ebn0_db = 20,
+				   .slen = 1, .sw = {0x55})};
+		const uint8_t *p = test_payload(s.len, 120U + (unsigned int)i);
+
+		expect_one(&s, receive(&s, p, 0), p, "55 whitened");
+	}
+}
+
+/* An ambiguous slot does not block the others, and a word of the other slot is found in the same symbol. */
+ZTEST(flrc_phy, test_sync_two_slots)
+{
+	static const uint8_t dflt[4] = {0x2D, 0xD4, 0x2D, 0xD4};
+
+	for (unsigned int swap = 0; swap < 2U; swap++) {
+		for (unsigned int word = 0; word < 2U; word++) { /* send 0x55, or the default word */
+			struct scen s = {GS(500000, .header = true, .crc = 2, .len = 20, .ebn0_db = 20)};
+			const uint8_t *p = test_payload(s.len, 130U + word);
+			char what[48];
+
+			if (word == 0U) { /* the transmitter: 0x55 */
+				s.slen = 1;
+				s.sw[0] = 0x55;
+				s.xlen = 4;
+				memcpy(s.xw, dflt, 4);
+			} else { /* the transmitter: the default word; the receiver's other word is 0x55 */
+				s.slen = 4;
+				memcpy(s.sw, dflt, 4);
+				s.xlen = 1;
+				s.xw[0] = 0x55;
+			}
+			s.swap = swap != 0U; /* the 0x55 slot first or second */
+			snprintf(what, sizeof(what), "two slots swap %u word %u", swap, word);
+			expect_one(&s, receive(&s, p, 0), p, what);
+			zassert_equal(got[0].sync_slot, swap != 0U ? 1U : 0U, "%s: slot", what);
+		}
+	}
+}
+
+/* Near the preamble, at low SNR (Eb/N0 10 dB: many frames fail their CRC): the words the preamble comes
+ * close to must not start more frames than the bursts sent, out of noise and preamble, than the default
+ * word does. */
+ZTEST(flrc_phy, test_sync_false_rate)
+{
+	static const struct {
+		uint8_t len, w[4];
+	} words[] = {{4, {0x2D, 0xD4, 0x2D, 0xD4}}, {1, {0x55}}, {1, {0xD3}}, {1, {0xAA}}, {2, {0x55, 0x57}}};
+	unsigned int extra[ARRAY_LEN(words)];
+
+	for (size_t w = 0; w < ARRAY_LEN(words); w++) {
+		extra[w] = 0;
+		for (unsigned int k = 0; k < 8U; k++) {
+			struct scen s = {GS(500000, .header = true, .crc = 2, .len = 12, .ebn0_db = 10, .pre = 32)};
+			const uint8_t *p = test_payload(s.len, 140U + k);
+			struct flrc_phy_cfg cfg;
+
+			s.slen = words[w].len;
+			memcpy(s.sw, words[w].w, words[w].len);
+			cfg = rx_cfg(&s);
+			test_rng_seed(0x5151ULL + k);
+			render(&s, p);
+			zassert_equal(flrc_phy_init(&rx, &cfg, memory, sizeof(memory), NULL, NULL), 0);
+			(void)flrc_phy_decode_buffer(&rx, iq, n_samples, 0, got, ARRAY_LEN(got));
+			extra[w] += rx.stats.syncs > 1U ? rx.stats.syncs - 1U : 0U; /* syncs beyond the burst's own */
+		}
+	}
+	for (size_t w = 1; w < ARRAY_LEN(words); w++) {
+		zassert_true(extra[w] <= extra[0], "word %zu: %u extra syncs, default word %u", w, extra[w], extra[0]);
+	}
+}
+
+ZTEST(flrc_phy, test_fe_attach_checks)
+{
+	static int16_t ring_mem[16];
+	static struct flrc_phy_ring r;
+	struct flrc_phy_cfg cfg;
+
+	flrc_phy_cfg_default(&cfg, FLRC_PHY_MODE_GFSK, 500000U);
+	zassert_equal(flrc_phy_init(&rx, &cfg, memory, sizeof(memory), NULL, NULL), 0);
+	zassert_equal(flrc_phy_fe_attach(&rx, &r, ring_mem, 0U), -EINVAL);
+	zassert_equal(flrc_phy_fe_attach(&rx, &r, ring_mem, 3U), -EINVAL);
+	zassert_equal(flrc_phy_fe_attach(&rx, &r, ring_mem, 1U << 29), -EINVAL);
+	zassert_equal(flrc_phy_fe_attach(&rx, NULL, ring_mem, 8U), -EINVAL);
+	zassert_equal(flrc_phy_fe_attach(&rx, &r, NULL, 8U), -EINVAL);
+	zassert_equal(flrc_phy_fe_attach(&rx, &r, ring_mem, 8U), 0);
+	flrc_phy_fe_detach(&rx);
+}
+
 /* The timing loop's clock estimate (gfsk_d2_clock_ppm(): the mean of the loop's frequency term over the
  * frame, then a running average of 256 symbols) on a 127 byte frame: within 20% of the transmit clock
  * offset at 300 and 1000 ppm, near zero for none. The loop's frequency term is limited to 1465 ppm, which
@@ -754,7 +938,7 @@ ZTEST(flrc_phy, test_live_equals_feed)
 
 	/* 3: the producer's own ring, attached */
 	zassert_equal(flrc_phy_init(&rx, &cfg, memory, sizeof(memory), live_cb, NULL), 0);
-	flrc_phy_fe_attach(&rx, &ext, extring, 2048U);
+	zassert_equal(flrc_phy_fe_attach(&rx, &ext, extring, 2048U), 0);
 	live_run(&rx, true);
 	same_frames(2U, "attached");
 	flrc_phy_fe_detach(&rx);
@@ -779,6 +963,8 @@ ZTEST(flrc_phy, test_flush_restart)
 	test_rng_seed(42U);
 	render(&s, p);
 	zassert_equal(flrc_phy_init(&rx, &cfg, memory, sizeof(memory), NULL, NULL), 0);
+	uint32_t total = 0;
+
 	for (unsigned int round = 0; round < 3U; round++) {
 		size_t cut = n_samples * (round == 1U ? 55U : 100U) / 100U; /* round 1: cut inside the frame */
 		size_t nf;
@@ -787,12 +973,13 @@ ZTEST(flrc_phy, test_flush_restart)
 		flrc_phy_feed(&rx, iq, cut);
 		flrc_phy_flush(&rx);
 		nf = rx.stats.frames - frames0;
+		total += (uint32_t)nf;
 		if (round == 1U) {
 			zassert_true(nf <= 1U);
 		} else {
 			zassert_equal(nf, 1U, "round %u: %zu frames", round, nf);
 		}
 	}
-	zassert_equal(rx.stats.frames, 2U + (rx.stats.frames - 2U)); /* counters survive */
+	zassert_equal(rx.stats.frames, total, "counters survive the flushes"); /* what each round delivered */
 	zassert_true(rx.stats.frames >= 2U);
 }

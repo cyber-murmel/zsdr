@@ -126,7 +126,9 @@ enum gfsk_d2_det {
 /* The burst does not start with a clean alternating preamble (FLRC's is not, and the trigger may fire
  * inside the ramp): the offset is estimated from the pairs of differing bits, taken from the angle
  * between consecutive d (the offset cancels in it), the window extended until two pairs differ, and
- * the sum of all pairs kept when a third of the pairs differ (its noise is lowest). The clean
+ * the sum of all pairs kept when a third of the pairs differ (its noise is lowest). The extension ends
+ * at the latest when the framer has fitted the offset itself (gfsk_d2_refine_cfo()), so it does not
+ * run on into the frame. The clean
  * alternating preamble (default) always uses all pairs. */
 #define GFSK_D2_ACQ_MIXED 0x02U
 
@@ -150,7 +152,7 @@ struct gfsk_d2_cfg {
 			       * 10 dB above the filter output noise, so use 5 (a 9 dB threshold never fires there).
 			       * After acquisition a medium bandwidth timing loop settles the first 48 symbols
 			       * before the tracking one takes over. */
-	uint8_t acq_syms;     /* symbols of the acquisition: wide timing loop and CFO sum (0: 10) */
+	uint8_t acq_syms;     /* symbols of the acquisition: wide timing loop and CFO sum (0: 10, at most 127: more is clamped) */
 	uint16_t bl_acq_q12;  /* loop noise bandwidth x symbol time while acquiring, Q12 (0: 0.3) */
 	uint16_t bl_track_q12; /* ... while tracking, Q12 (0: 0.011) */
 };

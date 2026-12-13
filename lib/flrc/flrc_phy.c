@@ -29,7 +29,14 @@
 #define DEFAULT_DC_SHIFT 14U
 #define TAIL_SYMS     24U        /* silence flrc_phy_flush() pushes through */
 #define FLRC_RING_MAX (1UL << 28) /* samples of the ring at most: 4 bytes a sample stay below 2^30 */
-#define AMBIG_WAIT    3U         /* symbols behind a match to an ambiguous sync word before it is taken */
+#define AMBIG_WAIT    3U         /* bits behind the newest candidate before they are judged, without a header */
+#define CAND_WAIT_MAX 58U        /* ... at most: the bits come from the 64 bit history, which the earliest also needs */
+
+static inline void cand_clear(struct flrc_phy *rx)
+{
+	rx->ncand = 0;
+	rx->rec = false;
+}
 
 /* ------------------------------------------------------------------ framing primitives */
 
@@ -373,8 +380,8 @@ static void build_pattern(struct flrc_phy *rx, unsigned int slot, const struct f
  * would allow, and the framer would take garbage for the frame while the true word goes by. This is the
  * smallest Hamming distance between the slot's pattern and every window of the preamble followed by the
  * sync word that ends before the true one (so also the windows that hold the end of the preamble and the
- * start of the word). The effective tolerance is one less (see flrc_phy_sync_tol()); at distance 0 the
- * word is ambiguous (the preamble goes on into it) and the framer takes the last match of the run.
+ * start of the word). The effective tolerance is at most (distance - 1) / 2 (see flrc_phy_sync_tol());
+ * a word within cfg.sync_tol of it is near: its matches are candidates (see judge_cands()), not frames.
  */
 static unsigned int false_distance(const struct flrc_phy *rx, unsigned int slot)
 {
@@ -417,9 +424,13 @@ static void set_tol(struct flrc_phy *rx, unsigned int slot)
 {
 	unsigned int dist = false_distance(rx, slot), tol = rx->cfg.sync_tol;
 
-	rx->ambig[slot] = dist == 0U;
-	if (dist <= tol) {
-		tol = dist != 0U ? dist - 1U : 0U;
+	/* Noise has to flip more than half of the distance to a window of the preamble to take it for the word. */
+	rx->near[slot] = dist <= rx->cfg.sync_tol;
+	rx->near_any = rx->near_any || rx->near[slot];
+	if (dist == 0U) {
+		tol = 0U;
+	} else if (tol > (dist - 1U) / 2U) {
+		tol = (dist - 1U) / 2U;
 	}
 	rx->tol[slot] = (uint8_t)tol;
 }
@@ -430,6 +441,7 @@ static int setup_sync(struct flrc_phy *rx)
 	struct flrc_phy_sync none = {0};
 
 	gfsk_sync_init(&rx->sync);
+	rx->near_any = false;
 	for (unsigned int s = 0; s < FLRC_PHY_SYNC_SLOTS; s++) {
 		const struct flrc_phy_sync *sy = &rx->cfg.sync[s];
 
@@ -449,6 +461,16 @@ static int setup_sync(struct flrc_phy *rx)
 		if (gfsk_sync_set(&rx->sync, 0, rx->pat[0], rx->pat_len[0], rx->tol[0]) != 0) {
 			return -EINVAL;
 		}
+	}
+	/* The true word can end as late as the longest pattern behind the last candidate, then its header. */
+	{
+		unsigned int wait = rx->cfg.header ? (is_flrc(&rx->cfg) ? 16U : 9U) : AMBIG_WAIT, plen = 0;
+
+		for (unsigned int s = 0; s < FLRC_PHY_SYNC_SLOTS; s++) {
+			plen = rx->pat_len[s] > plen && (rx->cfg.sync[s].len != 0U || s == 0U) ? rx->pat_len[s] : plen;
+		}
+		wait += plen;
+		rx->cand_wait = (uint8_t)(wait > CAND_WAIT_MAX ? CAND_WAIT_MAX : wait);
 	}
 	return 0;
 }
@@ -575,42 +597,11 @@ void flrc_phy_reset(struct flrc_phy *rx)
 	rx->nin = 0;
 	rx->nstage = 0;
 	rx->state = FLRC_PHY_ST_SEARCH;
-	rx->cand_valid = false;
+	cand_clear(rx);
 	rx->drop_syms_acc = 0;
 	/* the consumer owns rd: what the producer has published so far is dropped */
 	__atomic_store_n(&r->rd, __atomic_load_n(&r->wr, __ATOMIC_ACQUIRE), __ATOMIC_RELEASE);
 	rx->drop_base = __atomic_load_n(&r->dropped, __ATOMIC_RELAXED);
-}
-
-static void frame_done(struct flrc_phy *rx, const struct gfsk_d2_sym *last)
-{
-	struct flrc_phy_frame *f = &rx->frame;
-	int32_t ppm = gfsk_d2_clock_ppm(&rx->d2);
-
-	f->crc_present = rx->crc_w != 0U;
-	f->crc_rx = rx->crc_rx;
-	f->crc_calc = rx->crc_reg;
-	f->crc_ok = !f->crc_present || f->crc_rx == f->crc_calc;
-	f->power_cdb = rx->power_cdb;
-	f->cfo_hz = gfsk_d2_cfo_hz(&rx->d2);
-	f->clock_ppm = ppm;
-	/* the transmitter's bits are longer by ppm: its rate is lower by that (rounded to the nearest Hz) */
-	f->rate_hz = (uint32_t)(((uint64_t)rx->cfg.rate_hz * 1000000U + (uint64_t)(1000000 + ppm) / 2U) /
-				(uint64_t)(1000000 + ppm));
-	f->end_sample = (rx->nin & ~0xFFFFFFFFULL) | last->t;
-	if (f->end_sample > rx->nin) {
-		f->end_sample -= 1ULL << 32;
-	}
-	rx->stats.frames++;
-	if (!f->crc_ok) {
-		rx->stats.crc_bad++;
-	}
-	rx->state = FLRC_PHY_ST_SEARCH;
-	rx->cand_valid = false;
-	gfsk_sync_reset(&rx->sync);
-	if (rx->cb != NULL) {
-		rx->cb(f, rx->user);
-	}
 }
 
 FLRC_HOT(crc_feed) static void crc_feed(struct flrc_phy *rx, unsigned int bit)
@@ -700,18 +691,44 @@ static void refine_cfo(struct flrc_phy *rx, unsigned int slot, uint32_t lag)
 	}
 }
 
-static void start_frame(struct flrc_phy *rx, const struct gfsk_sync_match *m, const struct gfsk_d2_sym *cur)
+/* The report of a finished frame (CRC good or not); @p t is the stamp of its last bit. */
+static void deliver(struct flrc_phy *rx, uint32_t t)
 {
 	struct flrc_phy_frame *f = &rx->frame;
-	unsigned int plen = rx->pat_len[m->slot];
-	uint32_t lag = (uint32_t)(rx->sync.count - (m->bit_pos + plen));
+	int32_t ppm = gfsk_d2_clock_ppm(&rx->d2);
+
+	f->crc_present = rx->crc_w != 0U;
+	f->crc_rx = rx->crc_rx;
+	f->crc_calc = rx->crc_reg;
+	f->crc_ok = !f->crc_present || f->crc_rx == f->crc_calc;
+	f->power_cdb = rx->power_cdb;
+	f->cfo_hz = gfsk_d2_cfo_hz(&rx->d2);
+	f->clock_ppm = ppm;
+	/* the transmitter's bits are longer by ppm: its rate is lower by that (rounded to the nearest Hz) */
+	f->rate_hz = (uint32_t)(((uint64_t)rx->cfg.rate_hz * 1000000U + (uint64_t)(1000000 + ppm) / 2U) /
+				(uint64_t)(1000000 + ppm));
+	f->end_sample = (rx->nin & ~0xFFFFFFFFULL) | t;
+	if (f->end_sample > rx->nin) {
+		f->end_sample -= 1ULL << 32;
+	}
+	rx->stats.frames++;
+	if (!f->crc_ok) {
+		rx->stats.crc_bad++;
+	}
+	rx->state = FLRC_PHY_ST_SEARCH;
+	cand_clear(rx);
+	gfsk_sync_reset(&rx->sync);
+	if (rx->cb != NULL) {
+		rx->cb(f, rx->user);
+	}
+}
+
+/* The framer's state for a frame whose sync word ended as @p m says (the bits behind it come next). */
+static void begin_frame(struct flrc_phy *rx, const struct gfsk_sync_match *m)
+{
+	struct flrc_phy_frame *f = &rx->frame;
 	const struct flrc_phy_sync *sy = &rx->cfg.sync[m->slot];
 
-	rx->stats.syncs++;
-	if (lag > 63U) {
-		rx->stats.aborted++;
-		return;
-	}
 	memset(f, 0, sizeof(*f));
 	f->mode = rx->cfg.mode;
 	f->sync_slot = m->slot;
@@ -719,18 +736,6 @@ static void start_frame(struct flrc_phy *rx, const struct gfsk_sync_match *m, co
 	f->sync_sample = (rx->nin & ~0xFFFFFFFFULL) | m->t_end;
 	if (f->sync_sample > rx->nin) {
 		f->sync_sample -= 1ULL << 32;
-	}
-	/*
-	 * The acquisition's carrier offset estimate sums the products of d over about 20 symbols after the
-	 * trigger: a short AGC preamble (8 to 16 bits) ends inside them, and the marker's data biases the
-	 * sum by up to Rb / 8. The marker and sync word are known, so the offset left is fitted to them now
-	 * (gfsk_d2_refine_cfo(), data aided) and applied before the header is decoded. The tracking loop
-	 * does not follow the carrier: the offset stays what it is here until the next burst.
-	 */
-	refine_cfo(rx, m->slot, lag);
-	rx->power_cdb = gfsk_d2_power_db(&rx->d2);
-	if (rx->power_cdb != INT32_MIN) { /* no power stays no power */
-		rx->power_cdb += 602 * (int32_t)rx->cfg.in_shift; /* 6.02 dB per bit */
 	}
 	rx->slot = m->slot;
 	rx->n = 0;
@@ -756,18 +761,118 @@ static void start_frame(struct flrc_phy *rx, const struct gfsk_sync_match *m, co
 		f->len = rx->cfg.length;
 		rx->pay_bits = (uint16_t)(8U * rx->cfg.length);
 	}
-	/* The bits that came in while the search settled on the best of its run. */
-	for (uint32_t i = lag; i > 0U; i--) {
+}
+
+/* The record of the bits behind the earliest candidate, for decoding them from another candidate. */
+static void raw_put(struct flrc_phy *rx, unsigned int bit)
+{
+	unsigned int n = rx->raw_n;
+
+	if (n < FLRC_PHY_RAW_BITS) {
+		if ((n & 7U) == 0U) {
+			rx->raw[n >> 3] = 0;
+		}
+		rx->raw[n >> 3] |= (uint8_t)(bit << (7U - (n & 7U)));
+		rx->raw_n = (uint16_t)(n + 1U);
+	}
+}
+
+/* Decode the record from candidate @p j; true when a frame came out of it (rx holds it, CRC checked or not). */
+static bool replay(struct flrc_phy *rx, unsigned int j)
+{
+	begin_frame(rx, &rx->cand[j].m);
+	for (unsigned int i = rx->cand[j].off; i < rx->raw_n; i++) {
+		if (rx_bit(rx, (rx->raw[i >> 3] >> (7U - (i & 7U))) & 1U)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/*
+ * The first candidate's frame failed its CRC, or was cut off: the other candidates decode the record. The
+ * first with a good CRC is the frame; else the first candidate's own frame is reported (bad CRC) if it
+ * was complete. False when nothing is left to report.
+ */
+static bool resolve(struct flrc_phy *rx)
+{
+	bool ok = false;
+
+	for (unsigned int j = 1; j < rx->ncand && !ok; j++) {
+		ok = replay(rx, j) && rx->crc_rx == rx->crc_reg;
+	}
+	return ok || replay(rx, 0);
+}
+
+/* A frame is complete at @p t. A bad CRC with candidates left waits for the burst's end to try them. */
+static void frame_done(struct flrc_phy *rx, uint32_t t)
+{
+	if (rx->rec && rx->ncand > 1U && rx->crc_w != 0U && rx->crc_rx != rx->crc_reg) {
+		rx->state = FLRC_PHY_ST_ALT;
+		return;
+	}
+	deliver(rx, t);
+}
+
+/* The burst is over (or another begins) with a frame under way. */
+static void abort_frame(struct flrc_phy *rx, uint32_t t)
+{
+	if (rx->rec && rx->ncand > 1U && resolve(rx)) {
+		deliver(rx, t);
+		return;
+	}
+	rx->stats.aborted++;
+	rx->state = FLRC_PHY_ST_SEARCH;
+	cand_clear(rx);
+	gfsk_sync_reset(&rx->sync);
+}
+
+/*
+ * Start the frame behind match @p m (@p t: stamp of the symbol being processed). With candidates
+ * (rec) the bits from @p lag_e back (the earliest candidate's end) are recorded as well.
+ */
+static void start_frame(struct flrc_phy *rx, const struct gfsk_sync_match *m, uint32_t lag_e, uint32_t t)
+{
+	unsigned int plen = rx->pat_len[m->slot];
+	uint32_t lag = (uint32_t)(rx->sync.count - (m->bit_pos + plen));
+
+	rx->stats.syncs++;
+	if (lag > 63U) {
+		rx->stats.aborted++;
+		return;
+	}
+	if (lag_e < lag) {
+		lag_e = lag;
+	}
+	/*
+	 * The acquisition's carrier offset estimate sums the products of d over about 20 symbols after the
+	 * trigger: a short AGC preamble (8 to 16 bits) ends inside them, and the marker's data biases the
+	 * sum by up to Rb / 8. The marker and sync word are known, so the offset left is fitted to them now
+	 * (gfsk_d2_refine_cfo(), data aided) and applied before the header is decoded. The tracking loop
+	 * does not follow the carrier: the offset stays what it is here until the next burst.
+	 */
+	refine_cfo(rx, m->slot, lag);
+	rx->power_cdb = gfsk_d2_power_db(&rx->d2);
+	if (rx->power_cdb != INT32_MIN) { /* no power stays no power */
+		rx->power_cdb += 602 * (int32_t)rx->cfg.in_shift; /* 6.02 dB per bit */
+	}
+	begin_frame(rx, m);
+	/* The bits that came in while the search settled on the best of its run (and waited for the candidates). */
+	for (uint32_t i = lag_e; i > 0U; i--) {
 		unsigned int bit = (unsigned int)(rx->sync.reg >> (63U - (i - 1U))) & 1U;
 		int redone = rx->recheck ? gfsk_d2_ring_sym(&rx->d2, rx->blk_ns - 1U - rx->blk_k + (i - 1U), NULL) : -1;
 
 		if (redone >= 0) { /* decided again with the refined offset (and before the invert) */
 			bit = (unsigned int)redone ^ (rx->cfg.invert ? 1U : 0U);
 		}
-
-		if (rx_bit(rx, bit)) {
-			frame_done(rx, cur);
-			return;
+		if (rx->rec) {
+			raw_put(rx, bit);
+		}
+		if (i <= lag && rx->state != FLRC_PHY_ST_ALT && rx_bit(rx, bit)) {
+			frame_done(rx, t);
+			if (rx->state == FLRC_PHY_ST_SEARCH) {
+				return;
+			}
 		}
 	}
 }
@@ -775,10 +880,10 @@ static void start_frame(struct flrc_phy *rx, const struct gfsk_sync_match *m, co
 static void new_burst(struct flrc_phy *rx)
 {
 	if (rx->state != FLRC_PHY_ST_SEARCH) {
-		rx->stats.aborted++;
+		abort_frame(rx, (uint32_t)rx->nin);
 	}
 	rx->state = FLRC_PHY_ST_SEARCH;
-	rx->cand_valid = false;
+	cand_clear(rx);
 	gfsk_sync_reset(&rx->sync);
 }
 
@@ -798,7 +903,7 @@ static void resync(struct flrc_phy *rx)
 		t[j] = rx->sync.tt[(rx->sync.head - m + j) & 63U];
 	}
 	gfsk_sync_reset(&rx->sync);
-	rx->cand_valid = false;
+	cand_clear(rx);
 	for (uint32_t j = 0; j < m; j++) {
 		int16_t soft;
 		int bit = gfsk_d2_ring_sym(&rx->d2, after + m - j, &soft);
@@ -811,6 +916,144 @@ static void resync(struct flrc_phy *rx)
 			soft = (int16_t)-soft;
 		}
 		(void)gfsk_sync_push_soft(&rx->sync, (uint8_t)bit, soft, t[j]);
+	}
+}
+
+/* ------------------------------------------------------------------ sync candidates */
+
+static uint64_t cand_end(const struct flrc_phy *rx, const struct gfsk_sync_match *m)
+{
+	return m->bit_pos + rx->pat_len[m->slot];
+}
+
+static void cand_add(struct flrc_phy *rx, const struct gfsk_sync_match *m)
+{
+	unsigned int at = rx->ncand;
+
+	for (unsigned int i = 0; i < rx->ncand; i++) {
+		if (rx->cand[i].m.slot == m->slot && rx->cand[i].m.bit_pos == m->bit_pos) {
+			return;
+		}
+	}
+	if (at == FLRC_PHY_CANDS) { /* the earliest ones are the preamble's */
+		at = 0;
+		for (unsigned int i = 1; i < FLRC_PHY_CANDS; i++) {
+			if (cand_end(rx, &rx->cand[i].m) < cand_end(rx, &rx->cand[at].m)) {
+				at = i;
+			}
+		}
+	} else {
+		rx->ncand++;
+	}
+	rx->cand[at].m = *m;
+}
+
+/*
+ * Is the header behind candidate @p m (its end @p lag bits back) one a transmitter sends? FLRC: the
+ * nine RFU bits zero, the length 1 to 127; GFSK: the zero bit zero and the length not 0. The bits
+ * go through the framer's own decoding, which leaves rx in the search state again.
+ */
+static bool hdr_plausible(struct flrc_phy *rx, const struct gfsk_sync_match *m, uint32_t lag)
+{
+	unsigned int hb = is_flrc(&rx->cfg) ? 16U : 9U;
+	unsigned int h;
+
+	begin_frame(rx, m);
+	for (unsigned int k = 0; k < hb; k++) {
+		(void)rx_bit(rx, (unsigned int)(rx->sync.reg >> (63U - (lag - k - 1U))) & 1U);
+	}
+	h = rx->frame.header;
+	rx->state = FLRC_PHY_ST_SEARCH;
+	return is_flrc(&rx->cfg) ? (h != 0U && h <= FLRC_MAX_LEN) : ((h & 1U) == 0U && (h >> 1) != 0U);
+}
+
+/*
+ * The candidates are judged: those whose bits are not all there, or too far back to replay, or (with a
+ * header) with an implausible header go; the newest of the rest starts the frame (the old rule: the last
+ * match of the preamble's alternation), and with a CRC the others stay for resolve(), which decodes the
+ * record of the bits again from them if the CRC of the first fails.
+ */
+static void judge_cands(struct flrc_phy *rx, uint32_t t)
+{
+	struct flrc_phy_cand tmp[FLRC_PHY_CANDS];
+	unsigned int n = 0, need = rx->cfg.header ? (is_flrc(&rx->cfg) ? 16U : 9U) : 1U;
+	uint32_t lag_e = 0;
+
+	for (unsigned int i = 0; i < rx->ncand; i++) {
+		uint64_t end = cand_end(rx, &rx->cand[i].m);
+		uint32_t lag = (uint32_t)(rx->sync.count - end);
+		unsigned int at = n;
+
+		if (lag > 63U || lag < need || (rx->cfg.header && !hdr_plausible(rx, &rx->cand[i].m, lag))) {
+			continue;
+		}
+		while (at > 0U && cand_end(rx, &tmp[at - 1U].m) < end) { /* newest first */
+			tmp[at] = tmp[at - 1U];
+			at--;
+		}
+		tmp[at] = rx->cand[i];
+		n++;
+	}
+	if (n == 0U) {
+		cand_clear(rx);
+		return;
+	}
+	rx->rec = n > 1U && flrc_phy_crc_width(rx->cfg.mode, rx->cfg.crc) != 0U;
+	if (rx->rec) {
+		lag_e = (uint32_t)(rx->sync.count - cand_end(rx, &tmp[n - 1U].m));
+		for (unsigned int i = 0; i < n; i++) {
+			tmp[i].off = (uint16_t)(lag_e - (uint32_t)(rx->sync.count - cand_end(rx, &tmp[i].m)));
+		}
+	}
+	memcpy(rx->cand, tmp, n * sizeof(tmp[0]));
+	rx->ncand = (uint8_t)(rx->rec ? n : 1U);
+	rx->raw_n = 0;
+	start_frame(rx, &rx->cand[0].m, lag_e, t);
+	if (rx->state != FLRC_PHY_ST_SEARCH) {
+		struct gfsk_sync_match m;
+
+		while (gfsk_sync_take(&rx->sync, &m)) {
+		}
+	} else {
+		cand_clear(rx);
+	}
+}
+
+/*
+ * Matches of the sync search. A match of a word that does not lie near the preamble starts the frame at
+ * once (the usual case); every other match is a candidate, and the candidates are judged when no newer
+ * one has come for rx->cand_wait bits (@p force: now, the burst is over).
+ */
+static void search_step(struct flrc_phy *rx, uint32_t t, bool force)
+{
+	struct gfsk_sync_match m;
+
+	if (force) {
+		(void)gfsk_sync_flush(&rx->sync);
+	}
+	while (gfsk_sync_take(&rx->sync, &m)) {
+		if (rx->ncand == 0U && !rx->near[m.slot]) {
+			start_frame(rx, &m, 0U, t);
+			if (rx->state != FLRC_PHY_ST_SEARCH) {
+				/* A second match at the same time (another slot) is the same frame: drop it. */
+				while (gfsk_sync_take(&rx->sync, &m)) {
+				}
+			}
+			return;
+		}
+		cand_add(rx, &m);
+	}
+	if (rx->ncand != 0U) {
+		uint64_t newest = 0;
+
+		for (unsigned int i = 0; i < rx->ncand; i++) {
+			uint64_t end = cand_end(rx, &rx->cand[i].m);
+
+			newest = end > newest ? end : newest;
+		}
+		if (force || rx->sync.count - newest >= rx->cand_wait) {
+			judge_cands(rx, t);
+		}
 	}
 }
 
@@ -827,47 +1070,23 @@ FLRC_HOT(on_symbol) static void on_symbol(struct flrc_phy *rx, const struct gfsk
 	}
 
 	if (rx->state != FLRC_PHY_ST_SEARCH) {
+		if (rx->rec) { /* candidates are left: keep the bits for them */
+			raw_put(rx, bit);
+			if (rx->state == FLRC_PHY_ST_ALT) {
+				if (rx->raw_n >= FLRC_PHY_RAW_BITS) {
+					abort_frame(rx, s->t);
+				}
+				return;
+			}
+		}
 		if (rx_bit(rx, bit)) {
-			frame_done(rx, s);
+			frame_done(rx, s->t);
 		}
 		return;
 	}
 	(void)gfsk_sync_push_soft(&rx->sync, (uint8_t)bit, soft, s->t);
-	if (rx->sync.nready != 0U) {
-		struct gfsk_sync_match m;
-
-		(void)gfsk_sync_take(&rx->sync, &m);
-		if (rx->ambig[m.slot]) {
-			/* The preamble runs into this word: the true match is the last of the alternation. */
-			rx->cand = m;
-			rx->cand_valid = true;
-		} else {
-			rx->cand_valid = false;
-			start_frame(rx, &m, s);
-			if (rx->state == FLRC_PHY_ST_SEARCH) { /* a frame that ended inside the replay reset the search */
-				return;
-			}
-			/* A second match at the same time (another slot) is the same frame: drop it. */
-			while (gfsk_sync_take(&rx->sync, &m)) {
-			}
-			return;
-		}
-		while (gfsk_sync_take(&rx->sync, &m)) {
-			if (rx->ambig[m.slot]) {
-				rx->cand = m;
-			}
-		}
-	}
-	if (rx->cand_valid &&
-	    rx->sync.count - (rx->cand.bit_pos + rx->pat_len[rx->cand.slot]) >= AMBIG_WAIT) {
-		struct gfsk_sync_match m = rx->cand;
-
-		rx->cand_valid = false;
-		start_frame(rx, &m, s);
-		if (rx->state != FLRC_PHY_ST_SEARCH) {
-			while (gfsk_sync_take(&rx->sync, &m)) {
-			}
-		}
+	if (rx->sync.nready != 0U || rx->ncand != 0U) {
+		search_step(rx, s->t, false);
 	}
 }
 
@@ -894,11 +1113,19 @@ FLRC_HOT(run_block) static void run_block(struct flrc_phy *rx, size_t n)
 			rx->recheck = false;
 		}
 	}
-	if (rx->state != FLRC_PHY_ST_SEARCH && rx->d2.state == GFSK_D2_IDLE) {
-		rx->stats.aborted++;
-		rx->state = FLRC_PHY_ST_SEARCH;
-		rx->cand_valid = false;
-		gfsk_sync_reset(&rx->sync);
+	if (rx->d2.state == GFSK_D2_IDLE) {
+		if (rx->state != FLRC_PHY_ST_SEARCH) {
+			abort_frame(rx, (uint32_t)rx->nin);
+		} else if (rx->near_any && rx->sync.count != 0U) {
+			/* The burst is over: candidates still waiting for later ones are judged now. */
+			rx->blk_ns = 1U;
+			rx->blk_k = 0U;
+			search_step(rx, (uint32_t)rx->nin, true);
+			if (rx->state == FLRC_PHY_ST_SEARCH) {
+				cand_clear(rx);
+				gfsk_sync_reset(&rx->sync);
+			}
+		}
 	}
 }
 
@@ -1064,7 +1291,7 @@ void flrc_phy_flush(struct flrc_phy *rx)
 	rx->stats.dropped_syms = rx->drop_syms_acc;
 	gfsk_d2_reset(&rx->d2);
 	gfsk_sync_reset(&rx->sync);
-	rx->cand_valid = false;
+	cand_clear(rx);
 	rx->nin = 0;
 	rx->nstage = 0;
 	rx->state = FLRC_PHY_ST_SEARCH;

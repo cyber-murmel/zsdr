@@ -38,6 +38,7 @@
 #define TRIG_DELAY   8U  /* symbols between a power and its use in the noise floor */
 #define TRIG_WARM    16U /* symbols that set the noise floor before the trigger may fire */
 #define DEFAULT_ACQ_SYMS 10U
+#define MAX_ACQ_SYMS 127U /* the counters of the acquisition are bytes and the window may double */
 /* Symbols of the acquisition whose d stays out of the CFO sum: the start of the burst (the carrier
  * lead, the first half formed phase steps) and the timing loop still pulling in. Summed, they put a
  * bias of -0.015 Rb into the estimate at zero offset (0.4 dB at 13 dB Eb/N0). */
@@ -444,6 +445,9 @@ static void apply_defaults(struct gfsk_d2_cfg *cfg)
 	if (cfg->acq_syms == 0U) {
 		cfg->acq_syms = DEFAULT_ACQ_SYMS;
 	}
+	if (cfg->acq_syms > MAX_ACQ_SYMS) { /* cnt, ndiff and npair are bytes, and the window may double */
+		cfg->acq_syms = MAX_ACQ_SYMS;
+	}
 	if (cfg->h_q12 == 0U) {
 		cfg->h_q12 = 2048U;
 	}
@@ -740,9 +744,12 @@ D2_HOT(acquisition_step) static void acquisition_step(struct gfsk_d2 *recv, int3
 		cfo_accumulate(recv, diff_i, diff_q);
 	}
 	/* With fewer than three differing pairs (decisions mostly alike: the preamble is shorter than the window,
-	 * or the offset hides them) two of them can mislead the sum: the window is extended up to twice its length. */
+	 * or the offset hides them) two of them can mislead the sum: the window is extended up to twice its length,
+	 * or until the framer has found the sync word and fitted the offset itself (locked): the extension must not
+	 * run on into the frame, where it would reset the clock estimate and the loop gains. */
 	if (++recv->cnt >= recv->cfg.acq_syms &&
-	    ((recv->cfg.flags & GFSK_D2_ACQ_MIXED) == 0U || recv->ndiff >= 3U || recv->cnt >= 2U * recv->cfg.acq_syms)) {
+	    ((recv->cfg.flags & GFSK_D2_ACQ_MIXED) == 0U || recv->ndiff >= 3U || recv->locked != 0U ||
+	     recv->cnt >= 2U * recv->cfg.acq_syms)) {
 		cfo_apply(recv);
 		recv->fr = 0; /* the symbols of the wide loop say nothing of the clock */
 		recv->fr_avg = 0;

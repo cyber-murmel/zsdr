@@ -181,6 +181,20 @@ enum flrc_phy_state {
 	FLRC_PHY_ST_HEADER,
 	FLRC_PHY_ST_PAYLOAD,
 	FLRC_PHY_ST_CRC,
+	/** The frame decoded from the first sync candidate failed its CRC while other candidates are
+	 * left: the bits keep being recorded and are decoded again from the others when the burst ends. */
+	FLRC_PHY_ST_ALT,
+};
+
+/** Sync candidates kept while the search waits for a sync word it cannot tell from the preamble. */
+#define FLRC_PHY_CANDS 8U
+/** Bits recorded for the second chance: 63 behind the earliest candidate and the longest frame (GFSK:
+ * 9 + 255 * 8 + 16 bits), rounded up. */
+#define FLRC_PHY_RAW_BITS 2176U
+
+struct flrc_phy_cand {
+	struct gfsk_sync_match m;
+	uint16_t off; /* bits behind the earliest candidate's end (in the raw record) */
 };
 
 /**
@@ -217,9 +231,14 @@ struct flrc_phy {
 	uint8_t marker_len[FLRC_PHY_SYNC_SLOTS];
 	uint8_t marker_last[FLRC_PHY_SYNC_SLOTS];
 	uint8_t tol[FLRC_PHY_SYNC_SLOTS];   /* effective sync tolerance, see flrc_phy_sync_tol() */
-	bool ambig[FLRC_PHY_SYNC_SLOTS];    /* the pattern also occurs in the preamble: take the run's last match */
-	struct gfsk_sync_match cand;        /* a match of an ambiguous slot, kept until no later one follows */
-	bool cand_valid;
+	bool near[FLRC_PHY_SYNC_SLOTS];     /* the pattern lies within cfg.sync_tol of the preamble: matches are candidates */
+	bool near_any;
+	uint8_t cand_wait;                  /* bits behind the newest candidate before the candidates are judged */
+	uint8_t ncand;
+	bool rec;                           /* the bits since the earliest candidate are recorded (raw) */
+	uint16_t raw_n;
+	struct flrc_phy_cand cand[FLRC_PHY_CANDS];
+	uint8_t raw[(FLRC_PHY_RAW_BITS + 7U) / 8U];
 	uint32_t drop_syms_acc;             /* symbols dropped before the last flush */
 	/* the frame being received */
 	uint8_t nstage;
@@ -291,10 +310,19 @@ int flrc_phy_air_bits(const struct flrc_phy_cfg *cfg, const uint8_t *payload, si
  * within that many bit errors of a window of the AGC preamble, or of the preamble running into the
  * word: the search would take the preamble for the sync word and miss the true one. The SX1280 accepts
  * such words (0xD3, 0x55 ...), so this is no error: a word at distance d from the preamble searches with
- * tolerance d - 1 at most. A word the preamble reproduces exactly (0x55, 0x5555: distance 0) searches
- * with 0 and starts the frame at the last match of the alternation, so a payload that starts with
- * the alternation's continuation (01 after a 1 bit) shifts the frame by two bits: keep such a word
- * only where the header or payload cannot begin that way.
+ * tolerance (d - 1) / 2 at most (so that noise must flip more than half the distance to take the
+ * preamble for the word). Words within cfg.sync_tol of the preamble, and every match while one is
+ * pending, are not taken at once but kept as candidates (up to FLRC_PHY_CANDS, the newest ones): the
+ * preamble can reproduce the word (distance 0: 0x55, 0xAAAAAA), and the header or payload can continue
+ * the alternation (a candidate two bits later). The candidates are judged when no newer one has come
+ * for the pattern's length and the header: with a header, those whose header is implausible (FLRC: a
+ * RFU bit set or length 0; GFSK: the zero bit set or length 0) go, and the newest of the rest
+ * is decoded; without one the newest. With a CRC the other candidates are decoded again from a record of
+ * the bits when the first one fails its CRC (at the end of the burst), so the frame is found wherever the
+ * word was: that is the guarantee. Without a CRC nothing tells the candidates apart past the header
+ * check, and a word the header or payload continues the alternation after (0x55 with the first payload
+ * byte 0x55, no header) can start the frame two bits late. Words that do not lie near the preamble are
+ * taken at once, as before.
  */
 uint8_t flrc_phy_sync_tol(const struct flrc_phy *rx, unsigned int slot);
 

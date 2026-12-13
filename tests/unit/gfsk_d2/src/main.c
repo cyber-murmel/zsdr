@@ -993,6 +993,21 @@ ZTEST(gfsk_d2, test_init_limits)
 	zassert_equal(gfsk_d2_init(&d2, &cfg), -EINVAL);
 	cfg.bt_q8 = 256U;
 	zassert_equal(gfsk_d2_init(&d2, &cfg), 0);
+	/* The acquisition's counters are bytes and its window may double: acq_syms is clamped to 127. */
+	cfg.bt_q8 = 0U;
+	cfg.flags = GFSK_D2_ACQ_MIXED;
+	cfg.acq_syms = 0U;
+	zassert_equal(gfsk_d2_init(&d2, &cfg), 0);
+	zassert_equal(d2.cfg.acq_syms, 10U);
+	cfg.acq_syms = 127U;
+	zassert_equal(gfsk_d2_init(&d2, &cfg), 0);
+	zassert_equal(d2.cfg.acq_syms, 127U);
+	cfg.acq_syms = 128U;
+	zassert_equal(gfsk_d2_init(&d2, &cfg), 0);
+	zassert_equal(d2.cfg.acq_syms, 127U, "clamped");
+	cfg.acq_syms = 255U;
+	zassert_equal(gfsk_d2_init(&d2, &cfg), 0);
+	zassert_equal(d2.cfg.acq_syms, 127U, "clamped");
 }
 
 /*
