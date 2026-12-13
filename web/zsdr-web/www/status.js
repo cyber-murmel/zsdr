@@ -8,12 +8,17 @@ function make_field(label, id) {
   return field;
 }
 
+// Mean and maximum lateness of the thread's 10 ms timer: near 0 when idle, grows as the event loop saturates.
+function format_late(load) {
+  return `late ${load.late_mean_ms.toFixed(1)}/${load.late_max_ms.toFixed(0)} ms`;
+}
+
 export class StatusBar {
   constructor(element) {
     this.element = element;
     this.fields = {};
     for (const [key, label] of [["connection", "link"], ["rate", "rx"], ["gaps", "gaps"], ["epoch", "epoch"],
-      ["net", "net"], ["dsp", "DSP"], ["dropped", "dropped"], ["rows_lost", "rows lost"], ["oversize", "oversize"],
+      ["net", "net"], ["dsp", "DSP"], ["main", "main"], ["dropped", "dropped"], ["rows_lost", "rows lost"], ["oversize", "oversize"],
       ["discarded", "discarded"],
       ["context", "radio"]]) {
       this.fields[key] = make_field(label, `status-${key}`);
@@ -40,8 +45,12 @@ export class StatusBar {
     this.set_field("rate", `${state.msps.toFixed(3)} MS/s`);
     this.set_field("gaps", `${stats.gaps} (loss ${stats.loss})`);
     this.set_field("epoch", String(stats.epoch));
-    this.set_field("net", `${(state.rx_busy * 100).toFixed(0)} %`);
-    this.set_field("dsp", `${(state.busy * 100).toFixed(0)} %`);
+    const load = state.load;
+    this.set_field("net", `${(state.rx_busy * 100).toFixed(0)} % ${format_late(load.net)}`);
+    this.set_field("dsp", `${(state.busy * 100).toFixed(0)} % ${format_late(load.dsp)}`);
+    this.set_field("main", `${format_late(load.main)}, frame ${load.main.frame_mean_ms.toFixed(0)}/` +
+      `${load.main.frame_max_ms.toFixed(0)} ms, draw ${load.main.draw_mean_ms.toFixed(1)}/` +
+      `${load.main.draw_max_ms.toFixed(1)} ms`);
     this.set_field("dropped", `${stats.frames_dropped} frames, ${state.batches_dropped} batches`);
     this.set_field("rows_lost", String(stats.rows_lost));
     this.set_field("oversize", `${state.messages_oversize} batches`);

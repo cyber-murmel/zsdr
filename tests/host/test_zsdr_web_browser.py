@@ -126,6 +126,22 @@ def test_status_bar_shows_dsp_load(page):
     assert "MS/s" in page.locator("#status-rate").inner_text()
 
 
+def test_per_thread_load_is_reported_and_sane_at_mock_rate(page):
+    page.wait_for_function("window.zsdr.load.main && window.zsdr.load.net && window.zsdr.load.dsp", timeout=10000)
+    time.sleep(2)   # a few reporting periods, after the page's start-up work
+    load = page.evaluate("JSON.parse(JSON.stringify(window.zsdr.load))")
+    for thread in ("net", "dsp", "main"):
+        assert load[thread]["late_mean_ms"] >= 0 and load[thread]["late_max_ms"] >= load[thread]["late_mean_ms"], load
+        assert load[thread]["late_mean_ms"] < 50, (thread, load)   # a 10 ms timer, 2.5 MS/s is a light load
+    for key in ("frame_mean_ms", "frame_max_ms", "draw_mean_ms", "draw_max_ms"):
+        assert load["main"][key] >= 0, load
+    assert load["main"]["frame_mean_ms"] > 0 and load["main"]["frame_max_ms"] >= load["main"]["frame_mean_ms"], load
+    text = page.locator("#status-main").inner_text()
+    assert re.search(r"main late [\d.]+/\d+ ms, frame \d+/\d+ ms, draw [\d.]+/[\d.]+ ms", text), text
+    assert re.search(r"net \d+ % late [\d.]+/\d+ ms", page.locator("#status-net").inner_text())
+    assert re.search(r"DSP \d+ % late [\d.]+/\d+ ms", page.locator("#status-dsp").inner_text())
+
+
 def test_every_sample_lands_in_a_frame_and_the_stream_is_clean(page):
     before = stats(page)
     time.sleep(WINDOW_S)

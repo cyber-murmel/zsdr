@@ -9,6 +9,7 @@ import { SpectrumView } from "./spectrum.js";
 import { ViewAxis } from "./axis.js";
 import { BandOverlay } from "./bands.js";
 import { bin_at_fraction } from "./bins.js";
+import { LoopLoad, FrameMeter } from "./loop_load.js";
 
 const INFO_RETRY_FIRST_MS = 1000;
 const INFO_RETRY_MAX_MS = 8000;
@@ -21,7 +22,9 @@ const $ = (id) => document.getElementById(id);
 const hook = { ready: false, stats: null, info: null, bins: 0, batches: 0, rows: 0, last_max: null,
   last_mean: null, row_listeners: [], batches_dropped: 0, busy: 0, rx_busy: 0, rx_messages: 0, rx_batches: 0, messages_handled: 0,
   rx_discarded_messages: 0, rx_discarded_bytes: 0, rx_outstanding_bytes: 0,
-  rx_peak_outstanding_bytes: 0, msps: 0,
+  rx_peak_outstanding_bytes: 0,
+  // Event loop saturation per thread (see loop_load.js): timer lateness and, for main, frame interval and draw time.
+  load: { net: null, dsp: null, main: null }, msps: 0,
   // Test only: the worker busy-waits this long for every batch of messages it analyses (not for one it drops).
   set_analysis_delay_ms: (delay_ms) => worker.postMessage({ cmd: "delay", delay_ms }),
   // Test only: the rx worker discards messages beyond this many bytes the DSP worker has not handled yet.
@@ -30,6 +33,8 @@ const hook = { ready: false, stats: null, info: null, bins: 0, batches: 0, rows:
   stall_worker_ms: (stall_ms) => worker.postMessage({ cmd: "stall", stall_ms }), lag_ms: 0 };
 window.zsdr = hook;
 
+const main_loop = new LoopLoad();
+const frames = new FrameMeter();
 const status_bar = new StatusBar($("status"));
 const worker = new Worker("dsp_worker.js", { type: "module" });
 const rx_worker = new Worker("rx_worker.js", { type: "module" });
@@ -122,11 +127,12 @@ function handle_stats(message) {
   hook.rx_discarded_bytes = message.rx_discarded_bytes;
   hook.rx_outstanding_bytes = message.rx_outstanding_bytes;
   hook.rx_peak_outstanding_bytes = message.rx_peak_outstanding_bytes;
+  hook.load = { ...message.load, main: { ...main_loop.take(), ...frames.take() } };
   hook.lag_ms = message.lag_ms;
   hook.msps = message.msps;
   status_bar.update({ stats, connection, msps: message.msps, busy: message.busy, rx_busy: message.rx_busy,
     batches_dropped: message.batches_dropped, messages_oversize: message.messages_oversize,
-    rx_discarded_messages: message.rx_discarded_messages, rx_discarded_bytes: message.rx_discarded_bytes });
+    load: hook.load, rx_discarded_messages: message.rx_discarded_messages, rx_discarded_bytes: message.rx_discarded_bytes });
   if (stats.contexts === 0 || stats.epoch === last_epoch) return;
   last_epoch = stats.epoch;
   controls.reflect_context(stats.freq_hz, stats.rate_hz);
@@ -179,10 +185,12 @@ function read_trace_db(fraction) {
 }
 
 function draw_frame() {
+  const started_ms = frames.begin_frame(performance.now());
   waterfall.view = axis.view;
   spectrum.view = axis.view;
   waterfall.draw();
   spectrum.draw();
+  frames.end_draw(started_ms, performance.now());
   requestAnimationFrame(draw_frame);
 }
 
@@ -230,6 +238,7 @@ async function fetch_info_until_answered() {
 }
 
 async function start() {
+  main_loop.start();
   build_views();
   build_controls();
   worker.onmessage = handle_worker_message;

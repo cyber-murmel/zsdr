@@ -5,6 +5,7 @@
 // main thread as transferables. Nothing is thinned silently: when the worker is more than LAG_DROP_MS behind the
 // board, a batch is parsed but not analysed, and its frames are counted as dropped.
 import { LagMeter } from "./lag.js";
+import { LoopLoad } from "./loop_load.js";
 
 const LAG_DROP_MS = 150;
 const STATS_PERIOD_MS = 500;
@@ -14,7 +15,7 @@ const STAT_NAMES = ["packets", "bytes", "samples", "gaps", "loss", "parse_errors
 
 let core = null;
 let settings = { fft_size: 1024, window: 1, rows_per_s: 30 };
-let rx = { busy: 0, messages: 0, batches: 0, discarded_messages: 0, discarded_bytes: 0, outstanding_bytes: 0, peak_outstanding_bytes: 0,
+let rx = { loop: { late_mean_ms: 0, late_max_ms: 0 }, busy: 0, messages: 0, batches: 0, discarded_messages: 0, discarded_bytes: 0, outstanding_bytes: 0, peak_outstanding_bytes: 0,
   buffered_bytes: 0, open: false };   // the rx worker's last report
 let busy_ms = 0;
 let last_stats_ms = performance.now();
@@ -23,6 +24,7 @@ let batches_dropped = 0;
 let messages_handled = 0;     // messages given to the core, so the rx worker's count balances against it
 let rx_port = null;
 let messages_oversize = 0;
+const loop_load = new LoopLoad();   // how late a timer runs: the thread's saturation, dispatch cost included
 const lag = new LagMeter();    // how far behind the board's stream the last message was handled
 let stall_ms = 0;              // test only, see the "stall" command
 let analysis_delay_ms = 0;     // test only, see the "delay" command
@@ -146,6 +148,7 @@ function post_stats(now_ms) {
     messages_handled, rx_busy: rx.busy, rx_messages: rx.messages, rx_batches: rx.batches,
     rx_discarded_messages: rx.discarded_messages, rx_discarded_bytes: rx.discarded_bytes,
     rx_outstanding_bytes: rx.outstanding_bytes, rx_peak_outstanding_bytes: rx.peak_outstanding_bytes,
+    load: { net: rx.loop, dsp: loop_load.take() },
     buffered_bytes: rx.buffered_bytes, open: rx.open });
   busy_ms = 0;
   last_stats_ms = now_ms;
@@ -184,6 +187,7 @@ async function handle_init(command) {
   rx_port = command.port;
   rx_port.onmessage = handle_rx_message;
   configure_core(command.settings, command.rate_hz);
+  loop_load.start();
   setInterval(() => post_stats(performance.now()), STATS_PERIOD_MS);
   postMessage({ type: "ready", settings });
 }

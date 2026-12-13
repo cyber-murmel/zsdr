@@ -14,6 +14,8 @@
 // A batch must fit the core's input buffer (128 KiB). 64 KiB is about 0.8 ms of data at 80 MB/s (40 MS/s): at that
 // rate the DSP worker gets about 1.2k batches/s instead of 20k messages/s. FLUSH_MS bounds the added latency at
 // low rates, where a batch is mostly a single message.
+import { LoopLoad } from "./loop_load.js";
+
 const BATCH_BYTES = 64 * 1024;
 const FLUSH_MS = 2;
 // The board sends a context every second even when stopped (STREAM_CTX_PERIOD_MS), so three seconds of nothing
@@ -40,6 +42,7 @@ let discarded_bytes = 0;
 let pending_bytes = 0;
 let flush_timer = null;
 let busy_ms = 0;
+const loop_load = new LoopLoad();   // how late a timer runs: the thread's saturation, dispatch cost included
 let last_stats_ms = performance.now();
 let messages = 0;
 let batches = 0;
@@ -87,7 +90,7 @@ function forward(message) {
 function post_stats(now_ms) {
   const elapsed_ms = now_ms - last_stats_ms;
   port.postMessage({ type: "rx_stats", busy: Math.min(1, busy_ms / elapsed_ms), messages, batches,
-    discarded_messages, discarded_bytes, outstanding_bytes, peak_outstanding_bytes,
+    discarded_messages, discarded_bytes, outstanding_bytes, peak_outstanding_bytes, loop: loop_load.take(),
     buffered_bytes: socket ? socket.bufferedAmount : 0, open: !!socket && socket.readyState === WebSocket.OPEN });
   busy_ms = 0;
   last_stats_ms = now_ms;
@@ -142,6 +145,7 @@ function handle_command(command) {
   switch (command.cmd) {
     case "init":
       port = command.port;
+      loop_load.start();
       port.onmessage = (event) => { outstanding_bytes -= event.data.bytes; };
       url = command.url;
       setInterval(() => post_stats(performance.now()), STATS_PERIOD_MS);
