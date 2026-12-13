@@ -19,7 +19,7 @@ The board runs an HTTP server on port 80. It serves the web page (spectrum, wate
 | `ctl.c` | `apps/websdr/src` | parse control JSON, build ack, error and `/info` |
 | `usb_disk.c` | `apps/websdr/src` | USB host MSC volume `/USB:`, the `websdr` shell commands |
 | `netsvc.c` | `apps/websdr/src` | the MCUmgr arm gate for file upload |
-| `www/` | `apps/websdr` | page, `fft.js` (JS FFT), a worker, `vrt.js` (packet parser) |
+| `web/zsdr-web/` | `web/zsdr-web` | the page (`www/`), the C core compiled to wasm (`core/`, built into `dist/` with `make`) |
 | `tools/` | `apps/websdr` | `install_www.py`, `mock_server.py`, `vrt_build.py` |
 
 `pack.c` and `ctl.c` are pure C without Zephyr, so the unit tests cover them. The packet code comes from `apps/vrt_49_2` (`vrt_pkt.c`, `vrt_cmd.c`).
@@ -37,7 +37,7 @@ west flash -d build-clanker/esp32s31_function_coreboard/websdr-app
 
 `sample.yaml` has the build-only case `zsdr.websdr.build`. Image setup lives in `prj.conf`, `socs/esp32s31_hpcore.conf` and `net_override.conf`, applied after the shared network and MCUmgr settings.
 
-To install the page, copy `www/` with `.gz` copies of the text files next to the originals. The Zephyr HTTP server picks a `.gz` by `Accept-Encoding`.
+To install the page, copy `web/zsdr-web/dist/` (build it first: `nix-shell web/zsdr-web/shell.nix --run 'make -C web/zsdr-web'`) with `.gz` copies of the text files next to the originals. The Zephyr HTTP server picks a `.gz` by `Accept-Encoding`.
 
 ```
 python3 apps/websdr/tools/install_www.py /run/media/USB/www    # stick on the PC
@@ -64,7 +64,7 @@ pytest -q tests/host/test_websdr_mock.py        # contract: files, /info, epoch,
 scripts/run-unit-tests.sh -s tests/unit/websdr_pack   # pack.c and ctl.c on native_sim
 ```
 
-The browser test runs the page in headless Chromium against the mock server, or against a board with `WEBSDR_URL=http://<board>/`. It needs Playwright and is skipped without it. Its header holds the working NixOS command with `PLAYWRIGHT_BROWSERS_PATH`. It reads `window.websdrStats` after about 5 s and checks the delivered rate (within 5 %), no gaps and the peak at the tone bin.
+The browser test (`tests/host/test_zsdr_web_browser.py`) runs zsdr-web in headless Chromium against the mock server. It needs Playwright and clang with wasm-ld to build `dist/`, and is skipped without them. Its header holds the working NixOS command. It checks the tone bin, that a burst shorter than a row shows in the max row, the stream counters (no gaps, no dropped frames), tune and rate with the epoch, and the DSP load in the status bar.
 
 ## Wire protocol
 
