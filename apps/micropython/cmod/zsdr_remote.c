@@ -31,6 +31,7 @@
 #include <esp_assert.h>
 #include <hal/uart_ll.h>
 #include <zsdr/zsdr_place.h>
+#include <zdsp/pack.h>
 
 #include "zsdr_defs.h"
 #include "zsdr_hb.h"
@@ -385,8 +386,8 @@ static void rx_store_block(const void *iq_samples, uint32_t sample_count, bool w
 			memcpy(&rx.buf[2U * store_at], (const int16_t *)iq_samples + 2U * k,
 			       chunk_samples * 2U * sizeof(int16_t));
 		} else {
-			zsdr_widen(&rx.buf[2U * store_at], (const int8_t *)iq_samples + 2U * k,
-				   chunk_samples);
+			zdsp_pack_widen_iq(&rx.buf[2U * store_at], (const int8_t *)iq_samples + 2U * k,
+					   chunk_samples);
 		}
 		rx.st.samples += chunk_samples;
 		k += chunk_samples;

@@ -38,6 +38,12 @@ config APP_UBERTOOTH_SPECAN_FFT16
 	help
 	  The spectrum analyser's 256 point 16 bit FFT (lib/dsp/fft16).
 
+config APP_UBERTOOTH_PACK
+	def_bool y
+	select ZDSP_PACK
+	help
+	  The ring sink's block pack of the stream's int16 to the sample ring's int8 (lib/dsp/pack).
+
 config APP_UBERTOOTH_GFSK_REF
 	bool "Reference demodulator for the bench"
 	default y

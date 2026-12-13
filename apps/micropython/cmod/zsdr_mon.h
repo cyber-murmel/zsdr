@@ -45,14 +45,6 @@ static inline void zsdr_mon_advance(uint32_t sample_count)
 	zsdr_mon_total += sample_count;
 }
 
-/* 8-bit pairs to 16-bit ones. */
-static inline void zsdr_widen(int16_t *dst, const int8_t *src, uint32_t sample_count)
-{
-	for (uint32_t k = 0; k < 2U * sample_count; k++) {
-		dst[k] = src[k];
-	}
-}
-
 /* @p n pairs, int16 (I, Q) or (zsdr_mon_put_s8()) int8: the newest of them into the monitor. */
 void zsdr_mon_put_s16(const int16_t *iq, uint32_t n);
 void zsdr_mon_put_s8(const int8_t *iq, uint32_t n);

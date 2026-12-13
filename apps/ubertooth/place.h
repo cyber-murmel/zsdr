@@ -39,5 +39,4 @@
 #define ZSDR_PIN_DATA_ubertooth_gfsk_log2_lut ZSDR_DRAM
 #define ZSDR_PIN_DATA_ubertooth_wseq          ZSDR_DRAM
 #define ZSDR_PIN_DATA_ubertooth_rev8          ZSDR_DRAM
-#define ZSDR_PIN_DATA_ubertooth_pack_k        ZSDR_DRAM
 #define ZSDR_PIN_DATA_ubertooth_pack_vec      ZSDR_DRAM

@@ -18,6 +18,7 @@
 
 #include <esp_attr.h>
 #include <zdsp/design.h>
+#include <zdsp/pack.h>
 #include <zsdr/zsdr.h>
 #include <zsdr/zsdr_dsp.h>
 #include <zsdr/zsdr_paced.h>
@@ -202,13 +203,10 @@ ZSDR_CODE(PACED_SAMPLE, zsdr_rx_paced_poll) bool zsdr_rx_paced_poll(int32_t *i, 
 	return true;
 }
 
-/* One compare in the common case, the clamp only when out of range. */
-static inline uint32_t sat8(int32_t value)
+/* An I, Q pair of int8 in one half word: I in the low byte. */
+static ALWAYS_INLINE uint16_t iq8_pair(int32_t value_i, int32_t value_q)
 {
-	if (unlikely((uint32_t)(value + 127) > 254U)) {
-		value = value < 0 ? -127 : 127;
-	}
-	return (uint8_t)value;
+	return (uint16_t)((uint8_t)zdsp_sat8_sym(value_i) | ((uint32_t)(uint8_t)zdsp_sat8_sym(value_q) << 8));
 }
 
 /*
@@ -254,15 +252,14 @@ __attribute__((optimize("O3"))) uint32_t
 			diff_i /= (int32_t)(miss + 1U);
 			diff_q /= (int32_t)(miss + 1U);
 			for (uint32_t j = 0; j < miss; j++) {
-				pair[k++] = (uint16_t)(sat8((diff_i - offset_i) >> shift) |
-						       (sat8((diff_q - offset_q) >> shift) << 8));
+				pair[k++] = iq8_pair((diff_i - offset_i) >> shift,
+						     (diff_q - offset_q) >> shift);
 			}
 			target += miss * step;
 			/* The estimator counted those windows too. */
 			left = left > miss ? left - miss : 1U;
 		}
-		pair[k] = (uint16_t)(sat8((diff_i - offset_i) >> shift) |
-				     (sat8((diff_q - offset_q) >> shift) << 8));
+		pair[k] = iq8_pair((diff_i - offset_i) >> shift, (diff_q - offset_q) >> shift);
 		if (unlikely(--left == 0U)) {
 			iqe_start();
 			prev_i = 0;

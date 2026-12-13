@@ -59,6 +59,7 @@
 #endif
 #include <zsdr/zsdr_proto.h>
 #include <zsdr/zsdr_place.h>
+#include <zdsp/pack.h>
 /* Pins of this file: ZSDR_PIN_*_osmosdr_serial_<name> (zsdr_place.h, ../../place.h). */
 #define ZSDR_PLACE_FILE osmosdr_serial
 #if defined(CONFIG_ZSDR_GAPLESS)
@@ -1752,8 +1753,8 @@ static void rx_emit(int32_t value_i, int32_t value_q)
 		sys_put_le16((uint16_t)value_q, blk + 4U * out.fill_n + 2U);
 		out.fill_n++;
 	} else {
-		blk[2U * out.fill_n] = (uint8_t)(int8_t)CLAMP((value_i + 128) >> 8, -127, 127);
-		blk[2U * out.fill_n + 1U] = (uint8_t)(int8_t)CLAMP((value_q + 128) >> 8, -127, 127);
+		blk[2U * out.fill_n] = (uint8_t)zdsp_sat8_sym((value_i + 128) >> 8);
+		blk[2U * out.fill_n + 1U] = (uint8_t)zdsp_sat8_sym((value_q + 128) >> 8);
 		out.fill_n++;
 	}
 	rx_block_check();
@@ -1929,8 +1930,8 @@ static void rx_emit_burst(const struct zsdr_iq16 *pairs, size_t count_pairs, int
 			    sizeof(struct zsdr_block_hdr) + 2U * out.fill_n;
 
 		for (size_t j = 0; j < k; j++) {
-			out_items[2U * j] = (int8_t)CLAMP((pairs[j].i * gain_q + 128) >> 8, -127, 127);
-			out_items[2U * j + 1U] = (int8_t)CLAMP((pairs[j].q * gain_q + 128) >> 8, -127, 127);
+			out_items[2U * j] = zdsp_sat8_sym((pairs[j].i * gain_q + 128) >> 8);
+			out_items[2U * j + 1U] = zdsp_sat8_sym((pairs[j].q * gain_q + 128) >> 8);
 		}
 		out.fill_n += k;
 		pairs += k;

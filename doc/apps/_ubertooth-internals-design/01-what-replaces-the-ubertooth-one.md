@@ -128,7 +128,7 @@ Measured 2026-11-12, evening.
 - The sink converted the ring's int16 output to the sample ring's 8 bits in a scalar loop.
 - That took 15 instructions a sample. With 4 pairs a sample it was some 3.75 of CPU 1's 11.8 cycles
   a pair.
-- The vector version is `src/ubt_pack8.S`. It does unaligned loads of the source, >> 6 as a multiply
+- The vector version is `lib/dsp/pack/pack_s3pie.S`. It does unaligned loads of the source, >> 6 as a multiply
   by 1 with SAR 6, the clamp at 127, and the low bytes by `ee.vunzip.8`.
 - The head up to the ring slot's 16 byte boundary and the tail are scalar.
 - The ring then costs 8.7 to 8.8 cycles a pair.
@@ -141,8 +141,8 @@ Measured 2026-11-12, evening.
 
 #### The flash layout kept
 
-- None of it is flash code: the check runs from IRAM, and `ubt_radio.c`'s `pack()` keeps its C
-  loop, starting where the vector unit stopped.
+- None of it is flash code: the check runs from IRAM, and `ubt_radio.c`'s `pack()` falls back to
+  the C model `zdsp_pack_planes_shr6_c`, which is IRAM code too (PACED_SAMPLE).
 - The image's flash code is the committed one's byte for byte (every flash function's address and
   size), since code added in flash moved the flash code after it
   ([Holes and laps](#holes-and-laps)).

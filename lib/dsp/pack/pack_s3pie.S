@@ -1,17 +1,16 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * The ring sink's samples to the sample ring's 8 bits on the vector unit (ubt_pack.c, pack_c()):
+ * The ring sink's samples to the sample ring's 8 bits on the vector unit (the C model: pack.c):
  * di[k] = MIN(i[k] >> 6, 127), dq[k] likewise, for k < n, the int8 of the low byte. The sink
  * runs on CPU 1 inside the ring loop, which has the vector unit enabled and keeps no vector
  * registers across its calls; the scalar loop cost 15 instructions a sample, some 3.75 of the
  * ring's 12 cycles a pair.
  *
- * void ubt_pack8(int8_t *di, int8_t *dq, const int16_t *i, const int16_t *q, uint32_t n,
- *                const int16_t k[2]);
+ * void zdsp_pack_planes_shr6(int8_t *di, int8_t *dq, const int16_t *i, const int16_t *q, size_t n);
  *
  * di and dq share their alignment (the ring's two planes), so do i and q (the ring's output
- * blocks, 16 byte aligned). k = {1, 127}. The head up to di's 16 byte boundary and the tail are
+ * blocks, 16 byte aligned). The constants {1, 127} are made on the stack frame. The head up to di's 16 byte boundary and the tail are
  * scalar; between them blocks of 16 samples a plane: the sources through unaligned loads
  * (ee.ld.128.usar, ee.src.q.qup), >> 6 as a multiply by 1 with SAR 6, the clamp, and the low
  * bytes of the 16 lanes by ee.vunzip.8. The loads run one block ahead of the samples taken.
@@ -19,13 +18,13 @@
 
 #include <zsdr/zsdr_place.h>
 
-	ZSDR_ASM_SECTION(PACED_SAMPLE, ubt_pack8)
+	ZSDR_ASM_SECTION(PACED_SAMPLE, zdsp_pack)
 	.align	4
-	.global	ubt_pack8
-	.type	ubt_pack8, @function
+	.global	zdsp_pack_planes_shr6
+	.type	zdsp_pack_planes_shr6, @function
 
-/* a2 di, a3 dq, a4 i, a5 q, a6 n, a7 k */
-ubt_pack8:
+/* a2 di, a3 dq, a4 i, a5 q, a6 n */
+zdsp_pack_planes_shr6:
 	entry	a1, 32
 	movi	a10, 127
 	/* head: up to di's 16 byte boundary, at most n */
@@ -50,6 +49,11 @@ ubt_pack8:
 .Lhead_end:
 	srli	a9, a6, 4
 	beqz	a9, .Ltail
+	movi	a8, 127
+	s16i	a8, a1, 2
+	movi	a8, 1
+	s16i	a8, a1, 0
+	mov	a7, a1
 	ee.vldbc.16.ip	q6, a7, 2		/* 1 in every lane */
 	ee.vldbc.16.ip	q7, a7, 0		/* 127 */
 	movi	a11, 6
@@ -101,4 +105,4 @@ ubt_pack8:
 	addi	a3, a3, 1
 .Ltail_end:
 	retw.n
-	.size	ubt_pack8, . - ubt_pack8
+	.size	zdsp_pack_planes_shr6, . - zdsp_pack_planes_shr6

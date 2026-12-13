@@ -43,6 +43,8 @@
 #endif
 #endif
 
+#include <zdsp/pack.h>
+
 #include "app_cal.h"
 #include "app_cpu.h"
 #include "app_crash.h"
@@ -740,8 +742,8 @@ static void store_s8(struct acc *acc, const uint32_t *words, uint32_t count)
 
 		peak = MAX(peak, (uint32_t)MAX(abs(i), abs(q)));
 		sum_sq += (uint32_t)(i * i + q * q);
-		dest[2U * k] = (int8_t)CLAMP(i >> 6, -128, 127);
-		dest[2U * k + 1U] = (int8_t)CLAMP(q >> 6, -128, 127);
+		dest[2U * k] = zdsp_sat8(i >> 6);
+		dest[2U * k + 1U] = zdsp_sat8(q >> 6);
 	}
 	acc->peak = peak;
 	acc->sum_sq = sum_sq;

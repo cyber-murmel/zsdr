@@ -6,6 +6,8 @@
 
 #include <zsdr/gfsk_rate.h>
 
+#include <zdsp/pack.h>
+
 #include <errno.h>
 #include <stdbool.h>
 #include <string.h>
@@ -141,11 +143,6 @@ static inline void front_sample(struct gfsk_rate *rate, int16_t in_i, int16_t in
 	rate->rel -= (int64_t)1 << STEP_FRAC;
 }
 
-static inline int8_t sat8(int32_t value)
-{
-	return (int8_t)(value > 127 ? 127 : (value < -128 ? -128 : value));
-}
-
 /* Sum of z[n] conj(z[n - 1]) of the resampled samples while the CFO is being estimated. */
 static inline void cfo_accumulate(struct gfsk_rate *rate, int32_t cur_i, int32_t cur_q)
 {
@@ -193,14 +190,14 @@ static inline void emit_output(struct gfsk_rate *rate, struct sink *sink)
 	acc_q = (acc_q * gain) >> 14;
 	if (sink->out8_i != NULL) {
 		if (sink->nout < sink->cap) {
-			sink->out8_i[sink->nout] = sat8(acc_i);
-			sink->out8_q[sink->nout] = sat8(acc_q);
+			sink->out8_i[sink->nout] = zdsp_sat8(acc_i);
+			sink->out8_q[sink->nout] = zdsp_sat8(acc_q);
 		}
 		sink->nout++;
 		return;
 	}
-	rate->bi[GFSK_IN_HIST + rate->fill] = sat8(acc_i);
-	rate->bq[GFSK_IN_HIST + rate->fill] = sat8(acc_q);
+	rate->bi[GFSK_IN_HIST + rate->fill] = zdsp_sat8(acc_i);
+	rate->bq[GFSK_IN_HIST + rate->fill] = zdsp_sat8(acc_q);
 	if (++rate->fill == GFSK_RATE_BLK) {
 		sink->count += run_block(rate, GFSK_RATE_BLK, sink->syms + sink->count,
 					 sink->cap > sink->count ? sink->cap - sink->count : 0U);

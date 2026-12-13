@@ -1,19 +1,16 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * The ring sink's int16 samples to the sample ring's int8: MIN(x >> UBT_PACK_SHIFT, 127) for
- * di/dq[0..n) on the vector unit (ubt_pack.c, after a check at boot). Returns the samples done:
- * n, or 0 if the check failed (the caller's C loop then).
+ * Whether the ring sink's block pack on the vector unit (zdsp_pack_planes_shr6, lib/dsp/pack) gave the same
+ * bytes as its C model in the check at boot (ubt_pack.c). False before the check and when it failed:
+ * the sink then runs the model.
  */
 
 #ifndef UBT_PACK_H_
 #define UBT_PACK_H_
 
-#include <stddef.h>
-#include <stdint.h>
+#include <stdbool.h>
 
-#define UBT_PACK_SHIFT 6
-
-size_t ubt_pack(int8_t *dst_i, int8_t *dst_q, const int16_t *i, const int16_t *q, size_t count);
+extern bool ubt_pack_vec;
 
 #endif /* UBT_PACK_H_ */

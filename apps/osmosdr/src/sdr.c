@@ -26,6 +26,7 @@
 #include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/util.h>
 
+#include <zdsp/pack.h>
 #include <zsdr/zsdr.h>
 #include <zsdr/zsdr_dsp.h>
 #include <zsdr/zsdr_ring.h>
@@ -641,8 +642,8 @@ static void put_items(const int32_t *wide_i, const int32_t *wide_q, size_t count
 
 		/* Round to nearest: a plain shift floors and leaves a DC offset. */
 		for (size_t k = 0; k < count_samples; k++) {
-			words16[k] = (uint8_t)sat(((wide_i[k] << shl) + 64) >> 7, 127) |
-			       ((uint16_t)(uint8_t)sat(((wide_q[k] << shl) + 64) >> 7, 127) << 8);
+			words16[k] = (uint8_t)zdsp_sat8(((wide_i[k] << shl) + 64) >> 7) |
+			       ((uint16_t)(uint8_t)zdsp_sat8(((wide_q[k] << shl) + 64) >> 7) << 8);
 		}
 		snk.fill += 2U * count_samples;
 	}

@@ -9,6 +9,8 @@
 #include <errno.h>
 #include <string.h>
 
+#include <zdsp/pack.h>
+
 #include "ubt_attr.h"
 
 #define HALF     (UBT_SPECAN_N / 2U)
@@ -210,7 +212,7 @@ int8_t ubt_specan_channel_raw(const struct ubt_specan *specan, int offset_mhz,
 		return INT8_MIN;
 	}
 	value = (level_q8 + cal->fs_dbm_q8 + UBT_RSSI_OFFSET * 256 + 128) >> 8;
-	return (int8_t)(value < INT8_MIN ? INT8_MIN : (value > INT8_MAX ? INT8_MAX : value));
+	return zdsp_sat8(value);
 }
 
 int32_t ubt_specan_cal_fs_dbm(const struct ubt_specan *specan, int offset_mhz,

@@ -28,7 +28,6 @@ target_sources(app PRIVATE
   src/ubt_plat.c
   src/ubt_pie_copy.S
   ${GFSK_ASM}
-  src/ubt_pack8.S
   src/ubt_queue.c
   src/ubt_radio.c
   src/ubt_regs.c

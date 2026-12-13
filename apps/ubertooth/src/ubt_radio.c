@@ -18,6 +18,8 @@
 #include <zsdr/zsdr_rx.h>
 #include <zsdr/zsdr_xtensa.h>
 
+#include <zdsp/pack.h>
+
 #include "ubt_attr.h"
 #include "ubt_pack.h"
 #include "ubt_radio.h"
@@ -34,7 +36,7 @@ LOG_MODULE_REGISTER(ubt_radio, LOG_LEVEL_INF);
  * masked ring CPU some 13 cycles a pair, over the ring's budget.
  */
 #define SRING_SAMPLES 8192U
-#define SRING_SHIFT   6
+#define SRING_SHIFT   ZDSP_PACK_SHIFT
 #define RING_STACK    1536
 
 /*
@@ -89,23 +91,21 @@ static struct zsdr_ring_stats ring_st;
 static uint64_t origin_cyc;
 static bool origin_valid;
 
-/* The stream's int16 to the ring's 8 bits: ubt_pack() takes them all, on the vector unit. */
+/* The stream's int16 to the ring's 8 bits, on the vector unit once the check at boot passed. */
 UBT_HOT(PACED_SAMPLE, pack)
 static void pack(int8_t *dst_i, int8_t *dst_q, const int16_t *i, const int16_t *q, size_t count)
 {
-	for (size_t k = ubt_pack(dst_i, dst_q, i, q, count); k < count; k++) {
-		dst_i[k] = (int8_t)MIN(i[k] >> SRING_SHIFT, 127);
-		dst_q[k] = (int8_t)MIN(q[k] >> SRING_SHIFT, 127);
+	if (ubt_pack_vec) {
+		zdsp_pack_planes_shr6(dst_i, dst_q, i, q, count);
+	} else {
+		zdsp_pack_planes_shr6_c(dst_i, dst_q, i, q, count);
 	}
 }
 
+/* The middle of the floor's step: no bias at DC, where the channel sits. */
 static inline void unpack(int16_t *i, int16_t *q, const int8_t *src_i, const int8_t *src_q, size_t count)
 {
-	for (size_t k = 0; k < count; k++) {
-		/* The middle of the floor's step: no bias at DC, where the channel sits. */
-		i[k] = (int16_t)(src_i[k] * (1 << SRING_SHIFT) + (1 << (SRING_SHIFT - 1)));
-		q[k] = (int16_t)(src_q[k] * (1 << SRING_SHIFT) + (1 << (SRING_SHIFT - 1)));
-	}
+	zdsp_pack_widen_planes(i, q, src_i, src_q, count, SRING_SHIFT, 1 << (SRING_SHIFT - 1));
 }
 
 UBT_HOT(PACED_SAMPLE, ring_sink)

@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * The lib/dsp kernels that have a backend besides C (core, rs, fe, copy, pow, fft16): the public function
+ * The lib/dsp kernels that have a backend besides C (core, rs, fe, copy, pow, fft16, pack): the public function
  * and its C model (<name>_c) on the same fixed-seed random data, 16 byte aligned buffers, the
  * results equal to the last bit. Prints the cycles per sample of both. On the host the public names
  * are the models (the test then checks the aliases and the data layout), on the ESP32-S3 they are
@@ -17,6 +17,7 @@
 #include <zdsp/copy.h>
 #include <zdsp/fe.h>
 #include <zdsp/fft16.h>
+#include <zdsp/pack.h>
 #include <zdsp/pow.h>
 #include <zdsp/rs.h>
 #include <zdsp/zdsp.h>
@@ -38,6 +39,8 @@
 #define HB_OUT_SAMPLES 160
 #define POW_BINS_MAX 1024
 #define FFT_POINTS_MAX 4096
+#define PACK_SAMPLES 320
+#define PACK_GUARD 16
 
 static uint32_t rng_state;
 
@@ -355,6 +358,57 @@ ZTEST(zdsp_kern, test_copy_mirror)
 		}
 	}
 	report("copy_mirror", &cost);
+}
+
+static ZDSP_ALIGN int16_t pack_src[2][PACK_SAMPLES];
+static ZDSP_ALIGN int8_t pack_dst[2][2][PACK_SAMPLES + 2 * PACK_GUARD];
+
+/* The block pack against its model: lengths around the 16 sample block and with odd tails, every source alignment
+ * (q at another one than i), the output at offsets 0, 5, 10 and 15 (the same for both planes), over the int16 range with its extremes, the ring's +-8192 and the values at the shift's steps. */
+ZTEST(zdsp_kern, test_pack_planes_shr6)
+{
+	static const uint32_t lengths[] = {0, 1, 2, 3, 15, 16, 17, 31, 32, 33, 47, 63, 64, 65, 99, 100, 127, 257};
+	struct cost cost = {0};
+
+	for (uint32_t round = 0; round < 3U; round++) {
+		/* Full range with extremes, then +-8192 (one past int8 at the top), then +-130 * 64. */
+		const int32_t range = round == 0U ? 32767 : (round == 1U ? 8192 : 130 * 64);
+
+		fill(pack_src[0], PACK_SAMPLES, range, round == 0U);
+		fill(pack_src[1], PACK_SAMPLES, range, round == 0U);
+		pack_src[0][5] = 8191;
+		pack_src[1][6] = -8192;
+		for (uint32_t k = 0; k < ARRAY_SIZE(lengths); k++) {
+			for (uint32_t src_offset = 0; src_offset < 4U; src_offset++) {
+				for (uint32_t dst_offset = 0; dst_offset < 18U; dst_offset += 5U) {
+					const uint32_t count = lengths[k];
+					uint32_t start;
+					unsigned int key;
+
+					memset(pack_dst, 0x5a, sizeof(pack_dst));
+					key = zdsp_vec_begin();
+					start = zsdr_cycles();
+					zdsp_pack_planes_shr6(pack_dst[0][0] + PACK_GUARD + dst_offset,
+							      pack_dst[0][1] + PACK_GUARD + dst_offset,
+							      pack_src[0] + src_offset,
+							      pack_src[1] + (src_offset + 1U) % 4U, count);
+					cost.kernel_cycles += zsdr_cycles() - start;
+					zdsp_vec_end(key);
+					start = zsdr_cycles();
+					zdsp_pack_planes_shr6_c(pack_dst[1][0] + PACK_GUARD + dst_offset,
+								pack_dst[1][1] + PACK_GUARD + dst_offset,
+								pack_src[0] + src_offset,
+								pack_src[1] + (src_offset + 1U) % 4U, count);
+					cost.model_cycles += zsdr_cycles() - start;
+					cost.samples += count;
+					zassert_mem_equal(pack_dst[0], pack_dst[1], sizeof(pack_dst[0]),
+							  "pack range %d count %u src %u dst %u", range, count,
+							  src_offset, dst_offset);
+				}
+			}
+		}
+	}
+	report("pack_planes_shr6", &cost);
 }
 
 ZTEST(zdsp_kern, test_pow_sum)

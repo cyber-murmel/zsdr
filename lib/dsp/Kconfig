@@ -78,6 +78,19 @@ config ZDSP_FFT16_FORCE_C
 	help
 	  Use the C model in place of the chip's kernel, to compare the two on a board.
 
+config ZDSP_PACK
+	bool
+	select ZDSP
+	help
+	  Block pack of two int16 planes to int8 with the ring sink's shift (include/zdsp/pack.h). The
+	  saturations and the widening of the header are inline and need no option.
+
+config ZDSP_PACK_FORCE_C
+	bool "DSP library: block pack as the C model"
+	depends on ZDSP_PACK
+	help
+	  Use the C model in place of the chip's kernel, to compare the two on a board.
+
 config ZDSP_DESIGN
 	bool
 	select ZDSP

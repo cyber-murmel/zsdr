@@ -24,6 +24,8 @@
 
 #include <zsdr/zsdr_place.h>
 
+#include <zdsp/pack.h>
+
 #include "ubt_rssi.h"
 
 #include "ubt_proto.h"
@@ -49,15 +51,10 @@ int ubt_rssi_dbm_x2(uint8_t pwr)
 	return (int)pwr - 200 + k_half_db;
 }
 
-static int8_t sat8(int value)
-{
-	return (int8_t)(value > INT8_MAX ? INT8_MAX : (value < INT8_MIN ? INT8_MIN : value));
-}
-
 int8_t ubt_rssi_raw(uint8_t pwr)
 {
 	/* Rounded to the nearest dB (floor of x + 1/2). */
-	return sat8(((ubt_rssi_dbm_x2(pwr) + 1) >> 1) + UBT_RSSI_OFFSET);
+	return zdsp_sat8(((ubt_rssi_dbm_x2(pwr) + 1) >> 1) + UBT_RSSI_OFFSET);
 }
 
 int8_t ubt_rssi_br_to_dbm(int8_t rssi)

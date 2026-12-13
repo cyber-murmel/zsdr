@@ -9,6 +9,8 @@
 #include <zephyr/sys/util.h>
 #include <zsdr/zsdr_place.h>
 
+#include <zdsp/pack.h>
+
 #include "zsdr_defs.h"
 #include "zsdr_mon.h"
 
@@ -27,8 +29,8 @@ static void put(const void *iq_samples, uint32_t sample_count, bool narrow)
 		uint32_t chunk_count = MIN(sample_count - k, ZSDR_MON_SAMPLES - ring_at);
 
 		if (narrow) {
-			zsdr_widen((int16_t *)&zsdr_mon[ring_at],
-				   (const int8_t *)iq_samples + 2U * k, chunk_count);
+			zdsp_pack_widen_iq((int16_t *)&zsdr_mon[ring_at],
+					   (const int8_t *)iq_samples + 2U * k, chunk_count);
 		} else {
 			memcpy(&zsdr_mon[ring_at], (const int16_t *)iq_samples + 2U * k,
 			       chunk_count * sizeof(zsdr_mon[0]));
