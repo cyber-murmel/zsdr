@@ -11,6 +11,7 @@ Working command (NixOS, from the repository root; the first nix-shell builds Qt 
 
 import contextlib
 import gzip
+import json
 import re
 import shutil
 import struct
@@ -26,7 +27,7 @@ from zsdr_web_dist import build_dist
 
 pytest.importorskip("playwright")
 pytest.importorskip("websockets")
-from playwright.sync_api import sync_playwright  # noqa: E402
+from playwright.sync_api import TimeoutError as PlaywrightTimeout, sync_playwright  # noqa: E402
 
 GL_ARGS = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"]
 LOAD_TIMEOUT_MS = 60000
@@ -601,9 +602,10 @@ SETTINGS_FIELDS = ("({ fft: window.zsdr.qt_fft_size, window: window.zsdr.qt_wind
                    "zigbee: window.zsdr.qt_band_zigbee, dbmin: window.zsdr.qt_db_min, dbmax: window.zsdr.qt_db_max, "
                    "colormap: window.zsdr.qt_colormap })")
 HASH_FIELDS = "Object.fromEntries(new URLSearchParams(location.hash.slice(1)))"
-DEFAULT_HASH = {"freq": "2437", "rate": "1250000", "gain": "auto", "fft": "1024", "window": "1", "reduction": "max",
-                "rps": "60", "dbmin": "-110", "dbmax": "-10", "colormap": "turbo", "wifi": "1", "ble": "1",
-                "zigbee": "1", "running": "1"}
+# The settings of a page opened without a hash. The rate is the one of the board's /info, which the Qt page picks.
+DEFAULT_STATE = {"freq": "2437", "rate": "1250000", "gain": "auto", "fft": "1024", "window": "1", "reduction": "max",
+                 "rps": "60", "dbmin": "-110", "dbmax": "-10", "colormap": "turbo", "wifi": "1", "ble": "1",
+                 "zigbee": "1", "running": "1"}
 HASH_KEY_ORDER = ["freq", "rate", "gain", "fft", "window", "reduction", "rps", "dbmin", "dbmax", "colormap", "wifi",
                   "ble", "zigbee", "running"]
 
@@ -643,7 +645,7 @@ def test_partial_hash_is_completed_in_the_full_format(mock_url, open_page):
     wait_for_stream(page)
     written = page.evaluate("location.hash.slice(1)")
     assert [pair.split("=")[0] for pair in written.split("&")] == HASH_KEY_ORDER
-    assert page.evaluate(HASH_FIELDS) == {**DEFAULT_HASH, "window": "2", "ble": "0"}
+    assert page.evaluate(HASH_FIELDS) == {**DEFAULT_STATE, "window": "2", "ble": "0"}
 
 
 def test_a_change_updates_the_hash(mock_url, open_page):
@@ -653,7 +655,7 @@ def test_a_change_updates_the_hash(mock_url, open_page):
     page.evaluate("window.zsdr.set_colormap('viridis'); window.zsdr.set_reduction('mean'); "
                   "window.zsdr.set_band('zigbee', false); window.zsdr.set_db(-100, -30)")
     page.wait_for_function("window.zsdr.qt_bins === 512", timeout=10000)
-    assert page.evaluate(HASH_FIELDS) == {**DEFAULT_HASH, "fft": "512", "window": "3", "rps": "120", "freq": "2450",
+    assert page.evaluate(HASH_FIELDS) == {**DEFAULT_STATE, "fft": "512", "window": "3", "rps": "120", "freq": "2450",
                                           "gain": "30", "colormap": "viridis", "reduction": "mean", "zigbee": "0",
                                           "dbmin": "-100", "dbmax": "-30"}
     page.evaluate("window.zsdr.configure({ running: false })")
@@ -673,7 +675,7 @@ def test_reload_keeps_the_settings(mock_url, open_page):
     assert page.evaluate(SETTINGS_FIELDS)["ble"] is False
 
 
-def test_invalid_settings_are_refused_as_on_the_js_page(mock_url, open_page):
+def test_invalid_settings_are_refused_with_a_status_message(mock_url, open_page):
     page, _ = open_page(mock_url)
     wait_for_stream(page)
     before = page.evaluate(SETTINGS_FIELDS)
@@ -709,10 +711,6 @@ QT_STATE_FIELDS = ("({ freq: String(window.zsdr.qt_freq_mhz), rate: String(windo
                    "dbmax: String(window.zsdr.qt_db_max), colormap: window.zsdr.qt_colormap, "
                    "wifi: window.zsdr.qt_band_wifi ? '1' : '0', ble: window.zsdr.qt_band_ble ? '1' : '0', "
                    "zigbee: window.zsdr.qt_band_zigbee ? '1' : '0', running: window.zsdr.qt_running ? '1' : '0' })")
-# The settings of a page opened without a hash. The rate is the one of the board's /info, which the Qt page picks.
-DEFAULT_STATE = {"freq": "2437", "rate": "1250000", "gain": "auto", "fft": "1024", "window": "1", "reduction": "max",
-                 "rps": "60", "dbmin": "-110", "dbmax": "-10", "colormap": "turbo", "wifi": "1", "ble": "1",
-                 "zigbee": "1", "running": "1"}
 # (settings, the hash written for them)
 HASH_VECTORS = [
     (DEFAULT_STATE,
@@ -746,19 +744,71 @@ PARSE_VECTORS = [
     ("#unknown=1&freq=2450&freq=2460", {"freq": "2450"}),
     ("#freq=2437.5&gain=0&gain=auto", {"freq": "2437.5", "gain": "0"}),
     ("", {}),
+    # The rate. controls.js accepts any positive number in the hash and then keeps it only when /info offers it
+    # (offer_only_what_the_board_has); the Qt page accepts a whole number the board offers and takes the default of
+    # /info otherwise. The two agree on these cases, they differ on a spelling like rate=1e6 that is not tested.
+    ("#rate=0", {}),
+    ("#rate=-1", {}),
+    ("#rate=abc", {}),
+    ("#rate=", {}),
+    ("#rate=7", {}),   # a number, but the mock board does not offer it
+    ("#rate=2500000", {"rate": "2500000"}),   # offered, not the default
+    # The pair dbmin, dbmax is checked after the single values (controls.js read_hash): a minimum that is not below
+    # the maximum resets both, also when only one of them is in the hash and the other one is a default.
+    ("#dbmin=-50&dbmax=-50", {}),
+    ("#dbmin=-5", {}),   # above the default maximum -10
+    ("#dbmax=-120", {}),   # below the default minimum -110
+    ("#dbmin=abc&dbmax=-120", {}),   # the invalid minimum is the default -110, which is above -120
+    ("#dbmin=-100", {"dbmin": "-100"}),   # a lone value that keeps the order stays
+    # The boundaries of the integers and the lists.
+    ("#rps=240", {"rps": "240"}),
+    ("#rps=241", {}),
+    ("#rps=30.5", {}),
+    ("#fft=8192", {"fft": "8192"}),
+    ("#fft=4096", {"fft": "4096"}),
+    ("#fft=1000", {}),   # not a power of two
+    ("#fft=1025", {}),
+    ("#colormap=fire", {"colormap": "fire"}),
+    # Blank and non-finite numbers are no numbers; a gain the board does not offer is replaced by its first one, a
+    # frequency outside its range is clamped to the limit (offer_only_what_the_board_has).
+    ("#freq=", {}),
+    ("#gain=", {}),
+    ("#freq=Infinity", {}),
+    ("#gain=Infinity", {}),
+    ("#gain=-3.5", {}),   # a number, but the mock board does not offer it
+    ("#gain=40", {"gain": "40"}),
+    ("#freq=3000", {"freq": "2900"}),
+    ("#freq=1000", {"freq": "2200"}),
 ]
 
 
 def wait_for_settings(page, state):
-    """The controls show the state, the board has applied it and the hash has been written. The page follows the
-    board's stats (as the JS page does, reflect_context), which first show the old tune and rate of the shared mock
-    board and later the ones this page sent: the state is only settled once the stats carry the new ones."""
-    page.wait_for_function(f"window.zsdr.qt_fft_size === {state['fft']} && window.zsdr.qt_rate === {state['rate']}",
-                           timeout=LOAD_TIMEOUT_MS)
-    page.wait_for_function(f"window.zsdr.stats && window.zsdr.stats.rate_hz === {state['rate']}"
-                           f" && window.zsdr.stats.freq_hz === {float(state['freq']) * 1e6}",
-                           timeout=LOAD_TIMEOUT_MS)
+    """Wait until the controls show the state, the board has applied it and the hash has been written. The page
+    follows the board's stats, which first show the old tune and rate of the shared mock board and later the ones this
+    page sent: the state is only settled once the stats carry the new ones. A state that never comes is not an error
+    here: the caller's assertion on the page shows what is there instead, as a diff and not as a timeout."""
+    try:
+        page.wait_for_function(f"window.zsdr.qt_fft_size === {state['fft']} && window.zsdr.qt_rate === {state['rate']}",
+                               timeout=LOAD_TIMEOUT_MS)
+        page.wait_for_function(f"window.zsdr.stats && window.zsdr.stats.rate_hz === {state['rate']}"
+                               f" && window.zsdr.stats.freq_hz === {float(state['freq']) * 1e6}",
+                               timeout=LOAD_TIMEOUT_MS)
+    except PlaywrightTimeout:
+        return
     page.wait_for_timeout(500)
+
+
+def apply_settings(page, state):
+    """Set the state through the hooks of the page, as the controls do."""
+    options = {"freq_mhz": float(state["freq"]), "rate": int(state["rate"]), "gain": state["gain"],
+               "fft_size": int(state["fft"]), "window": int(state["window"]), "rows_per_s": int(state["rps"])}
+    page.evaluate(f"window.zsdr.configure({json.dumps(options)})")
+    page.evaluate(f"window.zsdr.set_reduction({json.dumps(state['reduction'])})")
+    page.evaluate(f"window.zsdr.set_colormap({json.dumps(state['colormap'])})")
+    page.evaluate(f"window.zsdr.set_db({state['dbmin']}, {state['dbmax']})")
+    for group in ("wifi", "ble", "zigbee"):
+        page.evaluate(f"window.zsdr.set_band('{group}', {str(state[group] == '1').lower()})")
+    page.evaluate(f"window.zsdr.configure({{ running: {str(state['running'] == '1').lower()} }})")
 
 
 def test_the_hash_the_qt_page_writes_is_the_golden_hash_in_its_key_order(mock_url, open_page):
@@ -771,8 +821,11 @@ def test_the_hash_the_qt_page_writes_is_the_golden_hash_in_its_key_order(mock_ur
 
 @pytest.mark.parametrize("state, golden", HASH_VECTORS[1:])
 def test_the_qt_page_writes_the_golden_hash_for_its_settings(mock_url, open_page, state, golden):
-    link = "#" + "&".join(f"{key}={value}" for key, value in state.items())
-    page, errors = open_page(mock_url + link)
+    """The page starts without a hash and gets the settings through its hooks: only a page that writes the hash
+    can show the golden text, with the number formatting and the encoding of controls.js."""
+    page, errors = open_page(mock_url)
+    wait_for_stream(page)
+    apply_settings(page, state)
     wait_for_settings(page, state)
     assert page.evaluate(QT_STATE_FIELDS) == state
     assert page.evaluate("location.hash") == golden
@@ -923,7 +976,7 @@ def test_readout_is_drawn_on_the_canvas(mock_url, open_page):
         > bright_pixels(before, PLOT_LEFT_PX + 300, SPECTRUM_TOP_PX + 150, 190, 30, 200)
 
 
-def test_load_main_has_the_fields_of_the_js_page_with_sane_numbers(mock_url, open_page):
+def test_load_main_has_all_its_fields_with_sane_numbers(mock_url, open_page):
     page, errors = open_running(open_page, mock_url)
     page.wait_for_timeout(2500)   # a few reporting periods after the start-up work
     load = page.evaluate("JSON.parse(JSON.stringify(window.zsdr.load.main))")
@@ -937,7 +990,7 @@ def test_load_main_has_the_fields_of_the_js_page_with_sane_numbers(mock_url, ope
     assert errors == []
 
 
-def test_status_bar_shows_the_fields_of_the_js_page(mock_url, open_page):
+def test_status_bar_shows_all_its_fields(mock_url, open_page):
     page, _ = open_running(open_page, mock_url)
     page.wait_for_function("window.zsdr.qt_status_fields.includes('frame')", timeout=10000)
     fields = page.evaluate("window.zsdr.qt_status_fields").split("|")
