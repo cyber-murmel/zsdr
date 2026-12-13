@@ -7,10 +7,13 @@
 
 #include "colormaps.h"
 #include "hash_state.h"
+#include "status_fields.h"
 
 #include <QJsonDocument>
+#include <QQuickWindow>
 
 #include <algorithm>
+#include <cmath>
 
 using emscripten::val;
 
@@ -42,10 +45,30 @@ void copyFloats(const val &source, std::vector<float> &target)
     val(emscripten::typed_memory_view(count, target.data())).call<void>("set", source);
 }
 
+val toVal(const QVariantMap &map)
+{
+    val object = val::object();
+    for (auto entry = map.constBegin(); entry != map.constEnd(); ++entry)
+        object.set(entry.key().toStdString(), entry.value().toDouble());
+    return object;
+}
+
+std::string tickTexts(const QVariantList &ticks)
+{
+    QStringList texts;
+    for (const QVariant &entry : ticks)
+        texts.append(entry.toMap().value("text").toString());
+    return texts.join(",").toStdString();
+}
+
 }   // namespace
 
 Bridge::Bridge()
 {
+    connect(&m_axis, &FrequencyAxis::changed, this, [this] { m_bands.setSpan(m_axis.lowHz(), m_axis.highHz()); });
+    connect(&m_axis, &FrequencyAxis::changed, this, &Bridge::publishAxis);
+    connect(&m_controls, &ControlsModel::bandsChanged, this, &Bridge::syncBands);
+    m_load.startTimer();
     connect(&m_board, &BoardControl::send, this, &Bridge::sendToBoard);
     connect(&m_board, &BoardControl::refused, this,
             [this](const QString &, const QString &reason) { onError(QStringLiteral("board: ") + reason); });
@@ -182,6 +205,7 @@ void Bridge::setBins(int bins)
     if (bins == m_bins)
         return;
     m_bins = bins;
+    m_axis.setBins(bins);
     emit binsChanged();
 }
 
@@ -190,6 +214,7 @@ void Bridge::onInfo(const QVariantMap &info, int rate_hz)
     const HashSettings hash = hashOfLocation();
     setColormap(hash.colormap);
     m_controls.applyInfo(info, rate_hz, hash);
+    m_axis.setSignal(m_controls.freqMhz() * 1e6, m_controls.rate());
     writeHash();
 }
 
@@ -207,6 +232,7 @@ void Bridge::onRows(int bins, int count)
     zsdr.set("qt_rows", double(m_rows));
     zsdr.set("qt_bins", bins);
     const size_t newest_first = size_t(count - 1) * bins;
+    m_newest_row_offset = newest_first;
     const float *newest = m_max.data() + newest_first;
     m_controls.noteRow(newest, m_mean.data() + newest_first, bins);
     zsdr.set("qt_peak_bin", int(std::max_element(newest, newest + bins) - newest));
@@ -249,6 +275,11 @@ void Bridge::noteRenderError(const QString &message)
 
 void Bridge::onStats(const QVariantMap &message)
 {
+    m_last_stats = message;
+    m_main_load = m_load.take();
+    publishMainLoad();
+    refreshStatusFields();
+    noteContext(message.value("stats").toMap());
     emit statsReceived(message);
     m_controls.reflectContext(message.value("stats").toMap());
 }
@@ -259,8 +290,100 @@ void Bridge::onCtl(const QVariantMap &message)
     m_board.handleMessage(message);
 }
 
+// The board's own context is the truth: a new epoch updates the axis.
+void Bridge::noteContext(const QVariantMap &stats)
+{
+    const qint64 epoch = stats.value("epoch").toLongLong();
+    if (stats.value("contexts").toInt() == 0 || epoch == m_last_epoch)
+        return;
+    m_last_epoch = epoch;
+    m_axis.setSignal(stats.value("freq_hz").toDouble(), stats.value("rate_hz").toDouble());
+}
+
+void Bridge::setConnection(const QString &connection)
+{
+    m_connection = connection;
+    refreshStatusFields();
+}
+
+void Bridge::refreshStatusFields()
+{
+    m_status_fields = StatusFields::build(m_connection, m_last_stats, m_main_load);
+    QStringList texts;
+    for (const QVariant &entry : m_status_fields)
+        texts.append(entry.toMap().value("text").toString());
+    hook().set("qt_status_fields", texts.join("|").toStdString());
+    emit statusFieldsChanged();
+}
+
+// window.zsdr.load.main of the JS page: timer lateness, frame interval and draw time, one report per stats message.
+void Bridge::publishMainLoad()
+{
+    val load = hook()["load"];
+    if (load.isNull() || load.isUndefined()) {
+        load = val::object();
+        hook().set("load", load);
+    }
+    load.set("main", toVal(m_main_load));
+}
+
+void Bridge::publishAxis()
+{
+    val zsdr = hook();
+    zsdr.set("qt_x_ticks", tickTexts(m_axis.xTicks()));
+    zsdr.set("qt_y_ticks", tickTexts(m_axis.yTicks()));
+}
+
+void Bridge::syncBands()
+{
+    m_bands.setEnabled("wifi", m_controls.bandWifi());
+    m_bands.setEnabled("ble", m_controls.bandBle());
+    m_bands.setEnabled("zigbee", m_controls.bandZigbee());
+}
+
+void Bridge::attachWindow(QObject *window)
+{
+    QQuickWindow *quick_window = qobject_cast<QQuickWindow *>(window);
+    if (!quick_window)
+        return;
+    connect(quick_window, &QQuickWindow::beforeSynchronizing, this,
+            [this] { m_draw_started_ms = m_load.nowMs(); }, Qt::DirectConnection);
+    connect(quick_window, &QQuickWindow::afterRendering, this,
+            [this] { m_load.endDraw(m_draw_started_ms, m_load.nowMs()); }, Qt::DirectConnection);
+    connect(quick_window, &QQuickWindow::frameSwapped, this, [this] { m_load.beginFrame(m_load.nowMs()); },
+            Qt::DirectConnection);
+}
+
+double Bridge::traceDbAt(double data_fraction) const
+{
+    const size_t bins = size_t(m_bins);
+    if (bins == 0 || m_max.size() < m_newest_row_offset + bins)
+        return std::nan("");
+    return m_max[m_newest_row_offset + FrequencyAxis::binAtFraction(data_fraction, m_bins)];
+}
+
+QString Bridge::spectrumReadoutAt(double fraction, double vertical) const
+{
+    return m_axis.spectrumReadout(fraction, vertical, traceDbAt(m_axis.dataFraction(fraction)));
+}
+
+QString Bridge::waterfallReadoutAt(double fraction, double age_rows) const
+{
+    return m_axis.waterfallReadout(fraction, age_rows, m_row_period_s, traceDbAt(m_axis.dataFraction(fraction)));
+}
+
+void Bridge::setReadout(const QString &text)
+{
+    if (text == m_readout)
+        return;
+    m_readout = text;
+    hook().set("qt_readout", text.toStdString());
+    emit readoutChanged();
+}
+
 void Bridge::onOpen()
 {
+    setConnection("open");
     setStatus("connected");
     m_board.setOpen(true);
     emit opened();
@@ -270,6 +393,8 @@ void Bridge::onOpen()
 void Bridge::onClosed(bool replaced)
 {
     m_board.setOpen(false);
+    m_last_epoch = -1;
+    setConnection(replaced ? "replaced by another client" : "closed, retrying");
     setStatus(replaced ? "replaced by another client" : "closed, retrying");
     m_controls.connectionClosed(replaced);
     emit closed(replaced);

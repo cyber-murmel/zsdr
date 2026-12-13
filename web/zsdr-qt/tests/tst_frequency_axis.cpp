@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "frequency_axis.h"
+
+#include <QtTest>
+
+#include <cmath>
+
+class TstFrequencyAxis : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    void tickStepIsOneTwoOrFiveTimesAPowerOfTen();
+    void binCentresAreOffsetFromTheTunedFrequency();
+    void binAtFractionClamps();
+    void ticksOfTheDefaultViewHaveTheLabelsOfAxisJs();
+    void tickLabelsGainDecimalsWithTheZoom();
+    void dbTicksStepTenAndFollowTheRange();
+    void gridFollowsTheTicks();
+    void spectrumReadoutShowsFrequencyCursorDbAndTrace();
+    void spectrumReadoutWithoutTraceHasNoTracePart();
+    void waterfallReadoutShowsTheAgeOfTheRow();
+    void viewMapsPlotFractionsToDataFractions();
+    void changeIsEmittedWhenTheSignalChanges();
+};
+
+namespace {
+
+QStringList texts(const QVariantList &ticks)
+{
+    QStringList list;
+    for (const QVariant &entry : ticks)
+        list.append(entry.toMap().value("text").toString());
+    return list;
+}
+
+}   // namespace
+
+void TstFrequencyAxis::tickStepIsOneTwoOrFiveTimesAPowerOfTen()
+{
+    QCOMPARE(FrequencyAxis::pickTickStepHz(1.25e6), 2e5);   // raw 156 kHz: the next of 1, 2, 5, 10 times 100 kHz
+    QCOMPARE(FrequencyAxis::pickTickStepHz(80e6), 1e7);
+    QCOMPARE(FrequencyAxis::pickTickStepHz(100e6), 2e7);   // raw 12.5 MHz
+    QCOMPARE(FrequencyAxis::pickTickStepHz(40e6), 5e6);    // raw 5 MHz is exact
+}
+
+void TstFrequencyAxis::binCentresAreOffsetFromTheTunedFrequency()
+{
+    // bins.js: the centre of bin s is (s - n / 2) * rate / n from the tuned frequency
+    const double hz_of_bin0 = FrequencyAxis::hzAtFraction(2437e6, 1e6, 1024, 0.5 / 1024);
+    QCOMPARE(hz_of_bin0, 2437e6 - 512 * 1e6 / 1024);
+    const double hz_of_middle = FrequencyAxis::hzAtFraction(2437e6, 1e6, 1024, 512.5 / 1024);
+    QCOMPARE(hz_of_middle, 2437e6);
+}
+
+void TstFrequencyAxis::binAtFractionClamps()
+{
+    QCOMPARE(FrequencyAxis::binAtFraction(-0.5, 1024), 0);
+    QCOMPARE(FrequencyAxis::binAtFraction(0.5, 1024), 512);
+    QCOMPARE(FrequencyAxis::binAtFraction(1.0, 1024), 1023);
+    QCOMPARE(FrequencyAxis::binAtFraction(7, 1024), 1023);
+}
+
+void TstFrequencyAxis::ticksOfTheDefaultViewHaveTheLabelsOfAxisJs()
+{
+    FrequencyAxis axis;
+    axis.setSignal(2437e6, 1.25e6);   // 1024 bins: the span is [2436.3745, 2437.6245] MHz
+    QCOMPARE(texts(axis.xTicks()), (QStringList{"2436.4", "2436.6", "2436.8", "2437.0", "2437.2", "2437.4", "2437.6"}));
+    QCOMPARE(axis.xTicks().first().toMap().value("fraction").toDouble() > 0, true);
+    QVERIFY(axis.xTicks().last().toMap().value("fraction").toDouble() <= 1);
+}
+
+void TstFrequencyAxis::tickLabelsGainDecimalsWithTheZoom()
+{
+    FrequencyAxis axis;
+    axis.setSignal(2437e6, 20e6);
+    QCOMPARE(texts(axis.xTicks()).first(), QString("2430"));   // 5 MHz steps need no decimals
+    axis.setSignal(2437e6, 1e5);
+    QCOMPARE(texts(axis.xTicks()).first().section('.', 1).size(), 2);   // 20 kHz steps
+}
+
+void TstFrequencyAxis::dbTicksStepTenAndFollowTheRange()
+{
+    FrequencyAxis axis;
+    axis.setProperty("dbMin", -105);
+    axis.setProperty("dbMax", -15);
+    QCOMPARE(texts(axis.yTicks()), (QStringList{"-100", "-90", "-80", "-70", "-60", "-50", "-40", "-30", "-20"}));
+    QCOMPARE(axis.yTicks().first().toMap().value("fraction").toDouble(), 5.0 / 90);
+}
+
+void TstFrequencyAxis::gridFollowsTheTicks()
+{
+    FrequencyAxis axis;
+    QCOMPARE(axis.gridY().size(), axis.yTicks().size());
+    QCOMPARE(axis.gridX().size(), axis.xTicks().size());
+    QCOMPARE(axis.gridY().first(), axis.yTicks().first().toMap().value("fraction").toDouble());
+}
+
+void TstFrequencyAxis::spectrumReadoutShowsFrequencyCursorDbAndTrace()
+{
+    FrequencyAxis axis;
+    axis.setSignal(2437e6, 1e6);   // 1024 bins
+    // the middle bin centre, a quarter down the -110 to -10 dB plot (-35 dB)
+    QCOMPARE(axis.spectrumReadout(512.5 / 1024, 0.25, -61.04),
+             QString("2437.0000 MHz  -35.0 dB  trace -61.0 dB"));
+}
+
+void TstFrequencyAxis::spectrumReadoutWithoutTraceHasNoTracePart()
+{
+    FrequencyAxis axis;
+    axis.setSignal(2437e6, 1e6);
+    QCOMPARE(axis.spectrumReadout(512.5 / 1024, 0.0, std::nan("")), QString("2437.0000 MHz  -10.0 dB"));
+}
+
+void TstFrequencyAxis::waterfallReadoutShowsTheAgeOfTheRow()
+{
+    FrequencyAxis axis;
+    axis.setSignal(2437e6, 1e6);
+    QCOMPARE(axis.waterfallReadout(512.5 / 1024, 30, 1.0 / 60, -70.0), QString("2437.0000 MHz  -0.50 s  now -70.0 dB"));
+}
+
+void TstFrequencyAxis::viewMapsPlotFractionsToDataFractions()
+{
+    FrequencyAxis axis;
+    axis.setProperty("viewStart", 0.25);
+    axis.setProperty("viewEnd", 0.75);
+    QCOMPARE(axis.dataFraction(0.5), 0.5);
+    QCOMPARE(axis.dataFraction(0.0), 0.25);
+    QCOMPARE(axis.dataFraction(1.0), 0.75);
+    QCOMPARE(axis.hzAt(0.0), axis.lowHz());
+}
+
+void TstFrequencyAxis::changeIsEmittedWhenTheSignalChanges()
+{
+    FrequencyAxis axis;
+    QSignalSpy spy(&axis, &FrequencyAxis::changed);
+    axis.setSignal(2440e6, 1e6);
+    axis.setBins(2048);
+    axis.setBins(2048);
+    QCOMPARE(spy.count(), 2);
+}
+
+QTEST_APPLESS_MAIN(TstFrequencyAxis)
+#include "tst_frequency_axis.moc"

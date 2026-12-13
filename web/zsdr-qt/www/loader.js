@@ -2,6 +2,7 @@
 // Starts what main.js of web/zsdr-web starts (the rx worker, the DSP worker and the MessageChannel between them),
 // loads the Qt app and hands every worker message to C++ (src/bridge.cpp, the embind functions zsdr_on_*).
 // Messages that arrive before the Qt module is up are queued in order. C++ answers through zsdr_command().
+import { run_gpu_check, gpu_without_webgl2 } from "./gpu_check.js";
 
 const INFO_RETRY_FIRST_MS = 1000;
 const INFO_RETRY_MAX_MS = 8000;
@@ -9,14 +10,17 @@ const DEFAULT_SETTINGS = { fft_size: 1024, window: 1, rows_per_s: 60 };
 const DEFAULT_RATE_SPS = 1250000;
 const SUPPORTED_MAJOR = "1";
 
-// What a browser test can look at, with the field names of window.zsdr in main.js; qt_* is set from C++.
+// What a browser test can look at, with the field names of window.zsdr in main.js; qt_* is set from C++. load.main
+// ({late_*, frame_*, draw_*}, as main.js fills it) is set from C++ with every stats message; gpu is set by
+// check_gpu() once the page is up.
 const hook = { ready: false, stats: null, info: null, bins: 0, batches: 0, rows: 0, last_max: null,
   last_mean: null, row_listeners: [], batches_dropped: 0, batches_oversize: 0, busy: 0, rx_busy: 0, rx_messages: 0,
   rx_batches: 0, messages_handled: 0, messages_refused: 0, rx_discarded_messages: 0, rx_discarded_bytes: 0,
-  rx_outstanding_bytes: 0, rx_peak_outstanding_bytes: 0, load: { net: null, dsp: null, main: null }, msps: 0,
+  rx_outstanding_bytes: 0, rx_peak_outstanding_bytes: 0, gpu: null, load: { net: null, dsp: null, main: null }, msps: 0,
   lag_ms: 0, qt_status: "", qt_freq_mhz: 0, qt_rate: 0, qt_gain: "", qt_running: false, qt_db_min: 0,
   qt_db_max: 0, qt_fft_size: 0, qt_window: 0, qt_rows_per_s: 0, qt_reduction: "", qt_band_wifi: true, qt_band_ble: true,
-  qt_band_zigbee: true, qt_colormap: "turbo",
+  qt_band_zigbee: true, qt_colormap: "turbo", qt_x_ticks: "", qt_y_ticks: "", qt_readout: "",
+  qt_status_fields: "",
   qt_rows: 0, qt_drawn_rows: 0, qt_bins: 0, qt_peak_bin: -1, qt_copy_ms: 0, qt_rows_dropped: 0,
   set_analysis_delay_ms: (delay_ms) => dsp_worker.postMessage({ cmd: "delay", delay_ms }),
   set_rx_limit_bytes: (bytes) => rx_worker.postMessage({ cmd: "limit", bytes }),
@@ -168,7 +172,20 @@ async function load_qt() {
   for (const [name, args] of pending.splice(0)) qt_module[name](...args);
 }
 
+// The check reads the renderer of a WebGL2 context. Qt owns the one of its canvas, so this asks a context of its own
+// (a canvas that is never added to the page) and gives it up at once; the browser gives the same GPU to both.
+function check_gpu() {
+  const gl = document.createElement("canvas").getContext("webgl2");
+  if (gl === null) {
+    hook.gpu = gpu_without_webgl2();
+    return;
+  }
+  run_gpu_check(gl, document.getElementById("gpu-anchor"), (gpu) => { hook.gpu = gpu; });   // not awaited
+  gl.getExtension("WEBGL_lose_context")?.loseContext();   // the renderer was read before run_gpu_check's first await
+}
+
 async function start() {
+  check_gpu();
   dsp_worker.onmessage = handle_worker_message;
   rx_worker.onmessage = handle_worker_message;   // only errors
   dsp_worker.onerror = (event) => call_qt("zsdr_on_error", `worker: ${event.message}`);

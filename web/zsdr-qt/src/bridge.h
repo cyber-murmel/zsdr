@@ -4,8 +4,11 @@
 // for the workers go out through the JS function zsdr_command(target, message) of loader.js.
 #pragma once
 
+#include "band_overlay.h"
 #include "board_control.h"
 #include "controls_model.h"
+#include "frequency_axis.h"
+#include "load_meter.h"
 
 #include <QJsonObject>
 #include <QObject>
@@ -13,7 +16,9 @@
 #include <QList>
 #include <QString>
 #include <QStringList>
+#include <QVariantList>
 #include <QVariantMap>
+#include <atomic>
 #include <vector>
 
 class Bridge : public QObject
@@ -30,6 +35,12 @@ class Bridge : public QObject
     Q_PROPERTY(QString colormap READ colormap WRITE setColormap NOTIFY colormapChanged)
     Q_PROPERTY(QStringList colormaps READ colormaps CONSTANT)
     Q_PROPERTY(ControlsModel *controls READ controls CONSTANT)
+    Q_PROPERTY(FrequencyAxis *axis READ axis CONSTANT)
+    Q_PROPERTY(BandOverlay *bands READ bands CONSTANT)
+    // [{text, error}] of the status bar; empty until the first stats message.
+    Q_PROPERTY(QVariantList statusFields READ statusFields NOTIFY statusFieldsChanged)
+    // The text under the cursor ("" when the cursor is not over a plot).
+    Q_PROPERTY(QString readout READ readout WRITE setReadout NOTIFY readoutChanged)
 
 public:
     // The one instance; created on first use, which may be before QML or the first worker message.
@@ -48,6 +59,16 @@ public:
     void setColormap(const QString &name);
     QStringList colormaps() const;
     ControlsModel *controls() { return &m_controls; }
+    FrequencyAxis *axis() { return &m_axis; }
+    BandOverlay *bands() { return &m_bands; }
+    QVariantList statusFields() const { return m_status_fields; }
+    QString readout() const { return m_readout; }
+    void setReadout(const QString &text);
+    // Measures frame interval and draw time of the window (QQuickWindow) from now on.
+    Q_INVOKABLE void attachWindow(QObject *window);
+    // The readouts under the cursor; fraction is from the left of the plot, vertical from its top.
+    Q_INVOKABLE QString spectrumReadoutAt(double fraction, double vertical) const;
+    Q_INVOKABLE QString waterfallReadoutAt(double fraction, double age_rows) const;
     // The waterfall has handed rows to the GPU (window.zsdr.qt_drawn_rows).
     void noteDrawnRows(int count);
     // Something the scene graph could not do (window.zsdr.qt_render_error); GUI thread only.
@@ -87,6 +108,8 @@ signals:
     void pausedChanged();
     void colormapChanged();
     void drawnRowsChanged();
+    void statusFieldsChanged();
+    void readoutChanged();
     void ready(const QVariantMap &settings);
     void configured(const QVariantMap &settings);
     void rowsReceived(int bins, int count);
@@ -106,6 +129,13 @@ private:
     void writeHash();
     void sendDisplaySettings();
     bool displayDiffers(const QVariantMap &settings) const;
+    void setConnection(const QString &connection);
+    void refreshStatusFields();
+    void publishMainLoad();
+    void publishAxis();
+    void noteContext(const QVariantMap &stats);
+    void syncBands();
+    double traceDbAt(double data_fraction) const;
 
     QString m_status = QStringLiteral("starting");
     qint64 m_rows = 0;
@@ -119,4 +149,15 @@ private:
     ControlsModel m_controls{m_board};
     std::vector<float> m_max;    // all rows of the latest batch, count * bins
     std::vector<float> m_mean;
+    size_t m_newest_row_offset = 0;   // of the newest row in m_max
+    FrequencyAxis m_axis;
+    BandOverlay m_bands;
+    LoadMeter m_load;
+    std::atomic<double> m_draw_started_ms{0};
+    QString m_connection = QStringLiteral("connecting");
+    QVariantMap m_last_stats;
+    QVariantMap m_main_load;
+    QVariantList m_status_fields;
+    QString m_readout;
+    qint64 m_last_epoch = -1;
 };

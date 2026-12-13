@@ -9,6 +9,8 @@ QT_CMAKE ?= qt-cmake
 BUILD := build
 QT_FILES := zsdr_qt.js zsdr_qt.wasm qtloader.js
 WEB_FILES := zsdr_core.wasm dsp_worker.js rx_worker.js
+# Plain modules of web/zsdr-web/www that loader.js imports; they are not in its dist (main.js bundles them).
+WEB_MODULES := gpu_check.js
 SOURCES := CMakeLists.txt $(wildcard src/* qml/* shaders/*)
 
 .PHONY: all clean web
@@ -24,11 +26,12 @@ $(BUILD)/zsdr_qt.wasm: $(BUILD)/build.ninja $(SOURCES)
 	cmake --build $(BUILD)
 
 # index.html is the stamp: it is rewritten whenever any input is newer.
-dist/index.html: $(BUILD)/zsdr_qt.wasm www/index.html www/loader.js web
+dist/index.html: $(BUILD)/zsdr_qt.wasm www/index.html www/loader.js $(addprefix $(WEB)/www/,$(WEB_MODULES)) web
 	mkdir -p dist
 	cd $(BUILD) && cp -f $(QT_FILES) ../dist/
 	cp www/index.html www/loader.js dist/
 	cd $(WEB)/dist && cp $(WEB_FILES) $(CURDIR)/dist/
+	cd $(WEB)/www && cp $(WEB_MODULES) $(CURDIR)/dist/
 	touch $@
 
 clean:

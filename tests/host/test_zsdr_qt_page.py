@@ -31,16 +31,21 @@ DIST = QT_DIR / "dist"
 GL_ARGS = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"]
 LOAD_TIMEOUT_MS = 60000
 ROWS_WANTED = 100
-VIEWPORT = {"width": 960, "height": 640}
+# The height leaves room for the banner of gpu_check.js (software WebGL in this browser), which takes about 160 px
+# above the canvas.
+VIEWPORT = {"width": 960, "height": 800}
 # The layout of qml/Main.qml, in canvas pixels: the controls (three rows of 32 px and 4 px between) and the status
-# line above the plots, which start at the margin, and the waterfall below the spectrum.
+# bar above the plots, which start at the margin plus the dB axis; the x axis is below the waterfall.
 MARGIN_PX = 12
-PLOT_WIDTH_PX = VIEWPORT["width"] - 2 * MARGIN_PX
+Y_AXIS_WIDTH_PX = 40
+X_AXIS_HEIGHT_PX = 22
+PLOT_LEFT_PX = MARGIN_PX + Y_AXIS_WIDTH_PX
+PLOT_WIDTH_PX = VIEWPORT["width"] - MARGIN_PX - PLOT_LEFT_PX
 CONTROLS_HEIGHT_PX = 104
-STATUS_HEIGHT_PX = 17
+STATUS_HEIGHT_PX = 48
 SPECTRUM_HEIGHT_PX = 200
 WATERFALL_TOP_PX = MARGIN_PX + CONTROLS_HEIGHT_PX + STATUS_HEIGHT_PX + SPECTRUM_HEIGHT_PX
-WATERFALL_ROWS_PX = 90   # of its 295 pixel rows: one history row per pixel row, ROWS_WANTED rows have arrived
+WATERFALL_ROWS_PX = 90   # of its pixel rows: one history row per pixel row, ROWS_WANTED rows have arrived
 TONE_COLUMN_TOLERANCE_PX = 6
 FFT_SIZE = 1024
 TONE_BIN = FFT_SIZE // 2 + round(125000 / 1250000 * FFT_SIZE)   # the mock's defaults: tone 125 kHz at 1.25 MS/s
@@ -183,7 +188,7 @@ def column_distances(png, top_px, rows_px):
     sums = [[0, 0, 0] for _ in range(PLOT_WIDTH_PX)]
     for row in rows[top_px:top_px + rows_px]:
         for x in range(PLOT_WIDTH_PX):
-            pixel = row[(MARGIN_PX + x) * bpp:(MARGIN_PX + x) * bpp + 3]
+            pixel = row[(PLOT_LEFT_PX + x) * bpp:(PLOT_LEFT_PX + x) * bpp + 3]
             for channel in range(3):
                 sums[x][channel] += pixel[channel]
     means = [[value / rows_px for value in column] for column in sums]
@@ -293,7 +298,7 @@ def mean_color(png, top_px, rows_px):
     width, _, bpp, rows = decode_png(png)
     sums, count = [0, 0, 0], 0
     for row in rows[top_px:top_px + rows_px]:
-        for x in range(MARGIN_PX, MARGIN_PX + PLOT_WIDTH_PX):
+        for x in range(PLOT_LEFT_PX, PLOT_LEFT_PX + PLOT_WIDTH_PX):
             for channel in range(3):
                 sums[channel] += row[x * bpp + channel]
             count += 1
@@ -326,7 +331,7 @@ def spectrum_trace_tops(png):
     tops = []
     for x in range(PLOT_WIDTH_PX):
         column = range(SPECTRUM_TOP_PX, SPECTRUM_TOP_PX + SPECTRUM_HEIGHT_PX)
-        hits = [y for y in column if is_row_max_yellow(rows[y][(MARGIN_PX + x) * bpp:(MARGIN_PX + x) * bpp + 3])]
+        hits = [y for y in column if is_row_max_yellow(rows[y][(PLOT_LEFT_PX + x) * bpp:(PLOT_LEFT_PX + x) * bpp + 3])]
         tops.append(hits[0] - SPECTRUM_TOP_PX if hits else SPECTRUM_HEIGHT_PX)
     return tops
 
@@ -497,3 +502,191 @@ def test_hash_followed_under_the_page_is_applied(mock_url, open_page):
     fields = page.evaluate(SETTINGS_FIELDS)
     assert (fields["ble"], fields["colormap"]) == (False, "gray")
     assert errors == []
+
+
+# Part C: axes, band overlays, the readout, the status bar and the load figures, the GPU hint and the load failure.
+LANE_HEIGHT_PX = 14
+LANE_ROWS_PX = 8        # the rows inside a 12 px mark, away from its border
+BAND_LANES = {"wifi": 0, "ble": 1, "zigbee": 2}
+BAND_VISIBLE_FREQ_MHZ = 2440   # inside WiFi channel 6, on BLE channel 19 and at the 802.15.4 channel 18
+BAND_CHANGE_MIN = 20           # sum of the channel differences of the mean colour of a lane
+LABEL_PIXEL_MIN = 40           # label pixels in an axis strip
+REDUCTION_CHANGE_MIN = 10
+ACCEPTED_AXIS_ERROR_MHZ = 0.003   # a canvas pixel is 1.4 kHz at the default span, a mouse step may be a pixel off
+FRAME_MEAN_MAX_MS = 1000   # software WebGL with several open pages: 300 ms was seen
+
+
+def bright_pixels(png, left_px, top_px, width_px, height_px, minimum=110):
+    """Pixels of the area whose every channel is at least `minimum`: the axis labels (grey on the dark background)."""
+    _, _, bpp, rows = decode_png(png)
+    return sum(1 for row in rows[top_px:top_px + height_px] for column in range(left_px, left_px + width_px)
+               if min(row[column * bpp:column * bpp + 3]) >= minimum)
+
+
+def canvas_height(png):
+    return decode_png(png)[1]
+
+
+def open_running(open_page, mock_url, hash_text=""):
+    page, errors = open_page(mock_url + hash_text)
+    page.wait_for_function(f"window.zsdr && window.zsdr.qt_rows >= {ROWS_WANTED}", timeout=LOAD_TIMEOUT_MS)
+    return page, errors
+
+
+def test_axes_have_labels_in_the_hook_and_on_the_canvas(run):
+    page, _, png = run
+    assert page.evaluate("window.zsdr.qt_y_ticks") == ",".join(str(db) for db in range(-110, 0, 10))
+    x_ticks = page.evaluate("window.zsdr.qt_x_ticks").split(",")
+    assert x_ticks == ["2436.4", "2436.6", "2436.8", "2437.0", "2437.2", "2437.4", "2437.6"]
+    x_strip_top = canvas_height(png) - MARGIN_PX - X_AXIS_HEIGHT_PX
+    assert bright_pixels(png, PLOT_LEFT_PX, x_strip_top, PLOT_WIDTH_PX, X_AXIS_HEIGHT_PX) >= LABEL_PIXEL_MIN
+    assert bright_pixels(png, MARGIN_PX, SPECTRUM_TOP_PX, Y_AXIS_WIDTH_PX, SPECTRUM_HEIGHT_PX) >= LABEL_PIXEL_MIN
+
+
+def test_axes_follow_the_tuned_frequency_and_the_db_range(mock_url, open_page):
+    page, errors = open_running(open_page, mock_url)
+    page.evaluate("window.zsdr.configure({ freq_mhz: 2450 })")
+    page.wait_for_function("window.zsdr.qt_x_ticks.startsWith('2449.')", timeout=10000)
+    page.evaluate("window.zsdr.set_db(-100, -20)")
+    page.wait_for_function("window.zsdr.qt_y_ticks === '-100,-90,-80,-70,-60,-50,-40,-30,-20'", timeout=5000)
+    assert errors == []
+
+
+def lane_mean(png, group):
+    return mean_color(png, SPECTRUM_TOP_PX + BAND_LANES[group] * LANE_HEIGHT_PX + 2, LANE_ROWS_PX)
+
+
+def test_band_toggles_change_the_overlay_pixels(mock_url, open_page):
+    page, errors = open_running(open_page, mock_url, f"#freq={BAND_VISIBLE_FREQ_MHZ}")
+    page.wait_for_function(f"window.zsdr.stats && window.zsdr.stats.freq_hz === {BAND_VISIBLE_FREQ_MHZ}e6",
+                           timeout=10000)
+    freeze(page)
+    shown = screenshot(page)
+    for group, lane in BAND_LANES.items():
+        page.evaluate(f"window.zsdr.set_band('{group}', false)")
+        page.wait_for_function(f"window.zsdr.qt_band_{group} === false", timeout=5000)
+        hidden = screenshot(page)
+        assert color_distance(lane_mean(shown, group), lane_mean(hidden, group)) > BAND_CHANGE_MIN, (group, lane)
+        for other in BAND_LANES.keys() - {group}:   # the other lanes are untouched by this toggle
+            assert color_distance(lane_mean(shown, other), lane_mean(hidden, other)) < BAND_CHANGE_MIN, (group, other)
+        page.evaluate(f"window.zsdr.set_band('{group}', true)")
+        page.wait_for_function(f"window.zsdr.qt_band_{group} === true", timeout=5000)
+    assert errors == []
+
+
+def hover(page, x_px, y_px):
+    box = page.locator("canvas").first.bounding_box()
+    page.mouse.move(box["x"] + x_px, box["y"] + y_px)
+    page.wait_for_timeout(200)
+
+
+def readout_numbers(page):
+    text = page.evaluate("window.zsdr.qt_readout")
+    return text, [float(value) for value in re.findall(r"-?\d+\.\d+", text)]
+
+
+def test_spectrum_readout_names_the_frequency_db_and_trace_under_the_cursor(mock_url, open_page):
+    page, errors = open_running(open_page, mock_url)
+    freeze(page)
+    hover(page, PLOT_LEFT_PX + tone_x(TONE_BIN), SPECTRUM_TOP_PX + SPECTRUM_HEIGHT_PX // 2)
+    text, (mhz, cursor_db, trace_db) = readout_numbers(page)
+    assert "MHz" in text and "trace" in text, text
+    assert abs(mhz - (2437 + 0.125)) < ACCEPTED_AXIS_ERROR_MHZ, text
+    assert abs(cursor_db - (-60)) < 1, text   # half way between -10 and -110
+    assert trace_db > -40, text               # the tone's bin of the newest max row
+    hover(page, PLOT_LEFT_PX + tone_x(TONE_BIN) - 150, SPECTRUM_TOP_PX + 20)
+    assert readout_numbers(page)[1][2] < trace_db - 20   # away from the tone the trace is the noise floor
+    hover(page, 2, 2)   # over the controls: the readout goes
+    assert page.evaluate("window.zsdr.qt_readout") == ""
+    assert errors == []
+
+
+def test_waterfall_readout_names_the_age_of_the_row(mock_url, open_page):
+    page, errors = open_running(open_page, mock_url)
+    freeze(page)
+    hover(page, PLOT_LEFT_PX + tone_x(TONE_BIN), WATERFALL_TOP_PX + 30)
+    text, (mhz, age_s, now_db) = readout_numbers(page)
+    assert abs(mhz - 2437.125) < ACCEPTED_AXIS_ERROR_MHZ, text
+    assert abs(age_s - (-30 / 60)) < 0.05, text   # one row per pixel, 60 rows/s
+    assert now_db > -40, text
+    assert errors == []
+
+
+def test_readout_is_drawn_on_the_canvas(mock_url, open_page):
+    page, _ = open_running(open_page, mock_url)
+    freeze(page)
+    before = screenshot(page)
+    hover(page, PLOT_LEFT_PX + 300, SPECTRUM_TOP_PX + 150)
+    after = screenshot(page)
+    assert bright_pixels(after, PLOT_LEFT_PX + 300, SPECTRUM_TOP_PX + 150, 190, 30, 200) \
+        > bright_pixels(before, PLOT_LEFT_PX + 300, SPECTRUM_TOP_PX + 150, 190, 30, 200)
+
+
+def test_load_main_has_the_fields_of_the_js_page_with_sane_numbers(mock_url, open_page):
+    page, errors = open_running(open_page, mock_url)
+    page.wait_for_timeout(2500)   # a few reporting periods after the start-up work
+    load = page.evaluate("JSON.parse(JSON.stringify(window.zsdr.load.main))")
+    assert set(load) >= {"late_mean_ms", "late_max_ms", "ticks", "frame_mean_ms", "frame_max_ms", "draw_mean_ms",
+                         "draw_max_ms"}, load
+    assert 0 <= load["late_mean_ms"] <= load["late_max_ms"], load
+    assert load["late_mean_ms"] < 50, load   # a 10 ms timer, a light load
+    assert 0 < load["frame_mean_ms"] < FRAME_MEAN_MAX_MS and load["frame_max_ms"] >= load["frame_mean_ms"], load
+    assert 0 <= load["draw_mean_ms"] <= load["draw_max_ms"], load
+    assert page.evaluate("window.zsdr.load.net !== null && window.zsdr.load.dsp !== null")   # the workers' figures stay
+    assert errors == []
+
+
+def test_status_bar_shows_the_fields_of_the_js_page(mock_url, open_page):
+    page, _ = open_running(open_page, mock_url)
+    page.wait_for_function("window.zsdr.qt_status_fields.includes('frame')", timeout=10000)
+    fields = page.evaluate("window.zsdr.qt_status_fields").split("|")
+    assert fields[0] == "link open" and re.fullmatch(r"rx \d\.\d{3} MS/s", fields[1]), fields
+    assert re.fullmatch(r"net \d+ % late [\d.]+/\d+ ms", fields[4]) and re.fullmatch(r"DSP \d+ % late [\d.]+/\d+ ms",
+                                                                                       fields[5]), fields
+    assert re.fullmatch(r"main late [\d.]+/\d+ ms, frame \d+/\d+ ms, draw [\d.]+/[\d.]+ ms", fields[6]), fields
+    assert fields[-1].startswith("radio 2437.000 MHz, 1.250 MS/s"), fields
+    png = page.locator("canvas").first.screenshot()
+    assert bright_pixels(png, MARGIN_PX, SPECTRUM_TOP_PX - STATUS_HEIGHT_PX, PLOT_WIDTH_PX, STATUS_HEIGHT_PX, 200) \
+        > LABEL_PIXEL_MIN
+
+
+def test_gpu_check_fills_the_hook_and_the_banner_sits_above_the_canvas(mock_url, open_page):
+    page, _ = open_running(open_page, mock_url)
+    page.wait_for_function("window.zsdr.gpu !== null", timeout=10000)
+    gpu = page.evaluate("window.zsdr.gpu")
+    assert gpu["webgl_software"] and "SwiftShader" in gpu["webgl_renderer"], gpu   # the browser of these tests
+    assert page.locator("#gpu-hint").is_visible()
+    banner = page.locator("#gpu-hint").bounding_box()
+    canvas = page.locator("canvas").first.bounding_box()
+    assert banner["y"] + banner["height"] <= canvas["y"] + 1, (banner, canvas)
+
+
+def test_reduction_changes_the_waterfall(mock_url, open_page):
+    """WaterfallItem.useMean is bound to the control: the same history shows mean rows instead of max rows."""
+    page, errors = open_running(open_page, mock_url)
+    freeze(page)
+    max_rows = mean_color(screenshot(page), WATERFALL_TOP_PX, WATERFALL_ROWS_PX)
+    page.evaluate("window.zsdr.set_reduction('mean')")
+    page.wait_for_function("window.zsdr.qt_reduction === 'mean'", timeout=5000)
+    mean_rows = mean_color(screenshot(page), WATERFALL_TOP_PX, WATERFALL_ROWS_PX)
+    assert color_distance(max_rows, mean_rows) > REDUCTION_CHANGE_MIN, (max_rows, mean_rows)
+    page.evaluate("window.zsdr.set_reduction('max')")
+    page.wait_for_function("window.zsdr.qt_reduction === 'max'", timeout=5000)
+    assert color_distance(max_rows, mean_color(screenshot(page), WATERFALL_TOP_PX, WATERFALL_ROWS_PX)) \
+        < REDUCTION_CHANGE_MIN
+    assert errors == []
+
+
+def test_a_qt_app_that_does_not_load_shows_the_error_and_drops_the_rows(mock_url, browser):
+    page = browser.new_page(viewport=VIEWPORT)
+    try:
+        page.route("**/zsdr_qt.wasm", lambda route: route.fulfill(status=404, body="gone"))
+        page.goto(mock_url)
+        page.wait_for_function("document.body.innerText.includes('Cannot load the Qt app')", timeout=LOAD_TIMEOUT_MS)
+        page.wait_for_function("window.zsdr.ready && window.zsdr.info !== null", timeout=LOAD_TIMEOUT_MS)
+        page.evaluate("window.zsdr.configure({ running: true })")
+        page.wait_for_timeout(1000)   # nothing starts the stream without C++ (the controls do), so no rows come
+        assert page.evaluate("[window.zsdr.qt_rows, window.zsdr.qt_rows_dropped, window.zsdr.rows]") == [0, 0, 0]
+        assert page.evaluate("window.zsdr.gpu !== null")   # the GPU check does not need Qt
+    finally:
+        page.close()
