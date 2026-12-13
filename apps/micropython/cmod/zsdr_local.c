@@ -145,7 +145,8 @@ static struct {
 /*
  * Transmit, a carrier (below): power steps 0 (weakest) to TX_POWER_MAX. The ESP32's attenuation
  * per step and at the top are not measured. The S31's is in quarter dB, from its vendor test's
- * least, 24, to the generator's most, 127: 1.5 dB a step (another board heard 1.9 dB).
+ * least, 24, to the generator's most, 127: 6 quarter dB (nominal 1.5 dB) a step, measured ca. 1.4 dB
+ * (21 dB over 15 steps); att 24 is the strongest carrier.
  */
 #define TX_POWER_MAX 15U
 #if defined(CONFIG_SOC_SERIES_ESP32S31)
