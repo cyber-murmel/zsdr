@@ -17,6 +17,7 @@
 
 #include "ctl.h"
 #include "pack.h"
+#include "slot.h"
 #include "tcpframe.h"
 
 ZTEST_SUITE(websdr_pack, NULL, NULL, NULL, NULL, NULL);
@@ -381,4 +382,45 @@ ZTEST(websdr_pack, test_ctl_replies)
 			  "\"formats\":[\"8+8\"],\"freq_min_hz\":2200000000,\"freq_max_hz\":2900000000,"
 			  "\"gains\":[0,1,2,\"auto\"]}");
 	zassert_equal(ctl_info(buf, 40, "coreboard", "0.1", 2), -ENOSPC);
+}
+
+static struct slot slot;
+
+static void teardown_end_work(struct k_work *w)
+{
+	ARG_UNUSED(w);
+	slot_release(&slot);
+}
+
+static K_WORK_DELAYABLE_DEFINE(teardown_end, teardown_end_work);
+
+ZTEST(websdr_pack, test_slot_live_client_is_refused)
+{
+	slot_init(&slot);
+	zassert_equal(slot_acquire(&slot, K_MSEC(500)), 0);
+	zassert_equal(slot_acquire(&slot, K_MSEC(500)), -EBUSY, "live holder: refused at once");
+	slot_release(&slot);
+	zassert_equal(slot_acquire(&slot, K_NO_WAIT), 0);
+	slot_release(&slot);
+}
+
+ZTEST(websdr_pack, test_slot_waits_for_teardown)
+{
+	slot_init(&slot);
+	zassert_equal(slot_acquire(&slot, K_NO_WAIT), 0);
+	slot_closing(&slot);
+	k_work_schedule(&teardown_end, K_MSEC(50));
+	zassert_equal(slot_acquire(&slot, K_MSEC(500)), 0, "the teardown ends within the wait");
+	zassert_true(slot_is_busy(&slot));
+	zassert_equal(slot_acquire(&slot, K_MSEC(10)), -EBUSY, "the new holder is live again");
+	slot_release(&slot);
+}
+
+ZTEST(websdr_pack, test_slot_teardown_outlasts_wait)
+{
+	slot_init(&slot);
+	zassert_equal(slot_acquire(&slot, K_NO_WAIT), 0);
+	slot_closing(&slot);
+	zassert_equal(slot_acquire(&slot, K_MSEC(50)), -EBUSY);
+	slot_release(&slot);
 }

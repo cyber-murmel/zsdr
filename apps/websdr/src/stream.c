@@ -27,6 +27,7 @@
 #include "pack.h"
 #include "radio.h"
 #include "ring.h"
+#include "slot.h"
 #include "stream.h"
 #include "vrt_cmd.h"
 
@@ -39,6 +40,7 @@ LOG_MODULE_REGISTER(stream, LOG_LEVEL_INF);
 #define SEND_MS       5000
 #define POLL_MS       20
 #define RECV_MS       200
+#define TEARDOWN_WAIT_MS 500 /* how long a new client waits for the end of the previous one's teardown */
 #define CTL_MAX       256U
 #define SEND_STACK    1920
 #define CONN_STACK    1792
@@ -73,7 +75,7 @@ static uint32_t flush_seq;
 static uint64_t run_offset;
 static uint32_t slow, slow_max;
 
-static atomic_t busy;
+static struct slot slot;
 static bool conn_started;
 static atomic_t stop_req;
 atomic_t stream_ctx_req;
@@ -127,7 +129,7 @@ static void flush(void)
 
 void stream_run_start(const struct radio_state *state, uint64_t boot_index, uint64_t ring_index)
 {
-	if (atomic_get(&busy) == 0) {
+	if (!slot_is_busy(&slot)) {
 		return;
 	}
 	if (ring_active()) {
@@ -155,7 +157,7 @@ void stream_node(const uint8_t *payload, uint64_t index, bool (*valid)(void *arg
 	size_t save_len;
 	int ret;
 
-	if (atomic_get(&busy) == 0 || atomic_get(&in_run) == 0) {
+	if (!slot_is_busy(&slot) || atomic_get(&in_run) == 0) {
 		return;
 	}
 	if (ring_active()) {
@@ -313,6 +315,7 @@ static void sender_entry(void *p1, void *p2, void *p3)
 	}
 	/* a send failed or the connection is over: the receiver notices through the socket, or has asked */
 	atomic_set(&stop_req, 1);
+	slot_closing(&slot);
 }
 
 static void reply(int n, char *buf)
@@ -383,7 +386,7 @@ static void conn_entry(void *p1, void *p2, void *p3)
 		ringed = true;
 		LOG_INF("client connected, ring sender");
 	} else {
-		/* the previous sender was joined before busy was cleared, so the thread struct is free */
+		/* the previous sender was joined before the slot was released, so the thread struct is free */
 		(void)k_thread_create(&send_thread, send_stack, K_THREAD_STACK_SIZEOF(send_stack), sender_entry, NULL, NULL,
 				NULL, K_PRIO_PREEMPT(4), 0, K_NO_WAIT);
 		k_thread_name_set(&send_thread, "ws_send");
@@ -415,6 +418,7 @@ static void conn_entry(void *p1, void *p2, void *p3)
 		}
 	}
 	atomic_set(&stop_req, 1);
+	slot_closing(&slot);
 	(void)radio_set_on(false);
 	/* the sender's send is bounded by SEND_MS; wait for it, never leave it running into the next connection */
 	for (int tries = 0; tries < 5 && !sender_gone; tries++) {
@@ -424,7 +428,7 @@ static void conn_entry(void *p1, void *p2, void *p3)
 		LOG_ERR("sender thread does not end: no new client");
 		(void)websocket_unregister(s);
 		sock = -1;
-		return; /* busy stays set */
+		return; /* the slot stays taken */
 	}
 	/* the ring's run ends with the setting: the buffers are the sink's until then */
 	while (atomic_get(&in_run) != 0 && waited < 2000) {
@@ -443,17 +447,18 @@ static void conn_entry(void *p1, void *p2, void *p3)
 	(void)websocket_unregister(s);
 	sock = -1;
 	LOG_INF("client gone, %u nodes dropped for lack of a buffer, %u dropped after packing, %u sends over 20 ms, longest %u ms", drops, stale, slow, slow_max);
-	atomic_set(&busy, 0);
+	slot_release(&slot);
 }
 
 int stream_accept(int s)
 {
-	if (!atomic_cas(&busy, 0, 1)) {
+	/* a client whose socket is already gone but whose teardown is pending (a reload's RST) is waited for */
+	if (slot_acquire(&slot, K_MSEC(TEARDOWN_WAIT_MS)) != 0) {
 		return -EBUSY;
 	}
-	/* conn_entry clears busy just before it returns: wait until the thread is really gone */
+	/* conn_entry releases the slot just before it returns: wait until the thread is really gone */
 	if (conn_started && k_thread_join(&conn_thread, K_SECONDS(2)) != 0) {
-		atomic_set(&busy, 0);
+		slot_release(&slot);
 		return -EBUSY;
 	}
 	conn_started = true;
@@ -465,6 +470,7 @@ int stream_accept(int s)
 
 static int stream_pool_init(void)
 {
+	slot_init(&slot);
 	for (uint8_t i = 0U; i < NBUF; i++) {
 		(void)k_msgq_put(&free_q, &i, K_NO_WAIT);
 	}
