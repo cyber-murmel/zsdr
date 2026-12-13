@@ -373,7 +373,7 @@ void TstControlsModel::gainFallbackIsTheFirstGainOfTheBoard()
     QVariantMap other_gains = info();
     other_gains["gains"] = QVariantList{0, 15, 30};   // no "auto"
     model.applyInfo(other_gains, 1250000, HashSettings::parse("#gain=99"));
-    QCOMPARE(model.gain(), QString("0"));   // String(info.gains[0]) of controls.js
+    QCOMPARE(model.gain(), QString("0"));   // the first gain of /info
 }
 
 void TstControlsModel::reloadFromHashFallsBackLikeTheJsPage()

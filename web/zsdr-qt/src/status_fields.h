@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The fields of the status bar, from status.js of web/zsdr-web: connection, rate, stream health, network and DSP load,
+// The fields of the status bar: connection, rate, stream health, network and DSP load,
 // dropped frames. A field is {text, error}; error fields are shown in red. No emscripten here: it has unit tests.
 #pragma once
 

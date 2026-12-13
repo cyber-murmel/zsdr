@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The settings kept in the URL hash, in the format of controls.js of web/zsdr-web so that a link works on both pages:
+// The settings kept in the URL hash, in a fixed format, so that a link keeps working:
 // #freq=2437&rate=&gain=auto&fft=1024&window=1&reduction=max&rps=60&dbmin=-110&dbmax=-10&colormap=turbo&wifi=1&ble=1
 // &zigbee=1&running=1. A hash is typed by hand or left over from an older page: a value that fails its check falls
 // back to its default. No emscripten here, so it builds natively and has unit tests.
@@ -11,7 +11,7 @@ namespace DisplayLimits {
 
 constexpr int MAX_ROWS_PER_S = 240;
 
-// What the core and the board accept (the VALID table of controls.js).
+// What the core and the board accept (the VALID table).
 bool isFftSize(int size);
 bool isWindow(int window);
 bool isRowsPerS(int rows);
@@ -38,6 +38,6 @@ struct HashSettings
 
     // The text after "#" or with it; missing, bad or partial parts keep their defaults.
     static HashSettings parse(const QString &hash);
-    // The text after "#", keys in the order of controls.js.
+    // The text after "#", keys in the order of the example above.
     QString format() const;
 };

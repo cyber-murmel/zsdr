@@ -48,7 +48,7 @@ bool isReduction(const QString &name)
 
 namespace {
 
-// is_number of controls.js: not empty, a finite number.
+// A number: not empty, a finite number.
 std::optional<double> numberOf(const QString &text)
 {
     bool ok = false;

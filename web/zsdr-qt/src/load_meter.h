@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// How busy the main thread is, from loop_load.js of web/zsdr-web: the lateness of a chained 10 ms timer (what the
+// How busy the main thread is: the lateness of a chained 10 ms timer (what the
 // event loop makes a timer wait), the interval between frames and the time spent drawing one. take() returns the
-// figures of the period since the last take() as the fields window.zsdr.load.main has on the JS page. No emscripten
+// figures of the period since the last take() as the fields of window.zsdr.load.main. No emscripten
 // and no Quick here: the owner calls the note functions from the QQuickWindow signals. The note functions may come
 // from the render thread (a threaded render loop), so they lock; the wasm build has one thread.
 #pragma once

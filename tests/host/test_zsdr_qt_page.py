@@ -701,9 +701,10 @@ def test_hash_followed_under_the_page_is_applied(mock_url, open_page):
     assert errors == []
 
 
-# The hash format is pinned by golden vectors. They were captured once from controls.js of the JS page (write_hash and
-# read_hash), the format the Qt page keeps, before that page was retired. The Qt page is checked against them both
-# ways: the settings it shows are written as the hash, and the hash read at the start gives the settings.
+# The hash format is pinned by golden vectors. They were captured once from the JS page (write_hash and
+# read_hash of its controls.js), the format the Qt page keeps, before that page was retired. The Qt page is checked
+# against them both ways: the settings it shows are written as the hash, and the hash read at the start gives the
+# settings.
 QT_STATE_FIELDS = ("({ freq: String(window.zsdr.qt_freq_mhz), rate: String(window.zsdr.qt_rate), "
                    "gain: window.zsdr.qt_gain, fft: String(window.zsdr.qt_fft_size), "
                    "window: String(window.zsdr.qt_window), reduction: window.zsdr.qt_reduction, "
@@ -744,7 +745,7 @@ PARSE_VECTORS = [
     ("#unknown=1&freq=2450&freq=2460", {"freq": "2450"}),
     ("#freq=2437.5&gain=0&gain=auto", {"freq": "2437.5", "gain": "0"}),
     ("", {}),
-    # The rate. controls.js accepts any positive number in the hash and then keeps it only when /info offers it
+    # The rate. The JS page accepted any positive number in the hash and then keeps it only when /info offers it
     # (offer_only_what_the_board_has); the Qt page accepts a whole number the board offers and takes the default of
     # /info otherwise. The two agree on these cases, they differ on a spelling like rate=1e6 that is not tested.
     ("#rate=0", {}),
@@ -753,7 +754,7 @@ PARSE_VECTORS = [
     ("#rate=", {}),
     ("#rate=7", {}),   # a number, but the mock board does not offer it
     ("#rate=2500000", {"rate": "2500000"}),   # offered, not the default
-    # The pair dbmin, dbmax is checked after the single values (controls.js read_hash): a minimum that is not below
+    # The pair dbmin, dbmax is checked after the single values (as in the JS page): a minimum that is not below
     # the maximum resets both, also when only one of them is in the hash and the other one is a default.
     ("#dbmin=-50&dbmax=-50", {}),
     ("#dbmin=-5", {}),   # above the default maximum -10
@@ -828,7 +829,7 @@ def test_the_hash_the_qt_page_writes_is_the_golden_hash_in_its_key_order(mock_ur
 @pytest.mark.parametrize("state, golden", HASH_VECTORS[1:])
 def test_the_qt_page_writes_the_golden_hash_for_its_settings(mock_url, open_page, state, golden):
     """The page starts without a hash and gets the settings through its hooks: only a page that writes the hash
-    can show the golden text, with the number formatting and the encoding of controls.js."""
+    can show the golden text, with the number formatting and the encoding of the golden vectors."""
     page, errors = open_page(mock_url)
     wait_for_stream(page)
     apply_settings(page, state)
@@ -1095,7 +1096,7 @@ def test_a_qt_app_that_does_not_load_shows_the_error_and_queues_nothing(mock_url
 
 
 def test_the_load_figures_of_the_frame_stay_at_the_display_interval_while_paused(mock_url, open_page):
-    """main.js draws every requestAnimationFrame, so load.main.frame_* is the display interval also when paused."""
+    """The page draws every requestAnimationFrame, so load.main.frame_* is the display interval also when paused."""
     page, errors = open_page(mock_url, init_script=HOST_PROBE_INIT)
     page.wait_for_function(f"window.zsdr && window.zsdr.qt_rows >= {ROWS_WANTED}", timeout=LOAD_TIMEOUT_MS)
     page.evaluate("window.zsdr.set_paused(true)")
@@ -1110,7 +1111,7 @@ def test_the_load_figures_of_the_frame_stay_at_the_display_interval_while_paused
 
 def test_the_status_message_is_empty_once_connected_and_red_only_for_errors(mock_url, open_page):
     page, errors = open_running(open_page, mock_url)
-    assert page.evaluate("window.zsdr.qt_status") == ""   # main.js clears the message on open: no "connected" note
+    assert page.evaluate("window.zsdr.qt_status") == ""   # the page clears the message on open: no "connected" note
     page.evaluate("window.zsdr.configure({ fft_size: 3000 })")
     page.wait_for_function("window.zsdr.qt_status.startsWith('refused: FFT size 3000')", timeout=5000)
     page.wait_for_timeout(500)
@@ -1145,7 +1146,7 @@ def test_overlay_follows_the_hash_that_switches_groups_off(mock_url, open_page):
 
 
 def test_a_band_mark_has_its_title_as_a_tooltip(mock_url, open_page):
-    """bands.js gives every mark a title; the cursor over a mark names it (window.zsdr.qt_band_tip)."""
+    """Every band mark has a title; the cursor over a mark names it (window.zsdr.qt_band_tip)."""
     page, errors = open_running(open_page, mock_url, f"#freq={BAND_VISIBLE_FREQ_MHZ}")
     page.wait_for_function(f"window.zsdr.stats && window.zsdr.stats.freq_hz === {BAND_VISIBLE_FREQ_MHZ}e6",
                            timeout=10000)
@@ -1174,7 +1175,7 @@ def test_the_dsp_worker_starts_with_the_rate_of_the_hash(mock_url, browser):
         page.goto(mock_url + "#rate=2500000")
         page.wait_for_function("window.zsdr && window.zsdr.ready", timeout=LOAD_TIMEOUT_MS)
         rates = page.evaluate("window.init_messages.map((message) => message.rate_hz).filter((rate) => rate)")
-        assert rates == [2500000]   # main.js starts the worker with controls.rate_hz(), the rate of the hash
+        assert rates == [2500000]   # the worker starts with the rate of the hash
     finally:
         page.close()
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The part of the display shown, as fractions [start, end] of all bins, and its zoom and pan math from ViewAxis of
-// axis.js of web/zsdr-web: a wheel step zooms by ZOOM_STEP about the point under the cursor, the span stays within
-// [MIN_SPAN, 1] and the view within [0, 1]. No Quick here: unit tested.
+// The part of the display shown, as fractions [start, end] of all bins, and its zoom and pan math.
+// A wheel step zooms by ZOOM_STEP about the point under the cursor, the span stays within [MIN_SPAN, 1] and the
+// view within [0, 1]. No Quick here: unit tested.
 #pragma once
 
 struct ViewSpan

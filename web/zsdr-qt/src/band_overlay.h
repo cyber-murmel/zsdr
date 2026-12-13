@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The 2.4 GHz channel plans of bands.js of web/zsdr-web (WiFi 1 to 14, BLE 0 to 39, 802.15.4 channels 11 to 26) and the
+// The 2.4 GHz channel plans (WiFi 1 to 14, BLE 0 to 39, 802.15.4 channels 11 to 26) and the
 // marks that fall into the displayed span, one lane per group. No emscripten here: it has unit tests.
 #pragma once
 
@@ -46,7 +46,7 @@ public:
 
     explicit BandOverlay(QObject *parent = nullptr);
 
-    // All channels of all groups, in the order of bands.js.
+    // All channels of all groups, in the order WiFi, BLE, 802.15.4.
     static const QList<Channel> &channels();
 
     void setSpan(double low_hz, double high_hz);

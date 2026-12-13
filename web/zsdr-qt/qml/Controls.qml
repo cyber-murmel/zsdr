@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The control bars of controls.js: tuning (frequency, step, preset, rate, gain, start and stop, reconnect) and the
+// The control bars: tuning (frequency, step, preset, rate, gain, start and stop, reconnect) and the
 // display bar (FFT, window, row reduction, rows per second, dB range, colors, pause, band toggles). The state
 // lives in Bridge.controls and Bridge.
 import QtQuick
@@ -17,7 +17,7 @@ Column {
         return box.indexOfValue(value);
     }
 
-    // The groups wrap as the flex-wrap of style.css does: a control never falls off the edge of a narrow window.
+    // The groups wrap as in a flex-wrap: a control never falls off the edge of a narrow window.
     Flow {
         width: root.width
         spacing: 6
@@ -31,7 +31,7 @@ Column {
                 id: freq
                 objectName: "freq"
                 width: 104
-                // No validator: tuneTo() clamps an out of range value, as controls.js does.
+                // No validator: tuneTo() clamps an out of range value.
                 // parseFloat reads "." as the decimal point in every locale.
                 text: root.model.freqMhz.toFixed(3)
                 onStepped: (direction) => root.model.tuneTo(root.model.steppedFreqMhz(parseFloat(text), direction))

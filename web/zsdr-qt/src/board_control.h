@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The JSON ops of /iq: tune, rate, gain, start, stop (control.js of web/zsdr-web). The board acknowledges every op
+// The JSON ops of /iq: tune, rate, gain, start, stop. The board acknowledges every op
 // and echoes no id, so acks come in the order of the requests: the ops go out one after the other, each after the
-// ack (or the err) of the one before. A refused op does not hold back the ones behind it, as in main.js: a board
+// ack (or the err) of the one before. A refused op does not hold back the ones behind it: a board
 // that cannot reach a frequency must still get the rate, the gain and the start. Without an open connection a
 // request is refused at once, and a close refuses everything that waits. An op the board does not answer within
 // the timeout is refused with "no answer" and the next one goes out (a lost ack must not block the board control

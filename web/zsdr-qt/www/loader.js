@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Starts what main.js of web/zsdr-web starts (the rx worker, the DSP worker and the MessageChannel between them),
+// Starts the rx worker, the DSP worker and the MessageChannel between them,
 // loads the Qt app and hands every worker message to C++ (src/bridge.cpp, the embind functions zsdr_on_*).
 // Messages that arrive before the Qt module is up are queued in order. C++ answers through zsdr_command().
 import { run_gpu_check, gpu_without_webgl2, describe_missing_webgl2 } from "./gpu_check.js";
@@ -10,8 +10,8 @@ const DEFAULT_SETTINGS = { fft_size: 1024, window: 1, rows_per_s: 60 };
 const DEFAULT_RATE_SPS = 1250000;
 const SUPPORTED_MAJOR = "1";
 
-// What a browser test can look at, with the field names of window.zsdr in main.js; qt_* is set from C++. load.main
-// ({late_*, frame_*, draw_*}, as main.js fills it) is set from C++ with every stats message; gpu is set by
+// What a browser test can look at, with the fields of window.zsdr; qt_* is set from C++. load.main
+// ({late_*, frame_*, draw_*}, the figures of the main thread) is set from C++ with every stats message; gpu is set by
 // check_gpu() once the page is up.
 const hook = { ready: false, stats: null, info: null, bins: 0, batches: 0, rows: 0, last_max: null,
   last_mean: null, row_listeners: [], batches_dropped: 0, batches_oversize: 0, busy: 0, rx_busy: 0, rx_messages: 0,
@@ -70,8 +70,7 @@ class WebGL2UnavailableError extends Error {
   }
 }
 
-// The text of the JS page: what failed, and for a browser without WebGL2 the way out. The element is the one
-// style.css of the JS page calls #status-message.
+// What failed, and for a browser without WebGL2 the way out. The element is #status-message.
 function show_start_error(error) {
   const text = `Cannot start: ${error.message || error}`;
   const advice = error instanceof WebGL2UnavailableError ? `. ${describe_missing_webgl2(location.origin)}` : "";
@@ -135,7 +134,7 @@ function handle_worker_message({ data: message }) {
       hook.ready = true;
       hook.bins = message.settings.fft_size;
       call_qt("zsdr_on_ready", message.settings);
-      rx_worker.postMessage({ cmd: "connect" });   // as main.js does: the worker is up, the socket may open
+      rx_worker.postMessage({ cmd: "connect" });   // the worker is up, the socket may open
       break;
     case "configured":
       hook.bins = message.settings.fft_size;
@@ -184,8 +183,8 @@ async function fetch_info_until_answered() {
   }
 }
 
-// The rate the DSP worker starts with: the one of the hash when the board has it, as main.js does with the state of
-// the controls, else the default or the first of the board.
+// The rate the DSP worker starts with: the one of the hash when the board has it,
+// else the default or the first of the board.
 function choose_rate(info) {
   const hash_rate = Number(new URLSearchParams(location.hash.slice(1)).get("rate"));
   if (info.rates.includes(hash_rate)) return hash_rate;

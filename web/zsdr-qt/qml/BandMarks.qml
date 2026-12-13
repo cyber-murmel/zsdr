@@ -3,8 +3,8 @@ import QtQuick
 import QtQuick.Controls.Material
 import ZsdrQt
 
-// The channel marks of bands.js over the spectrum: one lane of 14 px per group, each with the title of bands.js as a
-// tooltip. The plot clips marks at its edges.
+// The channel marks over the spectrum: one lane of 14 px per group, each with its title as a tooltip.
+// The plot clips marks at its edges.
 Item {
     id: root
 

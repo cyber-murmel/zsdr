@@ -43,7 +43,7 @@ void TstHashState::emptyHashGivesTheDefaults()
 
 void TstHashState::formatOfTheDefaultsIsTheHashOfControlsJs()
 {
-    // what URLSearchParams(DEFAULTS).toString() gives in controls.js
+    // what URLSearchParams(DEFAULTS).toString() gives of the URL parameters
     QCOMPARE(HashSettings().format(),
              QString("freq=2437&rate=&gain=auto&fft=1024&window=1&reduction=max&rps=60&dbmin=-110&dbmax=-10"
                      "&colormap=turbo&wifi=1&ble=1&zigbee=1&running=1"));

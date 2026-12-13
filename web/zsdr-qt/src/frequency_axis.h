@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The axes of the plots and the readout under the cursor, from axis.js and bins.js of web/zsdr-web: the one mapping
+// The axes of the plots and the readout under the cursor: the one mapping
 // between display bins, fractions of the span and frequency, the tick placement of both axes and the readout texts.
 // Bin s of n spans the fractions [s / n, (s + 1) / n) and its centre is the frequency of that bin. No emscripten
 // here, so it builds natively and has unit tests.

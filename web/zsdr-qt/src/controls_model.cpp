@@ -25,7 +25,7 @@ struct Preset {
     double center_mhz;
 };
 
-// The presets of bands.js.
+// The frequency presets.
 constexpr Preset PRESETS[] = {
     {"WiFi 1", 2412}, {"WiFi 6", 2437}, {"WiFi 11", 2462}, {"BLE adv 37", 2402}, {"BLE adv 38", 2426},
     {"BLE adv 39", 2480}, {"802.15.4 ch 15", 2425}, {"802.15.4 ch 26", 2480}, {"Band middle", 2441},

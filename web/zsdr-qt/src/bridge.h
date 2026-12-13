@@ -81,7 +81,7 @@ public:
     // test hook window.zsdr.qt_layout()).
     QString layoutJson() const;
     // The readouts under the cursor; fraction is from the left of the plot, vertical from its top.
-    // Tune to the frequency under a fraction of the plot (rounded to Hz as the double click of axis.js does).
+    // Tune to the frequency under a fraction of the plot (rounded to Hz).
     Q_INVOKABLE void tuneAtFraction(double fraction);
     Q_INVOKABLE QString spectrumReadoutAt(double fraction, double vertical) const;
     Q_INVOKABLE QString waterfallReadoutAt(double fraction, double age_rows) const;

@@ -543,7 +543,7 @@ void Bridge::attachWindow(QObject *window)
             [this] { m_load.endDraw(m_draw_started_ms, m_load.nowMs()); }, Qt::DirectConnection);
     connect(quick_window, &QQuickWindow::frameSwapped, this, [this] { m_load.beginFrame(m_load.nowMs()); },
             Qt::DirectConnection);
-    // main.js draws on every requestAnimationFrame, so load.main.frame_* is the display interval. The scene graph
+    // The page draws on every requestAnimationFrame, so load.main.frame_* is the display interval. The scene graph
     // renders only what an item has changed; asking for the next frame after each swap keeps that interval the
     // same also while paused or stopped (at the price of rendering at the display rate all the time).
     connect(quick_window, &QQuickWindow::frameSwapped, quick_window, &QQuickWindow::update);
@@ -603,7 +603,7 @@ void Bridge::setBandTip(const QString &text)
 void Bridge::onOpen()
 {
     setConnection("open");
-    setStatus("");   // as main.js: an open socket clears the message of the last error
+    setStatus("");   // an open socket clears the message of the last error
     m_board.setOpen(true);
     resetPerfWarning();
     // The worker keeps posting the stats of the old connection while the socket is closed: only an open forgets
@@ -634,7 +634,7 @@ namespace {
 // per second at 1024 bins and 60 rows/s. The structured clone of postMessage has copied them once already when
 // they crossed from the DSP worker, so this is the second and last copy before Qt owns them. The time of the
 // copies adds up in window.zsdr.qt_copy_ms. A batch of another size than the settings (rows of the old size still
-// in flight, as in main.js) or of inconsistent arrays is dropped before it can touch the buffers.
+// in flight) or of inconsistent arrays is dropped before it can touch the buffers.
 bool rowsFitSettings(const Bridge &bridge, const val &max, const val &mean, int bins, int count)
 {
     if (bins <= 0 || count <= 0 || bins != bridge.bins())
