@@ -11,6 +11,14 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* The per sample code runs from IRAM, not through the flash cache (CONFIG_ZSDR_FLRC_IRAM, S3). */
+#ifdef GFSK_D2_IRAM
+#include <zsdr/zsdr_place.h>
+#define D2_HOT(fn) ZSDR_HOT_WITH(NOCACHE, fn, noinline)
+#else
+#define D2_HOT(fn)
+#endif
+
 #define FE_SLICE     64U
 #define EV_MID       0U
 #define EV_EDGE      1U
@@ -57,14 +65,38 @@ static inline uint32_t phase_at(const struct gfsk_d2 *recv, uint64_t pos)
 	       recv->ph_off;
 }
 
+/* The d ring (the data aided refinement's input) as if the offset had been @p delta_hz higher all along. */
+static void dh_rotate(struct gfsk_d2 *recv, int32_t delta_hz)
+{
+	uint32_t valid = recv->nsym - recv->nsym0;
+	uint32_t phase = (uint32_t)(((int64_t)delta_hz * (int64_t)(1LL << 32)) / (int64_t)recv->cfg.bit_rate_hz);
+
+	if (valid > GFSK_D2_DH) {
+		valid = GFSK_D2_DH;
+	}
+	if (delta_hz == 0 || valid == 0U) {
+		return;
+	}
+	for (uint32_t k = 1; k <= valid; k++) {
+		uint32_t slot = (recv->nsym - k) % GFSK_D2_DH;
+		int32_t cosv, sinv, cur_i = recv->dh_i[slot], cur_q = recv->dh_q[slot];
+
+		sdr_cs(recv->fe.cos_tab, phase, &cosv, &sinv);
+		recv->dh_i[slot] = (int16_t)((cur_i * cosv + cur_q * sinv) >> 15);
+		recv->dh_q[slot] = (int16_t)((cur_q * cosv - cur_i * sinv) >> 15);
+	}
+}
+
 /* The rotator at @p cfo_hz from the filter output at @p pos on, with the phase continuous there. */
 static void set_cfo_at(struct gfsk_d2 *recv, int32_t cfo_hz, uint64_t pos)
 {
 	uint32_t before = phase_at(recv, row_pos(pos));
+	int32_t delta = cfo_hz - recv->cfo_now;
 
 	recv->cfo_now = cfo_hz;
 	recv->ps = turns_per_sample(recv, recv->cfg.if_hz + cfo_hz);
 	recv->ph_off += before - phase_at(recv, row_pos(pos));
+	dh_rotate(recv, delta);
 }
 
 void gfsk_d2_set_cfo(struct gfsk_d2 *recv, int32_t cfo_hz)
@@ -95,10 +127,15 @@ void gfsk_d2_reset(struct gfsk_d2 *recv)
 	recv->fr_avg = 0;
 	recv->ppk = 0;
 	recv->nsym = 0;
+	recv->nsym0 = 0;
+	recv->fresh = GFSK_D2_SYM_FIRST;
+	recv->retune = 0;
+	recv->locked = 0;
 	recv->dropped = 0;
 	recv->ym_i = recv->ym_q = recv->yp_i = recv->yp_q = 0;
 	recv->dp_i = recv->dp_q = 0;
-	recv->sum_i = recv->sum_q = 0;
+	recv->sum_i = recv->sum_q = recv->all_i = recv->all_q = 0;
+	recv->ndiff = recv->npair = 0;
 	recv->pavg = 0;
 	recv->rssi = 0;
 	recv->nfloor = 0;
@@ -124,13 +161,18 @@ void gfsk_d2_reset(struct gfsk_d2 *recv)
 void gfsk_d2_acquire(struct gfsk_d2 *recv)
 {
 	/* The carrier offset of a packet before is no knowledge about this one: back to the nominal. */
+	recv->nsym0 = recv->nsym; /* the ring of d starts again */
+	recv->fresh = GFSK_D2_SYM_FIRST;
+	recv->retune = 0;
+	recv->locked = 0;
 	set_cfo_at(recv, recv->cfg.cfo_hz, recv->last_pos);
 	recv->ppk = 0;
 	recv->state = GFSK_D2_ACQ;
 	recv->cnt = 0;
 	recv->fr = 0;
 	recv->fr_avg = 0;
-	recv->sum_i = recv->sum_q = 0;
+	recv->sum_i = recv->sum_q = recv->all_i = recv->all_q = 0;
+	recv->ndiff = recv->npair = 0;
 	recv->have_dp = 0;
 	recv->pseed = 1;
 	recv->quiet = 0;
@@ -331,6 +373,8 @@ int gfsk_d2_init(struct gfsk_d2 *recv, const struct gfsk_d2_cfg *cfg)
 		double full = recv->cfg.det == GFSK_D2_DET_HALF ? 2.0 * sin(1.5707963268 * index) : sin(3.14159265359 * index);
 
 		recv->soft_q12 = (uint16_t)fmin(65535.0, lrint(4096.0 / full));
+		/* a quarter of the way from the pair angle 0 (equal bits) to 2 pi h (differing) in cos */
+		recv->diff_thr = (int16_t)lrint(8192.0 * (3.0 + cos(6.28318530718 * index)));
 	}
 	recv->step = (((uint64_t)cfg->in_rate_hz << 32) + cfg->bit_rate_hz / 2U) / cfg->bit_rate_hz;
 	thr = 4.0 * pow(10.0, (double)cfg->trig_db / 10.0);
@@ -416,7 +460,7 @@ static inline void filt(const struct gfsk_d2 *recv, uint64_t pos, int32_t *out_i
 }
 
 /* Reciprocal of the running power: x / pavg is ((x >> psh) * prec) >> (24 - q) in Qq. */
-static void pow_refresh(struct gfsk_d2 *recv)
+D2_HOT(pow_refresh) static void pow_refresh(struct gfsk_d2 *recv)
 {
 	uint32_t power = recv->pavg < 2048 ? 2048U : (uint32_t)recv->pavg;
 	uint32_t shift = (31U - (uint32_t)__builtin_clz(power)) - 11U;
@@ -435,7 +479,7 @@ static inline int32_t norm(const struct gfsk_d2 *recv, int32_t value, uint32_t q
 }
 
 /* Turns (Q16, +-0.5) of the angle of real + j imag, to 0.0015 rad. */
-static int32_t atan2_q16(int64_t imag, int64_t real)
+D2_HOT(atan2_q16) static int32_t atan2_q16(int64_t imag, int64_t real)
 {
 	uint64_t abs_x = (uint64_t)(real < 0 ? -real : real), abs_y = (uint64_t)(imag < 0 ? -imag : imag);
 	bool swap = abs_y > abs_x;
@@ -459,17 +503,24 @@ static int32_t atan2_q16(int64_t imag, int64_t real)
 }
 
 /* The sum of d[n] d[n+1] is exp(j 2 cfo 2 pi / Rb): its angle is twice the offset in turns a symbol. */
-static void cfo_apply(struct gfsk_d2 *recv)
+D2_HOT(cfo_apply) static void cfo_apply(struct gfsk_d2 *recv)
 {
 	int32_t angle;
 	int64_t delta;
 
-	if ((recv->cfg.flags & GFSK_D2_NO_CFO_EST) != 0U) {
+	if ((recv->cfg.flags & GFSK_D2_NO_CFO_EST) != 0U || recv->locked) {
 		return;
 	}
-	angle = atan2_q16(recv->sum_q, recv->sum_i);
+	/* All pairs when not mixed, or when at least a third of them differ (the best estimate on a clean
+	 * preamble, where the classification of the first symbols is poor), or none does. */
+	if ((recv->cfg.flags & GFSK_D2_ACQ_MIXED) == 0U || recv->ndiff < 1U || 3U * recv->ndiff >= recv->npair) {
+		angle = atan2_q16(recv->all_q, recv->all_i);
+	} else {
+		angle = atan2_q16(recv->sum_q, recv->sum_i);
+	}
 	delta = ((int64_t)angle * (int64_t)recv->cfg.bit_rate_hz) >> 17;
 	set_cfo_at(recv, recv->cfg.cfo_hz + (int32_t)delta, recv->last_pos);
+	recv->retune = GFSK_D2_SYM_RETUNE;
 }
 
 /* d, normalised to about 12 bits. */
@@ -484,12 +535,35 @@ static inline void normalise_d(int32_t *diff_i, int32_t *diff_q)
 	}
 }
 
-/* Its product with the previous one into the sum. */
+/*
+ * Its product with the previous one into the sums. On the alternating preamble every product is
+ * exp(j 2 cfo 2 pi / Rb); on other data a pair of equal bits has the phase 2 pi h more or less and
+ * would bias the sum (a short preamble ends inside the acquisition's window, and the marker after it is
+ * not alternating). So with the symbol detector the pairs of differing bits are summed apart: their
+ * modulation phases cancel (+theta and -theta). Whether a pair differs is read from the angle between
+ * the two d (about 2 pi h for differing bits, 0 for equal ones: the carrier offset cancels, which
+ * the decisions' sign does not at an offset near the deviation). The half symbol detector (h near 1)
+ * has the same phase for both, so every pair counts. cfo_apply() falls back to the sum of all pairs
+ * when none differs.
+ */
 static inline void cfo_accumulate(struct gfsk_d2 *recv, int32_t diff_i, int32_t diff_q)
 {
 	if (recv->have_dp) {
-		recv->sum_i += (int64_t)diff_i * recv->dp_i - (int64_t)diff_q * recv->dp_q;
-		recv->sum_q += (int64_t)diff_i * recv->dp_q + (int64_t)diff_q * recv->dp_i;
+		int64_t prod_i = (int64_t)diff_i * recv->dp_i - (int64_t)diff_q * recv->dp_q;
+		int64_t prod_q = (int64_t)diff_i * recv->dp_q + (int64_t)diff_q * recv->dp_i;
+		int64_t cj_i = (int64_t)diff_i * recv->dp_i + (int64_t)diff_q * recv->dp_q; /* d[n+1] conj d[n] */
+		int64_t cj_q = (int64_t)diff_q * recv->dp_i - (int64_t)diff_i * recv->dp_q;
+		int64_t abs_i = cj_i < 0 ? -cj_i : cj_i, abs_q = cj_q < 0 ? -cj_q : cj_q;
+		int64_t mag = abs_i > abs_q ? abs_i + (abs_q * 3 >> 3) : abs_q + (abs_i * 3 >> 3);
+
+		recv->npair++;
+		recv->all_i += prod_i;
+		recv->all_q += prod_q;
+		if (recv->cfg.det == GFSK_D2_DET_HALF || (cj_i >> 8) * 32768 < (int64_t)recv->diff_thr * (mag >> 8)) {
+			recv->sum_i += prod_i;
+			recv->sum_q += prod_q;
+			recv->ndiff++;
+		}
 	}
 	recv->dp_i = diff_i;
 	recv->dp_q = diff_q;
@@ -506,7 +580,7 @@ static inline void cfo_accumulate(struct gfsk_d2 *recv, int32_t diff_i, int32_t 
  * would need a threshold the burst does not reach, and a mean of 7 has so little spread that a
  * threshold of 5 dB false-triggers about once in 10^4 symbols.
  */
-static void idle_step(struct gfsk_d2 *recv, int32_t power)
+D2_HOT(idle_step) static void idle_step(struct gfsk_d2 *recv, int32_t power)
 {
 	int32_t old = recv->pd[recv->pdi];
 
@@ -532,7 +606,7 @@ static void idle_step(struct gfsk_d2 *recv, int32_t power)
 }
 
 /* The timing loop: the correction of this symbol's step, and the clock frequency term. */
-static int64_t timing_loop(struct gfsk_d2 *recv, int32_t err)
+D2_HOT(timing_loop) static int64_t timing_loop(struct gfsk_d2 *recv, int32_t err)
 {
 	bool acq = recv->state != GFSK_D2_TRACK;
 	int32_t norm_err = norm(recv, err, 12);
@@ -554,12 +628,15 @@ static int64_t timing_loop(struct gfsk_d2 *recv, int32_t err)
 
 /* The acquisition: the wide timing loop runs and the products of the alternating preamble are summed
  * together (their angle does not depend on where the symbol is sampled). */
-static void acquisition_step(struct gfsk_d2 *recv, int32_t diff_i, int32_t diff_q)
+D2_HOT(acquisition_step) static void acquisition_step(struct gfsk_d2 *recv, int32_t diff_i, int32_t diff_q)
 {
 	if (recv->cnt >= ACQ_SKIP) {
 		cfo_accumulate(recv, diff_i, diff_q);
 	}
-	if (++recv->cnt >= recv->cfg.acq_syms) {
+	/* Without differing pairs yet (decisions all alike: the preamble is shorter than the window, or the
+	 * offset hides them) the window is extended up to twice its length for the marker's data. */
+	if (++recv->cnt >= recv->cfg.acq_syms &&
+	    ((recv->cfg.flags & GFSK_D2_ACQ_MIXED) == 0U || recv->ndiff >= 2U || recv->cnt >= 2U * recv->cfg.acq_syms)) {
 		cfo_apply(recv);
 		recv->fr = 0; /* the symbols of the wide loop say nothing of the clock */
 		recv->fr_avg = 0;
@@ -575,7 +652,7 @@ static void acquisition_step(struct gfsk_d2 *recv, int32_t diff_i, int32_t diff_
  * alone stays below the trigger level and is released within a few symbols, so a false trigger
  * does not hold the receiver for the length of a burst.
  */
-static void release_step(struct gfsk_d2 *recv, int32_t power)
+D2_HOT(release_step) static void release_step(struct gfsk_d2 *recv, int32_t power)
 {
 	recv->pfast += (power - recv->pfast) >> 2;
 	if ((int64_t)recv->pfast * 8 >= (int64_t)recv->nfloor * (recv->trig_thr + 4U)) {
@@ -588,7 +665,7 @@ static void release_step(struct gfsk_d2 *recv, int32_t power)
 }
 
 /* Decision and soft value of one symbol, when not idle; its d goes to the ring of the refinement. */
-static void emit_symbol(struct gfsk_d2 *recv, struct gfsk_d2_sym *out, size_t cap, size_t *nout,
+D2_HOT(emit_symbol) static void emit_symbol(struct gfsk_d2 *recv, struct gfsk_d2_sym *out, size_t cap, size_t *nout,
 			int32_t metric, int32_t diff_i, int32_t diff_q)
 {
 	int32_t soft;
@@ -604,6 +681,9 @@ static void emit_symbol(struct gfsk_d2 *recv, struct gfsk_d2_sym *out, size_t ca
 	out[*nout].t = (uint32_t)(recv->edge_pos >> 32);
 	out[*nout].soft = (int16_t)(soft > 32767 ? 32767 : (soft < -32767 ? -32767 : soft));
 	out[*nout].bit = metric > 0 ? 1U : 0U;
+	out[*nout].flags = (uint8_t)(recv->fresh | recv->retune);
+	recv->fresh = 0;
+	recv->retune = 0;
 	(*nout)++;
 	normalise_d(&diff_i, &diff_q);
 	recv->dh_i[recv->nsym % GFSK_D2_DH] = (int16_t)diff_i;
@@ -613,7 +693,7 @@ static void emit_symbol(struct gfsk_d2 *recv, struct gfsk_d2_sym *out, size_t ca
 
 /* The detector, the power average and the state machine for the symbol that has a predecessor.
  * Returns the correction of the next step. */
-static int64_t symbol_step(struct gfsk_d2 *recv, struct gfsk_d2_sym *out, size_t cap, size_t *nout,
+D2_HOT(symbol_step) static int64_t symbol_step(struct gfsk_d2 *recv, struct gfsk_d2_sym *out, size_t cap, size_t *nout,
 			   int32_t cur_i, int32_t cur_q, int32_t power)
 {
 	int32_t err = recv->ym_i * (cur_i - recv->yp_i) + recv->ym_q * (cur_q - recv->yp_q);
@@ -652,7 +732,7 @@ static int64_t symbol_step(struct gfsk_d2 *recv, struct gfsk_d2_sym *out, size_t
 }
 
 /* One symbol instant: detector, timing loop, acquisition; schedules the next two events. */
-static void edge_event(struct gfsk_d2 *recv, struct gfsk_d2_sym *out, size_t cap, size_t *nout)
+D2_HOT(edge_event) static void edge_event(struct gfsk_d2 *recv, struct gfsk_d2_sym *out, size_t cap, size_t *nout)
 {
 	int32_t cur_i, cur_q, power;
 	uint32_t raw_pw;
@@ -687,7 +767,7 @@ static void edge_event(struct gfsk_d2 *recv, struct gfsk_d2_sym *out, size_t cap
 }
 
 /* The events that fell due with the samples pushed so far. */
-static void run_events(struct gfsk_d2 *recv, struct gfsk_d2_sym *out, size_t cap, size_t *nout)
+D2_HOT(run_events) static void run_events(struct gfsk_d2 *recv, struct gfsk_d2_sym *out, size_t cap, size_t *nout)
 {
 	while ((int32_t)(recv->nin - recv->due) >= 0) {
 		if (recv->ev == EV_MID) {
@@ -701,7 +781,7 @@ static void run_events(struct gfsk_d2 *recv, struct gfsk_d2_sym *out, size_t cap
 	}
 }
 
-size_t gfsk_d2_push(struct gfsk_d2 *recv, const int16_t *in_i, const int16_t *in_q, size_t count,
+D2_HOT(gfsk_d2_push) size_t gfsk_d2_push(struct gfsk_d2 *recv, const int16_t *in_i, const int16_t *in_q, size_t count,
 		    struct gfsk_d2_sym *out, size_t out_cap)
 {
 	int16_t tmp_i[FE_SLICE], tmp_q[FE_SLICE];
@@ -724,55 +804,97 @@ size_t gfsk_d2_push(struct gfsk_d2 *recv, const int16_t *in_i, const int16_t *in
 	return nout;
 }
 
-/* The pattern's sums of d over its ones and over its zeros, for the symbols ending @p back before
- * the newest. */
-static int ring_sums(const struct gfsk_d2 *recv, uint32_t back, uint64_t pattern, unsigned int len,
-		     int64_t sum[4])
+/* Wrap to +-0.5 turn (Q16). */
+static inline int32_t wrap_q16(int32_t angle)
 {
-	if (len == 0U || back + len > GFSK_D2_DH || back + len > recv->nsym) {
-		return -EINVAL;
-	}
-	memset(sum, 0, 4U * sizeof(sum[0]));
-	for (unsigned int idx = 0; idx < len; idx++) {
-		uint32_t slot = (recv->nsym - 1U - back - (len - 1U - idx)) % GFSK_D2_DH;
-		unsigned int bit = (unsigned int)((pattern >> idx) & 1U);
-
-		sum[2U * bit] += recv->dh_i[slot];
-		sum[2U * bit + 1U] += recv->dh_q[slot];
-	}
-	return 0;
+	return ((angle + 32768) & 0xFFFF) - 32768;
 }
+
+#define RF_SWEEPS 16
+#define RF_PRIOR  2 /* weight (in symbols) of the prior on the main phase step */
 
 int32_t gfsk_d2_refine_cfo(struct gfsk_d2 *recv, uint32_t back, uint64_t pattern, unsigned int len,
 			   bool apply)
 {
-	int64_t sum[4];
-	int64_t prod_i, prod_q;
-	int32_t angle, delta;
-	int32_t total;
+	int32_t phi[GFSK_D2_DH], err[GFSK_D2_DH];
+	int8_t sgn[GFSK_D2_DH], nbr[GFSK_D2_DH];
+	int32_t cmn = 0, th0, th1 = 0, prior, nused = 0, nbr_sq = 0;
+	unsigned int ones = 0;
 
-	if (ring_sums(recv, back, pattern, len, sum) != 0) {
+	if (len < 3U || len > GFSK_D2_DH || back + len > GFSK_D2_DH || back + len > recv->nsym - recv->nsym0) {
 		return INT32_MIN;
 	}
-	/* The ones are d = a exp(j (c + theta)), the zeros a exp(j (c - theta)): the product of the two
-	 * sums has the angle 2 c whatever the modulation index and the filter's share in theta. */
-	if ((sum[0] == 0 && sum[1] == 0) || (sum[2] == 0 && sum[3] == 0)) {
+	for (unsigned int idx = 0; idx < len; idx++) {
+		uint32_t slot = (recv->nsym - 1U - back - (len - 1U - idx)) % GFSK_D2_DH;
+
+		ones += (unsigned int)((pattern >> idx) & 1U);
+		sgn[idx] = ((pattern >> idx) & 1U) != 0U ? 1 : -1;
+		phi[idx] = atan2_q16(recv->dh_q[slot], recv->dh_i[slot]);
+	}
+	if (ones == 0U || ones == len) {
 		return INT32_MIN;
 	}
-	while (llabs(sum[0]) + llabs(sum[1]) + llabs(sum[2]) + llabs(sum[3]) > (1LL << 30)) {
-		for (unsigned int idx = 0; idx < 4U; idx++) {
-			sum[idx] >>= 1;
+	/*
+	 * The phase step of symbol i is c + s_i th0 + (s_(i-1) + s_(i+1)) th1: c the carrier offset's
+	 * (2 pi cfo / Rb), th0 the symbol's own modulation, th1 the first neighbours' leakage through
+	 * the transmit and receive filters. A short or lopsided pattern cannot tell c from th0, so th0 has
+	 * a weak prior (the ideal pi h, the filter takes part of it) and th1 one at 0. Coordinate descent
+	 * on the wrapped residuals of the interior symbols (the ones with both neighbours known); no
+	 * assumption on the data, unlike the product of the ones' and the zeros' sums, which is biased
+	 * by an ISI the two classes do not share.
+	 */
+	for (unsigned int idx = 1; idx + 1U < len; idx++) {
+		nbr[idx] = (int8_t)(sgn[idx - 1U] + sgn[idx + 1U]);
+		nbr_sq += nbr[idx] * nbr[idx];
+		nused++;
+	}
+	prior = (int32_t)((recv->cfg.h_q12 != 0U ? recv->cfg.h_q12 : 2048U) * 8U);
+	th0 = prior;
+	for (unsigned int sweep = 0; sweep < RF_SWEEPS; sweep++) {
+		int32_t acc = 0;
+
+		for (unsigned int idx = 1; idx + 1U < len; idx++) {
+			err[idx] = wrap_q16(phi[idx] - cmn - sgn[idx] * th0 - nbr[idx] * th1);
+			acc += err[idx];
 		}
+		cmn += acc / nused;
+		acc = 0;
+		for (unsigned int idx = 1; idx + 1U < len; idx++) {
+			err[idx] = wrap_q16(phi[idx] - cmn - sgn[idx] * th0 - nbr[idx] * th1);
+			acc += sgn[idx] * err[idx];
+		}
+		th0 += (acc + RF_PRIOR * (prior - th0)) / (nused + RF_PRIOR);
+		acc = 0;
+		for (unsigned int idx = 1; idx + 1U < len; idx++) {
+			err[idx] = wrap_q16(phi[idx] - cmn - sgn[idx] * th0 - nbr[idx] * th1);
+			acc += nbr[idx] * err[idx];
+		}
+		th1 += (acc - RF_PRIOR * th1) / (nbr_sq + RF_PRIOR);
 	}
-	prod_i = sum[0] * sum[2] - sum[1] * sum[3];
-	prod_q = sum[0] * sum[3] + sum[1] * sum[2];
-	angle = atan2_q16(prod_q, prod_i);
-	delta = (int32_t)(((int64_t)angle * (int64_t)recv->cfg.bit_rate_hz) >> 17);
-	total = recv->cfo_now + delta;
-	if (apply) {
-		set_cfo_at(recv, total, recv->last_pos);
+	cmn = wrap_q16(cmn);
+	{
+		int32_t total = recv->cfo_now + (int32_t)(((int64_t)cmn * (int64_t)recv->cfg.bit_rate_hz) >> 16);
+
+		if (apply) {
+			set_cfo_at(recv, total, recv->last_pos);
+			recv->locked = 1;
+		}
+		return total;
 	}
-	return total;
+}
+
+int gfsk_d2_ring_sym(const struct gfsk_d2 *recv, uint32_t back, int16_t *soft)
+{
+	uint32_t slot;
+
+	if (recv->cfg.det != GFSK_D2_DET_SYMBOL || back >= GFSK_D2_DH || back >= recv->nsym - recv->nsym0) {
+		return -1;
+	}
+	slot = (recv->nsym - 1U - back) % GFSK_D2_DH;
+	if (soft != NULL) { /* d is normalised to 12 bits: Im(d) is about 4095 at a clean symbol, the soft value 512 */
+		*soft = (int16_t)(((int32_t)recv->dh_q[slot] * (int32_t)recv->soft_q12) >> 15);
+	}
+	return recv->dh_q[slot] > 0 ? 1 : 0;
 }
 
 uint32_t gfsk_d2_power(const struct gfsk_d2 *recv)

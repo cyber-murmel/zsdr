@@ -11,6 +11,14 @@
 #include <errno.h>
 #include <string.h>
 
+/* The per sample code runs from IRAM, not through the flash cache (CONFIG_ZSDR_FLRC_IRAM, S3). */
+#ifdef FLRC_PHY_IRAM
+#include <zsdr/zsdr_place.h>
+#define FLRC_HOT(fn) ZSDR_HOT_WITH(NOCACHE, fn, noinline)
+#else
+#define FLRC_HOT(fn)
+#endif
+
 #define FLRC_PRE      0x1E4D25UL /* the fixed 21 bit preamble, MSB first */
 #define FLRC_PRE_BITS 21U
 #define FLRC_ALT      1U         /* the measured alternation phase of the MSK precoding */
@@ -105,6 +113,15 @@ static bool is_flrc(const struct flrc_phy_cfg *cfg)
 	return cfg->mode == FLRC_PHY_MODE_FLRC;
 }
 
+/* Bits of the pattern the sync search looks for with @p len sync bytes (see build_pattern()). */
+static unsigned int pattern_len(const struct flrc_phy_cfg *cfg, unsigned int len)
+{
+	if (is_flrc(cfg)) {
+		return FLRC_PRE_BITS + 8U * len - 1U;
+	}
+	return 8U * len + (len >= GFSK_LONG_SYNC ? 0U : GFSK_PRE_TAIL);
+}
+
 int flrc_phy_cfg_check(const struct flrc_phy_cfg *cfg)
 {
 	unsigned int used = 0;
@@ -129,6 +146,12 @@ int flrc_phy_cfg_check(const struct flrc_phy_cfg *cfg)
 			used++;
 		}
 		if (is_flrc(cfg) ? (len != 0U && len != 4U) : len > 5U) {
+			return -EINVAL;
+		}
+		/* what gfsk_sync_set() takes: 8 to 64 bits, a tolerance of at most half of them */
+		if ((len != 0U || (is_flrc(cfg) && s == 0U)) &&
+		    (pattern_len(cfg, len) < GFSK_SYNC_BITS_MIN || pattern_len(cfg, len) > GFSK_SYNC_BITS_MAX ||
+		     cfg->sync_tol > pattern_len(cfg, len) / 2U)) {
 			return -EINVAL;
 		}
 	}
@@ -338,7 +361,7 @@ static void build_pattern(struct flrc_phy *rx, unsigned int slot, const struct f
 	rx->marker_last[slot] = d[n - 1U];
 }
 
-static void setup_sync(struct flrc_phy *rx)
+static int setup_sync(struct flrc_phy *rx)
 {
 	bool any = false;
 
@@ -351,14 +374,19 @@ static void setup_sync(struct flrc_phy *rx)
 		}
 		any = true;
 		build_pattern(rx, s, sy);
-		(void)gfsk_sync_set(&rx->sync, s, rx->pat[s], rx->pat_len[s], rx->cfg.sync_tol);
+		if (gfsk_sync_set(&rx->sync, s, rx->pat[s], rx->pat_len[s], rx->cfg.sync_tol) != 0) {
+			return -EINVAL;
+		}
 	}
 	if (!any) { /* FLRC with the sync word off: the preamble alone */
 		struct flrc_phy_sync none = {0};
 
 		build_pattern(rx, 0, &none);
-		(void)gfsk_sync_set(&rx->sync, 0, rx->pat[0], rx->pat_len[0], rx->cfg.sync_tol);
+		if (gfsk_sync_set(&rx->sync, 0, rx->pat[0], rx->pat_len[0], rx->cfg.sync_tol) != 0) {
+			return -EINVAL;
+		}
 	}
+	return 0;
 }
 
 static void d2_cfg(const struct flrc_phy_cfg *cfg, struct gfsk_d2_cfg *dc)
@@ -368,6 +396,7 @@ static void d2_cfg(const struct flrc_phy_cfg *cfg, struct gfsk_d2_cfg *dc)
 	dc->bit_rate_hz = cfg->rate_hz;
 	dc->if_hz = cfg->if_hz;
 	dc->cfo_hz = cfg->cfo_prior_hz;
+	dc->flags = GFSK_D2_ACQ_MIXED; /* FLRC's preamble does not alternate, and a short one ends in the window */
 	dc->bt_q8 = cfg->bt_q8;
 	dc->h_q12 = cfg->h_q12;
 	dc->dc_shift = cfg->dc_shift != 0U ? cfg->dc_shift : (cfg->if_hz == 0 ? DEFAULT_DC_SHIFT : 0U);
@@ -379,51 +408,107 @@ static size_t sym_bytes(void)
 	return FLRC_PHY_SYM_CAP * sizeof(struct gfsk_d2_sym);
 }
 
-size_t flrc_phy_mem_size(const struct flrc_phy_cfg *cfg)
+static uint32_t ring_cap_of(const struct flrc_phy_cfg *cfg)
+{
+	uint32_t cap = 1U;
+
+	if (cfg->ring_samples == 0U) {
+		return 0U;
+	}
+	while (cap < cfg->ring_samples && cap < (1UL << 30)) {
+		cap <<= 1;
+	}
+	return cap;
+}
+
+#define ALIGN_PAD 16U
+
+int flrc_phy_mem_split(const struct flrc_phy_cfg *cfg, size_t *hot, size_t *ring)
 {
 	if (flrc_phy_cfg_check(cfg) != 0) {
+		return -EINVAL;
+	}
+	*hot = sym_bytes() + ALIGN_PAD;
+	*ring = (size_t)ring_cap_of(cfg) * 2U * sizeof(int16_t) + ALIGN_PAD;
+	return 0;
+}
+
+size_t flrc_phy_mem_size(const struct flrc_phy_cfg *cfg)
+{
+	size_t hot, ring;
+
+	if (flrc_phy_mem_split(cfg, &hot, &ring) != 0) {
 		return 0;
 	}
-	return sym_bytes() + (size_t)cfg->ring_samples * 2U * sizeof(int16_t);
+	return hot + ring;
+}
+
+static void *align16(void *p)
+{
+	return (void *)(((uintptr_t)p + 15U) & ~(uintptr_t)15U);
+}
+
+int flrc_phy_init_split(struct flrc_phy *rx, const struct flrc_phy_cfg *cfg, void *hot_mem,
+			size_t hot_size, void *ring_mem, size_t ring_size, flrc_phy_frame_cb_t cb,
+			void *user)
+{
+	struct gfsk_d2_cfg dc;
+	size_t hot, ring;
+	uint32_t cap;
+	int ret = flrc_phy_mem_split(cfg, &hot, &ring);
+
+	if (ret != 0) {
+		return ret;
+	}
+	if (hot_mem == NULL || ((uintptr_t)hot_mem & 3U) != 0U || hot_size < hot ||
+	    (cfg->ring_samples != 0U && (ring_mem == NULL || ((uintptr_t)ring_mem & 3U) != 0U ||
+					 ring_size < ring))) {
+		return -EINVAL;
+	}
+	cap = ring_cap_of(cfg);
+	memset(rx, 0, sizeof(*rx));
+	rx->cfg = *cfg;
+	rx->cb = cb;
+	rx->user = user;
+	rx->sym = (struct gfsk_d2_sym *)align16(hot_mem);
+	rx->ring_own.iq = cap != 0U ? (int16_t *)align16(ring_mem) : NULL;
+	rx->ring_own.mask = cap != 0U ? cap - 1U : 0U;
+	rx->ring = &rx->ring_own;
+	d2_cfg(cfg, &dc);
+	if (gfsk_d2_init(&rx->d2, &dc) != 0) {
+		return -EINVAL;
+	}
+	if (setup_sync(rx) != 0) {
+		return -EINVAL;
+	}
+	flrc_phy_reset(rx);
+	return 0;
 }
 
 int flrc_phy_init(struct flrc_phy *rx, const struct flrc_phy_cfg *cfg, void *mem, size_t mem_size,
 		  flrc_phy_frame_cb_t cb, void *user)
 {
-	struct gfsk_d2_cfg dc;
-	int ret = flrc_phy_cfg_check(cfg);
+	size_t hot, ring;
 
-	if (ret != 0) {
-		return ret;
-	}
-	if (mem == NULL || ((uintptr_t)mem & 3U) != 0U || mem_size < flrc_phy_mem_size(cfg)) {
+	if (flrc_phy_mem_split(cfg, &hot, &ring) != 0 || mem == NULL || mem_size < hot + ring) {
 		return -EINVAL;
 	}
-	memset(rx, 0, sizeof(*rx));
-	rx->cfg = *cfg;
-	rx->cb = cb;
-	rx->user = user;
-	rx->sym = (struct gfsk_d2_sym *)mem;
-	rx->ring = (int16_t *)((uint8_t *)mem + sym_bytes());
-	rx->ring_cap = cfg->ring_samples;
-	d2_cfg(cfg, &dc);
-	if (gfsk_d2_init(&rx->d2, &dc) != 0) {
-		return -EINVAL;
-	}
-	setup_sync(rx);
-	flrc_phy_reset(rx);
-	return 0;
+	return flrc_phy_init_split(rx, cfg, mem, hot, (uint8_t *)mem + hot, ring, cb, user);
 }
 
 void flrc_phy_reset(struct flrc_phy *rx)
 {
+	struct flrc_phy_ring *r = rx->ring;
+
 	gfsk_d2_reset(&rx->d2);
 	gfsk_sync_reset(&rx->sync);
 	memset(&rx->stats, 0, sizeof(rx->stats));
 	rx->nin = 0;
 	rx->nstage = 0;
 	rx->state = FLRC_PHY_ST_SEARCH;
-	rx->ring_rd = rx->ring_wr = rx->ring_fill = 0;
+	/* the consumer owns rd: what the producer has published so far is dropped */
+	__atomic_store_n(&r->rd, __atomic_load_n(&r->wr, __ATOMIC_ACQUIRE), __ATOMIC_RELEASE);
+	rx->drop_base = __atomic_load_n(&r->dropped, __ATOMIC_RELAXED);
 }
 
 static void frame_done(struct flrc_phy *rx, const struct gfsk_d2_sym *last)
@@ -454,7 +539,7 @@ static void frame_done(struct flrc_phy *rx, const struct gfsk_d2_sym *last)
 	}
 }
 
-static void crc_feed(struct flrc_phy *rx, unsigned int bit)
+FLRC_HOT(crc_feed) static void crc_feed(struct flrc_phy *rx, unsigned int bit)
 {
 	if (rx->crc_w != 0U) {
 		rx->crc_reg = flrc_phy_crc_step(rx->crc_reg, bit, rx->crc_w, rx->crc_poly);
@@ -474,7 +559,7 @@ static bool payload_end(struct flrc_phy *rx)
 }
 
 /* One data bit (after the precoding and whitening) of the frame; true when the frame is complete. */
-static bool field_bit(struct flrc_phy *rx, unsigned int d)
+FLRC_HOT(field_bit) static bool field_bit(struct flrc_phy *rx, unsigned int d)
 {
 	struct flrc_phy_frame *f = &rx->frame;
 
@@ -510,7 +595,7 @@ static bool field_bit(struct flrc_phy *rx, unsigned int d)
 }
 
 /* One decided bit (after the invert) of the stream behind the sync word. */
-static bool rx_bit(struct flrc_phy *rx, unsigned int bit)
+FLRC_HOT(rx_bit) static bool rx_bit(struct flrc_phy *rx, unsigned int bit)
 {
 	unsigned int d = bit;
 
@@ -522,6 +607,21 @@ static bool rx_bit(struct flrc_phy *rx, unsigned int bit)
 		d ^= flrc_phy_whiten_next(&rx->wh);
 	}
 	return field_bit(rx, d);
+}
+
+/* The symbols of the sync match: its end is @p lag symbols before the one being processed. */
+static void refine_cfo(struct flrc_phy *rx, unsigned int slot, uint32_t lag)
+{
+	unsigned int plen = rx->pat_len[slot];
+	uint64_t pat = rx->pat[slot];
+	uint32_t after = rx->blk_ns - 1U - rx->blk_k; /* symbols of this block behind the current one */
+
+	if (rx->cfg.invert) { /* the receiver's bits are the pattern's inverse */
+		pat = ~pat & (plen >= 64U ? ~0ULL : ((1ULL << plen) - 1U));
+	}
+	if (gfsk_d2_refine_cfo(&rx->d2, lag + after, pat, plen, true) != INT32_MIN) {
+		rx->recheck = true;
+	}
 }
 
 static void start_frame(struct flrc_phy *rx, const struct gfsk_sync_match *m, const struct gfsk_d2_sym *cur)
@@ -544,10 +644,15 @@ static void start_frame(struct flrc_phy *rx, const struct gfsk_sync_match *m, co
 	if (f->sync_sample > rx->nin) {
 		f->sync_sample -= 1ULL << 32;
 	}
-	/* Not gfsk_d2_refine_cfo(): measured after the trigger's acquisition it adds about +1.5 to +2 % of the
-	 * bit rate (the sync word falls into the timing loop's settling), the acquisition's estimate is
-	 * within 1 % and the tracking loop keeps it. */
-	rx->power_cdb = gfsk_d2_power_db(&rx->d2);
+	/*
+	 * The acquisition's carrier offset estimate sums the products of d over about 20 symbols after the
+	 * trigger: a short AGC preamble (8 to 16 bits) ends inside them, and the marker's data biases the
+	 * sum by up to Rb / 8. The marker and sync word are known, so the offset left is fitted to them now
+	 * (gfsk_d2_refine_cfo(), data aided) and applied before the header is decoded. The tracking loop
+	 * does not follow the carrier: the offset stays what it is here until the next burst.
+	 */
+	refine_cfo(rx, m->slot, lag);
+	rx->power_cdb = gfsk_d2_power_db(&rx->d2) + 602 * (int32_t)rx->cfg.in_shift; /* 6.02 dB per bit */
 	rx->slot = m->slot;
 	rx->n = 0;
 	rx->hdr = 0;
@@ -575,6 +680,11 @@ static void start_frame(struct flrc_phy *rx, const struct gfsk_sync_match *m, co
 	/* The bits that came in while the search settled on the best of its run. */
 	for (uint32_t i = lag; i > 0U; i--) {
 		unsigned int bit = (unsigned int)(rx->sync.reg >> (63U - (i - 1U))) & 1U;
+		int redone = rx->recheck ? gfsk_d2_ring_sym(&rx->d2, rx->blk_ns - 1U - rx->blk_k + (i - 1U), NULL) : -1;
+
+		if (redone >= 0) { /* decided again with the refined offset (and before the invert) */
+			bit = (unsigned int)redone ^ (rx->cfg.invert ? 1U : 0U);
+		}
 
 		if (rx_bit(rx, bit)) {
 			frame_done(rx, cur);
@@ -592,10 +702,48 @@ static void new_burst(struct flrc_phy *rx)
 	gfsk_sync_reset(&rx->sync);
 }
 
-static void on_symbol(struct flrc_phy *rx, const struct gfsk_d2_sym *s)
+/*
+ * The acquisition has just settled the carrier offset, about 20 symbols into the burst: the symbols
+ * the sync search saw before were decided with the nominal one (up to a quarter turn off at 12 % of
+ * the bit rate, which costs the first bits of a short preamble's marker). Decide them again from
+ * the receiver's ring of phase steps and run the search over them anew.
+ */
+static void resync(struct flrc_phy *rx)
+{
+	uint32_t t[64];
+	uint32_t m = rx->sync.count < 64U ? (uint32_t)rx->sync.count : 64U;
+	uint32_t after = rx->blk_ns - 1U - rx->blk_k;
+
+	for (uint32_t j = 0; j < m; j++) {
+		t[j] = rx->sync.tt[(rx->sync.head - m + j) & 63U];
+	}
+	gfsk_sync_reset(&rx->sync);
+	for (uint32_t j = 0; j < m; j++) {
+		int16_t soft;
+		int bit = gfsk_d2_ring_sym(&rx->d2, after + m - j, &soft);
+
+		if (bit < 0) {
+			return; /* no ring for this detector: the search starts over from here */
+		}
+		if (rx->cfg.invert) {
+			bit ^= 1;
+			soft = (int16_t)-soft;
+		}
+		(void)gfsk_sync_push_soft(&rx->sync, (uint8_t)bit, soft, t[j]);
+	}
+}
+
+FLRC_HOT(on_symbol) static void on_symbol(struct flrc_phy *rx, const struct gfsk_d2_sym *s)
 {
 	unsigned int bit = s->bit ^ (rx->cfg.invert ? 1U : 0U);
 	int16_t soft = rx->cfg.invert ? (int16_t)-s->soft : s->soft;
+
+	if ((s->flags & GFSK_D2_SYM_FIRST) != 0U) { /* exact burst boundary, wherever it falls in the block */
+		new_burst(rx);
+	}
+	if ((s->flags & GFSK_D2_SYM_RETUNE) != 0U && rx->state == FLRC_PHY_ST_SEARCH) {
+		resync(rx);
+	}
 
 	if (rx->state != FLRC_PHY_ST_SEARCH) {
 		if (rx_bit(rx, bit)) {
@@ -619,19 +767,27 @@ static void on_symbol(struct flrc_phy *rx, const struct gfsk_d2_sym *s)
 }
 
 /* One block of n samples (already planar in bi/bq) through the receiver and the framer. */
-static void run_block(struct flrc_phy *rx, size_t n)
+FLRC_HOT(run_block) static void run_block(struct flrc_phy *rx, size_t n)
 {
-	bool idle = rx->d2.state == GFSK_D2_IDLE;
 	size_t ns;
 
 	rx->nin += n;
 	ns = gfsk_d2_push(&rx->d2, rx->bi, rx->bq, n, rx->sym, FLRC_PHY_SYM_CAP);
 	rx->stats.dropped_syms = gfsk_d2_dropped(&rx->d2);
-	if (ns != 0U && idle) {
-		new_burst(rx);
-	}
+	rx->blk_ns = (uint32_t)ns;
 	for (size_t k = 0; k < ns; k++) {
+		rx->blk_k = (uint32_t)k;
 		on_symbol(rx, &rx->sym[k]);
+		if (rx->recheck) { /* the offset changed: the rest of the block is decided again */
+			for (size_t j = k + 1U; j < ns; j++) {
+				int redone = gfsk_d2_ring_sym(&rx->d2, (uint32_t)(ns - 1U - j), NULL);
+
+				if (redone >= 0) {
+					rx->sym[j].bit = (uint8_t)redone;
+				}
+			}
+			rx->recheck = false;
+		}
 	}
 	if (rx->state != FLRC_PHY_ST_SEARCH && rx->d2.state == GFSK_D2_IDLE) {
 		rx->stats.aborted++;
@@ -644,7 +800,7 @@ static void run_block(struct flrc_phy *rx, size_t n)
  * Samples go through the receiver in blocks of FLRC_PHY_BLK counted from the reset, whatever the size
  * of the calls, so the result does not depend on how the stream was cut.
  */
-static void stage(struct flrc_phy *rx, const int16_t *iq, size_t n)
+FLRC_HOT(stage) static void stage(struct flrc_phy *rx, const int16_t *iq, size_t n)
 {
 	for (size_t k = 0; k < n; k++) {
 		rx->bi[rx->nstage] = (int16_t)(iq[2U * k] >> rx->cfg.in_shift);
@@ -661,39 +817,112 @@ void flrc_phy_feed(struct flrc_phy *rx, const int16_t *iq, size_t n)
 	stage(rx, iq, n);
 }
 
+uint32_t flrc_phy_fe_produce(struct flrc_phy *rx, const int16_t *iq, uint32_t n)
+{
+	struct flrc_phy_ring *r = rx->ring;
+	uint32_t wr = r->wr; /* the producer's own */
+	uint32_t room, take;
+
+	if (r->iq == NULL) {
+		__atomic_fetch_add(&r->dropped, n, __ATOMIC_RELAXED);
+		return 0;
+	}
+	room = (r->mask + 1U) - (wr - __atomic_load_n(&r->rd, __ATOMIC_ACQUIRE));
+	take = n < room ? n : room;
+	for (uint32_t k = 0; k < take; k++) {
+		uint32_t at = (wr + k) & r->mask;
+
+		r->iq[2U * at] = iq[2U * k];
+		r->iq[2U * at + 1U] = iq[2U * k + 1U];
+	}
+	__atomic_store_n(&r->wr, wr + take, __ATOMIC_RELEASE);
+	if (take != n) {
+		__atomic_fetch_add(&r->dropped, n - take, __ATOMIC_RELAXED);
+	}
+	return take;
+}
+
 size_t flrc_phy_ingest(struct flrc_phy *rx, const int16_t *iq, size_t n)
 {
-	size_t room = rx->ring_cap - rx->ring_fill, take = n < room ? n : room;
+	return flrc_phy_fe_produce(rx, iq, (uint32_t)n);
+}
 
-	for (size_t k = 0; k < take; k++) {
-		rx->ring[2U * rx->ring_wr] = iq[2U * k];
-		rx->ring[2U * rx->ring_wr + 1U] = iq[2U * k + 1U];
-		rx->ring_wr = rx->ring_wr + 1U == rx->ring_cap ? 0U : rx->ring_wr + 1U;
+uint32_t flrc_phy_fe_avail(const struct flrc_phy *rx)
+{
+	return __atomic_load_n(&rx->ring->wr, __ATOMIC_ACQUIRE) - rx->ring->rd;
+}
+
+/* One block (up to FLRC_PHY_BLK samples) of the ring. */
+FLRC_HOT(take_block) static uint32_t take_block(struct flrc_phy *rx, uint32_t max)
+{
+	struct flrc_phy_ring *r = rx->ring;
+	uint32_t rd = r->rd; /* the consumer's own */
+	uint32_t c = flrc_phy_fe_avail(rx);
+
+	c = c < FLRC_PHY_BLK ? c : FLRC_PHY_BLK;
+	c = c < max ? c : max;
+	/* The block may wrap the ring: stage it in at most two pieces. */
+	for (uint32_t left = c; left != 0U;) {
+		uint32_t at = rd & r->mask;
+		uint32_t run = r->mask + 1U - at < left ? r->mask + 1U - at : left;
+
+		stage(rx, &r->iq[2U * at], run);
+		rd += run;
+		left -= run;
 	}
-	rx->ring_fill += (uint32_t)take;
-	rx->stats.overrun += (uint32_t)(n - take);
-	return take;
+	__atomic_store_n(&r->rd, rd, __ATOMIC_RELEASE);
+	rx->stats.overrun = __atomic_load_n(&r->dropped, __ATOMIC_RELAXED) - rx->drop_base;
+	return c;
+}
+
+size_t flrc_phy_pump(struct flrc_phy *rx, size_t max)
+{
+	size_t done = 0;
+
+	while (done < max) {
+		uint32_t c = take_block(rx, (uint32_t)(max - done < FLRC_PHY_BLK ? max - done : FLRC_PHY_BLK));
+
+		if (c == 0U) {
+			break;
+		}
+		done += c;
+		if (rx->yield != NULL) {
+			rx->yield(rx->yield_ctx);
+		}
+	}
+	return done;
 }
 
 bool flrc_phy_work(struct flrc_phy *rx)
 {
-	size_t c = rx->ring_fill < FLRC_PHY_BLK ? rx->ring_fill : FLRC_PHY_BLK;
+	(void)take_block(rx, FLRC_PHY_BLK);
+	return flrc_phy_fe_avail(rx) != 0U;
+}
 
-	/* The block may wrap the ring: stage it in at most two pieces. */
-	while (c != 0U) {
-		size_t run = rx->ring_cap - rx->ring_rd < c ? rx->ring_cap - rx->ring_rd : c;
+void flrc_phy_set_yield(struct flrc_phy *rx, void (*fn)(void *ctx), void *ctx)
+{
+	rx->yield = fn;
+	rx->yield_ctx = ctx;
+}
 
-		stage(rx, &rx->ring[2U * rx->ring_rd], run);
-		rx->ring_rd = rx->ring_rd + (uint32_t)run == rx->ring_cap ? 0U : rx->ring_rd + (uint32_t)run;
-		rx->ring_fill -= (uint32_t)run;
-		c -= run;
-	}
-	return rx->ring_fill != 0U;
+void flrc_phy_fe_attach(struct flrc_phy *rx, struct flrc_phy_ring *ring, int16_t *iq, uint32_t cap)
+{
+	ring->iq = iq;
+	ring->mask = cap - 1U;
+	ring->wr = ring->rd = ring->dropped = 0;
+	rx->ring = ring;
+	flrc_phy_reset(rx);
+}
+
+void flrc_phy_fe_detach(struct flrc_phy *rx)
+{
+	rx->ring = &rx->ring_own;
+	flrc_phy_reset(rx);
 }
 
 int32_t flrc_phy_slack(const struct flrc_phy *rx)
 {
-	return (int32_t)(rx->ring_cap - rx->ring_fill);
+	return rx->ring->iq == NULL ? 0 : (int32_t)(rx->ring->mask + 1U - flrc_phy_fe_avail(rx));
 }
 
 void flrc_phy_flush(struct flrc_phy *rx)
@@ -708,8 +937,17 @@ void flrc_phy_flush(struct flrc_phy *rx)
 	}
 	if (rx->state != FLRC_PHY_ST_SEARCH) {
 		rx->stats.aborted++;
-		rx->state = FLRC_PHY_ST_SEARCH;
 	}
+	/*
+	 * The zeros pulled the noise floor of the power trigger down to nothing (and nothing after
+	 * them is a noise level), so the receiver starts over: sample 0 of a new stream, the floor
+	 * learned again from the first symbols. The statistics stay.
+	 */
+	gfsk_d2_reset(&rx->d2);
+	gfsk_sync_reset(&rx->sync);
+	rx->nin = 0;
+	rx->nstage = 0;
+	rx->state = FLRC_PHY_ST_SEARCH;
 }
 
 struct collect {

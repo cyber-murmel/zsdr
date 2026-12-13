@@ -81,7 +81,8 @@
  * the loop pulling in biased the estimate by -0.015 Rb); one arctangent turns the sum into the
  * offset, which goes to the output rotator; then the loop narrows for the data. The offset the estimator can
  * take is below Rb / 4. The carrier offset starts from the nominal cfg.cfo_hz at every
- * acquisition. After the sync word is found, gfsk_d2_refine_cfo() refines it on the 32 known bits.
+ * acquisition. After the sync word is found, gfsk_d2_refine_cfo() refines it on the known bits (the
+ * acquisition's estimate reaches into the non alternating part when the preamble is short).
  *
  * The timing loop is frozen when the power falls 12 dB below its peak (end of burst), so the
  * clock estimate (gfsk_d2_clock_ppm(), an average over about 256 symbols of the loop's frequency
@@ -117,6 +118,12 @@ enum gfsk_d2_det {
 
 /* gfsk_d2_cfg.flags */
 #define GFSK_D2_NO_CFO_EST 0x01U /* acquire() closes the timing loop only, the NCO stays */
+/* The burst does not start with a clean alternating preamble (FLRC's is not, and the trigger may fire
+ * inside the ramp): the offset is estimated from the pairs of differing bits, taken from the angle
+ * between consecutive d (the offset cancels in it), the window extended until two pairs differ, and
+ * the sum of all pairs kept when a third of the pairs differ (its noise is lowest). The clean
+ * alternating preamble (default) always uses all pairs. */
+#define GFSK_D2_ACQ_MIXED 0x02U
 
 struct gfsk_d2_cfg {
 	uint32_t in_rate_hz;  /* input sample rate, Hz: 2 to about 21 samples per symbol */
@@ -143,11 +150,17 @@ struct gfsk_d2_cfg {
 	uint16_t bl_track_q12; /* ... while tracking, Q12 (0: 0.011) */
 };
 
+/* gfsk_d2_sym.flags */
+#define GFSK_D2_SYM_FIRST  0x01U /* the first symbol of a burst (since gfsk_d2_acquire() or the reset) */
+#define GFSK_D2_SYM_RETUNE 0x02U /* the acquisition has just changed the carrier offset: the symbols before this one were
+				  * decided with the old one (gfsk_d2_ring_sym() decides them again) */
+
 /* One symbol: the decision about the symbol that ended at input sample t. */
 struct gfsk_d2_sym {
 	uint32_t t;    /* input sample index of the symbol's end instant (wraps at 2^32) */
 	int16_t soft;  /* signed, positive: a 1; |soft| 512 is a clean symbol */
 	uint8_t bit;
+	uint8_t flags; /* GFSK_D2_SYM_* */
 };
 
 enum gfsk_d2_state {
@@ -171,12 +184,19 @@ struct gfsk_d2 {
 	uint64_t last_pos;    /* position of the last filter output, input samples Q32 */
 	int32_t ppk;          /* peak of the symbol power, decaying (end of burst detection) */
 	uint32_t nsym;        /* symbols emitted */
+	uint8_t fresh;        /* GFSK_D2_SYM_FIRST for the next symbol emitted */
+	uint8_t retune;       /* GFSK_D2_SYM_RETUNE for the next symbol emitted */
+	uint8_t locked;       /* gfsk_d2_refine_cfo() applied an estimate: the acquisition's must not replace it */
+	uint32_t nsym0;       /* ... before this burst's acquisition began */
 	uint32_t dropped;     /* symbols that did not fit the output */
 	int16_t dh_i[GFSK_D2_DH], dh_q[GFSK_D2_DH]; /* d of the last symbols, normalised */
 	int32_t kp_acq, ki_acq, kp_mid, ki_mid, kp_trk, ki_trk; /* loop gains, Q32 samples per unit of Q12 error */
 	int32_t ym_i, ym_q, yp_i, yp_q; /* the midpoint, the previous symbol instant */
 	int32_t dp_i, dp_q;   /* the previous symbol's d, normalised (CFO stages) */
-	int64_t sum_i, sum_q; /* sum of d[n] d[n+1] */
+	int64_t sum_i, sum_q; /* sum of d[n] d[n+1] over the pairs of differing bits */
+	int64_t all_i, all_q; /* the same over all pairs */
+	int16_t diff_thr;     /* Q15: cos of the angle between d of equal and differing bits is below it */
+	uint8_t ndiff, npair;
 	int32_t pavg;         /* running power at the symbol instants */
 	int32_t nfloor;       /* noise floor of that power (trigger) */
 	int32_t pfast;        /* fast running mean of the symbol power (trigger) */
@@ -253,17 +273,28 @@ size_t gfsk_d2_out_cap(const struct gfsk_d2 *recv, size_t n_in);
 uint32_t gfsk_d2_dropped(const struct gfsk_d2 *recv);
 
 /**
- * Data aided refinement of the carrier offset on a known pattern (the sync word) that was just
- * found: @p pattern (bit 0 sent first, @p len bits, up to GFSK_D2_DH) ended @p back symbols before
- * the newest emitted one. The ones' d and the zeros' d turn by the same angle with opposite
- * modulation phases, so the angle of the product of their two sums is twice the offset, for any h
- * and filter. Returns the refined carrier offset in Hz (the offset on top of the IF), or INT32_MIN
- * when the pattern is out of the ring or has only ones or only zeros. With @p apply the rotator
- * takes it over (phase continuous). Use it with the 32 bit word: the 21 bit preamble is too short
- * for it after the acquisition.
+ * Data aided refinement of the carrier offset on a known pattern (the sync word, or the marker in
+ * front of it) that was just found: @p pattern (bit 0 sent first, in the bit domain of the emitted
+ * symbols, @p len bits, 3 to GFSK_D2_DH) ended @p back symbols before the newest emitted one (of this
+ * burst). The phase steps d of its interior symbols are fitted to c + s th0 + (s_prev + s_next) th1
+ * (s = +-1 the symbol's bit): c is the offset left, th0 the symbol's own step, th1 the leakage of the
+ * neighbours (the filters' ISI). The fit makes no assumption on the data and is unbiased by the ISI,
+ * where the product of the ones' and the zeros' sums is not; with 20 bits it holds to about 1 % of Rb
+ * at 12 dB Eb/N0. Returns the refined carrier offset in Hz (on top of the IF), or INT32_MIN when the
+ * pattern is out of the ring or has only ones or only zeros. With @p apply the rotator takes it over
+ * (phase continuous) and the ring of d is rotated with it (gfsk_d2_ring_sym() sees the new offset); the
+ * acquisition's own estimate no longer replaces it for the rest of the burst.
+ * The ring holds the d of the burst's symbols as if the current offset had been in force all along
+ * (every change of the offset rotates it).
  */
 int32_t gfsk_d2_refine_cfo(struct gfsk_d2 *recv, uint32_t back, uint64_t pattern, unsigned int len,
 			   bool apply);
+
+/** The decision (0 or 1) and soft value of the symbol that ended @p back symbols before the newest one
+ * (of this burst), redone from the ring of d with the offset now in force (after a change of the
+ * offset); -1 when the symbol is out of the ring or the half symbol detector is selected (no d to
+ * redo it from). */
+int gfsk_d2_ring_sym(const struct gfsk_d2 *recv, uint32_t back, int16_t *soft);
 
 /**
  * Run @p n input samples (planar int16) through the chain; the symbols written to @p out (at

@@ -8,3 +8,13 @@ config ZSDR_FLRC
 	  payload, CRC, whitening and the MSK precoding of FLRC (coding rate 1 only), see
 	  include/zsdr/flrc_phy.h. sources.cmake lists the source for apps that compile it into
 	  their own target, next to gfsk's GFSK_RATE_SOURCES.
+
+config ZSDR_FLRC_IRAM
+	bool "Soft FLRC: hot code in IRAM"
+	depends on ZSDR_FLRC && SOC_SERIES_ESP32S3
+	default y
+	help
+	  The 2 samples per symbol receiver's per sample code (gfsk_d2.c) and the framer's state
+	  machine run from IRAM, not through the flash cache. The sources are listed in
+	  sources.cmake for apps that compile them into their own target; those define
+	  GFSK_D2_IRAM and FLRC_PHY_IRAM for the same effect.

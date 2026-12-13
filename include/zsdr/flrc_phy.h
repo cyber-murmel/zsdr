@@ -93,9 +93,9 @@ struct flrc_phy_cfg {
 	/** DC remover time constant 2^shift, 0 off (with an IF the filter's null does it), else 10 to 20.
 	 * Left at 0 with if_hz == 0 the receiver uses 14. */
 	uint8_t dc_shift;
-	/** Input samples are shifted right by this many bits (0 to 4) before the receiver. The symbol
-	 * power is a 32 bit sum: a signal near full scale (the recordings, 31600) overflows it and the
-	 * acquisition fails at random; keep the amplitude below about 12000. */
+	/** Input samples are shifted right by this many bits (0 to 4) before the receiver, for a front end
+	 * with more than 16 bits of range or a hot input. The receiver itself needs no shift: it is
+	 * level independent from about 300 to full scale (test_amplitude). power_cdb is corrected for it. */
 	uint8_t in_shift;
 	/** The signal's frequency sign is flipped (an IQ swap). */
 	bool invert;
@@ -113,8 +113,10 @@ struct flrc_phy_cfg {
 	bool whiten;
 	/** Transmit side only (flrc_phy_data_bits): AGC preamble bits, FLRC 8 to 32 in steps of 4, GFSK 4 to 32. */
 	uint8_t pre_bits;
-	/** Samples of the ingest ring of flrc_phy_ingest() (0: none, ingest is refused). */
-	uint16_t ring_samples;
+	/** Samples of the ingest ring of flrc_phy_ingest() / flrc_phy_fe_produce(), rounded up to a
+	 * power of two (0: none, ingest is refused). 4 bytes a sample: 65536 samples are 16 ms at 4 MS/s,
+	 * 262144 (1 MiB, a job for PSRAM, see flrc_phy_mem_split()) 64 ms. */
+	uint32_t ring_samples;
 };
 
 /** A received frame. */
@@ -171,6 +173,19 @@ enum flrc_phy_state {
 	FLRC_PHY_ST_CRC,
 };
 
+/**
+ * The ingest ring: one producer (flrc_phy_fe_produce(), any CPU) writes @c wr and the samples, one
+ * consumer (flrc_phy_pump(), flrc_phy_work(), flrc_phy_reset()) writes @c rd. Both are free running
+ * counters of samples (a difference is the fill), published with release and acquire accesses.
+ */
+struct flrc_phy_ring {
+	int16_t *iq;       /* interleaved I, Q; @c mask + 1 samples */
+	uint32_t mask;
+	volatile uint32_t wr;
+	volatile uint32_t rd;
+	volatile uint32_t dropped; /* samples the producer found no room for (producer's) */
+};
+
 struct flrc_phy {
 	struct flrc_phy_cfg cfg;
 	flrc_phy_frame_cb_t cb;
@@ -180,8 +195,11 @@ struct flrc_phy {
 	struct flrc_phy_stats stats;
 	struct flrc_phy_frame frame;
 	struct gfsk_d2_sym *sym;
-	int16_t *ring;
-	uint32_t ring_cap, ring_rd, ring_wr, ring_fill;
+	struct flrc_phy_ring *ring; /* the receiver's own (ring_own) or an attached one */
+	struct flrc_phy_ring ring_own;
+	uint32_t drop_base;
+	void (*yield)(void *ctx);
+	void *yield_ctx;
 	uint64_t nin;
 	/* the sync patterns (precoded domain for FLRC) and the data they stand for */
 	uint64_t pat[FLRC_PHY_SYNC_SLOTS];
@@ -204,6 +222,8 @@ struct flrc_phy {
 	uint32_t crc_rx;
 	uint32_t crc_poly;
 	int32_t power_cdb;
+	uint32_t blk_ns, blk_k; /* symbols of the block being framed, and the one at hand */
+	bool recheck;           /* the carrier offset changed: decide the rest of the block again */
 	int16_t bi[FLRC_PHY_BLK], bq[FLRC_PHY_BLK];
 };
 
@@ -254,6 +274,14 @@ int flrc_phy_air_bits(const struct flrc_phy_cfg *cfg, const uint8_t *payload, si
 size_t flrc_phy_mem_size(const struct flrc_phy_cfg *cfg);
 
 /**
+ * The memory as two regions, like lora_phy_mem_split(): @p hot holds what every sample touches (the
+ * symbol buffer), @p ring the ingest ring (4 bytes a sample, a power of two of them), which is
+ * written once and read once a sample and may sit in PSRAM. flrc_phy_mem_size() is hot + ring + 16.
+ * @return 0 and the two sizes, or -EINVAL.
+ */
+int flrc_phy_mem_split(const struct flrc_phy_cfg *cfg, size_t *hot, size_t *ring);
+
+/**
  * Initialise a receiver.
  * @param mem At least flrc_phy_mem_size() bytes, 4 byte aligned, kept by the receiver.
  * @return 0, or a negative errno.
@@ -261,23 +289,55 @@ size_t flrc_phy_mem_size(const struct flrc_phy_cfg *cfg);
 int flrc_phy_init(struct flrc_phy *rx, const struct flrc_phy_cfg *cfg, void *mem, size_t mem_size,
 		  flrc_phy_frame_cb_t cb, void *user);
 
-/** Forget the stream (keeps the tables): sample 0 again. */
+/** flrc_phy_init() with the two regions of flrc_phy_mem_split(), each 4 byte aligned, in any memory. */
+int flrc_phy_init_split(struct flrc_phy *rx, const struct flrc_phy_cfg *cfg, void *hot_mem,
+			size_t hot_size, void *ring_mem, size_t ring_size, flrc_phy_frame_cb_t cb,
+			void *user);
+
+/** Forget the stream (keeps the tables): sample 0 again. Samples in the ring are dropped. */
 void flrc_phy_reset(struct flrc_phy *rx);
 
 /** Run @p n complex samples (interleaved int16 I, Q) through the receiver now. */
 void flrc_phy_feed(struct flrc_phy *rx, const int16_t *iq, size_t n);
 
-/** Put samples into the ingest ring (what fits; the rest counts as overrun). Returns how many. */
+/**
+ * The samples arrive on another CPU or in an interrupt, like lora_phy_fe_produce() and
+ * lora_phy_pump(): flrc_phy_fe_produce() (the producer, one of it, any CPU) puts samples into the
+ * ring, flrc_phy_pump() or flrc_phy_work() (the consumer, one) run them through the receiver. The
+ * frames are the same as feed() gives, whatever the sizes of the calls. Without a second CPU both
+ * are plain calls of the same thread. flrc_phy_reset() belongs to the consumer.
+ */
+uint32_t flrc_phy_fe_produce(struct flrc_phy *rx, const int16_t *iq, uint32_t n);
+
+/** flrc_phy_fe_produce() under its older name; returns how many were taken (the rest is stats.overrun). */
 size_t flrc_phy_ingest(struct flrc_phy *rx, const int16_t *iq, size_t n);
+
+/** Consumer: the samples in the ring. */
+uint32_t flrc_phy_fe_avail(const struct flrc_phy *rx);
+
+/** Consumer: run up to @p max samples of the ring (in blocks of FLRC_PHY_BLK, the yield function called
+ * after each); returns how many were run. */
+size_t flrc_phy_pump(struct flrc_phy *rx, size_t max);
 
 /** Run the next block of the ring. Returns true if samples are left. */
 bool flrc_phy_work(struct flrc_phy *rx);
+
+/** A function flrc_phy_pump() calls after every block, for a caller that has to produce meanwhile. NULL: none. */
+void flrc_phy_set_yield(struct flrc_phy *rx, void (*fn)(void *ctx), void *ctx);
+
+/**
+ * Use a ring of the caller's, @p cap samples (a power of two) at @p iq, in place of the receiver's
+ * own, for a producer that is set up elsewhere. The ring is empty after the call.
+ */
+void flrc_phy_fe_attach(struct flrc_phy *rx, struct flrc_phy_ring *ring, int16_t *iq, uint32_t cap);
+void flrc_phy_fe_detach(struct flrc_phy *rx);
 
 /** Samples the ring can still take (the caller works when this is low). */
 int32_t flrc_phy_slack(const struct flrc_phy *rx);
 
 /** End of the stream: silence long enough to push the last bits out of the filter, then an
- * unfinished frame is counted as aborted. */
+ * unfinished frame is counted as aborted. The silence also lowers the power trigger's noise floor to
+ * nothing, so the receiver then starts over (sample 0, the floor learned again; the statistics stay). */
 void flrc_phy_flush(struct flrc_phy *rx);
 
 static inline const struct flrc_phy_stats *flrc_phy_stats(const struct flrc_phy *rx)

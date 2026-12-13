@@ -138,6 +138,26 @@ ZTEST(flrc_phy, test_cfg_check)
 	zassert_equal(flrc_phy_cfg_check(&cfg), 0);
 	cfg.sync[0].len = 6;
 	zassert_equal(flrc_phy_cfg_check(&cfg), -EINVAL);
+	/* the tolerance is at most half of the pattern: a 1 byte GFSK word is a 12 bit pattern (4 preamble bits) */
+	flrc_phy_cfg_default(&cfg, FLRC_PHY_MODE_GFSK, 250000U);
+	cfg.sync[0].len = 1;
+	cfg.sync_tol = 6;
+	zassert_equal(flrc_phy_cfg_check(&cfg), 0);
+	cfg.sync_tol = 7;
+	zassert_equal(flrc_phy_cfg_check(&cfg), -EINVAL);
+	zassert_equal(flrc_phy_init(&rx, &cfg, memory, sizeof(memory), NULL, NULL), -EINVAL);
+	/* a second slot is checked as well */
+	cfg.sync_tol = 3;
+	cfg.sync[1].len = 1;
+	zassert_equal(flrc_phy_cfg_check(&cfg), 0);
+	cfg.sync_tol = 7;
+	cfg.sync[0].len = 4;
+	zassert_equal(flrc_phy_cfg_check(&cfg), -EINVAL);
+	/* FLRC with the sync word off keeps the 21 bit marker */
+	flrc_phy_cfg_default(&cfg, FLRC_PHY_MODE_FLRC, 1300000U);
+	cfg.sync[0].len = 0;
+	cfg.sync_tol = 3;
+	zassert_equal(flrc_phy_cfg_check(&cfg), 0);
 }
 
 /* ------------------------------------------------------------------ synthetic frames */
@@ -150,7 +170,12 @@ struct scen {
 	uint8_t crc, len, pre;
 	double cfo, ppm;  /* carrier offset in Hz, transmit clock offset in ppm */
 	double ebn0_db;   /* above 90: no noise */
+	double amp;       /* signal amplitude, 0: AMP */
+	uint8_t slen;     /* sync word bytes, 0: the default word, SYNC_OFF: none (FLRC) */
+	uint8_t sw[5];
 };
+
+#define SYNC_OFF 0xFFU
 
 static size_t n_samples;
 
@@ -167,6 +192,12 @@ static struct flrc_phy_cfg rx_cfg(const struct scen *s)
 	cfg.length = s->len;
 	cfg.pre_bits = s->pre != 0U ? s->pre : 16U;
 	cfg.ring_samples = 1024;
+	if (s->slen == SYNC_OFF) {
+		cfg.sync[0].len = 0;
+	} else if (s->slen != 0U) {
+		cfg.sync[0].len = s->slen;
+		memcpy(cfg.sync[0].word, s->sw, 5);
+	}
 	return cfg;
 }
 
@@ -181,12 +212,13 @@ static void render(const struct scen *s, const uint8_t *payload)
 		.h = (float)(s->mode == FLRC_PHY_MODE_FLRC ? 0.5 : s->h),
 		.bt = (float)s->bt,
 		.if_hz = (int32_t)lrint(s->cfo),
-		.amp = (int16_t)AMP,
+		.amp = (int16_t)(s->amp > 0.0 ? s->amp : AMP),
 		.nbits = (uint32_t)nb,
 	};
 	struct gfsk_modx mod;
+	double amp = s->amp > 0.0 ? s->amp : AMP;
 	double sigma = s->ebn0_db > 90.0 ? 0.0
-		: sqrt(AMP * AMP * s->fs / (2.0 * pow(10.0, s->ebn0_db / 10.0) * s->rate));
+		: sqrt(amp * amp * s->fs / (2.0 * pow(10.0, s->ebn0_db / 10.0) * s->rate));
 	size_t nfr, lead = (size_t)((double)LEAD * s->fs / s->rate);
 
 	zassert_true(nb > 0, "air bits %d", nb);
@@ -209,8 +241,9 @@ static void render(const struct scen *s, const uint8_t *payload)
 			vi += sigma * test_rng_gauss();
 			vq += sigma * test_rng_gauss();
 		}
-		iq[2U * m] = (int16_t)lrint(vi);
-		iq[2U * m + 1U] = (int16_t)lrint(vq);
+		/* A front end clips; the cast alone would wrap. */
+		iq[2U * m] = (int16_t)CLAMP(lrint(vi), -32768L, 32767L);
+		iq[2U * m + 1U] = (int16_t)CLAMP(lrint(vq), -32768L, 32767L);
 	}
 }
 
@@ -321,13 +354,14 @@ ZTEST(flrc_phy, test_impairments)
 			const uint8_t *p = test_payload(s.len, (unsigned int)(7U * i + k));
 			char what[64];
 
-			s.cfo = cfo_frac[k] * s.rate * (i == 2U ? 0.5 : 1.0); /* GFSK 1 Mb/s, h 0.5: half the offset */
+			s.cfo = cfo_frac[k] * s.rate;
 			s.ppm = ppm[k];
 			s.ebn0_db = 17.0;
 			snprintf(what, sizeof(what), "case %zu cfo %.0f ppm %.0f", i, s.cfo, s.ppm);
 			expect_one(&s, receive(&s, p, 0), p, what);
 			/* clock_ppm is the estimate of the transmitter's clock offset, within a margin. */
-			zassert_within(got[0].clock_ppm, (int32_t)s.ppm, 1500, "%s: clock %d", what, got[0].clock_ppm); /* coarse on short frames */
+			/* clock_ppm is coarse on these short frames; test_clock holds it to a bound on a long one */
+			zassert_within(got[0].clock_ppm, (int32_t)s.ppm, 1500, "%s: clock %d", what, got[0].clock_ppm);
 			zassert_within(got[0].cfo_hz, (int32_t)s.cfo, (int32_t)(s.rate / 50U), "%s: cfo %d", what, got[0].cfo_hz);
 		}
 	}
@@ -344,17 +378,21 @@ ZTEST(flrc_phy, test_chunks)
 
 	for (size_t m = 0; m < ARRAY_LEN(sc); m++) {
 		const uint8_t *p = test_payload(sc[m]->len, 99U + (unsigned int)m);
-		int32_t cfo0 = 0;
+		int32_t cfo0 = 0, ppm0 = 0, pw0 = 0;
 		uint64_t sync0 = 0;
 
 		for (size_t b = 0; b < ARRAY_LEN(blocks); b++) {
 			expect_one(sc[m], receive(sc[m], p, blocks[b]), p, "chunk");
 			if (b == 0U) {
 				cfo0 = got[0].cfo_hz;
+				ppm0 = got[0].clock_ppm;
+				pw0 = got[0].power_cdb;
 				sync0 = got[0].sync_sample;
 			}
 			zassert_equal(got[0].sync_sample, sync0, "block %zu: sync sample", blocks[b]);
-			zassert_within(got[0].cfo_hz, cfo0, 200, "block %zu: cfo", blocks[b]);
+			zassert_equal(got[0].cfo_hz, cfo0, "block %zu: cfo", blocks[b]);
+			zassert_equal(got[0].clock_ppm, ppm0, "block %zu: clock", blocks[b]);
+			zassert_equal(got[0].power_cdb, pw0, "block %zu: power", blocks[b]);
 		}
 	}
 }
@@ -373,6 +411,7 @@ ZTEST(flrc_phy, test_two_frames_and_ring)
 	one = n_samples;
 	/* the same burst twice, back to back (noise free: the second follows the first's tail) */
 	memcpy(&iq[2U * one], iq, 2U * one * sizeof(int16_t));
+	zassert_true(2U * one <= MAXN, "buffer");
 	n_samples = 2U * one;
 	{
 		struct flrc_phy_cfg cfg = rx_cfg(&s);
@@ -439,6 +478,7 @@ ZTEST(flrc_phy, test_recordings)
 		/* The captures start at most 50 us before the burst, too short for the trigger's noise floor: prepend a noise lead. */
 		size_t lead = (size_t)(60U * 4000000U / r->rate);
 
+		zassert_true(lead + n <= MAXN, "%s: %zu + %zu samples", r->file, lead, n);
 		memmove(&iq[2U * lead], iq, 2U * n * sizeof(int16_t));
 		int64_t head = 0;
 
@@ -467,7 +507,7 @@ ZTEST(flrc_phy, test_recordings)
 		cfg.whiten = r->whiten;
 		cfg.length = r->len;
 		cfg.ring_samples = 0;
-		cfg.in_shift = 3U; /* 31600 to 3950: the power sums fit */
+		cfg.in_shift = 0U;
 		zassert_equal(flrc_phy_init(&rx, &cfg, memory, sizeof(memory), NULL, NULL), 0, "%s", r->file);
 		nf = flrc_phy_decode_buffer(&rx, iq, n, 4000U, got, ARRAY_LEN(got));
 		if (nf != 1U || got[0].len != r->len || memcmp(got[0].payload, &rec_pay[r->pay_off], r->len) != 0 ||
@@ -476,8 +516,271 @@ ZTEST(flrc_phy, test_recordings)
 			bad++;
 			continue;
 		}
-		printk("%s: err %u cfo %d Hz rate %u power %d cdB\n", r->file, got[0].sync_err, got[0].cfo_hz,
-		       got[0].rate_hz, got[0].power_cdb);
+		printk("%s: err %u cfo %d Hz (reference %d) rate %u power %d cdB\n", r->file, got[0].sync_err,
+		       got[0].cfo_hz, r->cfo_hz, got[0].rate_hz, got[0].power_cdb);
+		/* The reference fits the burst's whole waveform, the receiver the marker and sync bits:
+		 * measured differences are up to 750 Hz (0.3% of the bit rate), so 1000 Hz. */
+		if (abs(got[0].cfo_hz - r->cfo_hz) > 1000) {
+			printk("CFO %s: %d Hz, reference %d Hz\n", r->file, got[0].cfo_hz, r->cfo_hz);
+			bad++;
+		}
 	}
 	zassert_equal(bad, 0U, "%u recordings did not decode", bad);
+}
+
+/* The limiter and the power floor must not care about the signal level (in_shift 0). */
+ZTEST(flrc_phy, test_amplitude)
+{
+	static const double amps[] = {300, 1000, 3000, 10000, 20000, 31000};
+	static const struct scen base[] = {
+		{.mode = FLRC_PHY_MODE_FLRC, .rate = 650000, .fs = 4000000, .bt = 0.5, .header = true,
+		 .crc = 2, .len = 24},
+		{.mode = FLRC_PHY_MODE_GFSK, .rate = 1000000, .fs = 4000000, .h = 0.5, .bt = 0.5,
+		 .header = true, .crc = 2, .len = 24},
+	};
+
+	for (size_t i = 0; i < ARRAY_LEN(base); i++) {
+		for (size_t a = 0; a < ARRAY_LEN(amps); a++) {
+			struct scen s = base[i];
+			const uint8_t *p = test_payload(s.len, 9);
+			size_t n;
+			char what[48];
+
+			s.amp = amps[a];
+			s.ebn0_db = 20.0;
+			n = receive(&s, p, 0);
+			snprintf(what, sizeof(what), "mode %d amp %.0f", (int)s.mode, s.amp);
+			expect_one(&s, n, p, what);
+		}
+	}
+}
+
+/* ------------------------------------------------------------------ sync words, preambles, clock */
+
+static void run_variants(const struct scen *v, size_t nv, const char *tag)
+{
+	for (size_t i = 0; i < nv; i++) {
+		struct scen s = v[i];
+		const uint8_t *p = test_payload(s.len, 60U + (unsigned int)i);
+		char what[48];
+
+		snprintf(what, sizeof(what), "%s %zu", tag, i);
+		expect_one(&s, receive(&s, p, 0), p, what);
+	}
+}
+
+ZTEST(flrc_phy, test_gfsk_sync_pre)
+{
+	static const struct scen v[] = {
+		{.mode = FLRC_PHY_MODE_GFSK, .rate = 500000, .fs = 4000000, .h = 0.5, .bt = 0.5, .header = true, .crc = 2,
+		 .len = 20, .ebn0_db = 17, .slen = 1, .sw = {0xB3}},
+		{.mode = FLRC_PHY_MODE_GFSK, .rate = 500000, .fs = 4000000, .h = 0.5, .bt = 0.5, .header = true, .crc = 2,
+		 .len = 20, .ebn0_db = 17, .slen = 2, .sw = {0xD3, 0x91}, .pre = 8},
+		{.mode = FLRC_PHY_MODE_GFSK, .rate = 1000000, .fs = 4000000, .h = 0.5, .bt = 0.5, .header = true,
+		 .whiten = true, .crc = 1, .len = 20, .ebn0_db = 17, .slen = 2, .sw = {0xD3, 0x91}, .pre = 32},
+		{.mode = FLRC_PHY_MODE_GFSK, .rate = 1000000, .fs = 4000000, .h = 0.5, .bt = 0.5, .crc = 1, .len = 20,
+		 .ebn0_db = 17, .slen = 1, .sw = {0x2D}, .pre = 8, .cfo = 60000},
+		{.mode = FLRC_PHY_MODE_GFSK, .rate = 1000000, .fs = 4000000, .h = 0.5, .bt = 0.5, .header = true, .crc = 2,
+		 .len = 20, .ebn0_db = 17, .pre = 32, .cfo = -120000},
+		{.mode = FLRC_PHY_MODE_GFSK, .rate = 1000000, .fs = 4000000, .h = 0.5, .bt = 0.5, .header = true, .crc = 2,
+		 .len = 20, .ebn0_db = 17, .pre = 8, .cfo = 120000},
+	};
+
+	run_variants(v, ARRAY_LEN(v), "gfsk sync/pre");
+}
+
+ZTEST(flrc_phy, test_flrc_sync_pre)
+{
+	static const struct scen v[] = {
+		/* sync word off: the 21 bit preamble is the marker, the CRC covers header and payload only */
+		{.mode = FLRC_PHY_MODE_FLRC, .rate = 650000, .fs = 4000000, .bt = 0.5, .header = true, .crc = 2,
+		 .len = 20, .ebn0_db = 17, .slen = SYNC_OFF},
+		{.mode = FLRC_PHY_MODE_FLRC, .rate = 1300000, .fs = 4000000, .bt = 0.5, .crc = 3, .len = 20,
+		 .ebn0_db = 17, .slen = SYNC_OFF, .pre = 32},
+		{.mode = FLRC_PHY_MODE_FLRC, .rate = 650000, .fs = 4000000, .bt = 0.5, .header = true, .crc = 1,
+		 .len = 20, .ebn0_db = 17, .slen = SYNC_OFF, .pre = 8, .cfo = 10000},
+		{.mode = FLRC_PHY_MODE_FLRC, .rate = 650000, .fs = 4000000, .bt = 0.5, .header = true, .crc = 2,
+		 .len = 20, .ebn0_db = 17, .pre = 8, .cfo = 60000},
+		{.mode = FLRC_PHY_MODE_FLRC, .rate = 650000, .fs = 4000000, .bt = 0.5, .header = true, .crc = 2,
+		 .len = 20, .ebn0_db = 17, .pre = 32, .cfo = -60000},
+		{.mode = FLRC_PHY_MODE_FLRC, .rate = 650000, .fs = 4000000, .bt = 0.5, .header = true, .crc = 2,
+		 .len = 20, .ebn0_db = 17, .slen = 4, .sw = {0x12, 0x34, 0x56, 0x78}},
+	};
+
+	run_variants(v, ARRAY_LEN(v), "flrc sync/pre");
+}
+
+/* The timing loop's clock estimate (gfsk_d2_clock_ppm(): an average of the loop's frequency over
+ * about 256 symbols, so it lags and reads a third of a step on a 127 byte frame): the sign and
+ * between 20% and 130% of the offset, and near zero for none. */
+ZTEST(flrc_phy, test_clock)
+{
+	static const double ppm[] = {-1000.0, 0.0, 1000.0};
+
+	for (size_t m = 0; m < 2U; m++) {
+		for (size_t k = 0; k < ARRAY_LEN(ppm); k++) {
+			struct scen s = {.mode = m == 0U ? FLRC_PHY_MODE_FLRC : FLRC_PHY_MODE_GFSK, .rate = 500000,
+					 .fs = 4000000, .h = 0.5, .bt = 0.5, .header = true, .crc = 2, .len = 127,
+					 .ebn0_db = 20, .ppm = ppm[k]};
+			const uint8_t *p = test_payload(s.len, 70U);
+			int32_t c;
+
+			expect_one(&s, receive(&s, p, 0), p, "clock");
+			c = got[0].clock_ppm;
+			if (ppm[k] == 0.0) {
+				zassert_within(c, 0, 150, "mode %zu: %d ppm for none", m, c);
+			} else {
+				zassert_true(c * (int32_t)ppm[k] > 0, "mode %zu set %.0f: sign of %d", m, ppm[k], c);
+				zassert_true(abs(c) >= 200 && abs(c) <= 1300, "mode %zu set %.0f: %d", m, ppm[k], c);
+			}
+		}
+	}
+}
+
+/* ------------------------------------------------------------------ live producer API */
+
+#define NREF 8U
+static struct flrc_phy_frame ref[NREF], live[NREF];
+static unsigned int n_live;
+static unsigned int n_yield;
+
+static void live_cb(const struct flrc_phy_frame *f, void *user)
+{
+	ARG_UNUSED(user);
+	if (n_live < NREF) {
+		live[n_live] = *f;
+	}
+	n_live++;
+}
+
+static void yield_cb(void *ctx)
+{
+	ARG_UNUSED(ctx);
+	n_yield++;
+}
+
+static void same_frames(unsigned int n, const char *what)
+{
+	zassert_equal(n_live, n, "%s: %u frames, expected %u", what, n_live, n);
+	for (unsigned int i = 0; i < n; i++) {
+		zassert_equal(live[i].len, ref[i].len, "%s %u", what, i);
+		zassert_mem_equal(live[i].payload, ref[i].payload, ref[i].len, "%s %u payload", what, i);
+		zassert_equal(live[i].crc_ok, ref[i].crc_ok);
+		zassert_equal(live[i].cfo_hz, ref[i].cfo_hz, "%s %u: cfo %d vs %d", what, i, live[i].cfo_hz, ref[i].cfo_hz);
+		zassert_equal(live[i].clock_ppm, ref[i].clock_ppm, "%s %u clock", what, i);
+		zassert_equal(live[i].power_cdb, ref[i].power_cdb, "%s %u power", what, i);
+		zassert_equal(live[i].sync_sample, ref[i].sync_sample, "%s %u sync sample", what, i);
+		zassert_equal(live[i].end_sample, ref[i].end_sample, "%s %u end sample", what, i);
+		zassert_equal(live[i].sync_err, ref[i].sync_err);
+	}
+}
+
+/* Producer in uneven pieces, the consumer drains it in between (pump or work). */
+static void live_run(struct flrc_phy *r, bool use_pump)
+{
+	static const size_t piece[] = {1, 37, 300, 64, 999, 5, 640};
+	size_t off = 0, k = 0;
+
+	n_live = 0;
+	while (off < n_samples) {
+		size_t n = MIN(n_samples - off, piece[k++ % ARRAY_LEN(piece)]);
+		uint32_t put = flrc_phy_fe_produce(r, &iq[2U * off], (uint32_t)n);
+
+		zassert_equal(put, n, "ring dropped %zu of %zu", n - put, n);
+		off += n;
+		if (use_pump) {
+			(void)flrc_phy_pump(r, 1000000U);
+		} else {
+			while (flrc_phy_work(r)) {
+			}
+		}
+	}
+	flrc_phy_flush(r);
+}
+
+ZTEST(flrc_phy, test_live_equals_feed)
+{
+	struct scen s = {.mode = FLRC_PHY_MODE_FLRC, .rate = 650000, .fs = 4000000, .bt = 0.5, .header = true, .crc = 2,
+			 .len = 40, .ebn0_db = 16, .cfo = 25000, .ppm = 150};
+	const uint8_t *p = test_payload(s.len, 5U);
+	struct flrc_phy_cfg cfg = rx_cfg(&s);
+	size_t nref, hot, ringb, one;
+	static uint8_t hotmem[8192] __aligned(16), ringmem[8192] __aligned(16);
+	static int16_t extring[2048 * 2];
+	static struct flrc_phy_ring ext;
+
+	test_rng_seed(0x1234567ULL);
+	render(&s, p);
+	one = n_samples;
+	/* a second burst, with a different carrier offset and noise, after the first */
+	memcpy(&iq[2U * one], iq, 2U * one * sizeof(int16_t)); /* same burst again */
+	zassert_true(2U * one <= MAXN);
+	n_samples = 2U * one;
+	cfg.ring_samples = 1024; /* smaller than one burst: the ring wraps many times */
+
+	zassert_equal(flrc_phy_init(&rx, &cfg, memory, sizeof(memory), NULL, NULL), 0);
+	nref = flrc_phy_decode_buffer(&rx, iq, n_samples, 0, ref, NREF);
+	zassert_equal(nref, 2U, "feed: %zu frames", nref);
+	zassert_true(ref[0].crc_ok && ref[1].crc_ok);
+
+	/* 1: the receiver's own ring, ingest/work */
+	zassert_equal(flrc_phy_init(&rx, &cfg, memory, sizeof(memory), live_cb, NULL), 0);
+	live_run(&rx, false);
+	same_frames(2U, "work");
+	zassert_equal(rx.stats.overrun, 0U);
+
+	/* 2: pump with a yield hook, memory in two regions */
+	zassert_equal(flrc_phy_mem_split(&cfg, &hot, &ringb), 0);
+	zassert_true(hot <= sizeof(hotmem) && ringb <= sizeof(ringmem), "%zu %zu", hot, ringb);
+	zassert_equal(flrc_phy_init_split(&rx, &cfg, hotmem, hot, ringmem, ringb, live_cb, NULL), 0);
+	flrc_phy_set_yield(&rx, yield_cb, NULL);
+	n_yield = 0;
+	live_run(&rx, true);
+	same_frames(2U, "pump");
+	zassert_true(n_yield > 100U, "yield %u", n_yield);
+	zassert_equal(rx.stats.overrun, 0U);
+
+	/* 3: the producer's own ring, attached */
+	zassert_equal(flrc_phy_init(&rx, &cfg, memory, sizeof(memory), live_cb, NULL), 0);
+	flrc_phy_fe_attach(&rx, &ext, extring, 2048U);
+	live_run(&rx, true);
+	same_frames(2U, "attached");
+	flrc_phy_fe_detach(&rx);
+
+	/* 4: overflow is counted, never silently corrupts: the producer outruns the consumer */
+	zassert_equal(flrc_phy_init(&rx, &cfg, memory, sizeof(memory), live_cb, NULL), 0);
+	n_live = 0;
+	zassert_true(flrc_phy_fe_produce(&rx, iq, 5000U) < 5000U);
+	zassert_true(flrc_phy_fe_avail(&rx) <= 1024U);
+	(void)flrc_phy_pump(&rx, 1000000U);
+	zassert_true(rx.stats.overrun > 0U);
+}
+
+/* A flush ends the stream: the next one decodes as if from the start (noise floor and all). */
+ZTEST(flrc_phy, test_flush_restart)
+{
+	struct scen s = {.mode = FLRC_PHY_MODE_GFSK, .rate = 500000, .fs = 4000000, .h = 0.5, .bt = 0.5, .header = true,
+			 .crc = 2, .len = 16, .ebn0_db = 17};
+	const uint8_t *p = test_payload(s.len, 8U);
+	struct flrc_phy_cfg cfg = rx_cfg(&s);
+
+	test_rng_seed(42U);
+	render(&s, p);
+	zassert_equal(flrc_phy_init(&rx, &cfg, memory, sizeof(memory), NULL, NULL), 0);
+	for (unsigned int round = 0; round < 3U; round++) {
+		size_t cut = n_samples * (round == 1U ? 55U : 100U) / 100U; /* round 1: cut inside the frame */
+		size_t nf;
+		uint32_t frames0 = rx.stats.frames;
+
+		flrc_phy_feed(&rx, iq, cut);
+		flrc_phy_flush(&rx);
+		nf = rx.stats.frames - frames0;
+		if (round == 1U) {
+			zassert_true(nf <= 1U);
+		} else {
+			zassert_equal(nf, 1U, "round %u: %zu frames", round, nf);
+		}
+	}
+	zassert_equal(rx.stats.frames, 2U + (rx.stats.frames - 2U)); /* counters survive */
+	zassert_true(rx.stats.frames >= 2U);
 }

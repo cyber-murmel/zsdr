@@ -43,6 +43,17 @@ def arr(name, vals, ctype="uint8_t", fmt="0x%02x", per=12):
     return s + "};\n\n"
 
 
+def reference_cfo():
+    """The carrier offset in Hz that flrc_ref's demodulator measures on the first frame of every
+    recording, by 'sub/file.npy' (needs numpy, like tests/host/test_flrc_ref.py)."""
+    sys.path.insert(0, os.path.join(HERE, "..", "..", "..", "tests", "host"))
+    import test_flrc_ref as T  # pylint: disable=import-outside-toplevel
+    out = {}
+    for kind, man, e in T.ALL:
+        out["%s/%s" % ("flrc" if kind == "flrc" else "gfsk", e["file"])] = round(T.decode(kind, man, e)[0].cfo_hz)
+    return out
+
+
 def vectors_header():
     import flrc_ref as R
 
@@ -97,18 +108,20 @@ def vectors_header():
     out.append("static const struct frame_vec frame_vecs[] = {\n" + "".join(rows) + "};\n\n")
     # recordings
     out.append("struct rec_vec {\n\tconst char *file;\n\tuint8_t mode, sync_len, sync[4], header, crc, whiten, len;\n"
-               "\tuint32_t rate;\n\tuint16_t pay_off;\n};\n\n")
+               "\tuint32_t rate;\n\tuint16_t pay_off;\n\tint32_t cfo_hz; /* the reference demodulator's (flrc_ref) carrier offset */\n};\n\n")
     rpay, rows = [], []
+    cfo = reference_cfo()
     for mode, sub in ((0, "flrc"), (1, "gfsk")):
         with open(os.path.join(DATA, sub, "manifest.json")) as f:
             man = json.load(f)
         for e in man["files"]:
             p = bytes.fromhex(e["payload"])
             sy = bytes.fromhex(e.get("sync", "2dd42dd4"))
-            rows.append("\t{\"%s/%s\", %d, %d, {%s}, %d, %d, %d, %d, %d, %d},\n" % (
+            rows.append("\t{\"%s/%s\", %d, %d, {%s}, %d, %d, %d, %d, %d, %d, %d},\n" % (
                 sub, e["file"].replace(".npy", ".bin"), mode, len(sy),
                 ", ".join("0x%02x" % b for b in sy), e["header"] == "var", e["crc"],
-                bool(e.get("whiten", False)), len(p), e["rate"], len(rpay)))
+                bool(e.get("whiten", False)), len(p), e["rate"], len(rpay),
+                cfo[sub + "/" + e["file"]]))
             rpay += list(p)
     out.append(arr("rec_pay", rpay))
     out.append("static const struct rec_vec rec_vecs[] = {\n" + "".join(rows) + "};\n")

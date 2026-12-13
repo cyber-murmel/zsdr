@@ -450,3 +450,6 @@
 25f7c167	lib/app_common	#include "app_rx.h"	The receiver code (tune, level, state) moved here from apps/lora and apps/flrc, with the includes it needs
 25f7c167	lib/app_common	#include <zephyr/sys/printk.h>	The receiver code (tune, level, state) moved here from apps/lora and apps/flrc, with the includes it needs
 25f7c167	lib/app_common	#include <zsdr/zsdr_rx.h>	The receiver code (tune, level, state) moved here from apps/lora and apps/flrc, with the includes it needs
+25f7c167	include	#include <zsdr/gfsk_d2.h>	New lib/flrc (include/zsdr/flrc_phy.h) uses the lib/gfsk 2 samples per symbol demodulator, gfsk_d2
+25f7c167	include	#include <zsdr/flrc_phy.h>	New lib/flrc framer header: flrc_phy.h includes gfsk_d2.h and gfsk_sync.h for the receiver state it embeds
+25f7c167	include	#include <zsdr/gfsk_modx.h>	gfsk_modx.h is the generalised modulator the FLRC and SX1280 GFSK framers (lib/flrc) transmit with; a new header, no behaviour change
