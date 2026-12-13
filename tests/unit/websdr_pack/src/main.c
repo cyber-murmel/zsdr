@@ -17,6 +17,7 @@
 
 #include "ctl.h"
 #include "pack.h"
+#include "tcpframe.h"
 
 ZTEST_SUITE(websdr_pack, NULL, NULL, NULL, NULL, NULL);
 
@@ -166,6 +167,40 @@ ZTEST(websdr_pack, test_loss_bit)
 	vrt_clock_seek(&c, RATE, index);
 	libvrt_packet(want, sizeof(want), node, sizeof(node), 3, c.sec, vrt_clock_ps(&c), false, true);
 	zassert_mem_equal(msg + 3U * WS_PKT_BYTES, want, WS_PKT_BYTES);
+}
+
+/* the ring sender's segment: a WebSocket header (FIN, binary, 16 bit length 1384) and one packet of 1360 payload bytes */
+ZTEST(websdr_pack, test_tcp_segment_packet_of_1360_bytes)
+{
+	enum { PAY = 1360, PKT = VRT_DATA_HDR_BYTES + PAY + VRT_TRAILER_BYTES, SEG = 4 + PKT };
+	static const uint8_t wsh[4] = {0x82, 0x7e, PKT >> 8, PKT & 0xff};
+	struct ws_pack p;
+	struct vrt_clock c;
+	uint8_t want[WS_PKT_BYTES];
+	uint8_t seg[SEG];
+	uint64_t index = 777;
+	uint64_t sum;
+	size_t len = sizeof(wsh);
+
+	zassert_equal(PKT, 1384);
+	zassert_equal(SEG, 1388);
+	ws_pack_init(&p, STREAM_ID);
+	ws_pack_run(&p, RATE, index, false);
+	vrt_clock_seek(&c, RATE, index);
+	fill(9);
+	memcpy(seg, wsh, sizeof(wsh));
+	zassert_equal(ws_pack_add(&p, seg, &len, node, PAY, index), 0);
+	zassert_equal(len, SEG);
+	zassert_equal(libvrt_packet(want, sizeof(want), node, PAY, 0, c.sec, vrt_clock_ps(&c), false, false), PKT);
+	zassert_mem_equal(seg + 4, want, PKT);
+	/* the payload's sum, and the loss bit set later with the sum fixed by RFC 1624 */
+	sum = cs_sum(seg, SEG);
+	zassert_true(tf_mark_loss(seg, SEG, &sum));
+	zassert_equal(libvrt_packet(want, sizeof(want), node, PAY, 0, c.sec, vrt_clock_ps(&c), false, true), PKT);
+	zassert_mem_equal(seg + 4, want, PKT);
+	zassert_equal(cs_fold(sum) % 0xffffU, cs_fold(cs_sum(seg, SEG)) % 0xffffU);
+	/* the same trailer bits as libvrt's loss indicator */
+	zassert_equal(vrt_trailer_word(false, false, true) & TF_TRAILER_LOSS, TF_TRAILER_LOSS);
 }
 
 ZTEST(websdr_pack, test_run_index_space_with_offset)

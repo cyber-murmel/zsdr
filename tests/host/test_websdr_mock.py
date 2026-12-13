@@ -114,19 +114,22 @@ def test_data_packets(mock):
         while len(datas) < 100:
             m = ws.recv(timeout=5)
             if isinstance(m, bytes):
-                assert len(m) <= 1 << 16
-                datas += [p for p in packets(m) if p[0] == 1]
+                pk = packets(m)
+                assert len(pk) == 1                            # one packet per message: one TCP segment on the board
+                if pk[0][0] == 1:
+                    assert len(m) == 1384
+                    datas += pk
     last_count, last_t = None, None
     for _, count, pkt in datas:
         words = len(pkt) // 4
         hdr, sid, sec, ps_hi, ps_lo = struct.unpack_from(">IIIII", pkt)
         assert hdr >> 26 & 1 and hdr >> 22 & 3 == 1 and hdr >> 20 & 3 == 3     # trailer, UTC seconds, real time ps
-        assert words == 5 + 360 + 1 and len(pkt) - 24 == 1440                    # 720 samples of int8 I, Q
+        assert words == 5 + 340 + 1 and len(pkt) - 24 == 1360                    # 680 samples of int8 I, Q
         assert struct.unpack_from(">I", pkt, len(pkt) - 4)[0] == 0               # no loss
         t = sec * 10**12 + (ps_hi << 32 | ps_lo)
         if last_count is not None:
             assert count == (last_count + 1) & 15
-            assert abs(t - last_t - 720 * 10**12 // RATE) <= 1
+            assert abs(t - last_t - 680 * 10**12 // RATE) <= 1
         last_count, last_t = count, t
 
 

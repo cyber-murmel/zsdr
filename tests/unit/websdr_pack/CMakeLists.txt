@@ -14,5 +14,6 @@ target_sources(app PRIVATE
   src/main.c
   ${WEBSDR}/pack.c
   ${WEBSDR}/ctl.c
+  ${WEBSDR}/tcpframe.c
   ${VRT}/vrt_pkt.c)
 target_include_directories(app PRIVATE ${WEBSDR} ${VRT} ${CMAKE_CURRENT_LIST_DIR}/../../../include)

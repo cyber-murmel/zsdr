@@ -4,6 +4,7 @@
 synthetic complex tone in noise as VRT 49.2 packets, paced in real time (needs `websockets`).
 
   mock_server.py [--port 8080] [--www DIR] [--rate 1250000] [--tone 125000]
+                [--pkt-bytes 1360] [--pkts-per-msg 1]
 
 Control (text JSON): tune, rate, gain, start, stop. Each setting change bumps the settings epoch, answers
 {"op":"ack","epoch":N} and sends a context packet carrying it. A context also goes out at connect and
@@ -28,7 +29,8 @@ import vrt_build  # noqa: E402
 RATES = [640000, 800000, 1000000, 1250000, 1600000, 2000000, 2500000]
 FMIN, FMAX = 2200000000, 2900000000
 GAINS = ["auto", 0, 10, 20, 30, 40, 50, 60, 71]
-PKTS_PER_MSG = 22          # 22 * (20 + 1440 + 4) = 32208 bytes
+PKT_BYTES = 1360           # payload bytes of a data packet: one TCP segment of 20 + 1360 + 4 + 4 (WebSocket header) = 1388
+PKTS_PER_MSG = 1           # one packet per WebSocket message, as the board's ring sender (tmp/websdr ring design)
 PS = 10**12
 
 
@@ -71,14 +73,14 @@ class Session:
         return np.clip(np.round(iq), -128, 127).astype(np.int8).tobytes()
 
     def message(self):
-        spp = vrt_build.SPP
-        pay = self.block(spp * PKTS_PER_MSG)
+        spp, npk = self.a.pkt_bytes // 2, self.a.pkts_per_msg
+        pay = self.block(spp * npk)
         out = []
-        for k in range(PKTS_PER_MSG):
+        for k in range(npk):
             sec, ps = self.ts(k * spp)
             out.append(vrt_build.data_packet(self.dcount, sec, ps, pay[k * spp * 2:(k + 1) * spp * 2]))
             self.dcount = (self.dcount + 1) & 15
-        self.n0 += spp * PKTS_PER_MSG
+        self.n0 += spp * npk
         return b"".join(out)
 
     async def control(self, text):
@@ -125,7 +127,7 @@ class Session:
                 await self.control(m)
 
     async def writer(self):
-        spp_msg = vrt_build.SPP * PKTS_PER_MSG
+        spp_msg = self.a.pkt_bytes // 2 * self.a.pkts_per_msg
         last_ctx = 0.0
         while True:
             now = time.monotonic()
@@ -189,6 +191,8 @@ def parser():
     p.add_argument("--www", default=str(Path(__file__).resolve().parents[1] / "www"))
     p.add_argument("--rate", type=int, default=1250000, choices=RATES)
     p.add_argument("--tone", type=float, default=125000.0)
+    p.add_argument("--pkt-bytes", type=int, default=PKT_BYTES, help="payload bytes of a data packet (multiple of 4)")
+    p.add_argument("--pkts-per-msg", type=int, default=PKTS_PER_MSG, help="data packets per WebSocket message")
     return p
 
 

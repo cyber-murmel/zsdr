@@ -1,0 +1,36 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/*
+ * The receive hook's frame matcher: is this Ethernet frame a pure, in sequence ACK of the attached connection
+ * (the ISR fast path claims it) or something for the stack? Pure C, no Zephyr. Tested in tests/unit/websdr_ring.
+ */
+#ifndef WEBSDR_ACKPARSE_H_
+#define WEBSDR_ACKPARSE_H_
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "ring_tcp.h"
+
+struct ap_conn {
+	bool v6;
+	uint8_t local_ip[16];  /* ours: the destination of the frames we look at (first 4 bytes for IPv4) */
+	uint8_t remote_ip[16]; /* the peer's: their source */
+	uint16_t local_port, remote_port;
+	uint32_t rcv_nxt; /* the stack's receive sequence number: only seq == rcv_nxt is claimed */
+};
+
+enum ap_res {
+	AP_PASS,    /* not ours, or not a plain ACK: the stack gets it */
+	AP_ACK,     /* a pure in sequence ACK of the connection, *out filled: the hook claims it */
+	AP_BADSUM,  /* the connection's, but the TCP checksum is wrong: the stack drops it as before */
+};
+
+/**
+ * `frame`, `len`: the Ethernet frame from the destination address on, no FCS (it may be padded to 60 bytes: the
+ * IP length rules). Claims only: IPv4 with header length 5 (no fragments) or IPv6 with next header TCP, flags
+ * exactly ACK, no payload, seq == rcv_nxt, options only NOP, EOL and SACK (up to 4 blocks) with the checksum
+ * verified. Timestamps and anything else go to the stack.
+ */
+enum ap_res ap_parse(const uint8_t *frame, uint16_t len, const struct ap_conn *c, struct rt_ack *out);
+
+#endif
