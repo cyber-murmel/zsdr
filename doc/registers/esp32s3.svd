@@ -356,7 +356,7 @@
             | 3 | 0x3fce0000 | never: it holds ROM data |
 
             The library saves the register and restores it after each use. Undocumented
-            behaviour:
+            behavior:
 
             - While the engine owns a bank the CPUs cannot reach any of it, so nothing else
               may live there; the linker snippets reserve the banks and lower
@@ -1246,13 +1246,13 @@
 
         - After `set_rf_freq_offset()` the code is a manual one: `rfpll_cap_init_cal()`
           tries about 10 codes on either side of the calibrated one and keeps the average
-          of those that read in-window (*decompile* S3 `phy_rfpll.o`).
+          of those that read inside the VCO window (*decompile* S3 `phy_rfpll.o`).
         - The Wi-Fi PHY's temperature tracking (`rfpll_cap_track()`, after a change of 10
           temperature units by default) reruns `rfpll_cap_correct()`, so the code can move
           after a tune (*decompile* S3 `phy_track.o`).
         - Upstream esp-sdr does a manual 512-code search on the ESP32-S2 through the same
           fields (`0x62:1`, `0x62:2[4]`, `0x62:11[6]`, `0x62:0[7]`, and `0x62:12[3:2]` as
-          the window indication); it does not apply it to the S3 or the C6 (*upstream*
+          the VCO window indication); it does not apply it to the S3 or the C6 (*upstream*
           `modules/lib/esp-sdr/main/targets/esp32s2/pll.h:8-36`).
       </description>
       <groupName>ANALOG_I2C</groupName>
@@ -1472,11 +1472,11 @@
               <name>VCO_WINDOW</name>
               <description>
                 After calibration: 0 = the VCO inside its tuning window; 1 = target below
-                the window (code pinned at its maximum); 2 = target above it (code 0). Live
+                the VCO window (code pinned at its maximum); 2 = target above it (code 0). Live
                 for the current code: the vendor's `rfpll_cap_correct()` moves the code in
                 steps of 2, up while it reads 1 and down while it reads 2.
                 `zsdr_set_freq()` and `zsdr_set_freq_offset()` return -ERANGE when it
-                is not 0. Window (PLL): 2193 to 2781 MHz.
+                is not 0. VCO window (PLL): 2193 to 2781 MHz.
                 Evidence: *measured* bench 2026-10-09; *working*
                 `lib/zsdr/src/zsdr.c:78-97, 194-196, 213-215`; *decompile* S3
                 `phy_rfpll.o`

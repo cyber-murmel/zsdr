@@ -8,7 +8,7 @@ Previous: `tx_tone <../../samples/tx_tone/README.rst>`__ · Up: `Apps <../../doc
 .. nav-end
 
 One VITA 49.2 radio on the gigabit Ethernet of the ESP32-S31-Function-CoreBoard-1.
-It receives gapless I/Q at up to 40 MS/s (80 MS/s on the SMP image) and transmits 20 or 40 MS/s from a host.
+It receives gapless I/Q at up to 40 MS/s (80 MS/s on the SMP image) and transmits 20 MS/s from a host, 40 marginally.
 Read it to use the board with GNU Radio, gqrx or the host tools.
 
 App type: radio interface (see `Operating modes <../../doc/samples/modes.md>`__ and the `glossary <../../doc/glossary.md>`__).
@@ -23,7 +23,7 @@ The XIAO ESP32S3 variant also streams VITA 49.2, over USB: see `vrt_49_2 on the 
 
 - Receive mode: gapless I/Q from the ring to the host, at 20 or 40 MS/s with 8 bit items.
   At 80 MS/s it sends 4+4 bit items; that rate needs the default (SMP) image.
-- Transmit mode: the host streams samples and the DAC plays them, at 20 or 40 MS/s.
+- Transmit mode: the host streams samples and the DAC plays them, at 20 MS/s (40 MS/s is marginal over Ethernet; `rate measurements <../../doc/dev/rate-measurements.md>`__).
 - The board starts in the receive mode when a host subscribes.
   A transmit request from the subscriber stops the receive mode and starts the transmit run.
 - When the run ends, the board returns to the receive mode by itself while the subscription lasts.

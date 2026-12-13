@@ -11,8 +11,8 @@ Status: built; tested on native_sim (`tests/unit/txs`). This page belongs to [Tr
 | Header | Contents |
 |---|---|
 | `txs_pos.h` | Position model: the 32 bit cycle counter to the 64 bit index of the word the DAC plays now. cpw 4, 8, 16, 24. Needs one read per 2^32 cycles. |
-| `txs_flip.h` | Flip scheduler: two groups of 32768 words, the free window `[next, next + 32768)`, `txs_flip_poll()` returns FILL, ZERO, IDLE, FLIP or OFF; point of no return, late flip accounting, stop NOW and DRAIN, hang passes. |
-| `txs_jit.h` | Jitter cursor: packets by absolute index into the free window, gap zeroing, holes refilled by reordered packets, duplicates, late, waiting, far; close at the point of no return (underrun); restart index. |
+| `txs_flip.h` | Flip scheduler: two groups of 32768 words, the free range `[next, next + 32768)`, `txs_flip_poll()` returns FILL, ZERO, IDLE, FLIP or OFF; point of no return, late flip accounting, stop NOW and DRAIN, hang passes. |
+| `txs_jit.h` | Jitter cursor: packets by absolute index into the free range, gap zeroing, holes refilled by reordered packets, duplicates, late, waiting, far; close at the point of no return (underrun); restart index. |
 | `txs_credit.h` | Credit limit and the 64 byte status record. |
 | `txs_wire.h` | VITA 49.2 signal data, TSI none, TSF sample count, 16 byte header; parser and header writer. |
 | `txs_expand.h` | Kernel table (`ref`, `fast`, `pie`): 8+8 to DAC words, ready words, zero fill. |
@@ -31,7 +31,7 @@ loop:
         costs time and saves no zeroing: fit knows; end <= idx: nothing fits, poll again);
         txs_jit_packet(&j, idx, end - idx, &place); zero place.zero, expand place.put with the
         kernels. Whatever the verdict, `used` words are dealt with: advance the packet by used.
-        A packet left with words (a tail past the window's end, also after LATE and DUP, or WAIT)
+        A packet left with words (a tail past the range's end, also after LATE and DUP, or WAIT)
         waits for the next flip.
   ZERO: txs_jit_close(&j, f.mode == TXS_DRAIN, &span); zero span
   FLIP: lock, spin to txs_flip_aim(&f, &p) (the due time less write_lat), write the ownership
@@ -45,7 +45,7 @@ loop:
 
 Rules the tests pin down:
 
-- **Late and early flips.** A flip late by L words plays L words of the old content; the window is
+- **Late and early flips.** A flip late by L words plays L words of the old content; the range is
   still the right one afterwards. A flip early by E words does the same for E words. All counted in
   `stale_words`. The spin to the due time ends 1 to 13 cycles late and the write takes 40 to 51
   cycles: aim at `due - write_lat` (`txs_flip_aim()`, write_lat the least the write takes). A flip
@@ -53,29 +53,29 @@ Rules the tests pin down:
   no better knowledge than its own clock: where the engine's group switch lands within a word
   is not visible to the CPU.
 - **Missed flips.** A flip missed by whole groups (a hung thread) plays groups * 32768 stale words:
-  the old window's group is transmitted again, and so is the group of the window playing at `play`, which
-  was never refilled. The window moves on by `groups`. The ownership to write is `f.dac_group`, the
-  group of the window playing at `play`: not the group of the old `next` (they differ whenever
-  `groups` is even). During DRAIN a missed flip ends in OFF (`TXS_STOP_MISSED`): the zero window
+  the old range's group is transmitted again, and so is the group of the range playing at `play`, which
+  was never refilled. The range moves on by `groups`. The ownership to write is `f.dac_group`, the
+  group of the range playing at `play`: not the group of the old `next` (they differ whenever
+  `groups` is even). During DRAIN a missed flip ends in OFF (`TXS_STOP_MISSED`): the zero range
   was never played.
 - **Point of no return.** `rest * zcost + margin` cycles before the flip. At it the rest of the
-  window is zeroed, so the timeline never shifts. A write [lo, n) is allowed by
+  range is zeroed, so the timeline never shifts. A write [lo, n) is allowed by
   `txs_flip_may_write()` (the largest by `txs_flip_fit()`) when the time to the due time covers its
   words at `cost`, a gap before it at `zcost`, the zeroing of what remains and the margin. Words
   below the cursor (a hole filled by a reordered packet) cost the same and shorten nothing. An
-  empty write, or one outside the window, is always fine, so a packet that only waits or is late
+  empty write, or one outside the range, is always fine, so a packet that only waits or is late
   never blocks the queue.
 - **Margin rule.** `margin >= lock_lead + chunk * zcost + overhead`, `write_lat <= lock_lead`,
   `cost > zcost`; `txs_flip_init()` returns -1 otherwise.
-- **Underruns.** A window closed short, or handed over short after data was seen, is an underrun
+- **Underruns.** A range closed short, or handed over short after data was seen, is an underrun
   (`txs_jit.underruns`): the sender resyncs on that count.
-- **Credit.** The limit is `max(win_end, contig, play) + depth`, `win_end` the end of the open window
-  (`txs_jit.hi`: the group being filled while the other plays). Words inside the open window are
+- **Credit.** The limit is `max(win_end, contig, play) + depth`, `win_end` the end of the open range
+  (`txs_jit.hi`: the group being filled while the other plays). Words inside the open range are
   written the moment they arrive, so only what lies beyond its end waits in buffers, and the limit
   does not follow the fill: it rises by G at each flip. Before the first data word the limit is the
-  window's end alone (the host fills the first window first); with no window published
+  range's end alone (the host fills the first range first); with no range published
   (`win_end` 0) it falls back to `contig + depth`. One rule: depth is the buffers' capacity in words
-  of the session's smallest packet, less two packets (one split by a window's end, one in progress),
+  of the session's smallest packet, less two packets (one split by a range's end, one in progress),
   `(TX_BUFFERS - 2) x max_words` = 13338 words (19 packets of 702; w32 6669; it was 7020 with the pool of 34
   buffers). The status goes at
   every flip and at least every 250 us. The queue peaks at depth / packet + 2 buffers because the
@@ -90,7 +90,7 @@ Rules the tests pin down:
 - The payload of a frame sits at 2 mod 4 (Ethernet 14, IPv4 20 or IPv6 40, UDP 8, VITA 49.2 header 16); the
   kernels take 0 and 2 mod 4 and read nothing past the payload (tested under the address
   sanitizer, `unit.zsdr.txs.asan`).
-- Words played after a late OFF (an engine switched off after the end of the DRAIN window) are not
+- Words played after a late OFF (an engine switched off after the end of the DRAIN period) are not
   counted by the scheduler.
 
 ## Threading
@@ -125,20 +125,20 @@ longer multiplies or shifts 64 bit values:
   index only.
 - `txs_pos_cycles_to()`: a 32 bit multiply when the distance is below 2^26 words, else the old
   64 bit one.
-- `txs_flip_may_write()`: offsets from the window's start in 32 bit (products of at most 32768 words
-  and 32767 cycles); the old 64 bit version stays as the path for a fill index outside the window
+- `txs_flip_may_write()`: offsets from the range's start in 32 bit (products of at most 32768 words
+  and 32767 cycles); the old 64 bit version stays as the path for a fill index outside the range
   or costs above 32767.
 - `txs_flip_fit()`: one `may_write` test for the whole range, the binary search only when it does not <!-- term-ok -->
   fit (the usual case is one test instead of 7 to 10).
 - `txs_flip_poll()`: a plain load of the request word, the atomic exchange only when set.
 
 The unit tests (`tests/unit/txs`, native_sim/native/64, also under the address sanitizer) pin the
-results to those of the 64 bit code. `tests/unit/txs/src/test_sim.c` also has the window dynamics of
+results to those of the 64 bit code. `tests/unit/txs/src/test_sim.c` also has the range dynamics of
 the real configuration (`test_real_config_*`): a sender in step with the clock needs 3000 words
 (150 us) beyond a group of lead, the credit depth is the stall it rides out (12 buffers of 702 words:
 300 us, 19: 500 us, 34: 1100 us), and a status every 175 us (depth / rate / 2) costs the sender
 nothing, one every 351 us blocks it on the credit hundreds of times as often. The placement of the
-CPU1 thread (IRAM, no flash fetch in the window) is done by per-function rules in
+CPU1 thread (IRAM, no flash fetch in that span) is done by per-function rules in
 `apps/vrt_49_2/place.h`, not by new categories. The kernel tables (const, read once per packet) stay in
 flash.
 

@@ -68,7 +68,7 @@ The last section before the closing nav block, with its format given [below](#ma
 
 ### R9 Figures
 
-Use a figure for five or more values, or three or more intervals, of one quantity on one axis, when the message is extent, overlap, gap or slope. Use a table for lookups and mixed units. A figure has one axis, marks that show the result grade, alt text and a caption that states the takeaway. The page or its log holds the same data as a table. Checked by review.
+Use a figure for five or more values, or three or more intervals, of one quantity on one axis, when the message is extent, overlap, gap or slope. Use a table for lookups and mixed units. A figure has one axis, marks that show the result grade, alt text and a caption that states the takeaway. The page or its log holds the same data as a table. Checked by test for alt text, title and description (`test_doc_figures.py`), by review for the rest.
 
 ### R10 Collapsed blocks
 
@@ -76,7 +76,7 @@ Use `:::{dropdown}` on Markdown pages only, titled by its content ("Register fie
 
 ### R11 Terms
 
-One term per concept, as in the [Glossary](../glossary.md). A legend inside a page becomes a glossary link. Checked by test (`test_doc_terms.py`).
+One term per concept, as in the [Glossary](../glossary.md). A legend inside a page becomes a glossary link. Checked by test (`test_doc_terms.py`: banned synonyms, UK spellings, classic ESP32, "burst" for a snapshot, and "window" outside window functions and hardware names; not "pair"). <!-- term-ok -->
 
 ### R12 Stable URLs
 
@@ -143,7 +143,7 @@ python3 doc/nav.py --check    # fail if one is stale
 pytest -q tests/host -k "doc_ or register_pages"
 ```
 
-The tests are `test_doc_limits.py` (file and page size), `test_doc_terms.py` (the term list) and `test_doc_style.py` (R1, R2, R3, R5, R6, R8 and R10). A full site build is `cd doc && doxygen && make html`.
+The tests are `test_doc_limits.py` (file and page size), `test_doc_terms.py` (the term list: synonyms, US spelling, classic ESP32, snapshot "burst" phrasings, and "window" outside its hardware and window-function senses; not "pair") and `test_doc_style.py` (R1, R2, R3, R5, R6, R8 and R10), `test_doc_fragment_links.py` (links in a page fragment resolve from the fragment's own file) and `test_doc_figures.py` (every SVG is used, every image has alt text, generated figures carry a title and a description). A full site build is `cd doc && doxygen && make html`. <!-- term-ok -->
 
 ## Reader questions
 

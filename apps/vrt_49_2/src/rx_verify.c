@@ -3,7 +3,7 @@
  *
  * The check of an 80 MS/s run against a burst of the engine (CONFIG_APP_VRT_RX80_VERIFY).
  *
- * The library's start takes the GPIO synchroniser's clean edge by its windows, and where there is a capture bank checks the run
+ * The library's start takes the GPIO synchronizer's clean edge by its windows, and where there is a capture bank checks the run
  * itself against a burst once more (zsdr_diag16_mode.verified). This image has none: the engine's only free group is group 1,
  * the receive mode's data, so the check is zsdr_diag16_ring_verify(), which needs a thread whose stack is not there. The radio
  * thread's is (its stack is in group 1, with the cells), so a thread of this file does it: stack and scratch (36 KB, the stream's

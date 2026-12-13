@@ -2,7 +2,7 @@
 
 The ladder is the vendor's table in `phy_tx_gain.o`, section `.rodata`: gain at 0x04, bb at 0x16 and power at 0x3a (power in quarter dB). The bb codes are 0, 0x20, 0x80, 0xa0 and 0x100. The values are on [Gain](../../radio/gain.md#tx-gain-ladder).
 
-How sure each statement is (the register pages' confidence levels, see [Reference](../index.md#confidence-levels)):
+How sure each statement is. This table uses the register pages' confidence levels (see [Reference](../index.md#confidence-levels)), not the result grades of the other logs, because a row here can rest on a decompile or on the code and not on a run:
 
 | Statement | Confidence | Source |
 |---|---|---|
@@ -14,7 +14,7 @@ How sure each statement is (the register pages' confidence levels, see [Referenc
 
 Setups of the table on [Gain](../../radio/gain.md#level-per-chip):
 
-- **ESP32-C5:** the DAC scale is register `0x600a0c04`, bits 23:8, one byte per branch. The C5-Zero bench showed that the power step of the vendor tone does nothing on either path: steps 0 to 15 gave the same level. The [osmosdr serial](../../../apps/osmosdr/doc/serial.rst) README disagrees: it gives 0 to 15 in 2 dB steps. The sources do not say which board or image each used.
+- **ESP32-C5:** the DAC scale is register `0x600a0c04`, bits 23:8, one byte per branch. The C5-Zero bench showed that the power step of the vendor tone does nothing on either path: steps 0 to 15 gave the same level. The [DAC rates per chip](../../samples/paced.md#dac-rates-per-chip) table disagrees: it gives 0 to 15 in 2 dB steps. The sources do not say which board or image each used.
 - **ESP32-S31:** the DAC scale bytes are at `0x20100c04`. On the dump engine, loop transmit, they were compared against `0xff`; the library keeps `0xff` unless asked.
 - The S31 levels were heard on a XIAO ESP32-S3 a few cm from the VIEWE board. The carriers of the tone generator ran from 2420 to 2700 MHz.
 

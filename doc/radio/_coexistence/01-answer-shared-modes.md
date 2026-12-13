@@ -95,7 +95,7 @@ A release restores this, all with the PHY powered, before the client drops:
 - the PHY's low-pass codes (`lpf_saved[]` written back, and read again at the next claim, since the PHY may have been power-cycled between);
 - TX forcing off (`force_txon_mode(0, 0, 0)`, with `CONFIG_ZSDR_RFTEST`);
 - the 5/6 LO divider off;
-- Wi-Fi's channel through `set_chanfreq(centre MHz, bw)`, a full channel setup that also clears the kHz offset of `zsdr_tune()`.
+- Wi-Fi's channel through `set_chanfreq(center MHz, bw)`, a full channel setup that also clears the kHz offset of `zsdr_tune()`.
 
 The app gives the channel to the arbiter (`zsdr_arb_wifi_set_channel()`, from `esp_wifi_get_channel()`, in its own thread before the SDR starts). The call goes into the blob, which can wait on the `wifi` thread or on a CPU the SDR's thread holds. That hung on multiapp, where the worker owned CPU 1 and the blob's spinlock holder could not run, so the arbiter makes no such call. HT40 shifts the center by 10 MHz and sets bw 1, and that value is unverified. A passive run tuned nothing and retunes nothing.
 
@@ -128,7 +128,7 @@ The Kconfig options and their defaults:
 Under multiapp the arbiter is in the shared `phy` module with the same names. Added for the module split are `zsdr_arb_set_ops()` (the SDR's prepare and restore, since `phy` cannot import from `sdr`) and `zsdr_arb_wifi_attach()` (the driver's channel getter). Without Wi-Fi attached, `zsdr_init()` keeps a standing claim with no deadline. `zsdr_arb_wifi_attached()` tells which case holds.
 :::
 
-The bench is the multiapp `coex` extension (`apps/multiapp/ext/coex.c`). `coex sdr <seconds> [ring] [freq_mhz]` claims, runs to the deadline and releases in a loop. It prints time slots, SDR time and duty, samples, preemptions, deadline misses, ring window ends and index gaps (ring only). `coex arb` prints the arbiter's counters. `coex sdr N burst` is not ported (`-ENOTSUP`).
+The bench is the multiapp `coex` extension (`apps/multiapp/ext/coex.c`). `coex sdr <seconds> [ring] [freq_mhz]` claims, runs to the deadline and releases in a loop. It prints time slots, SDR time and duty, samples, preemptions, deadline misses, ring window ends and index gaps (ring only). `coex arb` prints the arbiter's counters. `coex sdr N burst` is not ported (`-ENOTSUP`). <!-- term-ok -->
 
 ### C: Swap, state lost
 

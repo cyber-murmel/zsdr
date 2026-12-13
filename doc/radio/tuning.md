@@ -8,7 +8,7 @@ This page says which frequencies each chip tunes to, what `zsdr_set_freq()` retu
 
 ## Tuning range
 
-![Bar chart of the LO range on air per chip in MHz, on two panels, 1700 to 3000 and 4700 to 6000 MHz. ESP32-S3 1817 to 2793, ESP32-C6 1774 to at least 2856, ESP32-C5 2140 to 2716 and 4734 to 5900, ESP32-S31 2200 to about 2900 (stated), ESP32 not measured. Bands of other services are marked below.](tuning-range.svg)
+![Bar chart of the LO range on air per chip in MHz, on two panels, 1700 to 3000 and 4700 to 6000 MHz. ESP32-S3 1817 to 2793, ESP32-C6 1774 to at least 2856, ESP32-C5 lock range 2140 to 2716 and 4734 to 5900, ESP32-S31 2200 to about 2900 (stated), ESP32 not measured. Bands of other services are marked below.](tuning-range.svg)
 
 *Every chip with a measured or stated range covers the 2.4 GHz band. Only the ESP32-C5 reaches 5 GHz. Only the ESP32-S3 and ESP32-C6 reach down to about 1.8 GHz.*
 
@@ -18,7 +18,7 @@ The table is the same data as the figure. Each range is {term}`measured` or {ter
 |---|---|---|---|
 | ESP32-S3 | 1817 to 2793 MHz (M) | through the divider | [VCO bench](../dev/tuning-measurements.md#vco-window-and-lock-limits-bench-2026-10-09) |
 | ESP32-C6 | 1774 to at least 2856 MHz (M) | through the divider | [VCO bench](../dev/tuning-measurements.md#vco-window-and-lock-limits-bench-2026-10-09) |
-| ESP32-C5 | 2140 to 2716 and 4734 to 5900 MHz (M) | no divider | [C5 windows](../dev/tuning-measurements.md#esp32-c5-lock-windows) |
+| ESP32-C5 | lock range 2140 to 2716 and 4734 to 5900 MHz (M); `-ERANGE` table 2150 to 2716 and 4734 to 5900 MHz | no divider | [C5 windows](../dev/tuning-measurements.md#esp32-c5-lock-windows) | <!-- term-ok -->
 | ESP32-S31 | 2200 to about 2900 MHz (S); Scan 2205 to 2870 MHz (M) | no divider | [Scan log](../dev/tuning-measurements.md#scan-ranges-and-retunes-2026-11-10) |
 | ESP32 | not measured | through the divider | none |
 
@@ -29,9 +29,9 @@ The C6 upper end is an {term}`at least` value: the S3 transmitter that served as
 The accepted range is 100 to 6000 MHz (`ZSDR_FREQ_MIN_MHZ`, `ZSDR_FREQ_MAX_MHZ`). `zsdr_set_freq()` returns `-EINVAL` outside it. Inside it can still refuse:
 
 - When the PLL may not lock at the tuned LO, the call returns `-ERANGE`. The radio has tuned, but the signal is not reliable ([VCO window and -ERANGE](#vco-window-and--erange)).
-- The `-ERANGE` limits sit about 12 MHz inside the lock limits, so a refused value may still work.
-- The ESP32 never returns `-ERANGE`: its PLL status is not mapped. The ESP32-C5 compares the LO with measured windows instead of a lock flag.
-- `zsdr_set_freq()` followed by `zsdr_set_freq_offset()` also checks the old offset at the new MHz, which can lie outside the window.
+- The `-ERANGE` limits sit about 12 MHz inside the lock limits on the S3 and at the C6's low end, so a refused value may still work. The ESP32-C5 uses a table 10 MHz inside at its low end; the ESP32-S31 flag edges are not measured.
+- The ESP32 never returns `-ERANGE`: its PLL status is not mapped. The ESP32-C5 compares the LO with measured windows instead of a lock flag. <!-- term-ok -->
+- `zsdr_set_freq()` followed by `zsdr_set_freq_offset()` also checks the old offset at the new MHz, which can lie outside the window. <!-- term-ok -->
 - To move MHz and offset together, use `zsdr_set_lo(mhz, khz)`: one retune, and only the final LO is checked.
 
 ### Conflicting figures

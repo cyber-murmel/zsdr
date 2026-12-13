@@ -9,7 +9,7 @@ The {term}`raw` samples are as the engine delivers them.
 | Chip | Input rate | Output rate | CPU load or cycles per sample | App |
 |---|---|---|---|---|
 | ESP32 (MCH2022) | 80, 40 or 16 MS/s snapshots (S) [Snapshots](../../samples/snapshots.md#lengths-and-rates) | coverage of the 16 MS/s input, 5.41 MS/s at 2 MS/s decimation (D) [Sample rates per board](../../samples/rates.md#derived-values) | not measured | [osmosdr serial](../../../apps/osmosdr/doc/serial.rst), [capture](../../../samples/capture/README.rst) |
-| ESP32-S3 | 16 MS/s ring, `CONFIG_ZSDR_RING_RAW` (S) [ESP32-S3 ring](../../samples/rings-s3.md) | 16 MS/s to the sink (S) | the unpack's 3 cycles per pair plus about 1 for the history, of 15 (S) [ESP32-S3 ring](../../samples/rings-s3.md) | [chancap](../../../apps/chancap/README.rst) |
+| ESP32-S3 | 16 MS/s ring, `CONFIG_ZSDR_RING_RAW` (S) [ESP32-S3 ring](../../samples/rings-s3.md) | 16 MS/s to the sink (S) | the unpack's 3 cycles per sample plus about 1 for the history, of 15 (S) [ESP32-S3 ring](../../samples/rings-s3.md) | [chancap](../../../apps/chancap/README.rst) |
 | ESP32-C5 | 40 MS/s of 4+4 bit, diagnostic bus (M) [ESP32-C5 diagnostic-bus ring](../../samples/rings-c5-diag.md) | 40 MS/s, 40 MB/s for 40 s (M) | GDMA collects it; the CPU only decimates (S) [Gapless receive](../../samples/rings.md) | [osmosdr serial](../../../apps/osmosdr/doc/serial.rst) |
 | ESP32-C6 | 80 MS/s ring (M) [ESP32-C6 gapless 80 MS/s](../../samples/rings-c6.md) | raw snapshots of 16380 samples at 80 MS/s; no gapless raw output (S) [details](#cmp-pre-raw-esp32-c6) | 2 cycles a sample available (S) | [capture](../../../samples/capture/README.rst) |
 | ESP32-S31 | diag16 8+8 up to 40 MS/s, `wide4` 4+4 at 80 MS/s; dump ring 10+10 at 20 MS/s (M) [Gapless receive](../../samples/rings.md) | USB high speed 20 MS/s at 40.157 MB/s (M); Gigabit Ethernet up to 80 MS/s (M) [details](#cmp-pre-raw-esp32-s31) | dump ring: near 4 of the 16 cycles a word at 20 MS/s (M) [details](#cmp-pre-raw-esp32-s31) | [osmosdr](../../../apps/osmosdr/doc/s31.rst), [vrt_49_2](../../../apps/vrt_49_2/README.rst) |
@@ -84,16 +84,16 @@ Decimated samples went through a low-pass filter and every M-th was kept (CIC or
 | ESP32 (MCH2022) | N/A | N/A | N/A | N/A |
 | ESP32-S3 | N/A on its own; only with the channelizer (see Combinations) | N/A | N/A | N/A |
 | ESP32-C5 | N/A | N/A | N/A | N/A |
-| ESP32-C6 | 80 MS/s, 40 with `ZSDR_GAPLESS_F_HALF` (M) [ESP32-C6 gapless 80 MS/s](../../samples/rings-c6.md#burst-gating-by-the-iq-estimator) | kept 1.07 to 1.87 MS/s at 80 and 2.10 to 2.31 MS/s at 40 (D); a burst arrives whole up to some 50 us | copying a kept sample 3.6 cycles, estimator windows 18 % of the CPU (M) [details](#cmp-pre-burst-gating-esp32-c6) | [osmosdr serial](../../../apps/osmosdr/doc/serial.rst), [pcap](../../../apps/pcap/README.rst) |
+| ESP32-C6 | 80 MS/s, 40 with `ZSDR_GAPLESS_F_HALF` (M) [ESP32-C6 gapless 80 MS/s](../../samples/rings-c6.md#burst-gating-by-the-iq-estimator) | kept 1.07 to 1.87 MS/s at 80 and 2.10 to 2.31 MS/s at 40 (D); a burst arrives whole up to some 50 us | copying a kept sample 3.6 cycles, estimator intervals 18 % of the CPU (M) [details](#cmp-pre-burst-gating-esp32-c6) | [osmosdr serial](../../../apps/osmosdr/doc/serial.rst), [pcap](../../../apps/pcap/README.rst) |
 | ESP32-S31 | N/A | N/A | N/A | N/A |
-| ESP32-C6 behind P4 (WHY2025) | 80 MS/s at the radio (M) | 3.9 M pairs/s through the P4 bridge (M) [Sample rates per board](../../samples/rates.md) | 12 to 27 % of the P4's CPU to spare, 3.9 M samples/s kept (M) [details](#cmp-pre-burst-gating-esp32-c6-behind-p4-why2025) | [pcap](../../../apps/pcap/README.rst), [osmosdr on the P4](../../../apps/osmosdr/doc/p4.rst) |
+| ESP32-C6 behind P4 (WHY2025) | 80 MS/s at the radio (M) | 3.9 MS/s through the P4 bridge (M) [Sample rates per board](../../samples/rates.md) | 12 to 27 % of the P4's CPU to spare, 3.9 M samples/s kept (M) [details](#cmp-pre-burst-gating-esp32-c6-behind-p4-why2025) | [pcap](../../../apps/pcap/README.rst), [osmosdr on the P4](../../../apps/osmosdr/doc/p4.rst) |
 
 **Details**
 
 (cmp-pre-burst-gating-esp32-c6)=
 **ESP32-C6**
 
-- CPU load or cycles per sample: on the WHY2025 badge, copying a kept sample takes 3.6 cycles and packing to int8 about 20 (M) [ESP32-C6 gapless 80 MS/s](../../samples/rings-c6.md#burst-gating-by-the-iq-estimator). The estimator windows take 18 % of the CPU and the markers 9 % (M).
+- CPU load or cycles per sample: on the WHY2025 badge, copying a kept sample takes 3.6 cycles and packing to int8 about 20 (M) [ESP32-C6 gapless 80 MS/s](../../samples/rings-c6.md#burst-gating-by-the-iq-estimator). The estimator intervals take 18 % of the CPU and the markers 9 % (M).
 - CPU load or cycles per sample: an earlier run gave 2.5, 9 to 13 and 300 to 450 cycles, and 2000 cycles a unit (M). A judged point costs 103 cycles, and the sorting 5 to 12 % of the CPU (M) [Burst gating and detection](../../modem/burst-gating.md).
 
 (cmp-pre-burst-gating-esp32-c6-behind-p4-why2025)=
@@ -162,7 +162,7 @@ Steps written with "+" run together.
 | Chip | Input rate | Output rate | CPU load or cycles per sample | App |
 |---|---|---|---|---|
 | ESP32-S3: channelized + burst gating | 16 MS/s ring, 8 channels of 2 MHz (BLE) (S) | channel captures per packet | 8 x 2 MHz in real time on average (M) [details](#cmp-pre-combinations-esp32-s3-channelized-burst-gating) | [chancap](../../../apps/chancap/README.rst) |
-| ESP32-S3: decimated + demodulated | 16 MS/s ring, every 4th pair or boxcar of 4 | 4 MS/s, then symbols | Ubertooth with a boxcar: 11.7 cycles a pair in the ring (M) [details](#cmp-pre-combinations-esp32-s3-decimated-demodulated) | [ubertooth](../../../apps/ubertooth/README.rst) |
+| ESP32-S3: decimated + demodulated | 16 MS/s ring, every 4th pair or boxcar of 4 | 4 MS/s, then symbols | Ubertooth with a boxcar: 11.7 cycles a sample in the ring (M) [details](#cmp-pre-combinations-esp32-s3-decimated-demodulated) | [ubertooth](../../../apps/ubertooth/README.rst) |
 | ESP32-C6 behind P4 (WHY2025): burst gating + channelized + demodulated | 80 MS/s at the radio (M) | 4 MS/s channels, frames | 77 to 83 cycles a sample at 360 MHz (M) [details](#cmp-pre-combinations-esp32-c6-behind-p4-why2025-burst-gating-channelized-demodulated) | [pcap](../../../apps/pcap/README.rst) |
 | ESP32-C6 behind P4 (WHY2025): decimated + burst detection (paced channel mode) | 2 MS/s from the paced receive (M) | 802.15.4 frames, read at 4 MS/s through an interpolator | the P4's burst detector: 25 % of the CPU (M) [details](#cmp-pre-combinations-esp32-c6-behind-p4-why2025-decimated-burst-detection) | [pcap](../../../apps/pcap/README.rst) |
 | ESP32-C5, ESP32-S31 | not measured | not measured | not measured | not measured |
@@ -177,7 +177,7 @@ Steps written with "+" run together.
 (cmp-pre-combinations-esp32-s3-decimated-demodulated)=
 **ESP32-S3: decimated + demodulated**
 
-- CPU load or cycles per sample: Ubertooth with a boxcar takes 11.7 cycles a pair in the ring (M) [ESP32-S3 ring](../../samples/rings-s3.md#decimation-by-four). The demodulator adds its 53 of 60.
+- CPU load or cycles per sample: Ubertooth with a boxcar takes 11.7 cycles a sample in the ring (M) [ESP32-S3 ring](../../samples/rings-s3.md#decimation-by-four). The demodulator adds its 53 of 60.
 
 (cmp-pre-combinations-esp32-c6-behind-p4-why2025-burst-gating-channelized-demodulated)=
 **ESP32-C6 behind P4, WHY2025: burst gating + channelized + demodulated**

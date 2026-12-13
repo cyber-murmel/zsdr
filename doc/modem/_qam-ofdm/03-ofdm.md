@@ -21,7 +21,7 @@
 - A BPSK header with type, modulation, addresses, sequence number and CRC-16. Its bits are repeated over the subcarriers and combined soft.
 - The payload, with another pilot in its middle. Each symbol has a cyclic prefix.
 - The payload carries the user data and a CRC-32 under the code the header names (`-f`, see [Error correction](../fec.md)). That is RS(255,223) in equally shortened units byte interleaved over the frame, BCH blocks, or none.
-- The DAC loop-transmits the frame, which fills the capture window and is read around the period ([Frames of a whole window](#frames-of-a-whole-window)).
+- The DAC loop-transmits the frame, which fills the capture span and is read around the period ([Frames of a whole span](#frames-of-a-whole-span)).
 
 #### Receiver
 
@@ -29,15 +29,15 @@ On the raw capture words:
 
 1. An integer sliding Schmidl-Cox search: coarse at twice the stride when its peak is clear, then at full resolution.
 2. The carrier offset from its phase.
-3. The channel from the two pilots, averaged and smoothed over neighbouring subcarriers. Their phase step gives the residual offset.
-4. Fine timing from the pilots' phase slope: the FFT window moves to the middle of the prefix.
+3. The channel from the two pilots, averaged and smoothed over neighboring subcarriers. Their phase step gives the residual offset.
+4. Fine timing from the pilots' phase slope: the FFT span moves to the middle of the prefix.
 5. Per symbol a derotation table, the FFT and one complex multiply per subcarrier, with a second order phase tracker.
 6. The mid pilot measures the phase again. The payload is then demodulated on both CPUs, each half on one, and RS units are decoded on both.
 
-Fine timing matters at 40 MS/s. The decimation filter spreads each symbol ([Filters](../../radio/filters.md)). An FFT window that starts only a quarter of the prefix after its beginning therefore picks up the previous symbol. The receiver measures the window position from the pilots' phase slope across the subcarriers and moves the window to the middle of the prefix.
+Fine timing matters at 40 MS/s. The decimation filter spreads each symbol ([Filters](../../radio/filters.md)). An FFT span that starts only a quarter of the prefix after its beginning therefore picks up the previous symbol. The receiver measures the span position from the pilots' phase slope across the subcarriers and moves the span to the middle of the prefix.
 
 :::{dropdown} Code names of the fine timing and the FFT
-- The window is placed by `ofdm_rx_begin_period()`.
+- The span is placed by `ofdm_rx_begin_period()`.
 - The FFT is the esp-dsp ESP32-S3 kernel, enabled by `CONFIG_APP_OFDM_ESP_DSP` and the west project `esp-dsp`.
 :::
 
@@ -61,7 +61,7 @@ The two boards' crystals differ, and each crystal drives its chip's carrier and 
 
 #### Sample clock drift
 
-- The capture window drifts against the frame by the carrier offset over the carrier. A subcarrier far from the pilots in time therefore turns by an angle that grows with its index and its distance.
+- The capture span drifts against the frame by the carrier offset over the carrier. A subcarrier far from the pilots in time therefore turns by an angle that grows with its index and its distance.
 - Without a correction a 400 us frame lost 4 dB of MER to it, as the [log](../../dev/qam-ofdm-measurements.md#sample-clock-drift) shows.
 - Each symbol is now turned back by its capture time.
 - The MER is then flat at 26.3 dB over the frame (M). The 64-QAM BER went from 1.7e-3 to 3e-6 (M).
@@ -123,6 +123,6 @@ Results with 64-QAM, RS, 26 MHz and a 30 dB attenuator (all M, [table](../../dev
 - A 6000 us period received 3.50 Mbit/s with nothing lost. At 5000 us the server received 3.38 Mbit/s and lost 18.7 %.
 - A shorter period only loses frames, a longer one repeats them. The repeats are skipped after the header.
 - The receiver's cycle is about 5.5 ms: capture 0.4, the stages of [Where the time goes](#where-the-time-goes), and the captures that straddle a bank switch.
-- With the whole-window frames and the drift correction, a 10 ms period gave 4.35 Mbit/s with 0.1 % lost. A 12 ms period gave 3.64 Mbit/s loss-free.
+- With the whole-span frames and the drift correction, a 10 ms period gave 4.35 Mbit/s with 0.1 % lost. A 12 ms period gave 3.64 Mbit/s loss-free.
 - The MER of the link drifts by a dB or more during a session. More errors per RS unit then make the FEC stage slower.
 - [Error correction](../fec.md#reed-solomon-parity) says how much parity the drift needs. The fastest stream, after the sender's rework, is under [Sender](#sender).

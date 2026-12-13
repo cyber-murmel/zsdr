@@ -39,7 +39,7 @@ A reference radio is planned in [ZigBit reference](../../dev/zigbit.md).
 
 #### Ring lateness
 
-- At 64 us units little room is left for the forced gain refresh, interrupt windows and slices.
+- At 64 us units little room is left for the forced gain refresh, interrupt intervals and slices.
 - A flash write on CPU 0 parks CPU 1 and ends the run.
 - The analog I2C lock is shared with the Wi-Fi PHY on CPU 0, so a long hold there delays the front end switch.
 

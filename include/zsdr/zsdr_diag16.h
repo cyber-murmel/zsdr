@@ -333,7 +333,7 @@ bool zsdr_diag16_mode_get(struct zsdr_diag16_mode *mode);
  * the other one stopped: nothing of that group can be read or written meanwhile, by a CPU or the ring's DMA,
  * whose descriptors are in it. The call waits, up to 120 us, for the DMA's descriptor register to change to
  * the next node's and takes the burst just after, a time in which the DMA does not touch its
- * descriptors (measured at 80 MS/s: doc/samples/rings.md). The burst measures how long it owned the
+ * descriptors (measured at 80 MS/s: doc/dev/ring-measurements.md, "S31 diag16 wide4 mode"). The burst measures how long it owned the
  * group (zsdr_diag16_mode.burst_own_us_max): one that ran past 24 us after the change is -ETIME,
  * counted (bursts_late), and may have stopped the ring. The first 5 KB of group 1 are the library's own buffer,
  * idle while a ring runs. Nothing else of the receive mode may run or be in use meanwhile (stacks, staging

@@ -15,12 +15,12 @@ and control come from **one** socket of the host (the hook accepts the subscribe
 Status goes from 4992 to the subscriber. IPv6 first, IPv4 too.
 
 **Messages** (after the cookie handshake; `cookie` is the 8 bytes of VRTC; the host's messages are
-honoured only from the subscriber and only with the right cookie):
+honored only from the subscriber and only with the right cookie):
 
 | Message | Dir | Bytes | Layout (offset: field) |
 |---|---|---|---|
 | `TXGO` | host to board | 24 | 0: "TXGO", 4: cookie[8], 12: rate u8 (20 or 40 MS/s), 13: fmt u8 (0 iq8, 1 w32), 14: flags u16 (bit 0 RF asked, bit 1 verify CRC), 16: seconds u32 (cap, 0 none), 20: nonce u32 |
-| `TXAK` | board to host | 28 | 0: "TXAK", 4: nonce u32 (of the TXGO or TXEN), 8: code u16, 10: flags u16 (bit 0 RF granted), 12: stream_id u32, 16: max_words u32 (per packet), 20: depth u32 (credit depth, words), 24: group u32 (window, 32768) |
+| `TXAK` | board to host | 28 | 0: "TXAK", 4: nonce u32 (of the TXGO or TXEN), 8: code u16, 10: flags u16 (bit 0 RF granted), 12: stream_id u32, 16: max_words u32 (per packet), 20: depth u32 (credit depth, words), 24: group u32 (range, 32768) |
 | `TXEN` | host to board | 16 | 0: "TXEN", 4: cookie[8], 12: nonce u32. Drain and stop; answered by a TXAK (code 0, other fields 0), then TXST with the ENDED flag |
 | `TXPG` | host to board | 24 | 0: "TXPG", 4: cookie[8], 12: seq u32, 16: t_ns u64 (the host's CLOCK_MONOTONIC) |
 | `TXPO` | board to host | 24 | 0: "TXPO", 4: seq u32, 8: t_ns u64 (echoed), 16: b_ns u64 (the board's free running clock in ns when the ping was handled, any epoch) |
@@ -37,8 +37,8 @@ renewal for 5 s) ends the run; no data for 200 ms during a run drains to zeros a
 
 **TXST** goes from a CPU0 thread or timer that reads the `txs_snap`, built once and reused, on
 every flip and at least every 250 us while subscribed and a run exists (`play` is the first word
-until RUNNING; `credit` before the first packet is the first window's end, then the end of the open
-window + `depth`; `restart` as `txs_jit_restart()`). TXPO is answered at once from the same thread;
+until RUNNING; `credit` before the first packet is the first range's end, then the end of the open
+range + `depth`; `restart` as `txs_jit_restart()`). TXPO is answered at once from the same thread;
 `b_ns` is any free running clock of the board (cycle counter or `k_uptime` in ns) read when the
 ping is handled; only its differences matter (drift of a few tens of ppm is fine).
 
@@ -51,7 +51,7 @@ delay alone; the TXST records give the spread of the other direction.
 
 - Estimate: `t0 = min over 100 ms of (arrival - play x ns_per_word) - owd_min`, play(t) = (t - t0)
   / ns_per_word. Error in the tests: 0 to 5 words at 20 MS/s, up to 80 at 40 MS/s with 20 ppm drift.
-- **Credit limited, line rate capped** (not sample rate paced): the board writes the open window on
+- **Credit limited, line rate capped** (not sample rate paced): the board writes the open range on
   arrival and the credit rises by G at each flip, so the sender sends everything up to the credit as
   soon as it knows it, in bursts of at most 4 packets back to back (`TX_BURST`, `src/tx_hold.h`; the pause after a burst makes up a late wakeup up to 30 us), each burst of n packets followed
   by a pause of n x (wire bits / `--max-mbps`, default 900) so that the average stays under the cap
@@ -59,7 +59,7 @@ delay alone; the TXST records give the spread of the other direction.
   is refused (w32 at 40 MS/s is 1.3 Gb/s; iq8 at 40 MS/s about 660 Mb/s). The sender sleeps on a
   condition variable while it waits for credit and is woken by every TXST. The lead (words ahead of
   the estimated play index) is only a floor that warns (`lead_low`, `min_lead`, under G + 1000).
-- What the network may be: after a flip the board needs the rest of the new window, G - depth words,
+- What the network may be: after a flip the board needs the rest of the new range, G - depth words,
   by the next flip. So `D_status + D_data <= G/rate - ceil((G - depth)/packet) x line_ns - 300 words
   - one packet` (`txp_delay_budget_ns()`), plus the sender's own wakeup lateness at each of its 3
   or 4 wakeups a flip. From the simulation (constant one way delay both ways, bisection):
@@ -73,7 +73,7 @@ delay alone; the TXST records give the spread of the other direction.
 
   vrt_tx warns when the delays it measures (least delay plus the measured spread of each direction)
   exceed the budget. The credit is never exceeded in any test (`over_credit 0`, board `far 0`).
-- With the measured link (ping RTT 0.175 / 0.31 / 1.15 ms, modelled as 88 to 150 us one way and a
+- With the measured link (ping RTT 0.175 / 0.31 / 1.15 ms, modeled as 88 to 150 us one way and a
   575 us one way spike in both directions for 2 ms every 100 ms), 3 s: 20 MS/s depth 13338 had no
   underrun, depth 7020 29 (27 in steady state); 40 MS/s depth 13338 145, depth 7020 239. A 1.15 ms RTT
   spike now fits 20 MS/s; at 40 MS/s it needs a depth the board cannot hold (the budget at depth
@@ -100,9 +100,9 @@ delay alone; the TXST records give the spread of the other direction.
   19,986 duplicates, 377 per resync on average); it waits for the next flip's credit instead (`txp_pace_plan()`,
   tested in `test_wait()`).
 - Resync (a stall of the board or of the host): a packet that would arrive before play + (least delay +
-  100 us) is late for any window, so the sender jumps to `max(restart of the board, that horizon)`,
+  100 us) is late for any range, so the sender jumps to `max(restart of the board, that horizon)`,
   never beyond the credit, and continues; the gap is zeroed by the board. A 5 ms board stall costs 3
-  underruns at 20 MS/s (7 at 40), a 50 ms host stall one per window played without data (31 at 20
+  underruns at 20 MS/s (7 at 40), a 50 ms host stall one per range played without data (31 at 20
   MS/s); none later than 20 ms after the end of either; the lead is back in the band 0.3 ms after the
   first status that follows. A delay spike (a stalled ping answer counts as one) raises the lead
   for the next second, capped at 1 ms of delay.
@@ -114,7 +114,7 @@ delay alone; the TXST records give the spread of the other direction.
   second on the control thread. The tone is a table lookup (a few ns a sample).
 - Before TXGO the tool sends pings for 0.5 s (100 pongs) so that D_max is known when the run starts.
 - Samples: `tone:kHz[:amp]` is a pure function of the stream index (phase continuous over any gap), <!-- term-ok -->
-  `file:PATH` (raw iq8 pairs or w32 words, `--loop` repeats it, else zeros), `stdin` (a 16 MiB ring;
+  `file:PATH` (raw iq8 samples or w32 words, `--loop` repeats it, else zeros), `stdin` (a 16 MiB ring;
   after a resync it continues where it was, so it is delayed by the gap). Amplitude in iq8 counts
   (1 count = 4 DAC counts of 511; w32 tones use the same scale): default 1; above `--max-amp` (4) the
   tool refuses (exit 2) unless `--allow-amp`; files are scanned first; stdin needs `--allow-amp`.
@@ -125,7 +125,7 @@ delay alone; the TXST records give the spread of the other direction.
   contact, 2 usage or amplitude refused, 3 another host has the stream or the board is busy, 4 the
   board refused TXGO (RF, rate, flags).
 
-**Tests.** `make -C tests/host/vrt_49_2 test`: `test_tx` (address and undefined behaviour
+**Tests.** `make -C tests/host/vrt_49_2 test`: `test_tx` (address and undefined behavior
 sanitizers: messages and bounds, status layout against `txs_status_put()`, header against
 `txs_wire_parse()`, the tone, the sliding minimum, 14 simulations of the pacing at 20 and 40 MS/s)
 and `loopback_test.sh` (vrt_tx against `tx_fake`, which parses the packets with the board's
@@ -133,7 +133,7 @@ and `loopback_test.sh` (vrt_tx against `tx_fake`, which parses the packets with 
 
 **Reusing the core.** `apps/vrt_49_2/tools/tx_core.h` (with `tx_pace.h`, `tx_proto.h`) is the whole
 session, credit, pacing and header logic as plain C (static inline, no sockets, clocks, threads,
-globals or printing; the caller passes CLOCK_MONOTONIC ns and serialises calls). `vrt_tx.c` is only the
+globals or printing; the caller passes CLOCK_MONOTONIC ns and serializes calls). `vrt_tx.c` is only the
 CLI around it. The Soapy module (`VrtTx`, section "Soapy" below) uses it as: `txc_init()` for each session; a control
 thread loops `txc_poll()` (send each datagram) and sleeps until `txc_wake()`; the link's receive thread passes every
 datagram from port 4992 to `txc_rx()` and wakes the sender on `TXC_EV_STATUS`. `writeStream()` converts and pushes

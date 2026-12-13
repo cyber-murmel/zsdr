@@ -89,7 +89,7 @@ After an abrupt reset the access point still has the board associated:
 - Every heap (kernel, `module_heap`, the high region, PSRAM code and data) ended at the same free and largest block it had after the first cycle (M).
 - The MAC row sat on CPU 0 line 0 while Wi-Fi ran, and the Wi-Fi sources were parked after each unload (M).
 - Switches into and out of `coex` (a `BANK2` flip) also stay in place, and the bank-2 heap is back to the same use (M).
-- A ring right after such a switch had its windows 91 % of the time, with no failure (M).
+- A ring right after such a switch had its windows 91 % of the time, with no failure (M). <!-- term-ok -->
 
 ## Radio in the loader, older design
 

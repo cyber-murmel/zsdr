@@ -1,7 +1,7 @@
 # API reference
 
 API reference of the zsdr library, raw I/Q receive and transmit on the Wi-Fi radio of the
-ESP32-S3, ESP32-C6, ESP32-C5, ESP32-S31 and the classic ESP32, and of the IEEE 802.15.4 software
+ESP32-S3, ESP32-C6, ESP32-C5, ESP32-S31 and the original ESP32, and of the IEEE 802.15.4 software
 PHY and radio driver built on it. A group limited to some chips names them in its brief; the
 matrix of sample paths per chip is in [Samples in and out](../samples/index.html).
 

@@ -12,7 +12,7 @@ say.
 
 Upstream esp-sdr does a manual 512-code search on the ESP32-S2 through the same
 fields (RFPLL_MANUAL_CODE, RFPLL_MANUAL_CODE_B8, RFPLL_CODE_SRC, `0x62:0[7]`,
-and RFPLL_VCO_WINDOW as the window indication); it does not apply it to the S3 or
+and RFPLL_VCO_WINDOW as the VCO window indication); it does not apply it to the S3 or
 the C6 (*upstream* `modules/lib/esp-sdr/main/targets/esp32s2/pll.h:8-36`).
 
 Registers 0 to 18 at 2412 MHz:
@@ -166,7 +166,7 @@ VCO window comparator and two unknown status bits
 | Field | (unknown) | RFPLL_VCO_WINDOW | RFPLL_R12_B1 | RFPLL_R12_B0 |
 | Init | 0x0 | 0x0 | 0 | 0 |
 
-**RFPLL_VCO_WINDOW** After calibration: 0 = the VCO inside its tuning window; 1 = target below the window (code pinned at its maximum); 2 = target above it (code 0). Live for the current code: the S3 vendor's `rfpll_cap_correct()` moves the code in steps of 2, up while it reads 1 and down while it reads 2. `zsdr_set_freq()` and `zsdr_set_freq_offset()` return -ERANGE when it is not 0. Window (PLL): 2140 to 2884 MHz. (RO)
+**RFPLL_VCO_WINDOW** After calibration: 0 = the VCO inside its tuning window; 1 = target below the VCO window (code pinned at its maximum); 2 = target above it (code 0). Live for the current code: the S3 vendor's `rfpll_cap_correct()` moves the code in steps of 2, up while it reads 1 and down while it reads 2. `zsdr_set_freq()` and `zsdr_set_freq_offset()` return -ERANGE when it is not 0. VCO window (PLL): 2140 to 2884 MHz. (RO)
 
 **RFPLL_R12_B1** Unknown; set from about 2700 MHz (PLL) up, on both chips. (RO)
 

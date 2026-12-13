@@ -65,7 +65,7 @@ the apps per chip in [Apps](../apps/index.md).
 | ESP32-C6 | XIAO ESP32C6, the WHY2025 badge's radio co-chip | single core |
 | ESP32-C5 | Waveshare ESP32-C5-Zero | single core |
 | ESP32-S31 | ESP32-S31-Function-CoreBoard-1, VIEWE 4.3 inch touch display board | SMP or single core |
-| ESP32 (classic) | MCH2022 badge | two cores |
+| ESP32 | MCH2022 badge | two cores |
 
 Board details, crystals, flash sizes, the bench setups and the S31 boot path are in [Chip notes](../dev/chips.md).
 
@@ -74,13 +74,13 @@ Board details, crystals, flash sizes, the bench setups and the S31 boot path are
 | Chip | Receive | Transmit | Wi-Fi driver | Registers |
 |---|---|---|---|---|
 | ESP32-S3 | 80, 40, 16 MS/s | dump engine, 80 or 40 MS/s | needed, or without it | [S3](../dev/registers-esp32s3.md) |
-| ESP32-C6 | 80 MS/s (40 {term}`disputed`) | CPU-paced DC value | needed, or without it | [C6](../dev/registers-esp32c6.md) |
+| ESP32-C6 | 80 MS/s; 40 MS/s in the gapless ring only (`ZSDR_GAPLESS_F_HALF`) (M) | CPU-paced DC value | needed, or without it | [C6](../dev/registers-esp32c6.md) |
 | ESP32-C5 | 80 to 4 MS/s | CPU-paced; dump engine | needed | [Chip notes](../dev/chips.md) |
 | ESP32-S31 | 80 to 4 MS/s | tone; CPU-paced; dump engine | runs without it | [Chip notes](../dev/chips.md) |
-| ESP32 (classic) | 80, 40, 16 MS/s | none | needed | |
+| ESP32 | 80, 40, 16 MS/s | none | needed | |
 
 [Tuning](tuning.md) gives the PLL lock range and LO reach per chip with their measurements, and which
-chips have the 5/6 divider. [Transceiver](transceiver.md) explains the 40 MS/s dispute of the C6.
+chips have the 5/6 divider. [Transceiver](transceiver.md) explains how the C6 gets its 40 MS/s.
 [Samples in and out](../samples/chain.md#radio-without-the-wi-fi-driver) covers the radio without the Wi-Fi driver
 (`CONFIG_ZSDR_PHY_ONLY`).
 

@@ -108,6 +108,7 @@ for each board it allows, one job per board:
 | `communicator_badge/esp32s3/procpu` | ESP32-S3 |
 | `xiao_esp32c6/esp32c6/hpcore` | ESP32-C6 |
 | `why2025_badge/esp32c6/hpcore` with `why2025_badge/esp32p4/hpcore` | ESP32-C6 and ESP32-P4 |
+| `esp32p4_function_ev_board/esp32c6/hpcore` with `esp32p4_function_ev_board/esp32p4/hpcore` | ESP32-C6 and ESP32-P4 |
 | `waveshare_esp32c5_zero/esp32c5/hpcore` | ESP32-C5 |
 | `esp32s31_function_coreboard/esp32s31/hpcore` | ESP32-S31 |
 | `ues31s043h800v480c_u/esp32s31/hpcore` | ESP32-S31 |
@@ -162,7 +163,10 @@ files are staged or pushed:
 | --- | --- | --- |
 | `svd2md` | the register pages match `doc/registers/*.svd` | commit |
 | `svdmerge` | those SVDs merge into Espressif's | commit |
+| `docs-generated` | the figures and the page links (nav blocks) are up to date | commit |
+| `docs-lint` | the documentation size limits, terms, style and figure tests | commit |
 | `host-tests` | the host tests of the Python tools, with coverage | commit |
+| `gateware-sim` | the gateware simulations (Amaranth) | commit |
 | `soapy` | the SoapySDR module builds (in `build-soapy/`) | commit |
 | `docs` | Doxygen and Sphinx with warnings as errors | push |
 | `unit-tests` | twister on `native_sim/native/64` (the shell has no 32-bit glibc) | push |

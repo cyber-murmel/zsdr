@@ -639,7 +639,7 @@ def test_chip_selection_in_a_function_body_is_found():
 
 def test_chip_selection_outside_functions_and_other_conditions_pass():
     assert c7("#ifdef CONFIG_SOC_ESP32S3\n#define A 1\n#endif\n" + wrap("x();")) == []
-    assert c7(wrap("#if defined(CONFIG_ZSDR_HAS_X)\n x();\n#endif\n#ifdef CONFIG_SOC\n#endif")) == []
+    assert c7(wrap("#if defined(CONFIG_ZSDR_PACED)\n x();\n#endif\n#ifdef CONFIG_SOC\n#endif")) == []
     assert c7(wrap("/* #if CONFIG_SOC_X */ x();\n// #ifdef CONFIG_SOC_Y")) == []
     assert c7(wrap("#else\n x();\n#endif /* CONFIG_SOC_X */")) == []
 

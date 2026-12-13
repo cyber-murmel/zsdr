@@ -38,8 +38,8 @@ The state's last field, `status`, came later: `ZSDR_STATE_MIN_SIZE` is what ever
 sends.
 
 - So far `apps/osmosdr (serial variant)` sets it: `ZSDR_STATUS_LO_CHECKED` where its chip checks the
-  PLL's VCO after a tune, or on the C5 a table of measured windows (not the ESP32).
-- `ZSDR_STATUS_LO_UNLOCKED` where the last tune left it outside its window or the radio
+  PLL's VCO after a tune, or on the C5 a table of measured lock windows (not the ESP32).
+- `ZSDR_STATUS_LO_UNLOCKED` where the last tune left it outside its window or the radio <!-- term-ok -->
   refused the frequency.
 - The request that tuned does not fail for it: a tune is applied as asked, after the reply.
 - This app (both variants) sends 0.

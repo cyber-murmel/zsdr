@@ -48,7 +48,7 @@ The tight loop is `zsdr_rx_paced_fill_iq8()`.
 ### Late polls
 
 - **Problem:** between block fills, osmosdr serial turns to its link, which outlasts the loop's slack of some 20 cycles.
-- **Symptom:** the next poll comes late, so one sample spans several windows: a spike of about three times the level. The loop then catches up with polls back to back, each over a window of 0.75, which skews some 32 samples (16 us at 2 MS/s).
+- **Symptom:** the next poll comes late, so one sample spans several intervals: a spike of about three times the level. The loop then catches up with polls back to back, each over an interval of 0.75, which skews some 32 samples (16 us at 2 MS/s).
 - **Fix:** the link's turn comes once a block (1.02 ms), and a poll whole periods late gives each sample it missed an equal share of its sums.
 - **Check:** 97 and 98 % of the S3's frames decode (M). Three times the 802.15.4 frames of a Zigbee network in range arrive, and five to seven times the Bluetooth LE packets (M).
 
@@ -68,7 +68,7 @@ The glitch this removed, with the capture that found it, is in [Rate measurement
 | ESP32-C5 | 500 kS/s (125 kS/s x 4) (S) | 2150 to 2716 and 4734 to 5900 MHz | 0 to 15, 2 dB each (S, {term}`disputed`: [the step did nothing](../radio/gain.md#level-per-chip) in one bench) |
 | ESP32-S31 | up to 1 MHz per word, 2 MHz with the block path (S) | the S31's range | the samples carry the level |
 
-- The power steps of the C6 and C5 are in [osmosdr serial](../../apps/osmosdr/doc/serial.rst).
+- The power steps of the C6 and C5 are in the table above.
 - Below 2400 MHz the C5 tunes [through the PLL offset](../radio/tuning.md#esp32-c5). The S31's range is in [Tuning](../radio/tuning.md).
 - On the C5-Zero bench the vendor tone's power step changed nothing on either C5 path ([Gain](../radio/gain.md#level-per-chip)).
 - On the S31 the rate times the interpolation factor must divide 320 MHz. The factor is 8, 4, 2 or 1, the largest that fits.

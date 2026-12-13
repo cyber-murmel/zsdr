@@ -57,7 +57,7 @@ Decisions:
   DMA time.
 - `probe dma reg [mac]`: one 32-bit GDMA write into `RTC_CNTL_STORE7` (a scratch register of the
   always-on RTC block, used by the deep sleep wake stub only, no clock gate to stall the bus), or
-  with `mac` into the Wi-Fi MAC dump engine's `DUMP_CONFIG_REG` (0x60033d90, radio initialised
+  with `mac` into the Wi-Fi MAC dump engine's `DUMP_CONFIG_REG` (0x60033d90, radio initialized
   once, dump engine idle), with both PMS violation monitors (`DMA_APBPERI` and `BACKUP_BUS`)
   armed, then a read back, the old value restored. Experiment 8, result below.
 

@@ -8,7 +8,7 @@ The details behind the osmosdr READMEs: the bench setups of their results, RAM p
 
 ## osmosdr on the ESP32-S3: setup of the results
 
-Two XIAO ESP32S3 boards cabled through a 30 dB attenuator. [Host transports](../../samples/transports.md) has the vendor bulk capacity of USB full speed. The README table gives each result in short; the full text is here.
+Two XIAO ESP32S3 boards cabled through a 30 dB attenuator. [Host transports](../../samples/transports.md) has the vendor bulk capacity of USB full speed. The README's list of results gives each result in short; the full text is here.
 
 | Test | Result |
 | --- | --- |

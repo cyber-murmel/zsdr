@@ -85,7 +85,7 @@ Only 20 and 40 MS/s exist (`setSampleRate` takes the nearest; `getSampleRateRang
 at 20 MS/s `vrt_tx` (30 s) and this module (CS8, 20 s) had no underruns, lost or late words. At 40 MS/s
 `vrt_tx` (30 s) had 30 underruns, 7 resyncs and 249,683 late words; this module (20 s) had UNDERFLOW 5, 2 resyncs and 39,474 late
 words with CS8, and 9 underruns, 3 resyncs and 41,563 late words with CF32 (no lost words in any of them). The board's credit
-carries 0.33 ms of delay at 40 MS/s (a window is 0.82 ms), and a desktop's scheduler uses that up now and then: the module's sender
+carries 0.33 ms of delay at 40 MS/s (the board's free range of 32768 samples, one group, the unit its credit grows by, is 0.82 ms), and a desktop's scheduler uses that up now and then: the module's sender
 is no worse than `vrt_tx` here. What may help, in this order (none of it measured on the board yet): `tx_rt=1` (SCHED_FIFO 20 for
 the sender, as `vrt_tx --rt`; it needs the privilege, e.g. `ulimit -r` or CAP_SYS_NICE), a wired NIC instead of a USB adapter, the
 CPU governor on `performance`, a quiet host. A larger `tx_spin_us` did not help in the loopback tests. The
@@ -111,10 +111,10 @@ the transmit side": a receive-only board does not know TXGO), no answer at all. 
 path in this image: `activateStream` of RX on the transmit image, or of one direction while the other is
 active on one link, is refused with that reason.
 
-Streaming behaviour: `writeStream()` blocks up to the timeout while the ring is full (the sender is paced to
+Streaming behavior: `writeStream()` blocks up to the timeout while the ring is full (the sender is paced to
 the board's play position, so a producer is slowed to the sample rate) and returns `SOAPY_SDR_TIMEOUT` when
 nothing fit. The sender starts when the ring holds a quarter of itself (or after 60 ms). If the app
-falls behind and the board has less than half a window (16384 samples) of data ahead, the sender plays zeros
+falls behind and the board has less than half a range (16384 samples) of data ahead, the sender plays zeros
 and the app gets `SOAPY_SDR_UNDERFLOW` from `readStreamStatus()`; the board's own underruns
 count as UNDERFLOW too, late, lost words and resyncs as `SOAPY_SDR_TIME_ERROR`. `SOAPY_SDR_END_BURST`
 in `writeStream()` drains the ring, sends TXEN and ends the session; `readStreamStatus()` returns 0 with

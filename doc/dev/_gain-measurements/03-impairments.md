@@ -43,7 +43,7 @@ dBFS over 250 kHz at a fixed gain of 48, the clocks interleaved, two to three ro
 | APLL with a fraction (25.1 MHz, and four others) | the floor, -62 to -65 | 0 to 3 dB higher |
 
 - From PLL_F160M the fractional divider's pattern adds weaker lines every 5 MHz (2355 MHz: -68); from the APLL there are none.
-- Under the AGC, PLL_F160M's 2350 MHz line read -37, the APLL's window -58.
+- Under the AGC, PLL_F160M's 2350 MHz line read -37, the APLL's line -58.
 - Moving the clock at each tuning would add nothing to the APLL's fraction: any move needs one.
 
 ### Pad drive strength

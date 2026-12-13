@@ -19,7 +19,7 @@ Grades: {term}`measured` is M, {term}`derived` is D and {term}`stated` is S. {te
 
 ![Dot plot of the best sample rate per board on a log axis from 100 kS/s to 100 MS/s, in a receive panel and a transmit panel, each with the rate on the chip and the rate to or from the host. Values are measured unless marked stated or derived. Receive, chip then host: XIAO ESP32S3 16 MS/s and 500 kS/s over USB; XIAO ESP32C6 80 MS/s with burst gating and 250 kS/s over USB (stated); ESP32-C5-Zero 40 MS/s and 250 kS/s over USB; S31 CoreBoard 80 MS/s and 80 MS/s over Ethernet; VIEWE ES31S no chip figure (as the CoreBoard where the pads allow) and 20 MS/s over USB; MCH2022 badge snapshots only and 449.6 kS/s over USB, not gapless; WHY2025 badge 80 MS/s with burst gating as the C6 (stated) and 2 MS/s over USB. Transmit, chip then host: S3 80 MS/s loop and 400 kS/s over USB; C6 250 kS/s paced (stated) and 125 kS/s over USB; C5 80 MS/s loop and 125 kS/s over USB; S31 CoreBoard 80 MS/s loop and 40 MS/s over Ethernet, marginal; VIEWE not measured; MCH2022 none; WHY2025 250 kS/s paced (stated) and 250 kS/s over USB (stated).](rates-best.svg)
 
-*Only the S31 CoreBoard carries its full on-chip receive rate to the host, 80 MS/s over Ethernet. Over USB the host links stay at 2 MS/s or less, except the S31 boards at 20 MS/s over USB high speed. In transmit only Ethernet on the S31 CoreBoard exceeds 400 kS/s (20 MS/s clean, 40 MS/s marginal).*
+*Only the S31 CoreBoard carries its full on-chip receive rate to the host, 80 MS/s over Ethernet. Over USB the host links stay at 2 MS/s or less, except the S31 boards at 20 MS/s over USB high speed. In transmit only Ethernet on the S31 CoreBoard passes 400 kS/s (20 MS/s clean, 40 MS/s marginal).*
 
 The two tables below are the same data as the figure. S31 transmit at 40 MS/s over Ethernet is marginal: it is over the test margin ([margin entry](../dev/rate-measurements.md#transmit-over-ethernet-margin)).
 
@@ -27,7 +27,7 @@ The two tables below are the same data as the figure. S31 transmit at 40 MS/s ov
 
 | Board (chip) | Gapless into RAM | Gapless over Ethernet | Best link without Ethernet |
 |---|---|---|---|
-| XIAO ESP32S3 (ESP32-S3) | 16 MS/s, 10+10 bit (M) | No Ethernet | 500 kS/s over USB full speed (M) |
+| XIAO ESP32S3 (ESP32-S3) | 16 MS/s, 10+10 bit (M) | No Ethernet | 500 kS/s of 8-bit items over USB full speed (M); 16 bit up to 250 kS/s |
 | ESP32-S3-DevKitC (ESP32-S3) | As the XIAO ESP32S3 (same chip), not measured here | No Ethernet | As the XIAO ESP32S3, not measured here |
 | XIAO ESP32C6 (ESP32-C6) | 80 MS/s, 10+10 bit sent as int8, 120 s (M) | No Ethernet | 250 kS/s of 8-bit I/Q over USB (S) |
 | ESP32-C5-Zero (ESP32-C5) | 40 MS/s, 4+4 bit, 40 s (M) | No Ethernet | 250 kS/s of 8-bit I/Q over USB, 60 s (M) |

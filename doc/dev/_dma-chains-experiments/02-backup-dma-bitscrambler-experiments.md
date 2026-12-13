@@ -63,7 +63,7 @@ back.
 | Command | What it measures |
 | --- | --- |
 | `probe dma regs [n]` | n words (default sweep 1 to 384) SRAM to RMT RAM and back: CPU cycles of the start call, START to DONE (cold: every register stored; warm: the same run again), cycles per word, marginal cycles per word, words landed |
-| `probe dma regs mac` | one word into `DUMP_CONFIG_REG` through the API (radio initialised once, MAC clock on, dump engine idle, value restored) |
+| `probe dma regs mac` | one word into `DUMP_CONFIG_REG` through the API (radio initialized once, MAC clock on, dump engine idle, value restored) |
 | `probe dma map` | `ADDR_MAP_MODE` and `REG_MAP0..3`: which register words got which SRAM words, and the reverse |
 | `probe dma kick` | the backup DMA stores a GDMA chain's `IN_LINK` and `OUT_LINK` (address and START in one word each) |
 
@@ -84,7 +84,7 @@ land at offsets that make no sense (9 and 11 words on, in two rows).
 | 0x5 | 3 | 0, 2, 11 (too large a `SIZE`) |
 | 0 | 2 | 0, 9 (too large a `SIZE`) |
 
-So a map run reaches up to 128 registers in a 512-byte window, in address order, from one packed
+So a map run reaches up to 128 registers in a 512-byte range, in address order, from one packed
 SRAM list. Registers in different blocks need one run each.
 
 **Measured numbers** (DevKitC, 240 MHz, interrupts locked, CPU cycles; target RMT RAM unless named;
@@ -110,7 +110,7 @@ Reading them:
   store does not complete until the run has moved its first words (up to 16 words fit in that
   time). Runs into the GDMA's registers take 99 to 127 cycles in the start calls and are done
   after 150 to 320. Not explained; it depends on the block written, not on the library (the
-  timed window starts after a fence).
+  timed span starts after a fence).
 - Past the fixed cost a run moves a word in 11 to 14 cycles (68 to 87 MB/s), about what a CPU
   store to a GDMA register costs (11 cycles, from the `kick` row).
 - For a GDMA start the CPU's own two stores (22 cycles) beat any backup run. The saving in that
@@ -180,7 +180,7 @@ The movers run on their own once started. What has to be on time is the start an
 
 | # | Experiment | Chip, board | Done when | Status |
 | --- | --- | --- | --- | --- |
-| 1 | `zsdr_dma_ring` extracted from diag16 and diag, no behaviour change | S31, C5 | `tests/regression/stream_gapless` and osmosdr 300 s at 20 MS/s unchanged | deferred: needs S31 and C5 |
+| 1 | `zsdr_dma_ring` extracted from diag16 and diag, no behavior change | S31, C5 | `tests/regression/stream_gapless` and osmosdr 300 s at 20 MS/s unchanged | deferred: needs S31 and C5 |
 | 2 | osmosdr with `zsdr_dma_ring_swap()` instead of `memcpy()` (slabs of 8 nodes) | S31 | 40.157 MB/s for 300 s with no bad block; CPU time per second down by the copy's share (`zsdr_prof`) | deferred: needs the S31 |
 | 3 | C6 GDMA memory-to-memory: SRAM to SRAM throughput, and reading a block the engine just released while it writes the other | C6 (badge) | MB/s; data matches a CPU copy; markers unchanged | deferred: needs the C6 badge |
 | 4 | C6 gapless with the gather beside the CPU copy | C6 and P4 | longest whole burst over 50 us; an 802.15.4 ACK decoded whole on the P4 | deferred: needs the C6 badge and P4 |

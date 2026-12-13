@@ -1,4 +1,4 @@
-# osmosdr serial reference
+# Receive modes
 
 <!-- nav-start -->
 Previous: [osmosdr serial reference](index.md) · Up: [osmosdr serial reference](index.md) · Next: [osmosdr on the ESP32-P4](../../../../apps/osmosdr/doc/p4.rst)
@@ -37,7 +37,7 @@ h0m3us3r's eSpDR) receives the whole 80 MHz gapless and keeps what stands out, a
 [osmosdr on the P4](../../../../apps/osmosdr/doc/p4.rst), and `tools/gapless.py` checks them: with a
 carrier on air, its phase across the gaps proves every segment's index.
 
-[Gapless receive](../../../samples/rings.md) describes the ring, the window selection, the
+[Gapless receive](../../../samples/rings.md) describes the ring, the window selection, the <!-- term-ok -->
 servos and the measurements; [Burst gating and detection](../../../modem/burst-gating.md) the width sorting.
 
 ### Gapless settings
@@ -45,7 +45,7 @@ servos and the measurements; [Burst gating and detection](../../../modem/burst-g
 | Setting | Effect |
 | --- | --- |
 | `ZSDR_REQ_SET_GAPLESS` | what is kept: two servos keep 5 to 10 % headroom, the threshold against the link's budget and, with automatic gain, the receive gain against full scale |
-| `ZSDR_GAPLESS_F_HALF` | 40 MS/s, every other sample without a filter; every index, count and window of the run on the 40 MS/s axis |
+| `ZSDR_GAPLESS_F_HALF` | 40 MS/s, every other sample without a filter; every index, count and window of the run on the 40 MS/s axis | <!-- term-ok -->
 | `ZSDR_GAPLESS_F_WIDE` | width sorting, off by default: a signal wider than some 10 MHz (Wi-Fi) goes to the link as a 4-pair `ZSDR_SEG_WIDE` record in place of its samples |
 | `CONFIG_ZSDR_GAPLESS_THR_LINK_PCT` | how full the link may get (95 %) |
 | `CONFIG_ZSDR_GAPLESS_THR_LOST_PCT` | the share of the kept samples the CPU may lose in a period before the threshold rises (5 %) |

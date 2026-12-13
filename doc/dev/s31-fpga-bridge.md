@@ -72,7 +72,7 @@ stalls on the FPGA side (MAC back-pressure, pause frames). EBR minus two jumbo b
 100 KiB, roughly 0.85 ms at 120 MB/s; anything longer needs the board's SDRAM (8 MB on V8.x,
 about 70 ms). Host-side losses show up as sequence gaps. 5+5 is the fallback if 6+6 drops frames.
 
-Packing: two complex samples (24 bits) per 3 bytes; 8958 bytes of samples (2986 pairs, 5972
+Packing: two complex samples (24 bits) per 3 bytes; 8958 bytes of samples (2986 groups of 3 bytes, 5972
 samples, 74.65 us at 80 MS/s) plus a 14 byte header (sequence, sample counter, flags) fill an 8972
 byte payload. Cutting 8 to 6 bits drops 12 dB of dynamic range; the FPGA could round instead of
 truncate and report clipping in the header.
@@ -91,7 +91,7 @@ Host to S31 ends in PARLIO RX: 16 lanes x 40 MHz = 640 Mbit/s, so 40 MS/s at 8+8
 dump engine plays 80 MS/s, but from RAM. Options to investigate:
 
 1. **No compression, 40 MS/s 8+8**: works with the PARLIO limit; the CoreBoard's own gigabit port
-   (`apps/vrt_49_2`, UDP: 20 MS/s clean, 40 MS/s with rare underruns, 10 in 20 s, 0.04 % of the windows) already streams at that rate, so the FPGA adds little here.
+   (`apps/vrt_49_2`, UDP: 20 MS/s clean, 40 MS/s with rare underruns, 10 in 20 s, 0.04 % of the intervals) already streams at that rate, so the FPGA adds little here.
 2. **Compressed over PARLIO, decompressed on the S31**: 80 MS/s 8+8 (1.28 Gbit/s) in 640 Mbit/s
    needs 2:1. The link has no slack and the DAC does not wait, so the scheme must be fixed-rate,
    which makes it lossy: lossless delta coding is variable-rate and does not reach 2:1 on <!-- term-ok -->

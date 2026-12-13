@@ -90,7 +90,7 @@ the air capture is still to do.
 ### 2. UBSan on the unit tests
 
 Zephyr already builds with `-fno-strict-aliasing`, so the page's type-punning advice is covered.
-The remaining optimizer trap is undefined behaviour in fixed-point code: left shifts of negative
+The remaining optimizer trap is undefined behavior in fixed-point code: left shifts of negative
 values, `int32` products that overflow before a `>> 15`, shifts by 32. The repo forces
 `optimize("O3")` on many hot functions. Zephyr has `CONFIG_UBSAN` for native_sim. Only `zsdr_seg`
 ran a sanitizer before the item below (ASan, `tests/unit/zsdr_seg/testcase.yaml`).
@@ -109,7 +109,7 @@ fixed-point code: `memcpy(dst, NULL, 0)` in `tests/unit/zigbee_znp` and `zigbee_
 ### 3 and 4. Burst center, Goertzel
 
 - **Burst center between channels.** The survey reports a burst at its channel center
-  (`apps/pcap/src/survey.c`) and `refine.c` finds the exact frequency later. The two neighbour
+  (`apps/pcap/src/survey.c`) and `refine.c` finds the exact frequency later. The two neighbor
   channels' powers give the offset almost free, with the Gaussian vertex
   `d = 0.5 ln(u/l) / (2 ln c - ln u - ln l)` or a table from the channelizer's response (not
   cnlohr's rough formula). It saves no CPU. **Status:** deferred: no consumer asks for it yet.

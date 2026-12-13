@@ -52,10 +52,10 @@
 - **Symptom.** `waterfall` did not start on the Communicator, as an app or standalone: `ValueError` from `framebuf.FrameBuffer` in `gnuradio/qtgui.py`. `spectrum` started, with 6 pixels of plot under each label.
 - **Fix.** Now `_layout.fit()` puts plots that would get less than 30 pixels beside the rows, using the panel's width. Displays with room keep the stack.
 
-#### Wrong colours
+#### Wrong colors
 
 - **Problem.** The extension looked for the board's Kconfig fragment under a wrong name, because `BOARD_QUALIFIERS` has no leading slash, so `CONFIG_LV_COLOR_16_SWAP` was missing.
-- **Symptom.** Colours were wrong, and nothing said so. The panel worked, in the wrong colours.
+- **Symptom.** Colors were wrong, and nothing said so. The panel worked, in the wrong colors.
 - **Fix.** A missing fragment now fails configure.
 
 #### zsdr.init() during a capture

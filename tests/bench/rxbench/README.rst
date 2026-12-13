@@ -28,7 +28,7 @@ sees each frame in the receive interrupt, before a ``net_pkt`` exists.
   thread pinned to CPU 1.
 - The consumer checks a 32-bit sequence number and a 4 byte pattern in each payload. It counts
   packets, bytes, gaps, duplicates and out-of-order packets, and gives the buffer back.
-- Everything else takes the stack's usual path: ARP, neighbour discovery, ICMP, DHCP and other
+- Everything else takes the stack's usual path: ARP, neighbor discovery, ICMP, DHCP and other
   ports. The board keeps its normal IPv4/IPv6 stack beside the hook.
 
 The purpose is feeding I/Q samples from a host to the S31 for transmission. 8+8 bit at 20 MS/s is
@@ -118,14 +118,14 @@ Safety on the LAN
 
 - The board claims one thing: unicast UDP to its own MAC address and port 4993 (IPv4 or IPv6, no
   fragments, no IPv6 extension headers, no VLAN tag). Frames for any other port, multicast,
-  broadcast, ARP, neighbour discovery, ICMP and DHCP are not claimed and take the stack's path.
+  broadcast, ARP, neighbor discovery, ICMP and DHCP are not claimed and take the stack's path.
 - ``udp_tx`` sends only where told: one host on the command line, which must be unicast. It refuses
   multicast, broadcast, the unspecified address and IPv4-mapped IPv6, and the socket cannot
   broadcast either.
 - ``udp_tx`` needs a rate (there is none by default). It stops by itself after ``-t`` seconds (10 by
   default). It refuses more than 1000 Mb/s on the wire and packets that would fragment on a 1500
   byte MTU.
-- A claimed flood cannot starve ARP, neighbour discovery or ICMP, for three reasons:
+- A claimed flood cannot starve ARP, neighbor discovery or ICMP, for three reasons:
 
   - They are not claimed: they reach the stack in the same interrupt.
   - The claimed frames never exceed the ring (32 buffers). A full ring drops in the interrupt

@@ -40,7 +40,7 @@ soft-float cost. Swapping it alone is 4 to 5 times faster; doing the product and
 int32 too is 15 to 20 times faster, about 1 s instead of 8 s per capture **(estimate)**. Memory
 stays the same, so it does not fix the C5-Zero's missing SRAM.
 
-**Licence and upstream.** MIT, compatible with the repo's GPL-3.0-or-later when the notice is
+**License and upstream.** MIT, compatible with the repo's GPL-3.0-or-later when the notice is
 kept. The upstream README prohibits AI contributions and takes no regular PRs, so nothing is sent
 upstream and the port is an in-repo function, not a vendored header.
 
@@ -71,7 +71,7 @@ second pin through the GPIO matrix.
   (`i2s_ll_tx_set_bck_div_num()`, `esp_hal_i2s/esp32s3/include/hal/i2s_ll.h:329`, C6 `:335`), so
   writing 1 is the test. Our 40 MHz pad limit still applies to what reaches the pad.
 - An inverted pin pair makes a push-pull output: +6 dB of swing, with even-order products and
-  common mode cancelled. Edge skew between the two pins becomes the error term, so use adjacent
+  common mode canceled. Edge skew between the two pins becomes the error term, so use adjacent
   pins with the same drive and measure the image.
 - **Item:** a bench command that programs I2S TX with divider 1, puts the data on a pad and its
   inverse on a second pad, and measures the real bit rate with PCNT reading the pad back through

@@ -8,7 +8,7 @@ One CMake line adds an extension, a kernel or a module to the multiapp image. Th
 
 ## Before you start
 
-- A multiapp build tree ([Building and flashing](../../../apps/multiapp/README.rst)).
+- A multiapp build tree (see "Build and flash" in the [multiapp README](../../../apps/multiapp/README.rst), and [Building and flashing](../build-and-flash.md)).
 - The app's sources. An extension needs the app's other Kconfig options in the loader.
 
 ## Adding an app
@@ -47,7 +47,7 @@ A module is code other extensions call, with no `main()`, loaded before them:
 
 ```cmake
 multiapp_module(hellofast INTERNAL SOURCES ${CMAKE_CURRENT_LIST_DIR}/ext/hellofast.c)
-multiapp_module(hellolib REQUIRES hellofast SOURCES ${CMAKE_CURRENT_LIST_DIR}/ext/hellolib.c)
+multiapp_module(hellolib DEVICES REQUIRES hellofast SOURCES ${CMAKE_CURRENT_LIST_DIR}/ext/hellolib.c)
 multiapp_extension(hello REQUIRES hellolib SOURCES ${CMAKE_CURRENT_LIST_DIR}/ext/hello.c)
 ```
 

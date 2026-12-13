@@ -115,7 +115,7 @@ struct radio_prof prof;
 
 /*
  * What the ring's starts did (radio_start_get()): written by the radio thread, read by the shell, under the lock. A start
- * is refused when the library says no before the first node came (at 80 MS/s: no clean edge of the GPIO synchroniser,
+ * is refused when the library says no before the first node came (at 80 MS/s: no clean edge of the GPIO synchronizer,
  * -EIO, which on some boots goes away on its own); radio_run() then tries again.
  */
 static struct radio_start st;
@@ -787,7 +787,7 @@ int radio_threads_stop(void)
  * "gives up".
  *
  * 8+8 bit rates keep their old behaviour, every 50 ms for ever. At 80 MS/s the library's edge test fails on about 6 of 90
- * boots (-EIO, no clean edge of the GPIO synchroniser), up to 7 starts in a row (measured on one board), and then
+ * boots (-EIO, no clean edge of the GPIO synchronizer), up to 7 starts in a row (measured on one board), and then
  * finds one: the thread tries CONFIG_APP_VRT_RX80_TRIES starts in all, CONFIG_APP_VRT_RX80_RETRY_MS apart (the
  * library's own test takes 27 ms, 135 ms with the second edge, and the check of the run 27 to 37 ms more), which is above
  * the longest run seen. Then it gives up for these settings: a

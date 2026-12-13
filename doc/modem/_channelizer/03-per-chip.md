@@ -33,7 +33,7 @@ The work of the filter bank is split over the CPUs.
 :::
 
 :::{dropdown} Hand-over ring and engines for other grids
-- The sink copies every chunk into a raw ring of 8192 samples in bank 2 with the vector unit: planar int16, the first 320 samples mirrored past the end so that a filter window never wraps.
+- The sink copies every chunk into a raw ring of 8192 samples in bank 2 with the vector unit: planar int16, the first 320 samples mirrored past the end so that a filter window never wraps. <!-- term-ok -->
 - It sums the power of every 64-sample sub-block and publishes the write position.
 - The channelizer thread runs two passes: the wideband gate on the sub-block powers, a lookback ahead of the channelizer; and the channelizer, which runs on a sub-block when the gate is or becomes open within that lookback.
 
@@ -50,7 +50,7 @@ So the delay line of the design is the hand-over ring itself, and the gate's dec
 - A capture opens from the lookback (the frame ring, or the per-channel rings of the other grids, up to 7168 samples for all channels) and appends until the hang time ends or `max_capture_us` is reached.
 - A PSRAM slab (`CONFIG_ZSDR_CHANCAP_SLAB_KB`, 512 KiB) is cut into buffers of `max_capture_us` samples at start.
 - The channelizer thread fills them, a queue hands them to the callback thread, and `zsdr_chancap_release()` returns them.
-- `index` is the ring sample index of the channel filter's window center, so captures on different channels line up.
+- `index` is the ring sample index of the channel filter's window center, so captures on different channels line up. <!-- term-ok -->
 :::
 
 :::{dropdown} Threads, interrupts and overruns

@@ -4,7 +4,7 @@ The P4 has the C6's 2 MS/s stream and the estimator (`zsdr.lte_detect()`). The f
 
 1. `ltecal.calibrate()` surveys the band and captures 20 ms at the strongest places until a cell decodes.
 2. It collects estimates, each from `zsdr.radio_state()['centre']` (the LO with its residual) and `GET_CAL`'s correction in force.
-3. It hands the median with the temperature to the C6 (`SET_CAL` 0), then keeps the record in `/FLASH:/esdr_cal.bin`.
+3. It hands the median with the temperature to the C6 (`SET_CAL` 0), then keeps the record in `/FLASH:/zsdr_cal.bin`.
 4. The C6 keeps the calibration for its session. `ltecal.restore()` sends the file's record (`SET_CAL` 3) and runs whenever an app starts the radio.
 
 The module also has show, set, clear, measure and survey calls. The estimator is in `cmod/zsdr_mp_lte.c`.

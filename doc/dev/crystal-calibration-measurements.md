@@ -24,7 +24,7 @@ Setup: the WHY2025 badge, ESP32-C6, a band 1 cell at 2134.5 MHz, received on the
 | Capture | Result | Grade |
 |---|---|---|
 | One 20 ms capture, the first run (temperature not recorded) | -4379 ppb | {term}`measured` (M) |
-| 1 ms windows of it | -4370 to -4585 ppb | M |
+| 1 ms intervals of it | -4370 to -4585 ppb | M |
 | Later, eight 20 ms captures over 7 minutes, reference signals | -5520.5 to -5522.9 ppb from the third capture on | M |
 | The same by the synchronization offset alone | -5482 to -5648 ppb, median about -5520 | M |
 
@@ -46,11 +46,11 @@ The eight captures one by one:
 - Coherence was 0.90 to 0.96, and all 80 reference symbols were used.
 - The first capture decodes only with all six candidates tried, because its true PSS point ranked sixth.
 - The temperature of the one-capture run was not recorded.
-- Of the 1 ms windows, one with a partial PSS was flagged invalid, and windows without a PSS were rejected.
+- Of the 1 ms intervals, one with a partial PSS was flagged invalid, and intervals without a PSS were rejected.
 
 ## P4 estimator time, bench date not recorded
 
-The P4's work memory comes from the Python heap, which is PSRAM, so a transform's size decides the time. 4096 points in three windows (128 KiB) take about 7 s per 20 ms capture at the +-520 kHz `ltecal` searches. One 16384-point window takes 25 s, and the host 0.1 s.
+The P4's work memory comes from the Python heap, which is PSRAM, so a transform's size decides the time. 4096 points in three segments (128 KiB) take about 7 s per 20 ms capture at the +-520 kHz `ltecal` searches. One 16384-point transform takes 25 s, and the host 0.1 s.
 
 ## Wrong and absent cells, bench date not recorded
 

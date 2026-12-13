@@ -100,7 +100,7 @@ gapcheck.py x.npy --rate 250000
   path selected the divider.
 - With the transmitter silent, nothing at the offset (the detector itself).
 - `-ERANGE` on both boards at 1000, 1700, 3000 and 5000 MHz.
-- No `-ERANGE` means the PLL locks. The S3's window edges are found by tuning MHz by MHz, from
+- No `-ERANGE` means the PLL locks. The S3's VCO window edges are found by tuning MHz by MHz, from
   1880 MHz down and from 2610 MHz up, and must exist.
 - At the last 3 MHz inside each end, wherever both boards tune without `-ERANGE` (the C6 8 MHz
   further in, or 16 if it reports `-ERANGE` itself), the tone must arrive. At least 2 of the 3 per

@@ -22,7 +22,7 @@
 
 ### Code in PSRAM
 
-- The S3's cache MMU maps the data bus window (0x3c000000) and the instruction bus window
+- The S3's cache MMU maps the data bus window (0x3c000000) and the instruction bus window <!-- term-ok -->
   (0x42000000) through one table.
 - So a PSRAM page written at data address D executes at D + 0x06000000, after a data cache
   write-back and an instruction cache invalidate.

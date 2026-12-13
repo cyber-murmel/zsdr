@@ -246,7 +246,7 @@ int zsdr_cal_update(const struct zsdr_cal_record *meas, struct zsdr_cal_record *
 
 #if defined(CONFIG_ZSDR_CALSTORE) || defined(__DOXYGEN__)
 /**
- * @brief Read the stored calibration (settings key "esp_sdr/cal").
+ * @brief Read the stored calibration (settings key "zsdr/cal").
  *
  * @param rec Filled with it.
  * @retval 0 on success.

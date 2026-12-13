@@ -8,7 +8,7 @@ Status: built; the findings are from the transmit mode of the board app. This pa
 
 ## Board findings and what the app does about them (the transmit mode of apps/vrt_49_2)
 
-- **The ownership write and the `stale_words` of one word per flip.** The statistic is an artefact
+- **The ownership write and the `stale_words` of one word per flip.** The statistic is an artifact
   of the model, not words the DAC played twice. The flip records `p.last = tw + write_lat` (the
   counter at the write plus the latency) and aims at `due - write_lat`: the two cancel, so what is
   left of a flip's lateness is the spin's granularity (0 to 15 cycles, less than a word at 20 MS/s
@@ -26,9 +26,9 @@ Status: built; the findings are from the transmit mode of the board app. This pa
   time, where the lateness arose (entered past the open spin's start: a step overran; open spin
   ended late: an interrupt on CPU 1; lock late) and the turn before it. The read back (`verify`) does
   32 words a turn.
-- **The first window** starts at a multiple of 351 words (the injector's payload is prepared once):
+- **The first range** starts at a multiple of 351 words (the injector's payload is prepared once):
   the words before it are counted apart (`align_gap`), `lost` is what follows.
-- **An underrun** is classified when the window closes short: packet words waiting (the fill was too
+- **An underrun** is classified when the range closes short: packet words waiting (the fill was too
   slow; the oldest one's age tells arrival late or processing slow), a packet in the ring not taken,
   or nothing there (lost, or not sent yet). Loss does not make a fill late.
 - **Reorder**: the injector waits for as many free buffers as the batch has packets (it dropped the
@@ -70,7 +70,7 @@ repack in [its section](dma-chains-experiments.md#the-s31-bitscrambler-repack) t
   is the CPU's at once; the loop goes on. On air, `probe dma31 grp rf 20 1500 4 8`: tone A (+1.25 MHz) in
   group 2, tone B (+2.5 MHz) in group 1; the receiver sees A, then B with A 40 to 50 dB down, then A
   again. One snapshot in the B stage showed A and B together, not explained (interference at the
-  receiver?). This is the flip the loop and the rules above build on (`FLIP`, the window
+  receiver?). This is the flip the loop and the rules above build on (`FLIP`, the range
   `[next, next + 32768)`, the ownership write at the due time).
 - **The index continues across the flip** (`grp seq`, on air, 20 MS/s): the new group plays from the same
   ring offset. The tones have whole cycles per 1024 words, so a clean flip leaves no phase step: measured

@@ -98,8 +98,8 @@ admission, the rate bit and the 31 MHz low-pass ([Filters](../../radio/filters.m
 - The survey decoded Bluetooth LE for the first time: 139 to 241 packets in 15 to 20 s, every CRC
   good, against none at 80 MS/s.
 - 802.15.4 data frames (over a millisecond) still arrive cut.
-- The P4 is the limit there. The C6 keeps twice the pairs (2.2 M a second).
-- The filterbank takes some 100 cycles a pair (62 % of the CPU), and 15 % of the bursts find no
+- The P4 is the limit there. The C6 keeps twice the samples (2.2 M a second).
+- The filterbank takes some 100 cycles a sample (62 % of the CPU), and 15 % of the bursts find no
   buffer.
 
 ## Following 802.15.4

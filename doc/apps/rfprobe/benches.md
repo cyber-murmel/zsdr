@@ -53,7 +53,7 @@ DN edges while D is high, DN edges) and into one `GPIO.in` snapshot per sample. 
 DMAs as the radio's register writers and chain starters (`zsdr_dma.h`, design and numbers in
 [DMA chains](../../dev/dma-chains.md)). Nothing may capture, loop or ring while it runs: the
 SRAM rows use the bank. The register rows use RMT RAM (idle, clock on only during the row,
-saved and restored); only `regs mac` touches the radio (radio initialised once, dump engine
+saved and restored); only `regs mac` touches the radio (radio initialized once, dump engine
 idle, value restored).
 
 | Command | Effect |
@@ -88,7 +88,7 @@ How the measurement works is in [Crystal calibration](../../radio/crystal-calibr
 
 | Command | Effect |
 | --- | --- |
-| `probe diag level` | the nibble window (lsb) the signal needs |
+| `probe diag level` | the nibble field (lsb) the signal needs |
 | `probe diag run <s> [div] [lsb\|-1] [edge] [R]` | the gapless diagnostic-bus ring for s seconds: byte rate, skips, ppm against the system timer, sink cost |
 | `probe diag snap [lsb\|-1] [bytes] [edge]` | the first ring bytes (Q nibble low, I nibble high), base64 |
 | `probe diag iq <R> [pairs] [lsb\|-1]` | box16 and CIC output (2.5 MS/s / R), base64 |

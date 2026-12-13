@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * The crystal calibration in Zephyr settings, key "esp_sdr/cal", with a version word. The
+ * The crystal calibration in Zephyr settings, key "zsdr/cal", with a version word. The
  * app picks the backend; the apps here use the file backend on a FAT volume in the
  * storage partition (lib/app_common/calstore.conf and calstore.overlay), apps/multiapp on the
  * ESP32-S31 settings on ZMS in a partition of its own, so that the device never writes the FAT
@@ -22,8 +22,7 @@
 
 LOG_MODULE_DECLARE(zsdr, CONFIG_ZSDR_LOG_LEVEL);
 
-/* The key predates the rename and stays, so that stored calibrations still load. */
-#define CAL_KEY     "esp_sdr/cal"
+#define CAL_KEY     "zsdr/cal"
 #define CAL_VERSION 1U
 
 struct cal_entry {
@@ -54,8 +53,7 @@ static int cal_set(const char *name, size_t len, settings_read_cb read_cb, void 
 	return read_bytes < 0 ? (int)read_bytes : 0;
 }
 
-/* The subtree name is the key's: it predates the rename and stays. */
-SETTINGS_STATIC_HANDLER_DEFINE(zsdr, "esp_sdr", NULL, cal_set, NULL, NULL);
+SETTINGS_STATIC_HANDLER_DEFINE(zsdr, "zsdr", NULL, cal_set, NULL, NULL);
 
 int zsdr_cal_load(struct zsdr_cal_record *rec)
 {
@@ -65,7 +63,7 @@ int zsdr_cal_load(struct zsdr_cal_record *rec)
 	have = false;
 	ret = settings_subsys_init();
 	if (ret == 0) {
-		ret = settings_load_subtree("esp_sdr");
+		ret = settings_load_subtree("zsdr");
 	}
 	if (ret == 0) {
 		if (have) {

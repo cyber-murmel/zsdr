@@ -25,7 +25,7 @@ The tools were a scratch probe, rfprobe's `probe tx replay` and `tests/integrati
 
 The fields are as on the C5 but for the rate:
 
-| Field | Bits | Behaviour |
+| Field | Bits | Behavior |
 |---|---|---|
 | RUN | 31 | plays while set |
 | REPEAT | 27:20 | with LOOP, n passes back to back; 0 plays until RUN clears |

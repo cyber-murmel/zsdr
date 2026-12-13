@@ -18,7 +18,7 @@ $ python3 apps/multiapp/scripts/kswap.py --port /dev/ttyACM0 --stage ring_sink \
       --build build/<name> --target sink_scan16        # builds the kernel, pushes it, swaps
 uart:~$ probe ring 20 1                                # runs the kernel's sink
 uart:~$ multiapp stage list                            # which stage runs what, where
-uart:~$ multiapp stage load ring_sink sink_scan16      # a file of the volume instead (S31)
+uart:~$ multiapp stage load ring_sink sink_scan16      # a file of the volume instead
 uart:~$ multiapp stage revert ring_sink                # the app's own sink again
 ```
 
@@ -43,7 +43,7 @@ uart:~$ multiapp stage revert ring_sink                # the app's own sink agai
 
 ### The volume
 
-- The upper 4 MB of the flash hold a FAT volume with one `<name>.llext` per app
+- The upper 4 MB (ESP32-S3) or 8 MB (ESP32-S31) of the flash hold a FAT volume with one `<name>.llext` per app
   (`src/drive.c`).
 - Every boot reads it before USB starts.
 - The boot's app is loaded from its file when the file is good, else from the built-in copy, if
@@ -51,8 +51,9 @@ uart:~$ multiapp stage revert ring_sink                # the app's own sink agai
 - "Good" is checked before llext sees the file, from a trailer the build appends: size, CRC-32,
   the stack the app needs, and the loader's build id, so only files from the same build load. The
   trailer is described in [multiapp internals](../multiapp-internals.md).
-- `CONFIG_MULTIAPP_EMBEDDED=n` drops the built-in copies (165 KB of flash; multiapp internals
-  gives a different size); a boot then runs an app only from its file.
+- `CONFIG_MULTIAPP_EMBEDDED=n` drops the built-in copies (an older measurement gives 165 KB of flash,
+  [multiapp internals](../multiapp-internals-swapping.md#apps-as-files) 340 KB of the image; the sources
+  are not recorded); a boot then runs an app only from its file.
 
 ### Copying over USB
 

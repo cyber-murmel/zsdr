@@ -117,7 +117,7 @@ Shell
    * - ``sflrc level``
      - mean and peak power in dBFS, maximum ``|I|`` and ``|Q|``, clipping
    * - ``sflrc cap <n_samples> <16|40|80> [dump]``
-     - one raw burst, 256 to 16380 samples, at 16, 40 or 80 MS/s
+     - one raw snapshot, 256 to 16380 samples, at 16, 40 or 80 MS/s
    * - ``sflrc cal show|run|set|clear``
      - crystal correction in ppb; ``cal run <n> <timeout_s>`` measures ``n`` (3 to 64) frames
 
@@ -239,7 +239,7 @@ Results
 
 Measured on air (M), 100 frames per cell, frames received, CRC errors 0 in every cell. Where the
 SX1280 sends, it sends at -18 dBm into a load board. Where the S3 sends, it uses gain step 0. A
-range spans the header, BT and length rows of the matrix. Misses never synchronised. Details and the CPU
+range spans the header, BT and length rows of the matrix. Misses never synchronized. Details and the CPU
 figures are in `flrc internals <../../doc/apps/flrc-internals.md>`__.
 
 Uncoded, S3 receives from the SX1280, frames ok of 100:

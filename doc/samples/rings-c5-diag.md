@@ -26,7 +26,7 @@ The dump engine runs free and never stops, so the diagnostic bus keeps carrying 
 
 ### Lanes through the GPIO matrix
 
-- Eight lanes, a window of 4 bits of each of I/Q, go through the GPIO matrix to eight pads.
+- Eight lanes, a field of 4 bits of each of I/Q, go through the GPIO matrix to eight pads.
 - From there they go straight back into the eight PARLIO data inputs. No wire is needed.
 - The pads have output enabled and input enabled.
 
@@ -60,8 +60,8 @@ Register words, signal indexes, pad numbers and the ablation of the lane word ar
 
 ### Level and clipping
 
-- **Problem.** The nibble window needs the level: a signal that exceeds `8 << lsb` counts wraps.
-- **Symptom.** At RX gain 60 on a hot link the front end clips and every window is useless.
+- **Problem.** The nibble field needs the level: a signal that exceeds `8 << lsb` counts wraps.
+- **Symptom.** At RX gain 60 on a hot link the front end clips and every field is useless.
 - **Fix.** Lower the gain: from index 48 up the C5 clips a tone that sits 10 dB below full scale at index 40.
 - **Check.** No check is recorded.
 

@@ -29,4 +29,4 @@ Without DFU, esptool writes the images over the USB-Serial-JTAG.
 - That image is padded to its slot and ends in a confirmed trailer.
 - `zephyr.signed.bin` written plain leaves an earlier image's trailer at the slot's end, which MCUboot reads as bad magic. `mcuboot confirm` then fails with -5.
 - `mcuboot` reports -5 for the secondary slot's header too while that slot holds no image, which is harmless.
-- A generic ESP32-S3 board's first install goes this way, followed by `mcuboot confirm` on the shell within 30 s ([rfprobe](../../../tests/bench/rfprobe/README.rst)).
+- A generic ESP32-S3 board's first install goes this way, followed by `mcuboot confirm` on the shell within 60 s, 120 s on the ESP32-S31 multiapp (`CONFIG_APP_TRIAL_TIMEOUT_S`; [rfprobe](../../../tests/bench/rfprobe/README.rst)).

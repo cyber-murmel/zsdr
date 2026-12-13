@@ -39,7 +39,7 @@ The C5's `zsdr` module is `cmod/zsdr_c5.c`.
 - A snapshot plays inside `tx_start()` with interrupts locked.
 - The C5's level follows the samples only: the transmit gain steps 0 to 17 scale them, 1 dB a
   step.
-- `rx_lsb()` picks the bus's 4-bit window (a signal above 8 << n of the ADC's 512 counts
+- `rx_lsb()` picks the bus's 4-bit window (a signal above 8 << n of the ADC's 512 counts <!-- term-ok -->
   wraps).
 - The ring's pads are GPIO 3 to 7 and the test points 23 to 25: GPIO 0 to 2 and 8 to 10 drive the
   RF switch.
@@ -51,7 +51,7 @@ There is no PSRAM. About 89 KiB of Python heap are free at a fresh prompt:
 | Part of the Python heap | Size |
 | --- | --- |
 | static | 20 KiB |
-| the upper half of SRAM block 1 less an 8 KiB guard, which the dump engine owns only while it captures (this image never captures: no `rx_capture`, no automatic window) | 56 KiB |
+| the upper half of SRAM block 1 less an 8 KiB guard, which the dump engine owns only while it captures (this image never captures: no `rx_capture`, no automatic window) | 56 KiB | <!-- term-ok -->
 | what the libc heap has left, less 4 KiB | what is left |
 
 - A packet flowgraph's burst buffer (21 KiB, a 64-byte packet) is taken when `gnuradio` is
@@ -153,7 +153,7 @@ builds it by default), `zsdr.gapless_start()` streams the whole 80 MHz gapless.
 
 - With `half=True`: 40 MHz at 40 MS/s, every other sample, behind an analog filter
   ([Gapless receive](../../samples/rings.md) has what folds in).
-- The C6 keeps the 10 us windows that stand out, as many as the budget it is given (2 MB/s by
+- The C6 keeps the 10 us intervals that stand out, as many as the budget it is given (2 MB/s by
   default) holds.
 - Their samples go to the monitor (full scale 16384, as snapshots), so the spectrum and waterfall
   sinks show them; `soapy.source` at 80 and 40 MS/s takes this for displays.

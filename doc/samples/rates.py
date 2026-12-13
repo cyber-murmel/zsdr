@@ -3,8 +3,8 @@
 """Render the best sample rate figure doc/samples/rates-best.svg.
 
 The quantity: the best rate per board from the two "best figure per board" tables of
-doc/samples/rates.md (Receive and Transmit), seven boards in the order of the short table in
-README.rst. A dot plot on two panels (Receive, Transmit) that share one log axis from 100 kS/s to
+doc/samples/rates.md (Receive and Transmit), seven boards (the DevKitC has the S3's rates) in the
+order of the short table in README.rst. A dot plot on two panels (Receive, Transmit) that share one log axis from 100 kS/s to
 100 MS/s. Per board two marks joined by a thin line: a circle for the rate on the chip, a square
 for the rate to or from the host (shape plus hue, never hue alone). Evidence class is the fill:
 solid = measured, hatched outline = stated or derived (see doc/figlib.py). A cell with no number
@@ -28,7 +28,7 @@ HERE = Path(__file__).resolve().parent
 CAPTION = ("Only the S31 CoreBoard carries its full on-chip receive rate to the host, 80 MS/s over "
            "Ethernet. Over USB the host links stay at 2 MS/s or less, except the S31 boards at "
            "20 MS/s over USB high speed. In transmit only Ethernet on the S31 CoreBoard "
-           "passes 400 kS/s.")
+           "passes 400 kS/s (20 MS/s clean, 40 MS/s marginal).")
 ALT = ("Dot plot of the best sample rate per board on a log axis from 100 kS/s to 100 MS/s, in a "
        "receive panel and a transmit panel, each with the rate on the chip and the rate to or from "
        "the host. Values are measured unless marked stated or derived. Receive, chip then host: "
@@ -66,7 +66,7 @@ CELLS = {
     ("S3", REC, "chip"): ("16 MS/s", "", "measured",
                           "16 MS/s, 10+10 bit (M)"),
     ("S3", REC, "host"): ("500 kS/s", "USB", "measured",
-                          "500 kS/s over USB full speed (M)"),
+                          "500 kS/s of 8-bit items over USB full speed (M); 16 bit up to 250 kS/s"),
     # C6: 80 MS/s of the radio (not the 1.07 to 1.87 MS/s kept after burst gating).
     ("C6", REC, "chip"): ("80 MS/s", "burst gating", "measured",
                           "80 MS/s, 10+10 bit sent as int8, 120 s (M)"),
@@ -134,7 +134,7 @@ CELLS = {
 # Cells without a number must occur in the table too: their source text.
 TEXT_CELLS = {
     ("VIEWE", REC, "chip"): ("none", "As the CoreBoard where the pads allow"),
-    ("MCH", REC, "chip"): ("measured", "No gapless path; snapshots at 80, 40 or 16 MS/s (S)"),
+    ("MCH", REC, "chip"): ("stated", "No gapless path; snapshots at 80, 40 or 16 MS/s (S)"),
     ("VIEWE", TRA, "chip"): ("none", "As the CoreBoard (same chip). Not measured on this board."),
     ("VIEWE", TRA, "host"): ("none", "| Not measured |"),
     ("MCH", TRA, "chip"): ("none", "None: no transmit."),
@@ -148,7 +148,7 @@ for _k, _c in CELLS.items():
         assert _c[0].split()[0] in _c[3] or _k in NUMBER_ELSEWHERE, _key
         DATA.append(figlib.Datum(_key, _c[3], _c[2] if _c[2] in figlib.GRADES else "stated", RATES))
     else:
-        DATA.append(figlib.Datum(_key, TEXT_CELLS[_k][1], "none", RATES))
+        DATA.append(figlib.Datum(_key, TEXT_CELLS[_k][1], TEXT_CELLS[_k][0], RATES))
 
 HUE_CHIP = figlib.HUE
 HUE_HOST = "#c4570a"

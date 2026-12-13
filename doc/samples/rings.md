@@ -14,7 +14,7 @@ Two pieces of hardware give a stream without gaps. One is the dump engine in its
 
 | Ring | Chip | Header | Kconfig | Rate into memory | Sample bits | CPU |
 |---|---|---|---|---|---|---|
-| Dump engine over three banks | ESP32-S3 | `zsdr_ring.h` | `CONFIG_ZSDR_RING` | 16 MS/s (M) | 10+10 | CPU 1, interrupts masked but for short windows |
+| Dump engine over three banks | ESP32-S3 | `zsdr_ring.h` | `CONFIG_ZSDR_RING` | 16 MS/s (M) | 10+10 | CPU 1, interrupts masked but for short intervals |
 | Dump engine over two blocks | ESP32-C6 | `zsdr_gapless.h` | `CONFIG_ZSDR_GAPLESS` | 80 MS/s, or 40 (M) | 10+10, sent as int8 | the only core, interrupts off |
 | Dump engine over two TCM groups | ESP32-S31 | `zsdr_dumpring.h` | `CONFIG_ZSDR_DUMPRING` | 20 MS/s or lower (M) | 10+10 | turns a group a unit; the other core waits during a turn |
 | Diagnostic bus | ESP32-C5 | `zsdr_diag.h` | `CONFIG_ZSDR_DIAG` | 40 MS/s (M) | 4+4 | GDMA collects it; the CPU decimates |

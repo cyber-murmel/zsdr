@@ -60,18 +60,18 @@ machine, no Zephyr), `src/tx_filter.h` (the hook's filter, no Zephyr; both are t
   build assert), `tx_stream_put()` refuses a 26th (counted "stream busy"). One configuration, `src/tx_hold.h`,
   with static asserts, for the board and the host: hold = depth packets + burst + 2, so the credit depth
   is `TX_DEPTH_PKTS` = 25 - 4 - 2 = 19 packets (13338 words iq8, 6669 w32; TXAK's depth), the host sends
-  at most `TX_BURST` = 4 packets back to back, and the two are the packet the window's end splits and the one
+  at most `TX_BURST` = 4 packets back to back, and the two are the packet the range's end splits and the one
   being placed. At the worst moment the 19 packets wait for the next flip while a burst arrives. (With the
-  first pool of 34 the numbers were hold 16, depth 10 packets = 7020 words: a cap of 12 refused the first window's
+  first pool of 34 the numbers were hold 16, depth 10 packets = 7020 words: a cap of 12 refused the first range's
   packets of a burst, a burst of 14 with 10 waiting needed 26.) More buffers
   (a bigger pool) raise the hold and with it the depth. A refused start (BUSY, no resource) changes nothing of
   the last run.
 - **Flip to status delay** (`tx net`): the figures are the run's own. The status thread starts them over when
   `run_gen` rises (a started run) and counts only a flip stamp that lies between the run's start and now, so a
   stamp left by the last run (19.8 s at most, once) is no longer read.
-- **Verify, wrong words.** The report names what the wrong words look like: how many are the window's previous
-  content (not written yet), how many per 512 words of the window, and the first two (index, place in the
-  window, what the bank had, what the tone says). The verify runs only in a turn the poll has no work for and
+- **Verify, wrong words.** The report names what the wrong words look like: how many are the range's previous
+  content (not written yet), how many per 512 words of the range, and the first two (index, place in the
+  range, what the bank had, what the tone says). The verify runs only in a turn the poll has no work for and
   with the ring empty, 16 words a turn.
 - **Arming belongs to one subscriber.** `tx arm <minutes>` is refused without a subscriber, and arms (under the
   control lock: a takeover cannot come between) the subscriber there is, printing its address, port and MAC. A
@@ -93,9 +93,9 @@ machine, no Zephyr), `src/tx_filter.h` (the hook's filter, no Zephyr; both are t
   default (PIE when built) falls back to fast and says it did. `tx tone` and the verify of a net run set the
   tone tables and start under one lock (`tx_tone_lock()`), and the report buffers are cleared at boot.
 - **Engine start** (`tx_prestart()`). With source net the engine does not start with the run: the stream
-  thread takes the first packets untimed into the first window and starts the engine when that window is
+  thread takes the first packets untimed into the first range and starts the engine when that range is
   complete, or 2 ms after the first packet, whichever is first; with no packet for 150 ms the run ends
-  (the deadman would at 200 ms). Statuses go out meanwhile (not RUNNING; the credit is the window's end).
+  (the deadman would at 200 ms). Statuses go out meanwhile (not RUNNING; the credit is the range's end).
 - **RAM** (groups of the TCM, `scripts/tcm_groups.py`). Before the PSRAM step: group 0 129,400 of 131,072 B
   (libc arena 1,664 B), group 3 109,248 B (1,264 B free below the ROM boot stack), PSRAM off, LP RAM 36 B.
   After: group 0 130,552 B (arena 512 B), group 3 110,288 B (224 B free), PSRAM 16,256 B of stacks plus the
@@ -151,7 +151,7 @@ machine, no Zephyr), `src/tx_filter.h` (the hook's filter, no Zephyr; both are t
   - *Freed internal RAM*: 13.9 KB net in group 3 (the stacks, 16.2 KB + 2 KB, less 2 KB of `st`, 0.5 KB of
     `tx_thread` and 1.9 KB of the library's gain table, which moved there from group 0 to make room for the PSRAM
     driver's code and data: 5.9 KB). Group 0 also lost 1.9 KB of network tables (`CONFIG_NET_MAX_ROUTES` and the
-    neighbour, connection and context counts) and 512 B of log buffer. The nine buffers it bought (43
+    neighbor, connection and context counts) and 512 B of log buffer. The nine buffers it bought (43
     instead of 34, 14,976 B) raised the hold from 16 to 25 and the credit depth from 10 to 19 packets.
   - *Boot-only code in flash* (2026-11-29; `CONFIG_ESP32S31_INIT_CODE_IN_FLASH` and
     `CONFIG_ESP32S31_LOG_CODE_IN_FLASH` of the fork's `soc/espressif/esp32s31/default.ld`, both on in `prj.conf`):

@@ -14,7 +14,7 @@ This log holds the measurements behind [Tuning](../radio/tuning.md): lock limits
 | LO on air through the divider | ESP32-S3 | 1817 to 2793 MHz | M | [VCO window](#vco-window-and-lock-limits-bench-2026-10-09) |
 | PLL locks on air | ESP32-C6 | 2128 to at least 2856 MHz | M | [VCO window](#vco-window-and-lock-limits-bench-2026-10-09) |
 | LO on air through the divider | ESP32-C6 | 1774 to at least 2856 MHz | M | [VCO window](#vco-window-and-lock-limits-bench-2026-10-09) |
-| Lock windows | ESP32-C5 | 2140 to 2716 and 4734 to 5900 MHz | M | [C5 windows](#esp32-c5-lock-windows) |
+| Lock windows | ESP32-C5 | 2140 to 2716 and 4734 to 5900 MHz | M | [C5 windows](#esp32-c5-lock-windows) | <!-- term-ok -->
 | Carrier below 2400 MHz | ESP32-C5 | 2150 to 2400 MHz | M | [C5 low edge](#esp32-c5-low-edge-carrier-2026-12-04) |
 | Retune time | ESP32-S3 | 3161 us on the grid, 3784 to 3804 us off it | M | [Retune time](#retune-time-2026-10-14) |
 | Scan LO ranges | S3, S31, C6 | 1840 to 2780, 2205 to 2870 and 1800 to 2890 MHz | M | [Scan](#scan-ranges-and-retunes-2026-11-10) |
@@ -34,7 +34,7 @@ Setup: one chip each of the ESP32-S3 and the ESP32-C6; the sources do not name t
 
 | PLL MHz | Code | Reg 12 |
 |---|---|---|
-| 2170 to 2192 | 383 | 0x04 (below the window) |
+| 2170 to 2192 | 383 | 0x04 (below the window) | <!-- term-ok -->
 | 2193 | 383 | 0x00 |
 | 2210 | 371 | 0x00 |
 | 2300 | 293 | 0x00 |
@@ -44,7 +44,7 @@ Setup: one chip each of the ESP32-S3 and the ESP32-C6; the sources do not name t
 | 2700 | 34 | 0x02 |
 | 2750 | 9 | 0x02 |
 | 2780, 2781 | 0 | 0x02 |
-| 2782 and up | 0 | 0x0a (above the window) |
+| 2782 and up | 0 | 0x0a (above the window) | <!-- term-ok -->
 
 | Limit | Range |
 |---|---|
@@ -57,7 +57,7 @@ Setup: one chip each of the ESP32-S3 and the ESP32-C6; the sources do not name t
 
 | PLL MHz | Code | Reg 12 |
 |---|---|---|
-| 2110 to 2138 | 351 | 0x05 (below the window) |
+| 2110 to 2138 | 351 | 0x05 (below the window) | <!-- term-ok -->
 | 2140 | 351 | 0x01 |
 | 2412 | 189 (187 in another run) | 0x00 |
 | 2413 | 187 | |
@@ -67,7 +67,7 @@ Setup: one chip each of the ESP32-S3 and the ESP32-C6; the sources do not name t
 | 2884 | 3 | 0x02 |
 | 2888 to 2900 | erratic: 324, 430, 337, 321 | 0x09 |
 | 2904 | 0 | 0x02 |
-| 2908 and up | 0 | 0x0a (above the window) |
+| 2908 and up | 0 | 0x0a (above the window) | <!-- term-ok -->
 
 | Limit | Range |
 |---|---|
@@ -80,15 +80,15 @@ The code 430, seen in the erratic band 2888 to 2900 MHz, shows that all 9 bits o
 
 Reading the run:
 
-- Below the window the calibration pins the code at its maximum, above it at 0. Repeated calibrations at one frequency land a few codes apart.
-- The window sits about 12 MHz inside the lock limits, so `-ERANGE` errs on the safe side.
+- Below the window the calibration pins the code at its maximum, above it at 0. Repeated calibrations at one frequency land a few codes apart. <!-- term-ok -->
+- The window sits about 12 MHz inside the lock limits, so `-ERANGE` errs on the safe side. <!-- term-ok -->
 - The limits are the same with and without the divider, so they are VCO limits. They are untested over temperature.
 - `0x62:12[1]` is set from about 2700 MHz up on both chips, and `0x62:12[0]` below about 2412 MHz on the C6. Their meaning is unknown.
 - The fields are RFPLL_R12 on the register pages ([ESP32-S3 registers](registers-esp32s3.md#register-rfpll_r12-0x6212), [ESP32-C6 registers](registers-esp32c6.md#register-rfpll_r12-0x6212)).
 
 ## ESP32-C5 lock windows
 
-The C5 has no lock flag. The library compares the tuned LO with a table of windows measured on the bench; the sources give no date.
+The C5 has no lock flag. The library compares the tuned LO with a table of lock windows measured on the bench; the sources give no date.
 
 | Path | Locks | Note |
 |---|---|---|

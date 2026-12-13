@@ -39,7 +39,7 @@ The C6's gapless receive and its burst gating by the IQ estimator are in [Gaples
 Each channel of the P4's filterbank has a detector. The survey assembler turns the detectors' openings into bursts. The bank's channels and rates per mode are in [pcap](../../apps/pcap/README.rst).
 
 - **Bursts.** Each channel's opening becomes a burst: the detector's frames, with a short gap zero filled so that every sample keeps its time.
-- **Holes.** A hole of two windows or more in the C6's stream ends every open burst there. A channel held open over it would otherwise fill its burst with zeros.
+- **Holes.** A hole of two intervals or more in the C6's stream ends every open burst there. A channel held open over it would otherwise fill its burst with zeros.
 - **Wideband bursts.** A signal that opens six or more adjacent channels at once is kept as one wideband burst without samples: its span, duration and power. The C6's width records join into wideband runs.
 - **Discards.** Bursts that never got loud after a hole go back unseen.
 
@@ -52,7 +52,7 @@ Each channel of the P4's filterbank has a detector. The survey assembler turns t
 
 The channel mode's detector watches one channel's power in blocks of 16 samples.
 
-- **Rule.** The power of each block is compared with a floor learnt from the quietest of the first blocks and following the quiet ones. A burst has 64 samples of pre-roll and closes after 6 quiet blocks.
+- **Rule.** The power of each block is compared with a floor learned from the quietest of the first blocks and following the quiet ones. A burst has 64 samples of pre-roll and closes after 6 quiet blocks.
 - **Minimum.** A burst with fewer than 3 loud blocks goes back unseen. The receiver's noise made thousands of one-block blips a second, and nothing of interest is that short.
 - **Cost.** Whole blocks go at once from the 8-bit items, with the power summed in integers. That is much cheaper than sample by sample, which left the decoders too little CPU and let the pool run dry ([Results](#results)).
 
@@ -109,13 +109,13 @@ A burst reaches the Bluetooth LE decoder only when it passes these gates:
 
 The decoder uses the PHY of [IEEE 802.15.4](ieee802154.md) on a channel of the grid (2405 + 5 n MHz), for bursts of 300 to 4500 us.
 
-- **From the bank.** At 4 MS/s it decodes from a bin. The channels between two bins, odd MHz with an even center, come from the two neighbours combined. Checked with a tone between two bins and with frames through the bank: 6 of 6 combined, 0 of 6 from either bin alone (M).
+- **From the bank.** At 4 MS/s it decodes from a bin. The channels between two bins, odd MHz with an even center, come from the two neighbors combined. Checked with a tone between two bins and with frames through the bank: 6 of 6 combined, 0 of 6 from either bin alone (M).
 - **At 2 MS/s.** The channel mode's 2 MS/s are read at 4 MS/s with every other sample interpolated. Simulated from the C6's 40-input boxcar at any offset to the chips, the PHY decodes that down to 6 dB as from 4 MS/s, D (simulated).
 - **Carrier offset.** There it comes from the phase over the frame less what its decoded chips turn. It is within 1 kHz (M), where the usual estimate misses by tens of kHz on boxcar samples.
 
 :::{dropdown} Combining two bins and reading at 2 MS/s
 - The decoder is `src/dec_wpan.c`, the PHY `lib/ieee802154/ieee154_phy.c` with receiver instances.
-- Two neighbours combine as `z[m] = y_k[m] (-j)^m + y_(k+1)[m] j^m`, with m the absolute frame index: the bank keeps absolute phase (`zsdr_pfb.h`).
+- Two neighbors combine as `z[m] = y_k[m] (-j)^m + y_(k+1)[m] j^m`, with m the absolute frame index: the bank keeps absolute phase (`zsdr_pfb.h`).
 - The interpolated sample is the cubic midpoint `(9 (x[m] + x[m+1]) - x[m-1] - x[m+2]) / 16`.
 - The carrier offset uses O-QPSK as MSK: chip j turns the phase by (-1)^(j+1) c[j] c[j-1] times 90 degrees. The usual estimate is the squared phase step a chip.
 :::
@@ -171,7 +171,7 @@ How the host tool merges the records of several channels of one stream is in the
 
 ## Limits
 
-- Width sorting is off at 40 MS/s. On the bench it found few wide windows (M, [bench notes](../apps/pcap-internals.md#detector-bench-notes)), and since the link was not the limit it could not lower the threshold the CPU holds.
+- Width sorting is off at 40 MS/s. On the bench it found few wide intervals (M, [bench notes](../apps/pcap-internals.md#detector-bench-notes)), and since the link was not the limit it could not lower the threshold the CPU holds.
 - The survey keeps too little of an 802.15.4 frame to decode it ([802.15.4 preamble sightings](#802154-preamble-sightings)).
 
 ## Results

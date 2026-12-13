@@ -19,7 +19,7 @@ risks. Design only, not built or measured.
 
 N boards in a ring: the TX bus of each node goes to the RX bus of the next, the last node closes
 the ring to the first. A full-duplex MAC treats TX and RX as two independent buses, so nothing
-needs both directions on one cable to reach the same neighbour, and the one GMAC per chip is
+needs both directions on one cable to reach the same neighbor, and the one GMAC per chip is
 enough. Design only, like the rest of this page.
 
 ```mermaid
@@ -44,7 +44,7 @@ flowchart LR
   two MACs (below).
 - **Wiring between CoreBoards.** With the same pin map on every node (TX on the odd J2 pins 13 to
   21, RX on the even pins 14 to 22, as board A of setup A), the odd pins of one board go to the
-  even pins of the next. Each J2 then has two neighbours, so this is single jumper wires, not a
+  even pins of the next. Each J2 then has two neighbors, so this is single jumper wires, not a
   1:1 ribbon.
 
 ### Forwarding
@@ -69,12 +69,12 @@ The DWC GMAC has no switch or cut-through; forwarding is software.
 
 With link rate C:
 
-- **Neighbour traffic** (a processing pipeline: node k sends to node k+1) gets C on every hop
+- **Neighbor traffic** (a processing pipeline: node k sends to node k+1) gets C on every hop
   (just under C, see the crystals above).
   This is what the ring is good at.
 - **Uniform traffic** (every node to every other) takes N/2 hops on average: the ring carries 2C
   in total, about 2C/N per node.
-- The upstream neighbour is N-1 hops away.
+- The upstream neighbor is N-1 hops away.
 
 ### Limits
 

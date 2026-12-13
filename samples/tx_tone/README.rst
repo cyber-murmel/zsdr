@@ -31,7 +31,7 @@ Overview
 
    The band rules: the 2.4 GHz ISM band is 2400 to 2483.5 MHz. There, unlicensed devices may
    transmit within the power limits of the country (in the EU EN 300 328, in the US FCC part
-   15.247). Outside it, and in the amateur band 2400 to 2450 MHz without a licence, transmitting
+   15.247). Outside it, and in the amateur band 2400 to 2450 MHz without a license, transmitting
    is not allowed. The default LO is 2440 MHz; leave it in the ISM band.
 
 ``main()`` starts the radio and tunes it. When ``CONFIG_TX_TONE_ENABLE`` is set, it then transmits

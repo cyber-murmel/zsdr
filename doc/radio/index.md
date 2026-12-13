@@ -23,7 +23,7 @@ antenna on transmit. You learn which chips receive, which transmit and which fre
 | ESP32-C6 | yes | yes | 1774 to at least 2856 MHz (M) | [Tuning](tuning.md) |
 | ESP32-C5 | yes | yes | 2140 to 2716 and 4734 to 5900 MHz (M) | [Tuning](tuning.md) |
 | ESP32-S31 | yes | yes | 2200 to about 2900 MHz (S) | [Tuning](tuning.md) |
-| ESP32 (classic) | yes | no | not measured | [Radio concepts](concepts.md#chip-lineup) |
+| ESP32 | yes | no | not measured | [Radio concepts](concepts.md#chip-lineup) |
 
 ## This part
 

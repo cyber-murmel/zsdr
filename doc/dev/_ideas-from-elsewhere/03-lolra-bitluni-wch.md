@@ -2,9 +2,9 @@
 
 Source: https://github.com/cnlohr/lolra (a 1-bit DMA bitstream LoRa transmitter).
 
-**Licence.** lolra's RF files carry cnlohr's own licence (MIT-like with an AI restriction). Take
+**License.** lolra's RF files carry cnlohr's own license (MIT-like with an AI restriction). Take
 the ideas only and copy none of that code. `LoRa-SDR-Code.h` and `lorawan_simple.h` are marked MIT,
-and the first derives from myriadrf/LoRa-SDR (check that licence before importing).
+and the first derives from myriadrf/LoRa-SDR (check that license before importing).
 
 **Verdict.** Two things, both on the TX side. Its receive side (ADC undersampling and Goertzel per
 station) has nothing the repo lacks.
@@ -30,7 +30,7 @@ a data-dependent edge count, so skew becomes noise in the channel. A pin pair ca
 both. The hard limiter's cost is odd harmonics of the alias that fold to known frequencies (859.5
 and 876.7 MHz around 868.1 at 80 Mb/s); pick the bit rate so they miss the filter. A SAW or
 helical filter is needed either way. At 868 MHz the image is about -20 dBm before pad edge-rate
-loss, likely another 10 to 20 dB lower (not modelled).
+loss, likely another 10 to 20 dB lower (not modeled).
 
 **Real-time generator.** A 32-bit NCO at word rate: per output word `acc += step; word =
 lut[acc >> 24]`, where `lut[p]` holds the 32 bits of `sin(p + 2 pi f_a n / fs) > 0`. Modulation
@@ -115,7 +115,7 @@ AES-128. The CH572 adds BLE 5.0 broadcaster and peripheral roles.
 
 - **Documentation.** The datasheet gives only base addresses: radio DMA 0x4000C000, BB 0x4000C100,
   LLE 0x4000C200, RFEND 0x4000D000 (not in the datasheet). The vendor library `libCH57xRF.a` is
-  closed but not stripped, so the globals are named. Its licence restricts use to WCH parts, so an
+  closed but not stripped, so the globals are named. Its license restricts use to WCH parts, so an
   open driver avoids redistributing it.
 - **Frequency.** The kHz path programs RFEND+0x44 directly: an integer N of a 64 MHz reference and
   an 18-bit fraction, so the step is 64 MHz / 2^18 = 244 Hz. In RX the library subtracts 1 or 2 MHz,
@@ -132,7 +132,7 @@ AES-128. The CH572 adds BLE 5.0 broadcaster and peripheral roles.
   packet front end for nRF24-style and BLE advertising traffic. Not a wideband receiver.
 - **Open questions for a bench:** PLL range outside the band, retune time, a live RSSI register,
   any ADC readout, on-air compatibility with nRF24L01+.
-- **Update.** An early prototype (`cnlohr/ch570_inram_advertiser`, no licence file) adds three
+- **Update.** An early prototype (`cnlohr/ch570_inram_advertiser`, no license file) adds three
   test-source points: reload the whole program into SRAM over the debug port, whitening off (BB
   CTRL_CFG bit 6) turns packets into known 1 Mb/s FSK patterns, and TX power is BB CTRL_TX[30:24].
 

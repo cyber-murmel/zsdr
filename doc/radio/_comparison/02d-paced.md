@@ -35,6 +35,6 @@ A {term}`paced stream` is one where the CPU moves each sample through registers.
 **ESP32-S31**
 
 - Transmit: `zsdr_tx_paced` reaches rate times interpolation up to 1 MHz per word, and 2 MHz with the SMP block path (S). It runs 250 kS/s x 4 exact for 1 s (M). A tight loop gives 2 MS/s exact, and 5 MS/s with a few late writes (M).
-- Transmit: the block path was tested at 500 kS/s x 4 and 250 kS/s x 8 (M). The MicroPython paced buffer drives the DAC up to 1 MHz / 187 kS/s (D) [Paced streams](../../samples/paced.md).
+- Transmit: the block path was tested at 500 kS/s x 4 and 250 kS/s x 8 (M). The MicroPython paced buffer drives the DAC up to 1 MHz per word, and 2 MHz with the SMP block path (D) [Paced streams](../../samples/paced.md).
 
 :::

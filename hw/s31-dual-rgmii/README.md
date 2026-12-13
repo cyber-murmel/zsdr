@@ -90,7 +90,7 @@ MDD, C52140426. It is a clone with no timing data: prefer a Nexperia or TI origi
 The delay budget (Nexperia 74LVC1G34, 3.0 to 3.6 V: 0.5 ns minimum, 2.0 typical, 4.1 maximum):
 
 - At 125 MHz RGMII wants the RX clock 1.0 to 2.6 ns after the data. A buffer meets that for a
-  typical part only; the spread covers more than the window.
+  typical part only; the spread covers more than the window. <!-- term-ok -->
 - At 62.5 MHz the clock wants about 4 ns, plus or minus 2: one or two buffers are fine.
 - A meander is the alternative: about 6.5 to 7 ps/mm on FR4, so 1.5 to 2 ns is about 250 to
   300 mm of trace.
@@ -127,13 +127,13 @@ The delay budget (Nexperia 74LVC1G34, 3.0 to 3.6 V: 0.5 ns minimum, 2.0 typical,
 4. Run the MAC at a 62.5 MHz clock and 500 Mbit/s (planned, needs the driver change), count
    frames and the CRC and alignment errors of the driver (they point at RGMII timing). Look at TXC and a data line at the receiving
    module with a scope: the clock edge belongs in the middle of the data eye.
-5. Move to 125 MHz. If the window is missed, fit the bypass and meander, or change the series
+5. Move to 125 MHz. If the window is missed, fit the bypass and meander, or change the series <!-- term-ok -->
    resistors.
 6. Run `tests/bench/ptp_chain` between the two modules; the PPS output is IO2 on the `JX03` headers.
 
 ## Open issues
 
-- **Timing.** The buffer delay has a 0.5 to 4.1 ns spread against a 1.6 ns window at 125 MHz.
+- **Timing.** The buffer delay has a 0.5 to 4.1 ns spread against a 1.6 ns window at 125 MHz. <!-- term-ok -->
   Whether the S31 GMAC adds its own clock delay in RGMII mode was not checked. 62.5 MHz is the
   fallback.
 - **Pad voltage.** The module pads run at 3.3 V; RGMII is specified at 2.5 V and 1.8 V. The

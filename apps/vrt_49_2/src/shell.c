@@ -10,7 +10,7 @@
  *   vrt mtu [bytes]          the IP packet size the receive stream may use
  * and, with CONFIG_APP_VRT_RX80 (the 80 MS/s mode):
  *   vrt refuse N             a test: the next N starts of the ring at 80 MS/s are refused without trying
- *   vrt edge 0|1|2           diagnosis only: 80 MS/s takes the synchroniser edge 1 (falling) or 2 (rising) without the test
+ *   vrt edge 0|1|2           diagnosis only: 80 MS/s takes the synchronizer edge 1 (falling) or 2 (rising) without the test
  *                            (the check of the run drops an edge it finds wrong, and the starts look for the clean one again)
  *   vrt level 0|1            diagnosis only: log the level of the first node's nibbles at every 80 MS/s start
  *   vrt lsb auto|2..6        the window of the 80 MS/s items: pinned to bits [N+3:N] of the 10, or auto (the policy: fixed for the AGC,

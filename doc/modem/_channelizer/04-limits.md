@@ -12,7 +12,7 @@
 Open points: capture rates on the air, the remaining overrun source, the decimator bank's budget, mixed grids, the C5, and the PHY's own energy detection as a cheaper wideband gate. The design history behind these limits is in the [design note log](../../dev/channelizer-measurements.md#design-note-2026-10-15).
 
 :::{dropdown} Sizes at design time
-These values are arithmetic from the design note, at 16-bit I/Q (4 bytes per complex sample). They become final once the detector window and filter are chosen. The full table is in the [log](../../dev/channelizer-measurements.md#sizing-and-timing).
+These values are arithmetic from the design note, at 16-bit I/Q (4 bytes per complex sample). They become final once the detector span (how much time it looks at) and filter are chosen. The full table is in the [log](../../dev/channelizer-measurements.md#sizing-and-timing).
 
 - The lookback is 64 us plus the filter length, and the hang time is 250 us, which covers a reply after the gap.
 - The per-channel rate of the BLE grid is 4 MS/s (2 MHz spacing, oversample 2).

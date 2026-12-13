@@ -75,7 +75,7 @@ uart:~$ net ping <address>
 
 ### Wi-Fi and the SDR: coex
 
-`coex` is `wifitest`'s commands plus the SDR in the windows of Wi-Fi's sleep
+`coex` is `wifitest`'s commands plus the SDR in the intervals of Wi-Fi's sleep
 ([Coexistence](../../radio/coexistence.md)). It needs `wifi` and `sdr`, which together
 want about 43 KB of internal RAM: `sdr` loads into bank 2 (`BANK2`), so the ring runs on
 banks 0 and 1 and there are no snapshots ([multiapp internals](../multiapp-internals.md)). `wifi` has no
@@ -92,8 +92,8 @@ uart:~$ coex chan
 uart:~$ net ping <gateway>
 ```
 
-- `coex sdr` runs the window loop on CPU 1: claim, a ring to the deadline, release. It prints the windows, the SDR's duty, the ring runs that ended at
-  the window against failures, and the gaps the sink counted inside runs.
+- `coex sdr` runs the window loop on CPU 1: claim, a ring to the deadline, release. It prints the windows, the SDR's duty, the ring runs that ended at <!-- term-ok -->
+  the window against failures, and the gaps the sink counted inside runs. <!-- term-ok -->
 - Without power save (`coex ps none`) Wi-Fi never sleeps and every claim times out with
   `-EBUSY`.
 - The other boots are unchanged: without `wifi`, `zsdr_init()` keeps a standing claim, so
@@ -118,7 +118,7 @@ uart:~$ espnow window 20 100          # awake 20 ms of every 100 ms, for receivi
 
 - Both boards must be on the same channel; the peer is on the current one.
 - In `coex`, receiving needs the wake window while `coex ps` is `min` or `max`, and the
-  SDR's ring windows then fall between the wake windows.
+  SDR's ring windows then fall between the wake windows. <!-- term-ok -->
 
 <!-- nav-start -->
 Previous: [Hot-swapping a stage and apps as files](hot-swap-and-files.md) · Up: [multiapp reference](index.md) · Next: [Adding an app](adding-an-app.md)

@@ -6,7 +6,7 @@ One SVG per chip (ESP32-S3, ESP32-C6, ESP32-C5, ESP32-S31, ESP32), drawn like a
 textbook transceiver: the antenna and T/R switch on the left, the receive chain
 along the top (left to right), the shared LO in the middle, the transmit chain
 along the bottom (right to left). Labels are red for receive, blue for
-transmit, green for shared parts. Each block has a grey box with the registers
+transmit, green for shared parts. Each block has a gray box with the registers
 that influence it (name, analog I2C block:reg [bits] or peripheral address
 [bits], effect) and, in purple, the zsdr call that drives it. Blocks with no
 known register are dashed.
@@ -36,13 +36,13 @@ HERE = Path(__file__).resolve().parent
 
 RX, TX, SH = "rx", "tx", "shared"
 
-# Rows shared by all chips: receive I, Q and centre line; LO line and its
-# feedback; transmit I, Q and centre line.
+# Rows shared by all chips: receive I, Q and center line; LO line and its
+# feedback; transmit I, Q and center line.
 YI, YQ, YM = 270, 370, 320
 YL, YF = 510, 590
 TI, TQ, TM = 720, 820, 770
 
-# Blocks: id, kind, centre, path (colour), label. Options: dashed (no register
+# Blocks: id, kind, center, path (color), label. Options: dashed (no register
 # known), lab (label place: above, below, left, right or (dx, dy, anchor)),
 # text (text inside), dir (amplifier points r, l, u or d), var (variable gain
 # arrow), lp (low-pass waves), w and h (size), ports (named ports as offsets).
@@ -454,7 +454,7 @@ ESP32C6 = {
         {"b": "cap", "at": "t", "box": (862, 140),
          "lines": ["DUMP_CTRL_REG 0x600a9004",
                    "[31] RUN [19] TRIGGER [18] DONE",
-                   "[15] 40 MS/s (code; doc: 80 only)"],
+                   "[15] 40 MS/s (gapless ring, M)"],
          "api": "zsdr_rx_capture()"},
         {"b": "rxmem", "at": "t", "box": (1016, 66),
          "lines": ["HP_SYSTEM_SRAM_USAGE_CONF_REG",
@@ -967,7 +967,7 @@ class Canvas:
         self.add(f'<text {" ".join(attrs)}>{escape(s)}</text>')
 
     def lines(self, x, y, lines, size, fill, anchor="middle"):
-        """Lines centred vertically on y."""
+        """Lines centered vertically on y."""
         lh = size + 3
         top = y - (len(lines) - 1) * lh / 2 + size * 0.35
         for i, s in enumerate(lines):
@@ -1074,7 +1074,7 @@ def rect(cv, x, y, w, h, dashed=False):
 
 
 def wave(cv, x, y, half=11):
-    """One period of a sine, centred on (x, y)."""
+    """One period of a sine, centered on (x, y)."""
     cv.add(f'<path d="M{num(x - half)},{num(y)} Q{num(x - half / 2)},{num(y - 9)} '
            f'{num(x)},{num(y)} T{num(x + half)},{num(y)}" fill="none" '
            f'stroke="{INK}" stroke-width="1.1"/>')
@@ -1256,7 +1256,7 @@ def box_size(lines, api=None):
 
 
 def text_box(cv, x, y, lines, api=None):
-    """A grey register box with its top left corner at (x, y)."""
+    """A gray register box with its top left corner at (x, y)."""
     w, h = box_size(lines, api)
     cv.add(f'<rect x="{num(x)}" y="{num(y)}" width="{num(w)}" height="{num(h)}" rx="3" '
            f'fill="{REG_FILL}" stroke="{REG_STROKE}" stroke-width="1"/>')

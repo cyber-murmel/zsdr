@@ -396,7 +396,7 @@ config ZSDR_DIAG16_WIDE4
 	help
 	  zsdr_diag16_cfg.wide4: the bus at 80 MS/s as one byte per sample, I[lsb+3:lsb] in the
 	  high nibble and Q[lsb+3:lsb] in the low one, 80 MB/s, with no gap. Two of the 16 pads carry
-	  each bit, through the GPIO input synchronisers, into PARLIO at 40 MHz. Of the synchroniser's
+	  each bit, through the GPIO input synchronizers, into PARLIO at 40 MHz. Of the synchronizer's
 	  two clock edges one is clean after each boot: a start looks for it with dump engine bursts
 	  (zsdr_s31_diag_burst()), which in the half duplex layout land in group 2 while the test's
 	  stream goes to a buffer of 14 KiB in the receive mode's data (group 1). Elsewhere the burst
@@ -825,7 +825,7 @@ config ZSDR_CALSTORE
 	depends on SETTINGS
 	help
 	  zsdr_cal_load(), zsdr_cal_save() and zsdr_cal_clear() keep
-	  the crystal correction under the settings key "esp_sdr/cal", and
+	  the crystal correction under the settings key "zsdr/cal", and
 	  zsdr_init() applies the stored one before it first tunes. The
 	  app chooses the settings backend: lib/app_common/calstore.conf and
 	  calstore.overlay set up the file backend on a FAT volume in

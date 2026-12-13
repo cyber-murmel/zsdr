@@ -57,11 +57,11 @@ The S3's FE_TX_CTRL_REG also holds the transmit gain index and the base index, s
 
 ## ESP32-C6 receive rate sources
 
-The sources disagree on whether the C6 can receive below 80 MS/s.
+The C6 receives at 80 MS/s, or at 40 MS/s in the gapless ring only.
 
-- The C6 register page says DUMP_CTRL_REG has no rate field, unlike the S3's. Receive runs at 80 MS/s only, and the rate list in `include/zsdr/zsdr.h` says the same.
+- The C6 register page says DUMP_CTRL_REG has no rate field, unlike the S3's. The rate list in `include/zsdr/zsdr.h` gives 80 MS/s for snapshots, and snapshots stay at 80 MS/s (`lib/zsdr/src/zsdr_rx.c`).
 - The comment on `DUMP_CTRL_40MSPS` in `lib/zsdr/src/zsdr_priv.h` says the S3's rate bit 15 works on the C6 too. The ring index advanced 2003 samples in 8000 CPU cycles against 4005 without it (bench 2026-10-27), and bit 16 gave 1335 (26.7 MS/s).
-- The gapless ring's half rate uses bit 15 (`lib/zsdr/src/zsdr_gapless.c`). The C6 diagram marks the bit "(code; doc: 80 only)".
+- The gapless ring's half rate (`ZSDR_GAPLESS_F_HALF`) uses bit 15 (`lib/zsdr/src/zsdr_gapless.c`). The register page lacks the field.
 
 On the S3 the diagram abbreviates the bank field as `MAC_DUMP_USAGE`. The register page names it SENSITIVE_INTERNAL_SRAM_MAC_DUMP_USAGE.
 
@@ -74,7 +74,7 @@ Where the five diagrams differ:
 | ESP32-S3 | CKGEN_R0 0x65:0[4] | RFPLL_R12 0x62:12[3:2] | 0x67:4, 0x67:5 |
 | ESP32-C6 | RFPLL_R16 0x62:16[3] | RFPLL_R12 0x62:12[3:2] | 0x67:4, 0x67:5 |
 | ESP32-C5 | none | none; measured lock windows give `-ERANGE` outside 2150 to 2716 and 4734 to 5900 MHz | 0x67:6, 0x67:7 |
-| ESP32-S31 | none | 0x62:12[3:2]; lock window recovery below 2400 MHz | 0x67:4, 0x67:5 |
+| ESP32-S31 | none | 0x62:12[3:2]; lock window recovery below 2400 MHz; the flag gives the tuning `-ERANGE` | 0x67:4, 0x67:5 |
 | ESP32 | 0x65:0[4] | none: the PLL status is not mapped | 0x67:1, 0x67:2, seven bits |
 
 - The C5 tunes 2.4 and 5 GHz ([Tuning](../radio/tuning.md)). Its *decompile* entries are on the C6 register page, see [Chip notes](chips.md).

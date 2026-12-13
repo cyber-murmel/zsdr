@@ -64,8 +64,8 @@ and [Transmit](../../samples/transmit.md) describe the sample paths behind these
 the board's display (LVGL canvases filled by C helpers), placed as the export's layouts place
 them.
 
-- Colours: the board's (`modules/dusk.py`, derived in OkLab by `tools/dusk.py`). A waterfall
-  uses its heat scale, dark purple through orange to near white, whatever colour map the export
+- Colors: the board's (`modules/dusk.py`, derived in OkLab by `tools/dusk.py`). A waterfall
+  uses its heat scale, dark purple through orange to near white, whatever color map the export
   sets.
 - Waterfall grid: GRC's Grid switch (`enable_grid()`) gives a waterfall fine and coarse lines
   for frequency and time, spaced to suit the radio's real rate and the plot, and named on its
@@ -107,7 +107,7 @@ at a time; a scroll area does not scroll.
 
 | In the export | On the board |
 | --- | --- |
-| The rest of a Qt GUI export (`PyQt5`, `sip`, settings, styling) | accepted, does nothing. `QApplication.exec_()` runs the display until Ctrl-C (or the knob held for 1.5 s), which calls the export's own SIGINT handler; when the loop ends, the window closes as on a desktop (the export's `closeEvent()` stops the flowgraph) |
+| The rest of a Qt GUI export (`PyQt5`, `sip`, settings, styling) | accepted, does nothing. `QApplication.exec_()` runs the display until Ctrl-C (or the knob held for 1.5 s), which calls the export's own SIGINT handler; when the loop ends, the window closes as on a desktop (the export's `closeEvent()` stops the flowgraph) | <!-- term-ok -->
 | `signal`, `threading.Event`, `argparse`, `eng_notation`, `firdes`, `fft.window`, `pmt` | stand-ins for what every export imports |
 
 ### Packet and message blocks

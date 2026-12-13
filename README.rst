@@ -19,6 +19,13 @@ Ported from `ESPARGOS esp-sdr <https://github.com/ESPARGOS/esp-sdr>`__ and exten
 west manifest repository and a Zephyr module, laid out like
 `example-application <https://github.com/zephyrproject-rtos/example-application>`__.
 
+Prior work
+**********
+
+`ESPARGOS esp-sdr <https://github.com/ESPARGOS/esp-sdr>`__ and
+`h0m3us3r's eSpDR <https://github.com/h0m3us3r/eSpDR>`__ are the foundational prior work: they made
+the original discoveries and developments this project builds on.
+
 Safety
 ******
 
@@ -42,17 +49,17 @@ Spectrum etiquette
 Be a good neighbor in the spectrum:
 
 - Don't perform radiative tests.
-- For development you can connect two devices through coaxial cable with a 30 to 60 dB
+- For development you can connect two boards through coaxial cable with a 30 to 60 dB
   attenuator.
 
-Tainted devices
-===============
+Tainted boards
+==============
 
 The image may **permanently** alter the radios' analog characteristics:
 
-- Devices that ran any image from this project should be regarded as tainted.
-- This **disqualifies the device from any future use in certified products**.
-- It is recommended to mark any used devices in a visible way.
+- Boards that ran any image from this project should be regarded as tainted.
+- This **disqualifies the board from any future use in certified products**.
+- It is recommended to mark any used boards in a visible way.
 
 Getting started
 ***************
@@ -94,7 +101,7 @@ The ESP32-S3-DevKitC has the S3's rates.
 ======================  =====================================================  ===========================================
 Board (chip)            Receive: on chip / to the host                         Transmit: on chip / from the host
 ======================  =====================================================  ===========================================
-XIAO ESP32S3 (S3)       16 MS/s / 500 kS/s (USB)                               80 MS/s loop / 400 kS/s (USB)
+XIAO ESP32S3 (S3)       16 MS/s / 500 kS/s (8 bit, USB)                        80 MS/s loop / 400 kS/s (USB)
 XIAO ESP32C6 (C6)       80 MS/s burst gating / 250 kS/s (USB)                  250 kS/s paced / 125 kS/s (USB)
 ESP32-C5-Zero (C5)      40 MS/s / 250 kS/s (USB)                               80 MS/s loop / 125 kS/s (USB)
 S31 CoreBoard (S31)     80 MS/s / 80 MS/s (Ethernet)                           80 MS/s loop / 40 MS/s, marginal (Ethernet)
@@ -103,14 +110,14 @@ MCH2022 badge (ESP32)   snapshots only / 449.6 kS/s                            n
 WHY2025 badge (P4, C6)  80 MS/s burst gating / 2 MS/s (USB)                    250 kS/s paced / 250 kS/s
 ======================  =====================================================  ===========================================
 
-Every value is measured (M) except four. The datasheet or vendor states (S) these:
+Every value is measured (M) except five. The datasheet or vendor states (S) these:
 the C6's 250 kS/s to the host and 250 kS/s paced transmit. The same holds for the WHY2025 badge's
-250 kS/s paced and from the host. The grades are in the `Glossary <doc/glossary.md>`__.
+250 kS/s paced and from the host. Its 80 MS/s on the chip is the C6's, taken over. The grades are in the `Glossary <doc/glossary.md>`__.
 
 Which frequencies each chip tunes on air:
 
 .. figure:: doc/radio/tuning-range.svg
-   :alt: Bar chart of the LO range on air per chip: ESP32-S3 1817 to 2793 MHz, ESP32-C6 1774 to at least 2856 MHz, ESP32-C5 2140 to 2716 and 4734 to 5900 MHz, ESP32-S31 2200 to about 2900 MHz, ESP32 not measured
+   :alt: Bar chart of the LO range on air per chip: ESP32-S3 1817 to 2793 MHz, ESP32-C6 1774 to at least 2856 MHz, ESP32-C5 lock range 2140 to 2716 and 4734 to 5900 MHz, ESP32-S31 2200 to about 2900 MHz, ESP32 not measured
    :width: 100%
 
    Every chip with a known range covers 2.4 GHz; only the ESP32-C5 reaches 5.8 GHz (4734 to 5900 MHz).
@@ -123,7 +130,8 @@ Capabilities
 ============
 
 - **Tuning:** 100 to 6000 MHz in the API. The PLL locks over a smaller range per chip, and the call
-  returns ``-ERANGE`` about 12 MHz inside it (not on the ESP32). `Tuning <doc/radio/tuning.md>`__
+  returns ``-ERANGE`` about 12 MHz inside it on the S3 and at the C6's low end. The ESP32-C5 uses a
+  table 10 MHz inside at its low end, the S31 edges are not measured, the ESP32 never returns it. `Tuning <doc/radio/tuning.md>`__
 - **Gain:** AGC or a fixed index. `Gain <doc/radio/gain.md>`__
 - **Capture:** snapshots of 256 to 16380 samples through the analog low-pass filter, with optional
   CIC decimation. `Snapshots <doc/samples/snapshots.md>`__
@@ -195,27 +203,19 @@ Path          What
 Libraries
 =========
 
-.. list-table::
-   :header-rows: 1
-   :widths: 15 25 40 20
-
-   * - Library
-     - Kconfig
-     - What
-     - Guide
-   * - ``zsdr``
-     - ``CONFIG_ZSDR``
-     - The library: raw I/Q receive and transmit
-     - `The radio <doc/radio/index.md>`__, `Samples in and out <doc/samples/index.md>`__
-   * - ``ieee802154``
-     - ``CONFIG_ZSDR_IEEE802154``
-     - Software O-QPSK PHY and Zephyr radio driver
-     - `IEEE 802.15.4 <doc/modem/ieee802154.md>`__
-   * - ``zigbee``
-     - ``CONFIG_ZIGBEE_ZNP``
-     - Zigbee coordinator stack (MAC, NWK, APS, security) behind the Z-Stack ZNP protocol,
-       portable C
-     - `zstack <apps/zstack/README.rst>`__
+- ``zsdr`` (``CONFIG_ZSDR``): raw I/Q receive and transmit. `The radio <doc/radio/index.md>`__,
+  `Samples in and out <doc/samples/index.md>`__.
+- ``ieee802154`` (``CONFIG_ZSDR_IEEE802154``): software O-QPSK PHY and Zephyr radio driver.
+  `IEEE 802.15.4 <doc/modem/ieee802154.md>`__.
+- ``zigbee`` (``CONFIG_ZIGBEE_ZNP``): Zigbee coordinator stack with MAC, NWK, APS and security behind the
+  Z-Stack ZNP protocol, in portable C. `zstack <apps/zstack/README.rst>`__.
+- ``flrc`` (``CONFIG_ZSDR_FLRC``): soft FLRC and SX1280 GFSK framers. `FLRC <doc/apps/flrc.rst>`__.
+- ``gfsk`` (``CONFIG_ZSDR_GFSK``): software GFSK modem. `GFSK <doc/modem/gfsk.md>`__.
+- ``lora`` (``CONFIG_ZSDR_LORA``): soft LoRa receiver, the PHY core. `LoRa <doc/apps/lora.rst>`__.
+- ``sdrdsp`` (``CONFIG_ZSDR_SDRDSP``): generic int16 DSP of the soft radios. `Burst gating <doc/modem/burst-gating.md>`__.
+- ``bluetooth_le``: Bluetooth LE packet code vendored from Ubertooth. `ubertooth <doc/apps/ubertooth.rst>`__.
+- ``boot_select`` (``CONFIG_ZSDR_BOOT_SELECT``): MCUboot starts the image a flash sector asks for. `Multiapp <doc/apps/multiapp.rst>`__.
+- ``app_common``: what the apps share (DFU, watchdog, calibration store). `Apps <doc/apps/index.md>`__.
 
 API headers
 ===========
@@ -247,7 +247,7 @@ The smoke tier is each app's ``sample.yaml``.
 Boards
 ======
 
-Two boards live in ``boards/``; the others are Zephyr boards from the fork in ``modules/zephyr``
+Three boards live in ``boards/``; the others are Zephyr boards from the fork in ``modules/zephyr``
 (`Dependencies <doc/overview-dependencies.md>`__). Each chip's radio is described in `The radio <doc/radio/index.md>`__.
 
 .. list-table::
@@ -259,6 +259,9 @@ Two boards live in ``boards/``; the others are Zephyr boards from the fork in ``
      - Defined in
    * - ``waveshare/esp32c5_zero`` (Waveshare ESP32-C5-Zero)
      - ESP32-C5
+     - ``boards/``
+   * - ``lilygo/t3_s3_sx1280pa`` (LILYGO T3-S3 SX1280 PA)
+     - ESP32-S3
      - ``boards/``
    * - ``badgeteam/mch2022_rp2040`` (the MCH2022 badge's RP2040,
        `MCH2022 badge (RP2040 coprocessor) <boards/badgeteam/mch2022_rp2040/doc/index.rst>`__)

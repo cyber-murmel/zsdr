@@ -11,7 +11,7 @@ Part 4 turns the radio, the sample paths and the modems of the earlier parts int
 - Flash a release without building: [Web flasher](flasher.md).
 - Build, flash and update from source: [Building and flashing](build-and-flash.md); offsets are in [Flash layout](../dev/flash-layout.md).
 - Use gqrx or GNU Radio: [osmosdr](../../apps/osmosdr/README.rst).
-- Stream VITA 49.2 over Ethernet or USB: [vrt_49_2 on the ESP32-S31](../../apps/vrt_49_2/README.rst), [on the ESP32-S3](../../apps/vrt_49_2/doc/s3.rst).
+- Stream VITA 49.2 over Ethernet or USB: [vrt_49_2](../../apps/vrt_49_2/README.rst) (ESP32-S3 and ESP32-S31), [the ESP32-S3 part](../../apps/vrt_49_2/doc/s3.rst).
 - Run Python on the radio: [micropython](../../apps/micropython/README.rst), and [WHY2025 badge](why2025.md) from the stock image.
 - Recover from a broken update: [Test boot and revert](build-and-flash.md#test-boot-and-revert).
 - Read code to copy: [Code samples](#code-samples).
@@ -76,14 +76,14 @@ Each directory in `samples/` shows one API in a few hundred lines, written to be
 | wpan | {term}`standalone` | yes, m | yes | | | |
 | zstack | {term}`standalone` | | yes | | | |
 | multiapp | N/A | yes | | | yes | |
-| micropython | {term}`standalone` | yes, m | | yes | VIEWE | ESP32: MCH2022; P4: WHY2025 |
+| micropython | {term}`standalone` | yes, m | | yes | VIEWE, CoreBoard (multiapp) | ESP32: MCH2022; P4: WHY2025 |
 | mch2022_coproc | N/A | | | | | RP2040: MCH2022 |
 | fpga_demo | N/A | | | | | ESP32: MCH2022 |
 | c6_bootstrap | N/A | | | | | P4: EV board |
 
 - The WHY2025 badge's C6 builds `osmosdr serial` by default; on that badge `pcap` and `osmosdr` on the P4 use it as their radio.
 - `pcap` can also log without a host. The ESP32 of the MCH2022 badge takes snapshots only.
-- On the ESP32-S31, `micropython` runs on the VIEWE board's display.
+- On the ESP32-S31, `micropython` runs on the VIEWE board's display, and on the CoreBoard as an app of `multiapp` (no display).
 
 ## Test boot and revert
 

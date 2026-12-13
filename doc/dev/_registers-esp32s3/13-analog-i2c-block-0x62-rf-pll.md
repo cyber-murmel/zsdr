@@ -8,13 +8,13 @@ clamps to 0x1ff); a higher code means a lower VCO frequency.
 
 - After `set_rf_freq_offset()` the code is a manual one: `rfpll_cap_init_cal()`
   tries about 10 codes on either side of the calibrated one and keeps the average
-  of those that read in-window (*decompile* S3 `phy_rfpll.o`).
+  of those that read inside the VCO window (*decompile* S3 `phy_rfpll.o`).
 - The Wi-Fi PHY's temperature tracking (`rfpll_cap_track()`, after a change of 10
   temperature units by default) reruns `rfpll_cap_correct()`, so the code can move
   after a tune (*decompile* S3 `phy_track.o`).
 - Upstream esp-sdr does a manual 512-code search on the ESP32-S2 through the same
   fields (`0x62:1`, `0x62:2[4]`, `0x62:11[6]`, `0x62:0[7]`, and `0x62:12[3:2]` as
-  the window indication); it does not apply it to the S3 or the C6 (*upstream*
+  the VCO window indication); it does not apply it to the S3 or the C6 (*upstream*
   `modules/lib/esp-sdr/main/targets/esp32s2/pll.h:8-36`).
 
 #### Register RFPLL_R0 (0x62:0)
@@ -154,7 +154,7 @@ VCO window comparator and two unknown status bits
 | Field | (unknown) | RFPLL_VCO_WINDOW | RFPLL_R12_B1 | RFPLL_R12_B0 |
 | Init | 0x0 | 0x0 | 0 | 0 |
 
-**RFPLL_VCO_WINDOW** After calibration: 0 = the VCO inside its tuning window; 1 = target below the window (code pinned at its maximum); 2 = target above it (code 0). Live for the current code: the vendor's `rfpll_cap_correct()` moves the code in steps of 2, up while it reads 1 and down while it reads 2. `zsdr_set_freq()` and `zsdr_set_freq_offset()` return -ERANGE when it is not 0. Window (PLL): 2193 to 2781 MHz. (RO)
+**RFPLL_VCO_WINDOW** After calibration: 0 = the VCO inside its tuning window; 1 = target below the VCO window (code pinned at its maximum); 2 = target above it (code 0). Live for the current code: the vendor's `rfpll_cap_correct()` moves the code in steps of 2, up while it reads 1 and down while it reads 2. `zsdr_set_freq()` and `zsdr_set_freq_offset()` return -ERANGE when it is not 0. VCO window (PLL): 2193 to 2781 MHz. (RO)
 
 **RFPLL_R12_B1** Unknown; set from about 2700 MHz (PLL) up. (RO)
 

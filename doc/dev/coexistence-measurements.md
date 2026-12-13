@@ -92,7 +92,7 @@ The same bench as T1 to T4, station in `MIN` modem sleep, `coex sdr` taking snap
 
 Both ran on the DevKitC, the second with the XIAO.
 
-- Shared `phy` on the S3: `wifitest` pinged 300 of 300, the coex ring duty was 87 % idle, and pings were 150 of 150 during windows.
+- Shared `phy` on the S3: `wifitest` pinged 300 of 300, the coex ring duty was 87 % idle, and pings were 150 of 150 during ring spans.
 - `espnow` module: coex had 408 of 500 ACKed, and `espnowtest` 300 of 300 each way.
 
 ## In-place module soak, T6, 2026-11-24

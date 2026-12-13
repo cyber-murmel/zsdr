@@ -150,7 +150,7 @@ MicroPython's `zsdr.tx_start(..., repeat=True)` loops a buffer through this engi
 - It plays out of the TCM group below the bank while the CPU runs on, until `tx_stop()` or `count` samples.
 - The buffer is interpolated around the loop by a windowed sinc.
 - The rate is the highest of 80, 40 and 20 MS/s that is a whole multiple of the sample rate.
-- It must also hold the buffer in 32768 words: at most 409 pairs at 250 kS/s (D).
+- It must also hold the buffer in 32768 words: at most 409 samples at 250 kS/s (D).
 - `tx_scale()` refills it, a pause of some milliseconds.
 - The app's one LVGL draw buffer keeps the image below that group.
 

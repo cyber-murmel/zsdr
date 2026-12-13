@@ -662,3 +662,7 @@
 25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	"c_twin"	New app apps/flrc: rx start runs the Viterbi vector kernel self test; %s names which decoder runs in the stats line
 25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	"pie"	New app apps/flrc: rx start runs the Viterbi vector kernel self test; %s names which decoder runs in the stats line
 25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	"stats: fec_pie=%s selftest_bad=%u"	New app apps/flrc: rx start runs the Viterbi vector kernel self test; %s names which decoder runs in the stats line
+f24c9457	lib/zsdr	"esp_sdr"	Settings subtree and key renamed esp_sdr to zsdr (user decision 2026-12, stored calibrations are orphaned until v1.0)
+f24c9457	lib/zsdr	"esp_sdr/cal"	Settings subtree and key renamed esp_sdr to zsdr (user decision 2026-12, stored calibrations are orphaned until v1.0)
+f24c9457	lib/zsdr	"zsdr"	Settings subtree and key renamed esp_sdr to zsdr (user decision 2026-12, stored calibrations are orphaned until v1.0)
+f24c9457	lib/zsdr	"zsdr/cal"	Settings subtree and key renamed esp_sdr to zsdr (user decision 2026-12, stored calibrations are orphaned until v1.0)

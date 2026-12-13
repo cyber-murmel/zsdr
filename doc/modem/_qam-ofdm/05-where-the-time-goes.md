@@ -25,8 +25,8 @@ These changes cut the receiver's work. Each block below holds the mechanism.
 - **Phase tracking.** It uses the strongest subcarriers in the middle half of the band, and the payload loop is specialized for 16-QAM and 64-QAM.
 - **Vector payload decoder.** For 16-QAM and 64-QAM, four subcarriers per step go through the S3's vector unit. The float decisions took 46 us per symbol (M).
 - **Vector derotation.** One pass of the vector unit takes a payload symbol from the capture words to the FFT input, in 3 us instead of 17 us (M).
-- **Preamble search on both CPUs.** Each CPU scans half the window.
-- **Channel stage.** The estimate is turned for the window move instead of measuring the channel a second time.
+- **Preamble search on both CPUs.** Each CPU scans half the span.
+- **Channel stage.** The estimate is turned for the span move instead of measuring the channel a second time.
 
 Per payload symbol on one CPU the four stages now take 3, 11, 10 and 10 us (M). A frame's payload takes 1.6 ms on one CPU instead of 5.7, or 0.8 ms with both. The [log](../../dev/qam-ofdm-measurements.md#cost-per-symbol) has the table.
 
@@ -68,7 +68,7 @@ Per payload symbol on one CPU the four stages now take 3, 11, 10 and 10 us (M). 
 
 :::{dropdown} Preamble search on both CPUs
 - The coarse Schmidl-Cox scan takes every 4th sample, about 2000 steps of 70 to 150 cycles. Most of the cost is the float metric.
-- It is cut in half at the middle of the window.
+- It is cut in half at the middle of the span.
 - The second half runs on the other CPU's `link_rx2` thread through `ofdm_scan_async()`, a semaphore each way, 12 us to hand over. This CPU scans the first half meanwhile.
 - The search takes 0.82 ms instead of 1.12 ms, not 0.6: the fine scan, DC estimate and the halves' own cost stay.
 - `ofdm split 0|1` switches it.
@@ -77,7 +77,7 @@ Per payload symbol on one CPU the four stages now take 3, 11, 10 and 10 us (M). 
 :::
 
 :::{dropdown} Channel stage
-- The search lands on the preamble plateau's early edge. The window is then moved to the middle of the prefix, almost always by some samples.
+- The search lands on the preamble plateau's early edge. The span is then moved to the middle of the prefix, almost always by some samples.
 - A whole-sample move only turns subcarrier f by 2 pi f shift / N, and all of them by the carrier offset's turn. `equalizer()` therefore turns the estimate instead of measuring again.
 - The vector equalizer is rounded inline instead of by `lrintf()`.
 - Channel and header take 0.55 ms instead of 0.95 ms.
@@ -86,12 +86,12 @@ Per payload symbol on one CPU the four stages now take 3, 11, 10 and 10 us (M). 
 
 The frame assembly in `ofdm_frame.c` also lost its integer divisions per byte, and the CRC-32 uses a byte table now ([log](../../dev/qam-ofdm-measurements.md#cost-per-symbol)).
 
-### Frames of a whole window
+### Frames of a whole span
 
 The transmitter loop-transmits a frame gaplessly (M): the received period equals the frame, with correlation 0.98 between copies. One period anywhere therefore holds every sample once, rotated.
 
 - The receiver captures one frame plus a margin instead of two frames.
-- It reads a slot past the window's end one period earlier. It turns the slot by the carrier's phase over one period, which the window's overlap with itself measures.
+- It reads a slot past the span's end one period earlier. It turns the slot by the carrier's phase over one period, which the span's overlap with itself measures.
 - Frames grow from 8064 to 15984 samples, that is 106 data symbols and 53 424 bits at 64-QAM and 26 MHz.
 
 :::{dropdown} Names in the receiver

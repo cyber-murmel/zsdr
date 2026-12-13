@@ -74,7 +74,7 @@ How it works (`VrtLink` in `SoapyZsdr.cpp`, the packet words in `vrt_wire.h`):
   board's 4+4 bit mode sends one byte a sample, I in the high nibble, which the module unpacks to the same
   CS8 as the other rates (the payload format of the context says which; the nibbles are four of the receiver's ten
   bits, so a CS8 sample is a multiple of 16 and its low bits are zero). The trailer's over-range indicator is never
-  set at 80 MS/s (a value beyond the 4 bit window wraps to a small one of the other sign instead of saturating, and
+  set at 80 MS/s (a value beyond the 4 bit window wraps to a small one of the other sign instead of saturating, and <!-- term-ok -->
   the board cannot see it): the module does not use that indicator at any rate, and a host that does must not read
   its absence as headroom there. Whether the board has that mode is asked
   at open, before the subscription and without changing anything: a dry run (the action mode that applies nothing)

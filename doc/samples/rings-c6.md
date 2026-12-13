@@ -20,7 +20,7 @@ How to build and start it is in [osmosdr serial](../../apps/osmosdr/doc/serial.r
 
 ## How it works
 
-At 80 MS/s the C6 has 2 cycles a sample and cannot touch every sample, so nothing on it can channelize the stream. The IQ estimator's windows are its only view of the band, and they see power, not frequency.
+At 80 MS/s the C6 has 2 cycles a sample and cannot touch every sample, so nothing on it can channelize the stream. The IQ estimator's intervals are its only view of the band, and they see power, not frequency.
 
 ### Units, markers and the PHY-only image
 
@@ -33,21 +33,21 @@ At 80 MS/s the C6 has 2 cycles a sample and cannot touch every sample, so nothin
 
 ### Burst gating by the IQ estimator
 
-- The IQ estimator's 10 us windows over the full band decide what is kept: windows past a threshold over the quiet baseline, with one before and one after.
-- A unit is readable for about one unit only. Kept windows are copied raw into staging at once, while their block can still be read.
-- They are packed to int8 later, with a shift from the window's power and DC (the DC left in and reported).
+- The IQ estimator's 10 us intervals over the full band decide what is kept: intervals past a threshold over the quiet baseline, with one before and one after.
+- A unit is readable for about one unit only. Kept intervals are copied raw into staging at once, while their block can still be read.
+- They are packed to int8 later, with a shift from the interval's power and DC (the DC left in and reported).
 - The packed segments go into `ZSDR_BLK_SEG` blocks (`zsdr_seg.h`) and out over SDIO.
 - Every segment keeps its index on the run's axis (80 MS/s, 40 with `ZSDR_GAPLESS_F_HALF`), across the runs a request or a ring error restarts.
 
 ### Staging and whole bursts
 
-The ring uses the lower 64 KiB of SRAM blocks 1 and 2. Their upper halves are two more staging stores, and the staging ring sits in block 3. A kept window goes to block 3 first, else to the upper half of its own unit's block, which the engine has just left.
+The ring uses the lower 64 KiB of SRAM blocks 1 and 2. Their upper halves are two more staging stores, and the staging ring sits in block 3. A kept interval goes to block 3 first, else to the upper half of its own unit's block, which the engine has just left.
 
 - Canary words guard both ends of each half. A half is in service only after both blocks came back intact.
 - A job in a half is packed only while the engine writes the other block.
-- Admission counts only the staging a window can reach (block 3 and the smaller half), so what is admitted is never abandoned for want of room.
+- Admission counts only the staging an interval can reach (block 3 and the smaller half), so what is admitted is never abandoned for want of room.
 - A burst starts only with an eighth of that free; else it is refused.
-- One cut for want of room drops its rest until a quiet window: one piece per transmission instead of scraps.
+- One cut for want of room drops its rest until a quiet interval: one piece per transmission instead of scraps.
 - A band that never rests starts anew after as many samples as that staging holds, once an eighth is free again.
 
 :::{dropdown} Staging sizes
@@ -60,7 +60,7 @@ Reading a block while the engine writes it, as upstream's C3 port does, is impos
 
 ## Configure
 
-Two servos keep 5 to 10 % headroom (`ZSDR_REQ_SET_GAPLESS`). The threshold rises and falls so that what is kept fills the link's budget short of it. With automatic gain, the receive gain steps so that the loudest windows' peaks stay short of full scale.
+Two servos keep 5 to 10 % headroom (`ZSDR_REQ_SET_GAPLESS`). The threshold rises and falls so that what is kept fills the link's budget short of it. With automatic gain, the receive gain steps so that the loudest intervals' peaks stay short of full scale.
 
 | Option | Default | Effect |
 |---|---|---|
@@ -72,7 +72,7 @@ A share of 5 % kept more samples than a share of none (one lost sample raises th
 
 ### Half rate
 
-With `ZSDR_GAPLESS_F_HALF` the dump engine runs at 40 MS/s. The pcap host tool sets it with `--survey-rate 40` (`PCAP_MODE_F_HALF`). Every index, count and window of the run is then on the 40 MS/s axis.
+With `ZSDR_GAPLESS_F_HALF` the dump engine runs at 40 MS/s. The pcap host tool sets it with `--survey-rate 40` (`PCAP_MODE_F_HALF`). Every index, count and interval of the run is then on the 40 MS/s axis.
 
 - A unit lasts 307 us, so the CPU has twice the time to copy a sample.
 - A unit's cap is twice the samples, each twice as long, so a burst stays whole some three times as long as at 80 MS/s.
@@ -108,7 +108,7 @@ The link never limited: it carried 1.4 to 4.2 MB/s of its 11 (M, [log](../dev/ri
 ## Results
 
 - The ring ran 120 s, 9.6 G samples, without an error on the badge (M, [log](../dev/ring-measurements.md#c6-badge-survey-2026-10-26)).
-- The CPU packs some 1000 samples a unit while kept windows come in, which is about the link's 11 MB/s (M, same log).
+- The CPU packs some 1000 samples a unit while kept intervals come in, which is about the link's 11 MB/s (M, same log).
 - The CPU's costs per sample, in cycles and measured twice, are in the log (M, same log).
 - Copying a kept sample takes about 3.6 cycles on the badge and 2.5 in an undated run.
 - Packing takes about 20 on the badge and 9 to 13 in the undated run.

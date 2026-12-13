@@ -22,7 +22,7 @@ Only the XIAO's autostart carries a date (2026-11-10). The percentages are {term
 
 ## XIAO with display
 
-**Setup.** A XIAO ESP32S3 with the ST7789V panel (320x240), knob and SD slot, panel and card on one SPI bus, against the standalone app built from the same tree. That standalone image is byte for byte the one built before this work moved its overlay and source lists. Panel, colours, launcher and knob were checked by eye.
+**Setup.** A XIAO ESP32S3 with the ST7789V panel (320x240), knob and SD slot, panel and card on one SPI bus, against the standalone app built from the same tree. That standalone image is byte for byte the one built before this work moved its overlay and source lists. Panel, colors, launcher and knob were checked by eye.
 
 ### Starting it on the XIAO
 
@@ -94,7 +94,7 @@ The eggs ran from the launcher, in their own interpreter. The sink running from 
 
 ## Communicator with display
 
-**Setup.** The Hackaday Communicator: NV3007 panel (428x142) on SPI, TCA8418 keyboard on I2C, no SD card and no knob, against the standalone app from the same tree. Panel, colours, keys, starting an app from the keyboard and Esc back to the launcher were checked by hand. This board is on a port without a hub.
+**Setup.** The Hackaday Communicator: NV3007 panel (428x142) on SPI, TCA8418 keyboard on I2C, no SD card and no knob, against the standalone app from the same tree. Panel, colors, keys, starting an app from the keyboard and Esc back to the launcher were checked by hand. This board is on a port without a hub.
 
 ### Starting it on the Communicator
 

@@ -119,7 +119,7 @@ What works, by area. Devices next to the coordinator are done; one check on the 
 
   - NWK security (AES-CCM*, frame counters written ahead to flash);
   - the trust center handing out the network key under the default link key;
-  - secured data to and from direct neighbours with APS acknowledgements and duplicate rejection;
+  - secured data to and from direct neighbors with APS acknowledgements and duplicate rejection;
   - link status, rejoin, ZDO requests to devices, ``AF`` data and confirmations.
 
 Limitations
@@ -127,7 +127,7 @@ Limitations
 
 Not done for devices:
 
-- routing (devices that are not direct neighbours);
+- routing (devices that are not direct neighbors);
 - install codes and unique link keys, key switching;
 - fragmentation, child aging;
 - ``ZDO_MGMT_LQI_REQ`` style tables of the coordinator itself (they answer empty).

@@ -190,7 +190,7 @@ void radio_print(const struct shell *sh);
 /** The ring's start counters and findings, as of now. */
 void radio_start_get(struct radio_start *start);
 #if defined(CONFIG_APP_VRT_RX80)
-/** Diagnosis (`vrt edge`): take the synchroniser edge @p e (0 look, 1 falling, 2 rising) at the starts from now on, without the test. */
+/** Diagnosis (`vrt edge`): take the synchronizer edge @p e (0 look, 1 falling, 2 rising) at the starts from now on, without the test. */
 void radio_force_edge(unsigned int edge);
 /** `vrt lsb`: pin the window of the 80 MS/s items (VRT_LSB_MIN to VRT_LSB_MAX), or VRT_LSB_AUTO for the policy; restarts the ring if it changes. */
 int radio_set_lsb(int lsb);

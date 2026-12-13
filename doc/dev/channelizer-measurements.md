@@ -51,7 +51,7 @@ The design note of 2026-10-15 chose the goal and the API. The ESP32-S3 implement
 
 ### Sizing and timing
 
-The timing values come from the protocol specs. The buffer sizes are arithmetic at 16-bit I/Q (4 bytes per complex sample) and become final once the detector window and filter are chosen.
+The timing values come from the protocol specs. The buffer sizes are arithmetic at 16-bit I/Q (4 bytes per complex sample) and become final once the detector span (how much time it looks at) and the filter are chosen.
 
 | Item | Value | Basis |
 |---|---|---|

@@ -2,7 +2,7 @@
 
 ### Modem clocks and reset
 
-Documented registers; the entries give the behaviour the HAL does not document.
+Documented registers; the entries give the behavior the HAL does not document.
 
 #### Register MODEM_SYSCON_CLK_CONF_REG (0x600a9804)
 
@@ -96,7 +96,7 @@ Evidence:
 
 ### Modem LP reset
 
-Documented register; the behaviour the HAL does not document is under
+Documented register; the behavior the HAL does not document is under
 MODEM_SYSCON_MODEM_RST_CONF_REG.
 
 #### Register MODEM_LPCON_RST_CONF_REG (0x600af024)

@@ -31,7 +31,7 @@ The dump engine's writer runs without a stop in its circular mode. It writes whi
 
 A first version marked and checked group 3 as well, and every end matched over 10000 turns. The marks and scans cost the CPU near 4 cycles of the 16 a word it has at 20 MS/s.
 
-A turn takes up to 21 us, a fifth of the time. The other core waits in its stall interrupt meanwhile, because the ROM's data is in group 3. A busy thread there keeps 74 % of its speed (M, [log](../dev/ring-measurements.md#s31-dump-ring-turns)).
+A turn takes up to 21 us, with 10800 turns a second at 20 MS/s at most about 23 percent (D) of the time. The other core waits in its stall interrupt meanwhile, because the ROM's data is in group 3. A busy thread there keeps 74 % of its speed (M, [log](../dev/ring-measurements.md#s31-dump-ring-turns)).
 
 :::{dropdown} TCM load costs
 A load from TCM stalls its use some 5 cycles at 320 MHz. Copying 2048 words costs these cycles a word (M, [log](../dev/ring-measurements.md#s31-dump-ring-turns)):

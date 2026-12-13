@@ -101,7 +101,7 @@ before ``chain start``. The shell commands:
     `internals <../../../doc/apps/ptp-chain-internals.md#servo>`__.
 
     Every 1 s the responder prints ``servo n= mean= rms= rate= integ= steps=``: the mean and rms
-    of the window's offsets in ps, and the applied rate and the integrator in ppb.
+    of the interval's offsets in ps, and the applied rate and the integrator in ppb.
 
     With 1 round per burst the responder's exchange spans a whole burst interval and arrives a
     burst late. At the 2 Hz default that loop oscillated and locked out (see the log). Use at

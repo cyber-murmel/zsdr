@@ -2,7 +2,7 @@
 
 Setup: the Ubertooth app on a XIAO ESP32-S3 in a busier office. One transmitter at a fixed power, a XIAO ESP32-C6, read against the gain index. The nine levels are the table on [Gain](../../radio/gain.md#level-per-index).
 
-- At index 60 the host's Bluetooth adapter (a metre away, some +10 dBm) and the C6 at its default power arrive at full scale (the RSSI pins at -64 to -65 dBm on the placeholder scale). Their packets come out with bit errors or not at all; no CONNECT_IND of the host was caught in five tries.
+- At index 60 the host's Bluetooth adapter (a meter away, some +10 dBm) and the C6 at its default power arrive at full scale (the RSSI pins at -64 to -65 dBm on the placeholder scale). Their packets come out with bit errors or not at all; no CONNECT_IND of the host was caught in five tries.
 - The noise floor was read with `ubt rx floor` at 2480 MHz.
 - The ambient advertisers were on channels 37 and 38, in interleaved 15 s runs.
 

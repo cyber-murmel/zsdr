@@ -20,14 +20,14 @@ A snapshot is taken in one shot: the dump engine fills a bank and the CPU reads 
 ## Lengths and rates
 
 - A snapshot holds 256 to 16380 samples. The upper limit is a 14-bit count (`ZSDR_SAMPLES_MAX`).
-- In the looped mode a frame must fit twice into one capture window, so that a whole copy is always present. The bytes a window can carry therefore depend on the payload bits each captured sample holds.
+- In the looped mode a frame must fit twice into one capture span, so that a whole copy is always present. The bytes a span can carry therefore depend on the payload bits each captured sample holds.
 - The analog low-pass filter limits the band before the engine ([Filters](../radio/filters.md)). An optional CIC decimation follows in software.
 - The gapless ring and the channelized capture built on it are in [Gapless receive](rings.md) and [Channelizer](../modem/channelizer.md).
 
 | Chip | Snapshot rates (MS/s) | Where the rate is set |
 |---|---|---|
 | ESP32-S3 | 80, 40, 16 (S) | the dump rate fields, [ESP32-S3 registers](../dev/registers-esp32s3.md); 40 MS/s passes the decimation filter ([Filters](../radio/filters.md)) |
-| ESP32-C6 | 80 only (S) | `DUMP_CTRL_REG`, [ESP32-C6 registers](../dev/registers-esp32c6.md) |
+| ESP32-C6 | 80 for snapshots; the gapless ring also runs at 40 (M) | `DUMP_CTRL_REG`, [ESP32-C6 registers](../dev/registers-esp32c6.md) |
 | ESP32-C5 | 80, 40, 20, 10, 8, 4 (M) | the rate index ([ESP32-C5](#esp32-c5)) |
 | ESP32-S31 | 80, 40, 20, 10, 8, 4 (M) | the rate field ([ESP32-S31](#esp32-s31)) |
 | ESP32 | 80, 40, 16 (S) | `lib/zsdr/Kconfig` |
@@ -111,8 +111,8 @@ On the ESP32-C6, `ZSDR_MODE_TRIGGER` keeps the whole 80 MS/s, but only around bu
 ### Trigger rule
 
 - The dump engine writes a circular ring of 16384 samples (205 us) into SRAM block 2.
-- Meanwhile the CPU reads the IQ estimator's running sums of I^2 + Q^2 and of the I sum and the Q sum over the same 80 MHz input. It does so every 10 us and subtracts the last reading. That gives each window's power about its mean, so the receiver's DC does not count.
-- Three windows in a row whose power passes the threshold after a quiet one let the engine run on, for the samples asked for after the first of them. Then the engine stops.
+- Meanwhile the CPU reads the IQ estimator's running sums of I^2 + Q^2 and of the I sum and the Q sum over the same 80 MHz input. It does so every 10 us and subtracts the last reading. That gives each interval's power about its mean, so the receiver's DC does not count.
+- Three intervals in a row whose power passes the threshold after a quiet one let the engine run on, for the samples asked for after the first of them. Then the engine stops.
 - The threshold (`ZSDR_REQ_SET_TRIGGER`) is a multiple of the quiet baseline, 8 by default.
 - Bursts shorter than 20 to 30 us do not trigger. That keeps out a 1.75 us glitch the Wi-Fi driver puts into the receiver every 139 ms in some of its states (M).
 

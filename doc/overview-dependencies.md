@@ -16,6 +16,7 @@ The projects `west.yml` pins, which of them are forks, and what each fork change
 | [hal_espressif zsdr](https://github.com/cyber-murmel/hal_espressif/tree/zsdr) | fork | The HAL side of the SMP port, the ESP32-P4 flash erase fix |
 | [libvrt zsdr](https://github.com/cyber-murmel/libvrt/tree/zsdr) | fork | VITA 49.2 |
 | [esp-sdr](https://github.com/ESPARGOS/esp-sdr) | upstream, unmodified | Receiver helper headers |
+| [eSpDR](https://github.com/h0m3us3r/eSpDR) | prior work, not pinned | With esp-sdr, the foundation: it made the original discoveries |
 | [esp-dsp](https://github.com/espressif/esp-dsp) | upstream | The ESP32-S3 FFT kernels ([details](#details)) |
 | [MicroPython zsdr](https://github.com/cyber-murmel/micropython/tree/zsdr) (a Zephyr module, [details](#details)) | fork | `apps/micropython` |
 | micropython-lib | upstream | `apps/micropython` |

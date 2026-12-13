@@ -89,12 +89,12 @@ On the S3, `zsdr_tx_set_gain()` picks one of 18 power steps ([TX gain ladder](#t
 |---|---|---|---|---|
 | ESP32-C6 | TX DC value, paced | the `power` argument: the vendor CW's backoff, 8 quarter dB a step ([Transceiver](transceiver.md#transmit-gain)) | none | not measured |
 | ESP32-C5 | TX DC value and dump engine | the samples times the DAC scale, one byte per branch | the vendor tone's power step does nothing: steps 0 to 15 gave the same level | M, {term}`disputed` |
-| ESP32-S31 | carrier from the tone generator | the attenuation, in quarter dB, from the vendor's least, 24, to the generator's most, 127 | 1.4 dB a step of 6; 21 dB from the strongest to the weakest | M |
+| ESP32-S31 | carrier from the tone generator | the attenuation, in quarter dB, from the vendor's least, 24, to the generator's most, 127 | ca. 1.4 dB a step of 6 quarter dB; 21 dB from the strongest to the weakest (15 steps) | M |
 | ESP32-S31 | TX DC value, paced | the samples only: neither the DAC scale bytes nor the tone's attenuation changes it | sample I 100 is -21.6 dBFS on the XIAO at gain 10, the same on Q and for -100 | M |
 | ESP32-S31 | dump engine, loop transmit | the samples; the DAC scale bytes act here, but not as a gain | against `0xff`: `0x40` is +10.7 dB, `0x10` +3.9 dB and `0x80` -30 dB <!-- hex-ok --> | M |
 
 - On the C5 the tone stop leaves full scale, and the library sets 15 as upstream does.
-- The [osmosdr serial](../../apps/osmosdr/doc/serial.rst) README gives 0 to 15 in 2 dB steps for the C5, which disagrees. The [bench log](../dev/gain-measurements.md#transmit-level-per-chip-benches-dates-not-recorded) names the sources.
+- The C5 power steps, 0 to 15 in 2 dB each, are in [Paced streams](../samples/paced.md#dac-rates-per-chip), and one bench disagrees. The [bench log](../dev/gain-measurements.md#transmit-level-per-chip-benches-dates-not-recorded) names the sources.
 - The S31's dump engine keeps the full scale byte unless asked.
 
 ### TX gain ladder

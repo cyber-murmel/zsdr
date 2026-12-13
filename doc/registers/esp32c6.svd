@@ -44,7 +44,7 @@
         `git show 34bb79b:docs/rx-controls.md`, "C6 sample-rate investigation").
         Upstream's C6 ring is gapless at 80 MS/s, rotating SRAM blocks 1 and 2 under a
         circular DUMP_CTRL_REG (DUMP_CIRCULAR, bit 17, count 16384), and consumes it as FFT
-        windows (*upstream* `modules/lib/esp-sdr/main/common/ring_capture.c:96-131,
+        frames (*upstream* `modules/lib/esp-sdr/main/common/ring_capture.c:96-131,
         1485-1507`): the 160 MHz CPU has 2 cycles per sample, too few to decimate the
         whole stream.
 
@@ -94,7 +94,7 @@
           <name>CTRL</name>
           <description>
             Receive side: run, trigger and count of a capture
-            No rate field, unlike the S3's: receive runs at 80 MS/s only.
+            No rate field, unlike the S3's: snapshots run at 80 MS/s, and bit 15 halves it for the gapless ring.
             Evidence: *working* `lib/zsdr/src/zsdr_priv.h:78-82`,
             `lib/zsdr/src/zsdr_rx.c:302-310`; *upstream*
             `modules/lib/esp-sdr/main/targets/esp32c6/chip.h:43-46` (DUMP_RUN, DUMP_TRIGGER,
@@ -361,7 +361,7 @@
             Hands an SRAM block to the dump engine
             Other bits: documented 0
             The library saves the register and restores it after each use. Undocumented
-            behaviour:
+            behavior:
 
             - While the engine owns a block the CPUs cannot reach any of it, so nothing
               else may live there; the linker snippet reserves the block and lowers
@@ -425,7 +425,7 @@
       <version>espressif/svd be20aa1</version>
       <description>
         Modem clocks and reset
-        Documented registers; the entries give the behaviour the HAL does not document.
+        Documented registers; the entries give the behavior the HAL does not document.
       </description>
       <baseAddress>0x600a9800</baseAddress>
       <addressBlock>
@@ -544,7 +544,7 @@
       <version>espressif/svd be20aa1</version>
       <description>
         Modem LP reset
-        Documented register; the behaviour the HAL does not document is under
+        Documented register; the behavior the HAL does not document is under
         MODEM_SYSCON_MODEM_RST_CONF_REG.
       </description>
       <baseAddress>0x600af000</baseAddress>
@@ -1260,7 +1260,7 @@
             three frequencies and four gains, DC from 1 to 19 and noise to strong Wi-Fi, all
             within 0.1 % once the count is matched by FE_IQE_SUM_I_REG. It keeps counting while
             the dump engine runs, so it is a wideband power detector next to a capture: the
-            library's triggered snapshots difference it every 10 us and take the window's mean
+            library's triggered snapshots difference it every 10 us and take the interval's mean
             out with FE_IQE_SUM_I_REG and FE_IQE_SUM_Q_REG. Whether it saturates or wraps past
             2^32 is not known: the library restarts the run every 8000 inputs.
             Evidence: *measured* bench 2026-10-20 (simultaneous dump and estimator);
@@ -1563,7 +1563,7 @@
 
         Upstream esp-sdr does a manual 512-code search on the ESP32-S2 through the same
         fields (RFPLL_MANUAL_CODE, RFPLL_MANUAL_CODE_B8, RFPLL_CODE_SRC, `0x62:0[7]`,
-        and RFPLL_VCO_WINDOW as the window indication); it does not apply it to the S3 or
+        and RFPLL_VCO_WINDOW as the VCO window indication); it does not apply it to the S3 or
         the C6 (*upstream* `modules/lib/esp-sdr/main/targets/esp32s2/pll.h:8-36`).
 
         Registers 0 to 18 at 2412 MHz:
@@ -1793,11 +1793,11 @@
               <name>VCO_WINDOW</name>
               <description>
                 After calibration: 0 = the VCO inside its tuning window; 1 = target below
-                the window (code pinned at its maximum); 2 = target above it (code 0). Live
+                the VCO window (code pinned at its maximum); 2 = target above it (code 0). Live
                 for the current code: the S3 vendor's `rfpll_cap_correct()` moves the code
                 in steps of 2, up while it reads 1 and down while it reads 2.
                 `zsdr_set_freq()` and `zsdr_set_freq_offset()` return -ERANGE when it
-                is not 0. Window (PLL): 2140 to 2884 MHz.
+                is not 0. VCO window (PLL): 2140 to 2884 MHz.
                 Evidence: *measured* bench 2026-10-09; *working*
                 `lib/zsdr/src/zsdr.c:78-97, 194-196, 213-215`; *decompile* S3
                 `phy_rfpll.o`

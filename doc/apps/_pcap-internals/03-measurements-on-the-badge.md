@@ -187,7 +187,7 @@ Bench figures behind [Burst gating and detection](../../modem/burst-gating.md).
 - Without the BLE gates the decoder spent 98 000 cycles a burst on noise and lost a tenth of them.
   The survey's 32 us scraps, marked as cut by the C6's drops, ran it 13 000 times in 15 s.
 - Without the gates the 40 MS/s survey lost a third of its bursts.
-- Width sorting at the desk: wide windows found few.
+- Width sorting at the desk: wide intervals found few.
 - The angle step (`dec_angle()`) gives bit for bit the angle of the step it replaced.
 - On the S3 the decoder took 23.9 ms on the fixed stream before the quotient `quou`. [Burst gating and detection](../../modem/burst-gating.md) has the value now.
 - The generic analysis found the bursts that fill the channel unknown or wideband, with a median bandwidth of 1.8 MHz of 2.

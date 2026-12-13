@@ -33,7 +33,7 @@ Upstream found no other source that gives a uniform stream, and neither
 `git show 34bb79b:docs/rx-controls.md`, "C6 sample-rate investigation").
 Upstream's C6 ring is gapless at 80 MS/s, rotating SRAM blocks 1 and 2 under a
 circular DUMP_CTRL_REG (DUMP_CIRCULAR, bit 17, count 16384), and consumes it as FFT
-windows (*upstream* `modules/lib/esp-sdr/main/common/ring_capture.c:96-131,
+frames (*upstream* `modules/lib/esp-sdr/main/common/ring_capture.c:96-131,
 1485-1507`): the 160 MHz CPU has 2 cycles per sample, too few to decimate the
 whole stream.
 
@@ -90,7 +90,7 @@ Receive side: run, trigger and count of a capture
 
 **DUMP_COUNT** Words to capture, 256 to 16380; 16380 samples take about 205 us. (R/W)
 
-No rate field, unlike the S3's: receive runs at 80 MS/s only.
+No rate field, unlike the S3's: snapshots run at 80 MS/s, and bit 15 halves it for the gapless ring.
 
 Evidence:
 
@@ -233,7 +233,7 @@ Hands an SRAM block to the dump engine
 **HP_SYSTEM_SRAM_USAGE** One-hot: field bit n (register bit 8 + n) hands block n, 0x40800000 + n x 128 KiB, to the engine, for capture and loop transmit alike; 0 gives every block back to the CPUs. n = 2 (0x40840000, the stock `adctrig()` bank) is the bank for capture. The HAL says "0: cpu use hp-memory, 1: mac-dump accessing hp-memory". (R/W)
 
 The library saves the register and restores it after each use. Undocumented
-behaviour:
+behavior:
 
 - While the engine owns a block the CPUs cannot reach any of it, so nothing
   else may live there; the linker snippet reserves the block and lowers

@@ -12,18 +12,44 @@ before the paragraph it covers (separated from it by a blank line): that paragra
 doc/glossary.md and its fragments doc/_glossary/ are not scanned: they name the banned words on purpose. Indented (4-space) Markdown
 code blocks are not skipped: a list item's continuation is indented the same way.
 
-Mode: any hit fails. With DOC_TERMS_STRICT=0 the counts per term are only reported (a warning). Not checked by regex (identifiers and table headers use them,
-so they need a human, or the sense matters): RX and TX, device, target, pair, bin (a DFT output,
-not a histogram class: that is a bucket), a bare "loop", a bare
-"pruned" (only receive that keeps the intervals with a signal is burst gating), "burst" (a signal on air is a burst; a one-shot capture into memory is a snapshot, and one from memory is snapshot play), "window" (only a window function; not an interval or address range) and "decimat" (only
-low-pass filter then keep every M-th sample; otherwise downsampling)."""
+Mode: any hit fails. With DOC_TERMS_STRICT=0 the counts per term are only reported (a warning).
+
+Rules that are narrow on purpose. "burst": only the snapshot phrasings (raw burst, capture a burst,
+a burst of N samples, one-shot burst) are flagged; radio bursts on air (frame bursts, packet burst,
+burst gating, gated raw bursts) pass. "window": allowed are a window function, windowed, the VCO, lock,
+tuning and wake windows, an Xtensa register window (and its spill), window-change, a main (GUI) window,
+the Hann and Kaiser windows, and identifiers such as RFPLL_VCO_WINDOW (in backticks or as a token);
+any other span of time, samples or addresses is an interval or range, and a legitimate leftover
+(a 4-bit nibble window, a timing window, a cache MMU window) takes term-ok. UK spellings in prose
+fail; code spans and term-ok lines pass.
+
+Not checked by regex (identifiers and table headers use them, so they need a human, or the sense
+matters): RX and TX, device, target, "pair" (a sample is not added: the ring geometry makes any
+regex too noisy), bin (a DFT output, not a histogram class: that is a bucket), a bare "loop", a bare
+"pruned" (only receive that keeps the intervals with a signal is burst gating), other uses of "burst"
+(a signal on air is a burst; a one-shot capture into memory is a snapshot, and one from memory is
+snapshot play) and "decimat" (only low-pass filter then keep every M-th sample; otherwise
+downsampling)."""
 
 import os
 import re
 import warnings
 from collections import Counter
 
+import pytest
+
 from conftest import REPO, doc_sources, prose_lines
+
+# analyse, centre and the -ise verbs normalise, quantise have their own rules in TERMS.
+UK_SPELLING = (r"(?i)\b(?:behaviours?|neighbour(?:s|ing|ly)?|colour(?:s|ed|ing)?|licences?|flavours?|grey|learnt|metres?|artefacts?|"
+               r"modell(?:ed|ing)|honoured|(?:synchronis|initialis|optimis|generalis|serialis|authoris|utilis)"
+               r"(?:e|es|ed|ing|ation|ations))\b")
+# "window" is allowed in: window function, windowed, the VCO, lock, tuning and wake windows, an Xtensa
+# register window and its spill, window-change, a GUI main window, the Hann and Kaiser windows. Code
+# identifiers (RFPLL_VCO_WINDOW) never match: the underscore is a word character. Hyphenated forms
+# (link anchors such as #vco-window-and--erange) pass.
+WINDOW = (r"(?i)(?<!-)(?<!VCO )(?<!lock )(?<!tuning )(?<!wake )(?<!register )(?<!main )(?<!Hann )(?<!Kaiser )"
+          r"\bwindows?\b(?! function)(?!-change)(?! spill)")
 
 TERMS = [
     ("host", r"\bPCs?\b|(?i:\b(?:computers?|laptops?)\b)", "PC, computer, laptop"),
@@ -44,7 +70,7 @@ TERMS = [
     ("USB network", r"(?i)\bUSB[ -]Ethernet\b", "USB network"),
     ("VITA 49.2", r"\bVITA\b(?! 49\.2)", "VITA 49.2 (not VITA, VITA 49)"),
     ("CPU 0/1", r"(?i)\bcore [01]\b|\b(?:procpu|hpcore)\b", "CPU 0, CPU 1; no procpu/hpcore"),
-    ("center", r"(?i)\bcentr(?:e|es|ed|ing)\b", "center, centered (US spelling)"),
+    ("center", r"(?i)(?<!')\bcentr(?:e|es|ed|ing)\b(?!')", "center, centered (US spelling)"),
     ("analyzer", r"(?i)\b(?:un)?analys(?:e|ed|ing|er|ers)\b", "analyze, analyzer (US spelling)"),
     ("normalize", r"(?i)\b(?:un)?normalis(?:e|es|ed|ing|ation|ations)\b", "normalize (US spelling)"),
     ("quantization", r"(?i)\bquantis(?:e|es|ed|ing|ation|ations)\b", "quantization (US spelling)"),
@@ -54,12 +80,18 @@ TERMS = [
     ("passband / stopband", r"(?i)\b(?:pass|stop)[ -]band\b", "passband, stopband"),
     ("Wi-Fi", r"\b(?!Wi-Fi\b)(?i:wi-?fi)\b", "Wi-Fi"),
     ("chip / board", r"\bSoCs?\b|\bMCUs?\b|(?i:\bdevkits?\b)", "chip, board (SoC, MCU, devkit)"),
-    ("chip", r"(?i)\bprocessors?\b|\bclassic ESP32\b", "chip (not processor, classic ESP32)"),
+    ("chip", r"(?i)\bprocessors?\b|\bclassic ESP32\b|\bESP32 ?\(classic\)|\bESP32 classic\b|\bclassic\b[^.\n]{0,12}\bESP32\b(?!-)",
+     "chip (not processor, classic ESP32 in any word order)"),
     ("burst gating", r"(?i)\bprun(?:ed|ing)\b", "burst gating (not pruned receive, pruned, pruning)"),
     ("standalone / host-assisted", r"(?i)\b(?:self|semi)-hosted\b",
      "standalone, host-assisted (self-hosted and semi-hosted clash with ARM semihosting)"),
     ("snapshot", r"(?i)\b(?:burst|one-shot) captures?\b", "snapshot (not burst capture, one-shot capture)"),
     ("snapshot play", r"(?i)\bone-shot play\b", "snapshot play"),
+    ("snapshot (burst)",
+     r"(?i)(?<!gated )\braw bursts?\b|\bcapture (?:one|a) burst\b|\bbursts? of \d[\d,.]* (?:raw )?samples\b"
+     r"|\bone-shot bursts?\b", "snapshot (a burst is a signal on air)"),
+    ("US spelling", UK_SPELLING, "US spelling (behavior, neighbor, color, license, gray, learned, ...)"),
+    ("window", WINDOW, "window function, or interval/range (VCO window and register names keep window)"),
     ("image", r"(?i)\b(?:binar(?:y|ies)|firmwares?)\b",
      "image (firmware only for RP2040 and a vendor's ROM: mark with term-ok)"),
 ]
@@ -138,6 +170,7 @@ def test_spelling_terms(tmp_path):
     assert hit_words(tmp_path, "a.md", text) == [
         "analyse", "analysing", "normalised", "quantised", "subsampling", "unanalysed",
         "unnormalised"]
+    assert hit_words(tmp_path, "a.md", "Each flavour, two Flavours and a variant.\n") == ["Flavours", "flavour"]
 
 
 def test_snapshot_terms(tmp_path):
@@ -149,3 +182,30 @@ def test_snapshot_terms(tmp_path):
     new = ("Burst gating, a burst-gated stream, a snapshot, snapshot play, a radio burst, standalone, "
            "host-assisted.\n")
     assert hit_words(tmp_path, "a.md", new) == []
+
+
+@pytest.mark.parametrize("text, words", [
+    ("The classic ESP32, an ESP32 (classic), ESP32 classic and a classic and ESP32-S3 pair.",
+     ["classic ESP32", "ESP32 (classic)", "ESP32 classic"]),
+    ("A raw burst, capture a burst, a burst of 4096 raw samples, a one-shot burst.",
+     ["raw burst", "capture a burst", "burst of 4096 raw samples", "one-shot burst"]),
+    ("Frame bursts, a packet burst, burst gating, gated raw bursts, a burst-gated stream.", []),
+    ("Behaviour, neighbours, colour, licence, grey, learnt, metres, artefact, modelled, honoured.",
+     ["Behaviour", "neighbours", "colour", "licence", "grey", "learnt", "metres", "artefact", "modelled",
+      "honoured"]),
+    ("Synchronise, initialised, optimising, generalise, serialisation, authorised, utilise.",
+     ["Synchronise", "initialised", "optimising", "generalise", "serialisation", "authorised", "utilise"]),
+    ("The centre, centred, an analysis, behavior, gray, `'centre'` key and the quoted 'centre' key.",
+     ["centre", "centred"]),
+    ("A window of samples, the sample windows, a time window, the window.",
+     ["window", "windows", "window", "window"]),
+    ("A window function, windowed data, the VCO window, lock windows, a tuning window, wake windows, "
+     "a register window spill, window-change, the main window, a Hann window, the Kaiser window, "
+     "RFPLL_VCO_WINDOW and `a window`.", []),
+])
+def test_glossary_rules(tmp_path, text, words):
+    assert hit_words(tmp_path, "a.md", text + "\n") == sorted(set(words))
+
+
+def test_term_ok_marker_exempts_window(tmp_path):
+    assert hit_words(tmp_path, "a.md", "A bit window <!-- term-ok -->\n") == []

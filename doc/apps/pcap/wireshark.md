@@ -27,8 +27,8 @@ Capture the pcap app's stream in Wireshark, or write it to a file without Wiresh
 
 2. Every badge is then an interface `zsdr-pcap-<serial>`.
 3. Open the interface's dialog and set the options. They are the mode, the frequencies, the gain and the survey's rate.
-4. The same dialog sets the channelizer, the C6's gapless threshold and windows, the width sorting and the decoders. The gain is automatic by default: the C6's gain servo in the survey, gain 60 on the channel.
-5. Start the capture. The extcap sends the options as requests, then copies bulk IN in whole pcapng blocks, resynchronising after a torn read, until Wireshark stops it.
+4. The same dialog sets the channelizer, the C6's gapless threshold and windows, the width sorting and the decoders. The gain is automatic by default: the C6's gain servo in the survey, gain 60 on the channel. <!-- term-ok -->
+5. Start the capture. The extcap sends the options as requests, then copies bulk IN in whole pcapng blocks, resynchronizing after a torn read, until Wireshark stops it.
 
 Without Wireshark, the same tool writes a file or feeds Wireshark through a pipe:
 

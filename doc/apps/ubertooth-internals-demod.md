@@ -211,7 +211,7 @@ The channel then sat at +1 MHz, and the front end's FIR was the derotating filte
 The slicer, once a burst is acquired, went to assembly (`lib/gfsk/gfsk_slice.S`; C keeps the acquisition and the flushes).
 
 - The C kept every value in memory around the symbol stores (char stores alias everything) and spilled, some 100 instructions a symbol.
-- The assembly keeps the levels and the early/late sums in registers and reads the ring window off one address; the one symbol in 32 whose window wraps the ring's end masks each index.
+- The assembly keeps the levels and the early/late sums in registers and reads the ring window off one address; the one symbol in 32 whose window wraps the ring's end masks each index. <!-- term-ok -->
 - It aligns the cursor to the sampling phase only when the phase changed.
 - `ubt rx bench` runs it against the C on 4000 random states (cursor, levels, early/late sums and count, rings that wrap 32 bits, a full output): none differs.
 - The slicer went from 26 to 19 cycles a sample, the full path from 67 to 59 on the bench (within the 60 for the first time), in the modes from 62 to 57 to 59 open.

@@ -39,7 +39,7 @@ The C side of the `zsdr` module, used by the stand-ins and useful on its own.
 
 | Area | Calls | Notes |
 | --- | --- | --- |
-| Crystal calibration | `lte_detect()`, `iq_power()` | the LTE crystal calibration's estimator on a capture (`cmod/zsdr_mp_lte.c`). The frozen `ltecal` module measures the radio's crystal with it, keeps the record in `/FLASH:/esdr_cal.bin` and sends it to the radio again whenever an app starts it ([Crystal calibration](../../radio/crystal-calibration.md)) |
+| Crystal calibration | `lte_detect()`, `iq_power()` | the LTE crystal calibration's estimator on a capture (`cmod/zsdr_mp_lte.c`). The frozen `ltecal` module measures the radio's crystal with it, keeps the record in `/FLASH:/zsdr_cal.bin` and sends it to the radio again whenever an app starts it ([Crystal calibration](../../radio/crystal-calibration.md)) |
 | Volumes | `claim()` / `release()`, `sd_info()` | `claim()` takes a volume away from USB while writing |
 | System | `shell()`, `crash()`, `reset_reason()` | `shell()` runs Zephyr shell commands, such as `usj` and `mcuboot confirm`; `crash()` and `reset_reason()` tell why the board last restarted |
 | Launcher | `next_app()`, `home()` | the app the next soft reset starts, whether the knob ended the app |

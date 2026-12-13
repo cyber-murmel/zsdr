@@ -127,14 +127,14 @@ Gain
 ====
 
 The demodulating modes run at a fixed gain, index 60 (the default). It reaches full scale for a transmitter
-within a metre or so, such as the host's own adapter or a phone on the desk. Its packets then come
+within a meter or so, such as the host's own adapter or a phone on the desk. Its packets then come
 out with bit errors or not at all.
 
 .. list-table::
    :header-rows: 1
 
    * - Setting
-     - Behaviour
+     - Behavior
    * - ``ubt rx gain 40``
      - follows a connection between two such devices better; 8 to 10 dB less sensitive for distant ones
    * - ``ubt rx gain auto``
@@ -283,7 +283,7 @@ Internals
 - ``src/upstream/`` holds files of the Ubertooth project, GPL-2.0-or-later with headers kept. They
   are ``ubertooth_interface.h`` (the protocol), ``types.h`` and ``bluetooth_le.[ch]``, which hold
   CRC-24, whitening and channel helpers. The rest is new, under GPL-3.0-or-later.
-- The USB product, the protocol and the behaviour of the requests follow the upstream image
+- The USB product, the protocol and the behavior of the requests follow the upstream image
   (``firmware/bluetooth_rxtx/bluetooth_rxtx.c``); deviations are marked in the sources.
 
 See also

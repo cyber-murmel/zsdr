@@ -124,7 +124,7 @@ On the DAC side it plays words out of memory once, in a loop, or, on the C5 and 
 The modem's IQ estimator sums the 80 MHz baseband samples in hardware. The CPU reads the running sums and takes their differences. Three paths use it:
 
 - paced receive, for its samples ([Paced streams](paced.md));
-- the C6 trigger, for its power windows ([Triggered snapshots](snapshots.md#triggered-snapshots));
+- the C6 trigger, for its power intervals ([Triggered snapshots](snapshots.md#triggered-snapshots));
 - the C6 gapless ring, to choose what it keeps ([Gapless receive](rings.md)).
 
 #### TX DC value register

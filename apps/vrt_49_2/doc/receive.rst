@@ -159,7 +159,7 @@ one cell a packet, and cut at the packet boundary. Layout of a packet (network o
   Q[9:2]) and the order libvrt gives ``iq_pack`` words on the wire. There is no conversion. The unit test compares whole
   packets with libvrt's encoding. **At 80 MS/s** (only) the items are 4 bit link-efficient complex signed, one byte a sample:
   I in the high nibble, Q in the low one, each four of the receiver's ten bits (``lsb`` to ``lsb + 3``, chosen at the start,
-  see `the window <../../../doc/apps/vrt_49_2/receive-80.md#window-of-the-4-bits>`__) with no saturation; the payload format word of the context says which (below), and a host takes the
+  see `the 4 bit range <../../../doc/apps/vrt_49_2/receive-80.md#choice-of-the-4-bits>`__) with no saturation; the payload format word of the context says which (below), and a host takes the
   payload's byte count as the sample count.
 - **Time**: seconds since boot from the sample index, exactly: the index of a run starts from the cycle counter, every later
   packet's time is index / rate (picoseconds exact, past 2^32 samples too). A restart (retune, rate change) starts a new index
@@ -168,8 +168,8 @@ one cell a packet, and cut at the packet boundary. Layout of a packet (network o
   full, the ring skipped nodes) the count goes on, the time jumps, and the next packet has the sample loss indicator (enable
   bit 24, indicator bit 12 of the word).
 - **Over-range**: set when a sample byte is 0x7f or 0x80, looking at one word in ``CONFIG_APP_VRT_CLIP_STRIDE`` (4): shorter
-  clipped runs can slip by. **Never set at 80 MS/s**: a value beyond the 4 bit window wraps to a small one of the other sign
-  and nothing in the nibbles says so (a nibble of 7 or 8 is the top of the window, which noise reaches in many packets), so a
+  clipped runs can slip by. **Never set at 80 MS/s**: a value beyond the 4 bit range wraps to a small one of the other sign
+  and nothing in the nibbles says so (a nibble of 7 or 8 is the top of the range, which noise reaches in many packets), so a
   host cannot take the absence of the indicator for "no clipping" there.
 - **Context** (IF context, rate, RF reference frequency, bandwidth, gain, settings epoch, payload format): before the first
   data packet of every run of the ring (also when nothing differs from the last one), after a subscription, when the settings
@@ -202,7 +202,7 @@ context whose epoch is the acknowledged one. A refused command names its errors 
 acknowledge.
 
 **A run that does not start** (at 80 MS/s the library's start may be refused on some boots, the radio thread tries again
-``CONFIG_APP_VRT_RX80_TRIES`` times and then gives up, see `the 80 MS/s page <../../../doc/apps/vrt_49_2/receive-80.md#start-and-the-synchroniser-edge>`__) is reported to the host in the context
+``CONFIG_APP_VRT_RX80_TRIES`` times and then gives up, see `the 80 MS/s page <../../../doc/apps/vrt_49_2/receive-80.md#start-and-the-synchronizer-edge>`__) is reported to the host in the context
 packet of that run: the state and event word has the Valid Data indicator enabled (bit 30) and clear (bit 18), so the word
 reads ``0x40000000`` plus the epoch, and no data packets follow. It goes out once when the run gives up and then with
 the periodic context (once a second) until a setting, the subscriber or the mode changes. A host that wants to tell a
@@ -246,7 +246,7 @@ and certainly not sure, two cores (the default build) have room. 20 MS/s is half
 Changes in the Zephyr fork (modules/zephyr, drivers/ethernet/dwc_mac)
 *********************************************************************************
 
-All behaviour neutral for the other chips with the default options.
+All behavior neutral for the other chips with the default options.
 
 - ``CONFIG_ETH_DWMAC_TX_FAST``: ``dwmac_send_frames()`` (include/zephyr/drivers/ethernet/eth_dwmac_fast.h): frames in one or
   two buffers of the caller, a completion callback each, a batch behind one poll demand, ``dwmac_tx_free()``,

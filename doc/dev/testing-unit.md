@@ -10,7 +10,7 @@ This page lists the ztest suites by area and what each checks. Read it when you 
 
 ### Suites
 
-Each table lists the ztest suites of one area and what they check.
+Each table lists the main ztest suites of one area and what they check. The directories under `tests/unit/` hold all of them, a few small ones not named here.
 
 #### Radio, DSP and sample paths
 
@@ -19,7 +19,7 @@ Each table lists the ztest suites of one area and what they check.
 | `iq_pack` | the `vrt_49_2` S3 app's I/Q packing |
 | `vrt_49_2_s3` | the `vrt_49_2` S3 build (`src/s3/`): the replies and zsdr calls for command packets of the receive and transmit stream, the ignored input, and the receive stream's context and data packets, against golden bytes (`golden.h`) |
 | `diag_dsp` | the diagnostic-bus ring's box16 and CIC decimator, bit-exact against naive references |
-| `dsp` | the shared signal processing helpers of `zsdr_dsp.h`: windows, sinc, the Kaiser window's I0 and beta, the FFT against a direct DFT, whole-cycle tones |
+| `dsp` | the shared signal processing helpers of `zsdr_dsp.h`: windows, sinc, the Kaiser window's I0 and beta, the FFT against a direct DFT, whole-cycle tones | <!-- term-ok -->
 | `lte` | the LTE crystal calibration's estimator and temperature model (below) |
 | `chancap_dsp` | the channelized + burst-gated capture's filter bank, decimator bank and detector, against a direct floating point model: tones per channel, rejection, the decimator, the detector |
 | `gapless_sort` | the C6 gapless receiver's width sorting on synthetic 80 MS/s dump words: Wi-Fi-wide noise wide; Bluetooth LE, 802.15.4 and two tones at any spacing narrow; the DC taken out; the mean frequency |
@@ -30,7 +30,7 @@ Each table lists the ztest suites of one area and what they check.
 
 - cells decoded from synthetic synchronization signals in noise;
 - offsets, and the reference signals' fine offset to a few Hz;
-- a 1 ms window, and a search window shorter than the capture;
+- a 1 ms interval, and a search interval shorter than the capture;
 - noise rejected;
 - the ppb arithmetic;
 - the points and fit of `zsdr_cal.h`.
@@ -72,7 +72,7 @@ With `LORA_MATRIX_DIR` set to a directory of the 18 capture matrix recordings (`
 | `zsdr_link_host` | the P4 apps' host side of the serial transport to the C6: requests, replies and the splitter of the radio's stream |
 | `pcapng` | the pcap app's pcapng writer and records, byte for byte: blocks, the records, the comment |
 | `pcap_ble` | its Bluetooth LE decoder: the ubertooth_le golden packets GFSK modulated at 2 and 4 samples a symbol, LE 1M and 2M, offsets, bad CRCs, CONNECT_IND, an SNR sweep |
-| `pcap_wpan` | its 802.15.4 decoder and the PHY's receiver instances: frames through the fixed-point bank, from one bin and from two neighbours combined; the combination's signs; bad FCS; the channel mode's 2 MS/s from the C6's boxcar at three chip offsets |
+| `pcap_wpan` | its 802.15.4 decoder and the PHY's receiver instances: frames through the fixed-point bank, from one bin and from two neighbors combined; the combination's signs; bad FCS; the channel mode's 2 MS/s from the C6's boxcar at three chip offsets |
 | `pcap_generic` | its generic burst analysis on synthetic bursts; its sample cap |
 | `pcap_chain` | the survey path end to end: Bluetooth LE packets GFSK modulated at 80 MS/s at six bins, through the bank, decoded from their bin; nothing from the mirror bin |
 
@@ -104,7 +104,7 @@ With `LORA_MATRIX_DIR` set to a directory of the 18 capture matrix recordings (`
 
 #### GFSK modem and FLRC
 
-The suites of the generalised GFSK modem in `lib/gfsk` and of the FLRC and GFSK framers on it
+The suites of the generalized GFSK modem in `lib/gfsk` and of the FLRC and GFSK framers on it
 (`lib/flrc`):
 
 | Suite | Covers |
@@ -112,12 +112,12 @@ The suites of the generalised GFSK modem in `lib/gfsk` and of the FLRC and GFSK 
 | `gfsk_rate` | the rate front end: round trips over bit rates, modulation indexes and Gaussian BT, a carrier offset and its estimate from the preamble, a clock offset, noise, chunk splits, the exact rate and a long stream's position, the DC remover, the NCO, gain and saturation, the limits of `init` |
 | `gfsk_d2` | the 2 samples per symbol receiver: round trips, timing and clock offset and their estimates, carrier offset (tracked, fixed, refined), a low IF, the power trigger and the sync word reach, framer detection and false syncs, the operation counts, and a sweep table |
 | `gfsk_sync` | the sync word correlator: bit errors and lengths, the soft score, false hits, up to three slots, adjacent hits as one run per slot, the queue and its dropped count |
-| `gfsk_modx` | the generalised modulator: the phase error against the ideal over rates and indexes up to 4, bit order, a frame length without drift, chunk split invariance, constant envelope and ramps, an IF offset |
+| `gfsk_modx` | the generalized modulator: the phase error against the ideal over rates and indexes up to 4, bit order, a frame length without drift, chunk split invariance, constant envelope and ramps, an IF offset |
 | `flrc_phy` | the FLRC and GFSK framers: CRC, whitening and MSK precoding, frame bits, the FLRC rates and the GFSK grid, impairments, two frames in a ring, noise only, the recordings of `apps/flrc/tools`, live against fed input, and in `test_states.c` the candidate second chance (`ST_ALT`), the choice among simultaneous matches, a flush that aborts a frame, a late end stamp when a candidate is read again, a full record that delivers no frame, and a long alternating prefix (skipped while the carrier offset estimate after 400 or more alternating bits is off, finding 9); `test_acq.c` (`flrc_acq`) the acquisition at a short preamble, the half symbol retiming and the burst start cuts |
 | `flrc_phy` (scenario `unit.zsdr.flrc_phy.prof`) | the same suite built with `CONFIG_ZSDR_FLRC_PROF=y`, so the per-stage cycle counters of the profile build (`sflrc rx prof`) compile and run with the framers |
 | `flrc_tx` | the FLRC and GFSK transmitter (`unit.zsdr.flrc_tx`): the bits on air against `flrc_ref.py`, the I/Q against the model of `flrc_tx_vectors.py`, chunk split invariance, refused settings, and round trips through the C receiver over rates, BT, an IF, a ramp, a carrier offset and noise |
 | `flrc_fec` | the code of coding rates 1/2 and 3/4: coded lengths, the impulse span, the encoder and the Viterbi decoder against the recordings, round trips and noise, the unexplained first CRC bit flip, the C twin against a separate reference decoder, erasures of the punctured bits, a noise sweep (the vector kernel runs on the board: `sflrc rx fec`) |
-| `flrc_gate` | the signal gate of `lib/sdrdsp` (`sdrdsp_gate`, class, servo): open and close thresholds, hysteresis, hang, pre-roll, the floor frozen while open and kept across holes, feed size invariance, the length window and the envelope metric, overlong spans and re-baselining, the servo's rise, clamp and recovery |
+| `flrc_gate` | the signal gate of `lib/sdrdsp` (`sdrdsp_gate`, class, servo): open and close thresholds, hysteresis, hang, pre-roll, the floor frozen while open and kept across holes, feed size invariance, the length limit and the envelope metric, overlong spans and re-baselining, the servo's rise, clamp and recovery |
 | `flrc_s3tx_band` | the band edge check of the S3 transmitter (`unit.zsdr.flrc_s3tx_band`, `s3tx_band_ok`): inside, exactly at and one Hz or kHz over each edge, positive and negative carrier offset, the FLRC rates and a GFSK bandwidth |
 | `flrc_rx_burst` | the burst path of `apps/flrc/src/rx_burst.c` on a host build of the stage (`unit.zsdr.flrc_rx_burst`, `rx_burst_get_stats`): a burst queued whole, the trailing reader lapped by the sink, a hole in the stream with and without a span, a scan chunk overwritten between peek and advance, the copy reader lapped (span dropped, `hole_drops`), a full FIFO and a full span queue (`overruns`), `rx_burst_stop` counting dropped spans, each with the recovery to the next burst |
 | `sx128x_modes` | the SX1280 driver's FLRC, GFSK and BLE modes against an emulator: registers, frames, CRC codes, sync tolerance, preamble rules and a return to LoRa |

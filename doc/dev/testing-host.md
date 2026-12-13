@@ -27,7 +27,7 @@ This page lists the Python tools that have host tests (pytest) and what each cov
 | Test | Subject | Checks |
 |---|---|---|
 | tools | `mkegg.py`, `eggs_index.py`, `check_capture.py` | the MicroPython app tools |
-| `test_dusk.py` | its colours | `modules/dusk.py` holds what `tools/dusk.py` derives; its text pairs reach WCAG AA; the heat scale only gets lighter |
+| `test_dusk.py` | its colors | `modules/dusk.py` holds what `tools/dusk.py` derives; its text pairs reach WCAG AA; the heat scale only gets lighter |
 | `test_fsk.py` | its packet modem | the Python reference through a noisy channel, the C modem against it |
 | `test_datalink.py` | its Data link egg | the unmodified export on the gnuradio stand-ins against a simulated peer, also 24 kHz off (the receiver follows it) and with a receive ring that loses input |
 | `test_bursts.py` | its hand-written Bursts egg on a fake radio | the gapless source first, the triggered snapshots where the radio refuses or lacks it, the chooser between them |
@@ -69,7 +69,7 @@ the host compiler both ways. It checks:
 
 - the hop plans: every bin owned once, within the guard and the step;
 - the edges' bisection;
-- the app on a fake radio of each flavour (also a C6 that reports its PLL's lock, bisected, and
+- the app on a fake radio of each variant (also a C6 that reports its PLL's lock, bisected, and
   one from before that report, on its table):
   - tones in their bins;
   - each spectrum from the second CPU's worker without a capture into the buffer it reads;
@@ -86,7 +86,7 @@ the host compiler both ways. It checks:
 |---|---|---|
 | `test_ring_stage.py` | lib/zsdr's ring stage of the S3, on a buffer standing in for SRAM bank 2 | [Ring stage](#ring-stage) |
 | `test_ble_pcap.py` | chancap's BLE pcap tool | the ubertooth_le golden packets, GFSK modulated with noise and a carrier offset at 2 and 4 samples a symbol |
-| `test_zsdr_pcap.py` | the pcap app's Wireshark extcap on a fake pyusb and badge | its interface, DLT and configuration output and options; a capture's vendor requests; the copy loop's resynchronisation and stop paths |
+| `test_zsdr_pcap.py` | the pcap app's Wireshark extcap on a fake pyusb and badge | its interface, DLT and configuration output and options; a capture's vendor requests; the copy loop's resynchronization and stop paths |
 | | a stream from the image's pcapng writer and records, built with the host compiler | read back by a reader from the specification and, where it is installed, by tshark with the burst dissector (Lua) |
 | `test_gr_pcap.py` | the pcap app's wideband host tool | [Wideband pcap tool](#wideband-pcap-tool) |
 
@@ -109,7 +109,7 @@ and, where GNU Radio is installed, by the tool's own flowgraph. It checks:
 
 - Bluetooth LE and 802.15.4 packets on five channels each once;
 - a data channel's packet through the access address a CONNECT_IND on another channel taught;
-- no record of what a neighbouring channel decoded;
+- no record of what a neighboring channel decoded;
 - one wideband record over a 12 MHz band;
 - the cross-channel rules on records made by hand:
   - leaks;

@@ -1,7 +1,7 @@
-GNU Radio examples for the S31 VITA 49.2 stream
-###############################################
+GNU Radio examples for the VITA 49.2 stream
+###########################################
 
-GNU Radio flowgraphs and a Python source block that receive the VITA 49.2 stream of the ESP32-S31 image on a host. Read it
+GNU Radio flowgraphs and a Python source block that receive the VITA 49.2 stream of the vrt_49_2 app (ESP32-S3 and ESP32-S31) on a host. Read it
 to watch the band, to feed GNU Radio, or to test without the board. Run each tool inside
 ``nix-shell -p gnuradio.pythonEnv``.
 
@@ -14,7 +14,7 @@ that the host subscribes to, up to 80 MB/s.
 - At 40 MS/s the items are 8 bit I and Q.
 - At 80 MS/s the board sends 4 bit items, one byte a sample, I in the high nibble and Q in the low one. ``vrt_udp`` and
   ``vrt_source.py`` unpack them. The payload format of the context (CIF0 bit 15) says which items are on the wire.
-- The trailer's over-range indicator is never set at 80 MS/s: a value beyond the 4 bit window wraps to a small one of
+- The trailer's over-range indicator is never set at 80 MS/s: a value beyond the 4-bit field wraps to a small one of
   the other sign, it does not saturate. Do not read its absence as headroom there.
 - A run that does not start (the board gave up after refused starts) shows as a context packet with the Valid Data
   indicator of the state and event word enabled and clear, and no data. ``vrt_udp`` and ``vrt_source.py`` read it
@@ -31,7 +31,7 @@ checked here without a display.
    * - File
      - Purpose
    * - ``vrt_pipe.py``
-     - high rate: ``vrt_udp -o -`` into a pipe, spectrum and waterfall (up to 40 MS/s; ``vrt_udp`` writes int8 pairs also for the 4 bit items of 80 MS/s)
+     - high rate: ``vrt_udp -o -`` into a pipe, spectrum and waterfall (up to 40 MS/s; ``vrt_udp`` writes int8 samples also for the 4 bit items of 80 MS/s)
    * - ``wideband_peaks.py``
      - averaged and max-held wideband spectrum with a peak list (the 2.4 GHz band)
    * - ``vrt_source.py``
@@ -76,7 +76,7 @@ Wideband peaks
 Shows what 40 MS/s buys: the 2.42 to 2.46 GHz band at 9.8 kHz per bin (4096 points), so a Wi-Fi
 channel is 2000 bins wide and a BLE channel 100. About 200 frames per second are FFTed with a
 Blackman window and averaged (alpha 0.1) and max-held; the five strongest local maxima of the average
-are listed under the plot. ``--no-gui`` prints them once a second. To move the centre frequency restart
+are listed under the plot. ``--no-gui`` prints them once a second. To move the center frequency restart
 with another ``-f``.
 
 Python source block

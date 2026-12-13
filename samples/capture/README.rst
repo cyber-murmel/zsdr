@@ -68,7 +68,7 @@ Attach an antenna to see more than the receiver noise floor. The survey adapts t
      - ESP32-S3 (Hackaday Communicator), ESP32-C6 (the WHY2025 badge's)
      - as the XIAO ESP32S3 and the XIAO ESP32C6 above
 
-On the ESP32-C5 the sample clamps to 11 to 48 MHz, there is no divided LO and there is no lock below 2150 MHz.
+On the ESP32-C5 the sample clamps to 11 to 48 MHz, there is no divided LO and the lowest measured lock is 2140 MHz. The library floor is 2150 MHz.
 
 `Filters <../../doc/radio/filters.md>`__ has the low-pass ranges of each chip, and `Tuning <../../doc/radio/tuning.md>`__ the lock ranges.
 

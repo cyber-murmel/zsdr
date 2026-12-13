@@ -82,13 +82,13 @@ Before the search split and the vector derotation the same stream gave 3.04 Mbit
 Other runs:
 
 - With the float decoder the same boards reached 2.66 Mbit/s with 10 % lost at 7 ms. Over the MAC (stop and wait, CSMA) they reached 2.3 to 2.4 Mbit/s.
-- With the whole-window frames and the sample clock drift correction (64-QAM, RS, 26 MHz): 4.35 Mbit/s with 0.1 % lost at a 10 ms period, and 3.64 Mbit/s loss-free at 12 ms. RS fixes about 1.5 bytes per frame.
+- With the whole-capture frames and the sample clock drift correction (64-QAM, RS, 26 MHz): 4.35 Mbit/s with 0.1 % lost at a 10 ms period, and 3.64 Mbit/s loss-free at 12 ms. RS fixes about 1.5 bytes per frame.
 - In the runs of this entry the MER of the link drifts by a dB or more within a session (22.3 to 23.7 dB per session). More errors per RS unit make the FEC stage slower (1.8 to 2.8 ms).
 - In a separate bench series (the one [FEC](../modem/fec.md) quotes) the MER fell from 23.6 to 22.2 dB over four hours of bench runs, the carrier offset from -22 to -28 kHz (M).
 
 ## Sample clock drift
 
-The 400 us frame lost 4 dB of MER to the drift before the fix: 26 dB next to the pilots and 20.7 dB in the middle (a wrapped slot lies before the pilots in time). The window drifts against the frame by the carrier offset over the carrier, 9 ppm here, so subcarrier k of a symbol t slots from the pilots turns by k t times 6.6e-5 rad.
+The 400 us frame lost 4 dB of MER to the drift before the fix: 26 dB next to the pilots and 20.7 dB in the middle (a wrapped slot lies before the pilots in time). The capture drifts against the frame by the carrier offset over the carrier, 9 ppm here, so subcarrier k of a symbol t slots from the pilots turns by k t times 6.6e-5 rad.
 
 After the fix each symbol is turned back by its capture time, and the vector decoder's equalizer is rebuilt per worker when the band edge moved 0.02 rad. The MER is then flat at 26.3 dB over the frame, and the 64-QAM BER went from 1.7e-3 to 3e-6.
 

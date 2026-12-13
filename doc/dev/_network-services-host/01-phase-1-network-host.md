@@ -85,7 +85,7 @@ ended 512 B below the ring. Phase 2 moved osmosdr out of it: the module heap is 
 - Board gate (cb1): osmosdr at 20 MS/s for 300 s with the network up, 0 gaps; a warm reboot in
   the middle of a stream boots MCUboot fine. Also on the board: DHCPv4 binds, SLAAC, mDNS resolves
   `zsdr<mac>.local`, pings 56 to 1400 B over IPv4 and IPv6 without loss. A UART capture on the host
-  during a stream shows about 21 gaps/s: a measurement artefact of the capture, not of the image.
+  during a stream shows about 21 gaps/s: a measurement artifact of the capture, not of the image.
 - Priorities: the stream runs on the app thread (0) and the USB device and UDC threads (8). The
   network threads and the TCP worker are at 10, the MAC's refill thread at 9; the system work queue is
   cooperative (-1) as before.

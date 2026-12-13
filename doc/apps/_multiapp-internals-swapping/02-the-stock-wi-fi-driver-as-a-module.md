@@ -22,14 +22,14 @@ changes.
 - The hal's PLL tracking (`phy_common.c`, a timer every second and a call at each enable) is on
   only where `CONFIG_ESP_WIFI_ENABLED` is set. Wi-Fi had it in its private copy of the file; the
   shared `phy` is compiled with it too, which would also track while the SDR holds the PHY (its
-  windows, its standing claim) and open gaps in the ring.
+  windows, its standing claim) and open gaps in the ring. <!-- term-ok -->
 - So `phy` links with `--wrap=phy_param_track_tot` and the arbiter lets that call through only
   while Wi-Fi holds the PHY and the SDR does not (`win.wifi_on && !win.claimed`, read without a
   lock because the timer holds the PHY lock the arbiter's real calls take). The timer runs as it
   did before; its callback does nothing in boots without Wi-Fi and under an SDR claim.
 - The SDR alone: `zsdr_init()` finds no Wi-Fi attached and takes a standing claim with no
   deadline, so `osmosdr`, `wpan`, `capture` and the others need no claims. With Wi-Fi attached it
-  takes none and an app claims per window (`coex`). A standing claim held when Wi-Fi attaches
+  takes none and an app claims per window (`coex`). A standing claim held when Wi-Fi attaches <!-- term-ok -->
   (`sdr` loaded first) is released; an app that needs both should require `wifi` before `sdr`.
 
 ### ESP-NOW as a module
@@ -61,9 +61,9 @@ changes.
 ### The coex app
 
 - `ext/coex.c` and `ext/wifitest.c` (the `wifi` commands, the AP password only from the shell) on
-  `REQUIRES wifi sdr espnow`, no `AREA`: ESP-NOW under the ring windows.
+  `REQUIRES wifi sdr espnow`, no `AREA`: ESP-NOW under the ring windows. <!-- term-ok -->
 - `coex ps`, `coex listen`, `coex chan`, `coex sdr` and `coex arb` are the former `coexbench` app's;
-  `coex sdr` now runs on CPU 1 with ring windows (`ZSDR_RING_WINDOW` ends, sink gaps counted),
+  `coex sdr` now runs on CPU 1 with ring windows (`ZSDR_RING_WINDOW` ends, sink gaps counted), <!-- term-ok -->
   not bursts (`burst` returns `-ENOTSUP`). `coex cap` was not ported. The driver
   calls it makes (`esp_wifi_set_ps()` and a few more) are exported by `wifi.ver`. The PHY event
   log (`coex log`) was not ported (it needs `--wrap` of Wi-Fi blob symbols).

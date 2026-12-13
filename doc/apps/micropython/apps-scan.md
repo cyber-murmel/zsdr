@@ -23,7 +23,7 @@ export: a sweep retunes in a loop.
 
 | Chip | FFT |
 | --- | --- |
-| ESP32-S3 | esp-dsp's 16-bit kernel on the vector unit (`cmod/zsdr_scan_pie.c`), each frame scaled up by a power of two to fill 16 bits and the kernel's rounding bias taken off. The frame's range and window run there too (`cmod/zsdr_scan_vec.S`; its center is then the middle of its range, which differs from the mean in the bins within 3 of DC only) |
+| ESP32-S3 | esp-dsp's 16-bit kernel on the vector unit (`cmod/zsdr_scan_pie.c`), each frame scaled up by a power of two to fill 16 bits and the kernel's rounding bias taken off. The frame's range and window run there too (`cmod/zsdr_scan_vec.S`; its center is then the middle of its range, which differs from the mean in the bins within 3 of DC only) | <!-- term-ok -->
 | ESP32-P4, ESP32-S31 | an int32 FFT in C |
 
 ### Hop plan
@@ -32,7 +32,7 @@ export: a sweep retunes in a loop.
 
 - LOs on a 5 MHz grid.
 - Each panorama bin comes from the nearest LO, but within a guard around it (its DC, its 1/f
-  skirt, the window's main lobe; 2.8 to 3.75 MHz) from the neighbour on its side, never farther
+  skirt, the window's main lobe; 2.8 to 3.75 MHz) from the neighbor on its side, never farther <!-- term-ok -->
   than the step between LOs.
 - The step: 15 MHz on the S3 (its `channel_bw(2)` filter is within 1 dB to 15.6 MHz, 3 dB at
   20), 20 on the S31 and the C6.
@@ -105,7 +105,7 @@ the S3's kernel and frame passes in C, which matched the XIAO's bit for bit) to 
 
 - the plans (every bin owned once a plan, within the guard and the step);
 - the bisection;
-- the app on a fake radio of each flavour: the S3's float arguments, the link's ints and keyword
+- the app on a fake radio of each variant: the S3's float arguments, the link's ints and keyword
   `offset`, refusals before or after the LO moves, a C6 that reports its lock and one from
   before, each spectrum from the worker and no capture into the buffer it reads, a stuck
   capture, a clipped hop, a gain change, tabs, headless, Save's lines.

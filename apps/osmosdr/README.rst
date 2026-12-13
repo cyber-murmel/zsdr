@@ -167,6 +167,8 @@ explains the triggered snapshots.
 Spectrum viewer
 ===============
 
+.. term-ok
+
 ``tools/zsdr_scope.py`` is a small standalone GNU Radio + PyQt5 app: one window, a frequency
 spectrum above a waterfall, with on-screen frequency, sample rate, gain and ppm correction
 controls. It talks to the board through the SoapySDR module above (build that first).

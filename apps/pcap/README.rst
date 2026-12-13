@@ -53,7 +53,7 @@ The radio
 - ``radio_init`` checks the C6's flash by MD5 and writes the image on a mismatch before it starts
   the C6 (`WHY2025 badge <../../doc/apps/why2025.md>`__).
 - ``CONFIG_ZSDR_C6_UPDATE_AT_BOOT=n`` leaves a C6 with an image of its own alone.
-- Width sorting is off by default: at the desk it found few wide windows and cost the C6 5 to
+- Width sorting is off by default: at the desk it found few wide intervals and cost the C6 5 to
   12 % of its CPU (M).
 
 Build and flash
@@ -107,7 +107,7 @@ A capture runs one mode, alternates between two, or follows 802.15.4:
 Survey
 ------
 
-- The C6's gapless 80 MS/s receive, burst-gated to the 10 us windows that stand out, goes through the
+- The C6's gapless 80 MS/s receive, burst-gated to the 10 us intervals that stand out, goes through the
   P4's fixed-point polyphase filterbank (``include/zsdr/zsdr_pfbq.h``, PIE SIMD) at M = 40.
 - That makes 2 MHz channels at 4 MS/s, the widest of the decoded protocols, with a burst detector
   per channel.
@@ -183,7 +183,7 @@ On the CDC-ACM port, for the bench without the host tool:
 
    pcap start [survey|channel|alt|follow [survey_ms channel_ms]]
    pcap stop
-   pcap freq <MHz>          the survey's centre
+   pcap freq <MHz>          the survey's center
    pcap chfreq <MHz>        the channel mode's frequency
    pcap gain <index|auto>
    pcap chan <16|32|40|64|80> [open dB]
@@ -269,7 +269,7 @@ The runs are on the badge, on the bench, in an office; the log (with the date) i
 - Channel mode on advertising channel 37, 15 s: 2346 Bluetooth LE packets, every CRC good, and
   0 of 4568 bursts lost (M).
 - Survey, 15 s: some 10 000 to 20 000 bursts turned into records, most of them wideband, at 83 to
-  91 cycles a pair in the filterbank (M).
+  91 cycles a sample in the filterbank (M).
 - 40 MS/s survey on both cores, 30 s: 16 and 0 of some 40 000 bursts lost, 325 to 353 Bluetooth LE
   packets decoded (M).
 - 40 MS/s survey on one core, 30 s: a fifth of the bursts lost, 295 to 314 Bluetooth LE packets

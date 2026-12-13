@@ -84,8 +84,8 @@ The stack stays in internal RAM, in the area, because Python writes the flash: `
   on in the loader, which the second Kconfig pass caught (`CONFIG_DISK_DRIVER_SDMMC=n` there).
 - The peripherals come from `lib/app_common/dts/<board>_periph.dtsi`, shared with the
   standalone app, and the extension reads the same board fragment the standalone app does.
-- A display board without a fragment fails at configure time: without it the panel's colours come
-  out wrong ([Wrong colours](multiapp-internals-chips-bugs.md#wrong-colours)).
+- A display board without a fragment fails at configure time: without it the panel's colors come
+  out wrong ([Wrong colors](multiapp-internals-chips-bugs.md#wrong-colors)).
 
 ### Two USB drives
 
@@ -225,7 +225,7 @@ loader and the modules.
 - `multiapp run` reboots into an app with `BANK2` unless the boot already is one, as for the area.
 - `coex` therefore has the ring only (`coex sdr ... burst` is refused).
 - Run on the DevKitC: `sdr` lands in the bank (data 0x3fcd0060, fast code at its instruction
-  alias 0x403c027c) and its ring windows run beside Wi-Fi.
+  alias 0x403c027c) and its ring windows run beside Wi-Fi. <!-- term-ok -->
 
 ### Stacks
 

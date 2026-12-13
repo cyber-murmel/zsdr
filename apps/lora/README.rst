@@ -93,7 +93,7 @@ Shell
    * - ``slora level``
      - wideband level of the whole front end: mean and peak power in dBFS, max ``|I|``, ``|Q|``, clip
    * - ``slora fmt <s16|s8> [4|2]``
-     - capture format (int16 or int8 pairs) and rate (4 or 2 MS/s, pairs averaged)
+     - capture format (int16 or int8 samples) and rate (4 or 2 MS/s, samples averaged)
    * - ``slora cap <ms> [send <hex>]``
      - gapless capture; with ``send``, the SX1280 sends 5 ms after the first sample
    * - ``slora dump``
@@ -217,7 +217,7 @@ Output format
 *************
 
 ``slora dump`` prints the last capture as one raw frame, after the line ``dump: bytes=<n>`` and
-before ``dump: end``. It is little endian: a 44 byte header, then I/Q pairs.
+before ``dump: end``. It is little endian: a 44 byte header, then I/Q samples.
 
 - The header holds the magic ``LCAP``, the sample rate and center, the gain index, the format, the
   gap count and a CRC-32.

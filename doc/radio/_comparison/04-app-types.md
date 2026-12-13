@@ -68,7 +68,7 @@ and [vrt_49_2 on the S31](../../../apps/vrt_49_2/README.rst). Links to the host 
 | ESP32 (MCH2022) | USB full speed bulk through the FPGA and the RP2040 | 449.6 kS/s at 2 MS/s, some 900 kB/s (M); CS8 (S) [details](#cmp-app-radio-interface-esp32-mch2022-usb-full-speed-bulk-through-the-fpga-and-the-rp2040) | N/A |
 | ESP32 (MCH2022) | USB high speed, USB network, USB-Serial-JTAG, SDIO, Gigabit Ethernet | N/A | N/A |
 | ESP32 (MCH2022) | Wi-Fi | not measured | N/A |
-| ESP32-S3 | USB full speed bulk (osmosdr) | 250 kS/s of 16 bit for 60 s (M) [details](#cmp-app-radio-interface-esp32-s3-usb-full-speed-bulk-with-osmosdr) | 250 kS/s for 66 s without an underrun (M) [details](#cmp-app-radio-interface-esp32-s3-usb-full-speed-bulk-with-osmosdr); format not measured |
+| ESP32-S3 | USB full speed bulk (osmosdr) | 500 kS/s of 8 or 4-bit I/Q gapless in 5 s runs; 250 kS/s of 16 bit for 60 s (M) [details](#cmp-app-radio-interface-esp32-s3-usb-full-speed-bulk-with-osmosdr) | 250 kS/s for 66 s without an underrun (M) [details](#cmp-app-radio-interface-esp32-s3-usb-full-speed-bulk-with-osmosdr); format not measured |
 | ESP32-S3 | USB network, CDC-NCM (vrt_49_2) | raw snapshots 0.204 MS/s, not gapless (M) [details](#cmp-app-radio-interface-esp32-s3-usb-network-cdc-ncm-with-vrt-49-2) | 8-bit 400 kS/s, 100 % on air (M); format 8-bit items |
 | ESP32-S3 | Wi-Fi | not measured | not measured |
 | ESP32-S3 | USB high speed, USB-Serial-JTAG, UART, SDIO, Gigabit Ethernet | N/A: the apps own the full speed OTG port; no Ethernet [Sample rates per board](../../samples/rates.md) | N/A |
@@ -132,8 +132,8 @@ and [vrt_49_2 on the S31](../../../apps/vrt_49_2/README.rst). Links to the host 
 (cmp-app-radio-interface-esp32-c6-behind-p4-why2025-usb-high-speed-bulk-through-the-p4-osmosdr-bridge)=
 **ESP32-C6 behind P4, WHY2025: USB high speed bulk through the P4**
 
-- Max receive rate and format: 2 MS/s gapless in 5 s runs at 4.0 MB/s, with 8-bit items above 250 kS/s (M) [osmosdr on the P4](../../../apps/osmosdr/doc/p4.rst). The C6 is gapless at 3.9 M pairs/s.
-- Max receive rate and format: the P4 channelizer dropped nothing at 8 MB/s kept, 68 to 73 cycles a pair (M) [pcap internals](../../apps/pcap-internals.md), [Channelizer](../../modem/channelizer.md).
+- Max receive rate and format: 2 MS/s gapless in 5 s runs at 4.0 MB/s, with 8-bit items above 250 kS/s (M) [osmosdr on the P4](../../../apps/osmosdr/doc/p4.rst). The C6 is gapless at 3.9 MS/s.
+- Max receive rate and format: the P4 channelizer dropped nothing at 8 MB/s kept, 68 to 73 cycles a sample (M) [pcap internals](../../apps/pcap-internals.md), [Channelizer](../../modem/channelizer.md).
 
 (cmp-app-radio-interface-esp32-s31-usb-high-speed-bulk-osmosdr-hs)=
 **ESP32-S31: USB high speed bulk with osmosdr**

@@ -19,9 +19,9 @@ The signal processing is in `include/zsdr/zsdr_lte.h`. It is header only, plain 
 **PSS search**
 
 - The three primary synchronization sequences (Zadoff-Chu roots 25, 29, 34 on 62 subcarriers either side of DC) are correlated with the capture at carrier offsets in 15 kHz steps.
-- The correlation is normalized by the energy of each symbol-long window. The downlink's power comes in bursts 12 dB over its floor, and an unnormalized peak locks onto them.
+- The correlation is normalized by the energy of each symbol-long span. The downlink's power comes in bursts 12 dB over its floor, and an unnormalized peak locks onto them.
 - The templates are evaluated at the capture's own sample rate, so no 1.92 MS/s resampler is needed.
-- The search takes windows of the transform length less a symbol, back to back over the first 5 ms. That is the period of the synchronization signals, so one of them holds a PSS whole. It stops at the first window that gives a valid cell.
+- The search takes spans of the transform length less a symbol, back to back over the first 5 ms. That is the period of the synchronization signals, so one of them holds a PSS whole. It stops at the first span that gives a valid cell.
 - The whole capture feeds the decoding and the refinement. The work memory stays 8 floats a point of the transform.
 
 **Candidates**
@@ -45,7 +45,7 @@ The phase between the SSS and PSS symbols gives the residual frequency error. Th
 **Reference signal offset**
 
 - The decoded cell's port 0 cell-specific reference signals give the channel per subcarrier, symbol by symbol. They sit in symbols 0 and 4 of every slot, in the central six resource blocks, which every bandwidth has.
-- Its phase turns at the residual error. The two neighbouring symbols (0.21 and 0.29 ms apart, on interleaved subcarriers) agree only at the true offset within +-7 kHz, like a vernier.
+- Its phase turns at the residual error. The two neighboring symbols (0.21 and 0.29 ms apart, on interleaved subcarriers) agree only at the true offset within +-7 kHz, like a vernier.
 - The same subcarriers 0.5, 2 and 8 ms apart then refine it, each lag inside the range the last one leaves. That is a few Hz over a 20 ms capture, 0.002 ppm at 2.1 GHz.
 - The coherence of the reference signals 0.5 ms apart (`crs_metric`) gates the step. It is about 0.92 on the badge and 0.1 for noise. Below 0.5 the synchronization offset stands, and `crs_symbols` is 0.
 - The calibration runs take an estimate only from a cell whose reference signals cohere. The SSS alone can "decode" a cell in a capture of noise at the 0.55 and 1.25 to 1 margins, and one run did ([log](../../dev/crystal-calibration-measurements.md#wrong-and-absent-cells-bench-date-not-recorded)).

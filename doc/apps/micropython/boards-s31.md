@@ -84,13 +84,13 @@ The radio is the chip's own, as on the MCH2022 badge, and it transmits too (Tone
 
 `zsdr.tx_start()` transmits in one of three ways:
 
-- `gen`: a carrier from the PHY's tone generator, at the frequency or a tone's offset from it, in 16 power steps of about 1.5 dB.
-- `buf` (int16 I, Q, full scale 32767): the buffer once, through the CPU-paced TX DC path as the C5 does. The path is `zsdr_paced.h`. It plays inside the call and `tx_busy()` is False on return. The buffer holds at most 26628 pairs, 106 ms at 250 kS/s.
-- `buf` with `repeat=True`: the Dump engine loops the buffer instead while the CPU runs on (`zsdr_replay.h`). It stops at `tx_stop()` or after `count` samples. The buffer holds at most 409 pairs at 250 kS/s. `tx_scale()` refills it, a pause of some milliseconds.
+- `gen`: a carrier from the PHY's tone generator, at the frequency or a tone's offset from it, in 16 power steps of ca. 1.4 dB.
+- `buf` (int16 I, Q, full scale 32767): the buffer once, through the CPU-paced TX DC path as the C5 does. The path is `zsdr_paced.h`. It plays inside the call and `tx_busy()` is False on return. The buffer holds at most 26628 samples, 106 ms at 250 kS/s.
+- `buf` with `repeat=True`: the Dump engine loops the buffer instead while the CPU runs on (`zsdr_replay.h`). It stops at `tx_stop()` or after `count` samples. The buffer holds at most 409 samples at 250 kS/s. `tx_scale()` refills it, a pause of some milliseconds.
 
 Other facts:
 
-- For buffers the power steps scale the samples, 1.4 dB a step.
+- For buffers the power steps scale the samples by 1.5 dB a step (the carrier's nominal step).
 - A snapshot locks interrupts for its length. The panel keeps its picture, with no underrun, but its frame counter misses the frames meanwhile. LVGL, touch and the console wait.
 - `tx_stats()` adds the last snapshot's `late` and `late_max` (CPU cycles). It adds `missing` and `starved` too: blocks the other core's fill did not have ready, 0 without `CONFIG_ZSDR_PACED_TX_BLOCK`.
 - A call costs some 36 ms beyond its samples: three retunes and the chain's start and stop (no grade recorded).

@@ -66,7 +66,7 @@ ran standalone on the VIEWE board only.
     board (`multiapp crash`: a load fault at 0x8 in `z_heap_alloc_helper` on thread `mp_flash`): the dummy shell's history is a `k_heap`, which the
     kernel initializes at boot for the loader's own objects only (`init_static_heaps()` walks the loader's iterable sections), so in an extension it
     is an uninitialized heap. Now `zsdr.shell()` calls the loader's `multiapp_shell_exec(cmd, out, ctx)` (`include/multiapp/multiapp.h`,
-    `src/console_mux.c`), which runs the command on the SSH exec path's shell instance (`ssh_sh`, no echo, no colours) on the worker and passes its
+    `src/console_mux.c`), which runs the command on the SSH exec path's shell instance (`ssh_sh`, no echo, no colors) on the worker and passes its
     output to a callback; an SSH session that has the shell makes it wait (up to 5 s, then `EBUSY`). The extension has no `shell_dummy.c` any more;
   - **a build check** (`exports.py`, next to the NOBITS check) fails when the extension's own objects hold kernel objects that need the loader's
     boot-time initialization: `._k_heap`, `._k_mem_slab`, `._net_buf_pool` and `._static_thread_data` (a `K_THREAD_DEFINE` thread never starts) sections,

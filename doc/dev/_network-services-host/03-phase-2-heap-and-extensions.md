@@ -20,9 +20,9 @@ kernel objects stay out of LP RAM), so the room comes from where osmosdr's 104 K
   writes group 2.
 - The dump engine does own group 3 for a moment: `dump_setup()` (once, in `zsdr_init()`, before osmosdr
   is loaded) and `zsdr_s31_diag_start()` (CPU parked and interrupts off, about 64 spins with the engine
-  running, then ownership back). In that window nothing reads the heap (that code is NOCACHE IRAM and uses the
+  running, then ownership back). In that span nothing reads the heap (that code is NOCACHE IRAM and uses the
   radio module's data in group 0), but the engine may write words at the group's start: the heap therefore begins
-  1 KiB (256 words) into the group (`BANK2_GUARD`, `src/bank2.h`), about 16 times what the window can write at 20 MS/s
+  1 KiB (256 words) into the group (`BANK2_GUARD`, `src/bank2.h`), about 16 times what the span can write at 20 MS/s
   (64 spins is some 250 cycles; the real figure was not measured). The heap is 109488 bytes: osmosdr needs
   about 107 KB. USB DMA or another bus master reading group 3 in that microsecond would see the engine's data:
   not measured (board test: a stream with many restarts).
@@ -43,7 +43,7 @@ SSH (phase 3) takes 40.6 KB of the 70 KB in group 0 (below), leaving 29440 B; Mi
 `multiapp run <app>` switches in place when `switch_ok()` (`apps.c`) allows it, else reboots into the app. The
 in-place path (hotswap's unload work) handles a `BANK2` flip on its own: it unloads every module (the radio
 module's `multiapp_module_down()` stops the diagnostic bus, so the dump engine is idle), checks that nothing
-is left allocated in `bank2_heap`, then re-initialises the heap, or leaves group 3 to the engine, before the
+is left allocated in `bank2_heap`, then re-initializes the heap, or leaves group 3 to the engine, before the
 radio module loads again and `multiapp_module_up()` reserves or does not reserve the bank. On the S31 that is
 never taken: osmosdr, the only `BANK2` app, has the vendor USB class the capture-bank apps (rfprobe,
 capture) lack, so `profile_of()` differs and the switch reboots (`reboot_s31.c` stops the ring's DMA first). To keep
@@ -99,7 +99,7 @@ argument (`kswap.py` passes the kernel file's name). The sources the shell passe
 
 ### The volume's lock
 
-FatFs is not reentrant. The loader's claim (see above) serialises its paths: each MCUmgr file command (`netsvc.c`),
+FatFs is not reentrant. The loader's claim (see above) serializes its paths: each MCUmgr file command (`netsvc.c`),
 `multiapp_drive_read()` (the app files) and `multiapp stage load`. MCUmgr's own idle close of an abandoned
 transfer runs on the system work queue outside the claim, so the claim outlasts it (`mcumgr.conf`: it closes after 3 s, the claim ends 4 s after the last file command). The crystal calibration is not a FAT file on this
 loader any more: it is settings on ZMS in the `calibration` partition (16 KiB at 0x7e0000,
@@ -111,7 +111,7 @@ volume's lock does not cover it.
 The loader was made SMP with the network on CPU 1 (local branch `s31-qol-smp`, not pushed: 71156552 plus a work-in-progress commit with
 Kconfig ints for the CPU of the network, the app and USB): pin-only scheduling, the EMAC interrupt freed on CPU 0 and
 allocated again on CPU 1 (`--wrap=esp_intr_alloc`; Zephyr's deferred device init cannot do it, `net_if_init()` never
-initialises an interface whose device was not ready), the network's threads pinned by name. The image grew by 26 KB and the libc
+initializes an interface whose device was not ready), the network's threads pinned by name. The image grew by 26 KB and the libc
 arena fell to 50 to 55 KB. osmosdr at 20 MS/s on cb1, a quiet host, two runs of 60 s each, gaps:
 
 | build | gaps |
@@ -137,7 +137,7 @@ the rfprobe and capture boots; osmosdr lives in group 3.
 
 ### What ran and what did not
 
-Run on the boards (cb1, cb2): the gate, upload, swap and revert, the dev-key refusal, the trial window (120 s),
+Run on the boards (cb1, cb2): the gate, upload, swap and revert, the dev-key refusal, the trial period (120 s),
 the stream refusals, the signature check and its time, a tampered file refused, file put, get and crc in every
 order. osmosdr at 20 MS/s for 300 s with the network up: the first runs of the phase 2 image had 11 and 13 gaps, in bursts
 (traffic on the LAN that the single core takes), 0 gaps with the interface down; ring 0 errors. Later runs of the current image

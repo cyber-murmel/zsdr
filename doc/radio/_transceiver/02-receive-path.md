@@ -85,7 +85,7 @@ API: `zsdr_rx_rate_hz()`. The layout of the sample words is in [Samples in and o
 Behind the ADC the samples leave the analog radio and enter the engines of Part 2, [Samples in and out](../../samples/index.md).
 
 - The S3 reaches 40 MS/s through the radio's decimation filter ([Filters](../filters.md)) and 16 MS/s on a separate path. A dump engine captures one-shot or circular, and a one-hot bank selector hands a 64 KiB SRAM bank to it.
-- The C6 captures at 80 MS/s; 40 MS/s is disputed (dropdown below). Its IQ estimator sums the 80 MHz samples in hardware for paced receive, and a one-hot selector hands a 128 KiB block to the dump engine.
+- The C6 captures snapshots at 80 MS/s; the gapless ring can halve that to 40 MS/s (dropdown below). Its IQ estimator sums the 80 MHz samples in hardware for paced receive, and a one-hot selector hands a 128 KiB block to the dump engine.
 
 API: `zsdr_rx_capture()` takes a rate argument. Also `zsdr_rx_capture_bank()`. For paced and gapless receive: `zsdr_rx_paced_start()`, `zsdr_gapless_run()`.
 
@@ -102,6 +102,6 @@ API: `zsdr_rx_capture()` takes a rate argument. Also `zsdr_rx_capture_bank()`. F
 Addresses: [Transceiver registers](../../dev/transceiver-registers.md#digital-edge-registers). The diagram abbreviates the S3 bank field as `MAC_DUMP_USAGE`.
 :::
 
-:::{dropdown} Why the C6 receive rate differs between sources
-The C6 register page says DUMP_CTRL_REG has no rate field, so receive runs at 80 MS/s only, and the rate list in `include/zsdr/zsdr.h` agrees. The code comment on `DUMP_CTRL_40MSPS` says the S3's rate bit 15 works on the C6 too, and the gapless ring's half rate uses it. The C6 diagram marks the bit "(code; doc: 80 only)". The bench numbers behind the comment are in [Transceiver registers](../../dev/transceiver-registers.md#esp32-c6-receive-rate-sources).
+:::{dropdown} How the C6 gets 40 MS/s
+The C6 register page lists no rate field in DUMP_CTRL_REG, but the S3's rate bit 15 (`DUMP_CTRL_40MSPS`) works on the C6 too, and the gapless ring's half rate uses it. Snapshots stay at 80 MS/s, and the rate list in `include/zsdr/zsdr.h` says so. The bench numbers behind the comment are in [Transceiver registers](../../dev/transceiver-registers.md#esp32-c6-receive-rate-sources).
 :::

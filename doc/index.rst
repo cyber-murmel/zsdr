@@ -8,7 +8,9 @@ Zephyr Software Defined Radios
 
 A Zephyr module that turns the Wi-Fi radio of five ESP32 chips into a software defined radio: raw
 I/Q receive, and transmit on all but the ESP32. It also holds an IEEE 802.15.4 software radio, a
-Zigbee coordinator and the apps that use them.
+Zigbee coordinator and the apps that use them. It builds on the prior work of
+`ESPARGOS esp-sdr <https://github.com/ESPARGOS/esp-sdr>`__ and
+`h0m3us3r's eSpDR <https://github.com/h0m3us3r/eSpDR>`__.
 
 Start here
 **********
@@ -37,7 +39,7 @@ Start here
      - Page kinds, rules and how to build the site
 
 .. figure:: radio/tuning-range.svg
-   :alt: Bar chart of the LO range on air per chip: ESP32-S3 1817 to 2793 MHz, ESP32-C6 1774 to at least 2856 MHz, ESP32-C5 2140 to 2716 and 4734 to 5900 MHz, ESP32-S31 2200 to about 2900 MHz, ESP32 not measured
+   :alt: Bar chart of the LO range on air per chip: ESP32-S3 1817 to 2793 MHz, ESP32-C6 1774 to at least 2856 MHz, ESP32-C5 lock range 2140 to 2716 and 4734 to 5900 MHz, ESP32-S31 2200 to about 2900 MHz, ESP32 not measured
    :width: 100%
 
    Every chip with a known range covers 2.4 GHz; only the ESP32-C5 reaches 5.8 GHz (4734 to 5900 MHz).

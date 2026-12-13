@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 356" width="900" height="356" role="img" font-family="Helvetica, Arial, sans-serif">
 <title>Tuning range per chip</title>
-<desc>Bar chart of the LO range on air per chip in MHz, on two panels, 1700 to 3000 and 4700 to 6000 MHz. ESP32-S3 1817 to 2793, ESP32-C6 1774 to at least 2856, ESP32-C5 2140 to 2716 and 4734 to 5900, ESP32-S31 2200 to about 2900 (stated), ESP32 not measured. Bands of other services are marked below.</desc>
+<desc>Bar chart of the LO range on air per chip in MHz, on two panels, 1700 to 3000 and 4700 to 6000 MHz. ESP32-S3 1817 to 2793, ESP32-C6 1774 to at least 2856, ESP32-C5 lock range 2140 to 2716 and 4734 to 5900, ESP32-S31 2200 to about 2900 (stated), ESP32 not measured. Bands of other services are marked below.</desc>
 <defs><pattern id="hatch" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="5" stroke="#2a6fb0" stroke-width="1.2"/></pattern></defs>
 <rect width="900" height="356" fill="#ffffff"/>
 <rect x="166.44" y="20" width="16.17" height="172" fill="#f1f3f5"/>

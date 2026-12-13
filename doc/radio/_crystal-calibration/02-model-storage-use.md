@@ -21,9 +21,9 @@ When the model applies:
 
 ## Storage
 
-The calls `zsdr_cal_load()`, `zsdr_cal_save()` and `zsdr_cal_clear()` handle one record. It sits under the settings key `esp_sdr/cal` and holds the correction, how it was measured (cell, carrier, estimates, spread, temperature) and up to eight temperature points. `zsdr_init()` applies the stored record before it first tunes. `zsdr_get_freq_corr_model()` is the record in force.
+The calls `zsdr_cal_load()`, `zsdr_cal_save()` and `zsdr_cal_clear()` handle one record. It sits under the settings key `zsdr/cal` and holds the correction, how it was measured (cell, carrier, estimates, spread, temperature) and up to eight temperature points. `zsdr_init()` applies the stored record before it first tunes. `zsdr_get_freq_corr_model()` is the record in force. Renamed 2026-12: a calibration stored under the old name (`esp_sdr/cal`, `/FLASH:/esdr_cal.bin`) is not read; recalibrate.
 
-The WHY2025 badge's C6 has no room for a store, because its image fills SRAM block 0 beside the gapless ring. So the badge's record lives on the P4 (`/FLASH:/esdr_cal.bin`). It goes to the C6 again whenever an app starts the radio (`ltecal.restore()` from the GNU Radio shim).
+The WHY2025 badge's C6 has no room for a store, because its image fills SRAM block 0 beside the gapless ring. So the badge's record lives on the P4 (`/FLASH:/zsdr_cal.bin`). It goes to the C6 again whenever an app starts the radio (`ltecal.restore()` from the GNU Radio shim).
 
 :::{dropdown} Settings backend per app
 - The app picks the settings backend. `lib/app_common/calstore.conf` sets the file backend at `/FLASH:/settings`, the FAT volume name the MicroPython platforms use.

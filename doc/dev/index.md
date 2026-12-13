@@ -10,7 +10,7 @@ This is the fifth and last part of the docs. It holds what you look up while wor
 
 - Look up a register: [ESP32-S3 registers](registers-esp32s3.md) or [ESP32-C6 registers](registers-esp32c6.md).
 - Find the log behind a number: see [Measurement logs](#measurement-logs), one per guide or bench app.
-- Test a change: [Testing](testing.md) names the five tiers.
+- Test a change: [Testing](testing.md) names the six tiers (five gates and the bench apps).
 - Write or review a page: [Writing the docs](writing.md) has the rules.
 
 Each page stands on its own. The guides of Parts 1 to 4 link here for the details.
@@ -20,8 +20,8 @@ Each page stands on its own. The guides of Parts 1 to 4 link here for the detail
 Two scales apply in this part, each to its own kind of page.
 
 - **Result grades** apply to the guide pages of Parts 1 to 4 and to the measurement logs here. They grade a
-  result by where it comes from: measured, derived or stated, with the qualifiers "at least" and
-  "disputed". They are defined in [Writing the docs](writing.md#result-grades).
+  result by where it comes from: measured, derived or stated, with the qualifiers "at least", "disputed" and
+  "simulated". They are defined in [Writing the docs](writing.md#result-grades).
 - **Confidence levels** apply to the register pages, and to the guides that quote them. They grade a
   statement about a register by how sure it is: measured, working, upstream, decompile or speculative. The
   levels and the evidence sources are explained in
@@ -34,7 +34,7 @@ Do not mix the two: "measured" on a register page is a confidence level, "measur
 
 ### Working on the project
 
-- [Testing](testing.md): the five test tiers from unit tests to smoke tests, CI and the git hooks.
+- [Testing](testing.md): the six test tiers (five gates and the bench apps) from unit tests to smoke tests, CI and the git hooks.
 - [Writing the docs](writing.md): the rules for a page: reader levels, what may stand where, result grades, page kinds and the checks.
 - [Code style](code-style.md): the rules for C sources: speaking names, flat control flow, short functions, helpers and hot code, and the check for converted modules.
 - [Code placement](code-placement.md): memory regions, usage categories and placement rules, and the tools that check and measure where code and data went.
@@ -70,7 +70,7 @@ Do not mix the two: "measured" on a register page is a confidence level, "measur
 
 - [Transmit stream](txs.md): the S31 streaming DAC transmit (txs): position model, flips, credits and the network feed.
 - [Network services](network-services.md): the S31 loader on Ethernet: buffers and memory placement, the board findings, MCUmgr over UDP, the SSH server and MicroPython's REPL over SSH. It also says why SFTP and the Ethernet streamers as extensions were left out.
-- [S31 receive at 80 MS/s](s31-rx80.md): what the spike found and why: the synchroniser edge test at every start, the pads' drive 0, the check of a live run.
+- [S31 receive at 80 MS/s](s31-rx80.md): what the spike found and why: the synchronizer edge test at every start, the pads' drive 0, the check of a live run.
 - [S31 PHY-less Ethernet links](s31-link.md): a design (not built or measured) for MAC-to-MAC links between S31 boards. It covers two jumper setups in MII, a dual-module RGMII board, a one-way ring and N boards behind one RJ45 port.
 
 ### Plans

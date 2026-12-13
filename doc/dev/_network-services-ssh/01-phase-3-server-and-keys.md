@@ -9,7 +9,7 @@ host key, since removed) with the current rules; where a number is old, the text
 
 Is SSH always on? Yes: the server starts at boot, once there is a host key, and needs no `arm` of its own. A key that is
 not in the key table cannot log in, and an empty table (no `authorized_keys`, a fresh board) means nobody can: the
-authorisation is the file on the volume and the board's own shell. `mcumgr arm` and `mcumgr disarm` work from an SSH
+authorization is the file on the volume and the board's own shell. `mcumgr arm` and `mcumgr disarm` work from an SSH
 session like from the CDC-ACM or UART shell, so the session is the authenticated channel that opens the update path
 (`ssh <host> 'mcumgr arm 10'`, then `west mcumgr ...`).
 
@@ -27,7 +27,7 @@ refused, password login is not offered (`Permission denied (publickey)`), exec o
   callback (where `console_mux.c` marked the shell free) and only then aborts itself (`shell.c`, `kill_handler()`). The server thread has the higher
   priority, so a new session ran in between and `shell_init()` made the thread again while the old one was still alive. Now a new session
   waits for the callback (`sh_gone_sem`) and then `k_thread_join()`s the old thread before it starts the shell; Zephyr's own SSH shell backend
-  has the same window. HIL test `test_ssh_fast_exec_cycles_all_succeed` (20 rounds of remove, add, login, command; then `multiapp crash`).
+  has the same gap. HIL test `test_ssh_fast_exec_cycles_all_succeed` (20 rounds of remove, add, login, command; then `multiapp crash`).
 - **Over-long exec commands** (more than 255 characters) and a busy shell no longer drop the connection: the request is accepted, the answer is
   a line on stderr and the exit status is 1.
 - **The first connection after a boot** (39.6 s once, `Connection closed` once): the server now starts after the key file was read (a few tries,
@@ -109,7 +109,7 @@ before trusting the first connection; clients that pin the key (`StrictHostKeyCh
 authorized_keys /FLASH:/ssh/authorized_keys` writes it over the network), OpenSSH lines: `ssh-ed25519 <base64> [comment]`,
 `ecdsa-sha2-nistp256 ...`. Other types (`ssh-rsa`: there is no RSA in this build, `ecdsa-sha2-nistp384`/`521`, `sk-*`, `ssh-dss`) are listed with
 their fingerprint and `NOT USED`. Blank lines and `#` lines are skipped; a line with key options (`command=`, `from=`,
-`restrict`, ...) is refused as a whole, because none of them would be honoured. Loaded at boot (when no stream runs and the host
+`restrict`, ...) is refused as a whole, because none of them would be honored. Loaded at boot (when no stream runs and the host
 is not using the drive: some tries), by `ssh keys reload` and after every `ssh key add` / `ssh key remove`. Six keys fit
 (`CONFIG_SSH_MAX_HOST_KEYS` 7, slot 0 is the host key); more lines are listed as `NOT USED: no free key slot`.
 

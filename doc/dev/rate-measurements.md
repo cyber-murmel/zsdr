@@ -119,8 +119,8 @@ The old table of this page held the tuning range; the figures are on [Tuning](..
 
 - **ESP32-S3:** direct, PLL locks on air 2180 to 2793 MHz; VCO window (no -ERANGE) 2193 to 2781 MHz. 5/6 divider below 2210 MHz: LO 1817 MHz on air, 1828 MHz without -ERANGE; about 1865 MHz per the crystal calibration. Whole LO: 1817 to 2793 MHz on air, 1828 to 2781 MHz without -ERANGE; Scan grid 1840 to 2780 MHz. -ERANGE checked; one LO for RX and TX, TX also through the divider.
 - **ESP32-C6:** direct, PLL locks on air 2128 to at least 2856 MHz; VCO window 2140 to 2884 MHz. Divider below 2210 MHz (`RFPLL_LO_DIV`, 0x62:16): LO 1774 MHz on air, 1784 MHz without -ERANGE; about 1775 MHz per the crystal calibration. Whole LO: 1774 to at least 2856 MHz on air, 1784 to 2884 MHz without -ERANGE; WHY2025 Scan 1800 to 2890 MHz. -ERANGE checked; one divider selector feeds RX and TX; paced TX 2400 to 2500 MHz.
-- **ESP32-C5:** no divider, no PLL lock flag: -ERANGE outside the measured windows 2150 to 2716 and 4734 to 5900 MHz. The PHY tunes any MHz from 2400, below it through the offset call; 5 GHz path from 4500 MHz; LO at 2433, 2444, 5190 and 5200 MHz checked on Wi-Fi snapshots; paced TX in the same windows.
-- **ESP32-S31:** no divider: 2200 to some 2900 MHz; -ERANGE below 2200 MHz. VIEWE Scan 2205 to 2870 MHz, about 1 LO in 100 refused at random. TX chain 2200 to 2900 MHz (stated).
+- **ESP32-C5:** no divider, no PLL lock flag: -ERANGE outside the measured lock windows 2150 to 2716 and 4734 to 5900 MHz. The PHY tunes any MHz from 2400, below it through the offset call; 5 GHz path from 4500 MHz; LO at 2433, 2444, 5190 and 5200 MHz checked on Wi-Fi snapshots; paced TX in the same lock windows.
+- **ESP32-S31:** no divider: 2200 to some 2900 MHz (S; Scan 2205 to 2870 MHz, M), about 1 LO in 100 refused at random. Tuning `-ERANGE` comes from the VCO flag, no table; only the paced transmit start checks 2200 to 2900 MHz.
 - **ESP32 (MCH2022 badge):** divider below 2210 MHz in the code; no -ERANGE (PLL status not mapped); range not measured.
 - **ESP32-P4 (WHY2025 badge, transport only):** no radio; it uses the C6's.
 - The S31 also transmits a carrier from the PHY's tone generator ([Carrier](../samples/transmit.md#carrier)).
@@ -150,7 +150,7 @@ Each number lives on the pages below, with its date and setup; code paths name t
 - C5 diagnostic-bus ring: 40 MS/s / 16 (box16) / 8 (CIC) = 312.5 kS/s.
 - C5 loop transmit restarted from the CPU: 16383 / (16383 + 37) x 80 = 79.8 MS/s.
 - S31 display stream: 0.42 x 20 = 8.4 MS/s and 0.49 x 20 = 9.8 MS/s.
-- S31 paced buffer: 26628 pairs / (0.1065 s + 0.036 s) = 187 kS/s.
+- S31 paced buffer: 26628 samples / (0.1065 s + 0.036 s) = 187 kS/s.
 - ESP32: a snapshot cycle (capture, CIC, packing) takes 3025, 2436, 2138 and 1905 us at 2 MS/s, 1 MS/s, 500 kS/s and 125 kS/s; its outputs, 16380 / m - 3, are 2044, 1020, 508 and 124 samples (`include/zsdr/zsdr_rx.h`). Raw: 16380 / 3.025 ms = 5.41 MS/s.
 
 ## Conflicting figures
@@ -178,7 +178,7 @@ Each disagreement has one home, named here.
 - ESP32-S31: no transmit app exists for USB high speed.
 - ESP32-C5: the conflict about 250 kS/s of USB transmit is not settled.
 - Ethernet is measured on the S31 CoreBoard only. No other board has an Ethernet path in the repository.
-- WHY2025: gapless rate of the full C6 80 MS/s ring through the P4 to the host; only the burst-gated 3.9 M pairs/s and the 2 MS/s paced path are measured.
+- WHY2025: gapless rate of the full C6 80 MS/s ring through the P4 to the host; only the burst-gated 3.9 MS/s and the 2 MS/s paced path are measured.
 - Open cells of [Radio comparison](../radio/comparison.md): the RX to TX and TX to RX switch times of the C5 (half duplex only), the C6, the C6 behind the P4 and the S31 outside a vrt_49_2 run (the S3 and the S31 vrt_49_2 times are measured); the Wi-Fi rate of every chip.
 - The sample format of the MCH2022 badge's snapshots on chip (over the serial links it is CS8); whether the MCH2022 ESP32 has a triggered snapshot.
 - The CPU cost of the P4's decoders and of the C6 behind the P4 outside burst gating; the C5 and S31 channelizer; the C6 behind the P4 decimated cycles; the `link` throughput and the MicroPython figures of the standalone apps.

@@ -2,7 +2,7 @@
 
 Per frame:
 
-1. The window (Q15, from `zsdr_window()`) and a halving.
+1. The window (Q15, from `zsdr_window()`) and a halving. <!-- term-ok -->
 2. A radix-2 FFT that halves every stage.
 3. `L = 256 log2 |X|^2` plus 512 per halving plus an offset that puts a full-scale tone at 0 dB.
 4. The average `s += F(L - s)`, from a table that makes it the linear exponential average of
@@ -30,7 +30,7 @@ Measured (M) on the badge (N = 512, 30 MHz):
 ### The renderer
 
 - Two regions, a waterfall and a spectrum trace, each placed in screen pixels.
-- Every pixel is a palette index: 248 colours for the waterfall, the rest for the trace and center
+- Every pixel is a palette index: 248 colors for the waterfall, the rest for the trace and center
   line.
 - The renderer writes with the host's MADCTL minus MV, so a write runs along a native panel row.
 - It does one memory write per row, so the host gets the bus between any two rows when it has
@@ -74,7 +74,7 @@ and IQ8 and no block formats.
 
 - The LED fades on the UP5K's hard PWM (`SB_LEDDA_IP`), which the driver sets up over one register
   at boot.
-- Colour and brightness come from `CONFIG_ZSDR_FPGA_LED_RED`, `_GREEN` and `_BLUE`.
+- Color and brightness come from `CONFIG_ZSDR_FPGA_LED_RED`, `_GREEN` and `_BLUE`.
 - They stay out of the bitstream on purpose: this close to full, new constants alone moved the
   clock from 32.1 to 28.75 MHz, which fails, and the seed moves it as far (29.2 to 32.25 MHz).
 
@@ -83,7 +83,7 @@ and IQ8 and no block formats.
 ```sh
 nix-shell shell.nix
 cd gateware
-python3 -m zsdr_fpga.build top --out <dir>     # bitstream <dir>/top/top.bin, utilisation, fmax
+python3 -m zsdr_fpga.build top --out <dir>     # bitstream <dir>/top/top.bin, utilization, fmax
 python3 -m pytest tests                       # simulations against model.py
 python3 -m zsdr_fpga.regs > ../include/zsdr/zsdr_fpga_regs.h
 ```
@@ -123,7 +123,7 @@ compares the serial links of all boards.
 ### The framed link
 
 `apps/osmosdr (serial variant)`'s plain transport on the UART sends blocks of 4096 bytes whatever they hold,
-has no checksum and resynchronises on a magic number. On the badge's UART, without flow control
+has no checksum and resynchronizes on a magic number. On the badge's UART, without flow control
 wires, `zsdr/zsdr_link.h` replaces it. A frame says what it is and how many came before it, and
 a lost byte costs that frame, not the stream.
 

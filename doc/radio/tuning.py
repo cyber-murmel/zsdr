@@ -25,7 +25,7 @@ HERE = Path(__file__).resolve().parent
 CAPTION = ("Every chip with a measured or stated range covers the 2.4 GHz band, only the ESP32-C5 "
            "reaches 5 GHz, and only the ESP32-S3 and ESP32-C6 reach down to about 1.8 GHz.")
 ALT = ("Bar chart of the LO range on air per chip in MHz, on two panels, 1700 to 3000 and 4700 to "
-       "6000 MHz. ESP32-S3 1817 to 2793, ESP32-C6 1774 to at least 2856, ESP32-C5 2140 to 2716 and "
+       "6000 MHz. ESP32-S3 1817 to 2793, ESP32-C6 1774 to at least 2856, ESP32-C5 lock range 2140 to 2716 and "
        "4734 to 5900, ESP32-S31 2200 to about 2900 (stated), ESP32 not measured. Bands of other "
        "services are marked below.")
 

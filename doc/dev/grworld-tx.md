@@ -148,7 +148,7 @@ as read on 2026-11-27; rates are arithmetic unless marked as measured.
 ## Open points
 
 - Chrome's Local Network Access permission for WebSockets from a public page to a daemon on the
-  LAN: ship version and behaviour not verified; `ws://127.0.0.1` from an https page is allowed in
+  LAN: ship version and behavior not verified; `ws://127.0.0.1` from an https page is allowed in
   Chrome and Firefox, reportedly not in Safari.
 - Whether a WebSocket works under COEP `require-corp` in practice, and whether GRWire has run on
   an isolated deployed site, is not checked.

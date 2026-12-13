@@ -22,7 +22,7 @@ These are the general maxims behind the rules. The system-wide version lives in 
 - M6 A macro only where a function cannot do it, `UPPER_CASE`, a statement macro is `do { } while (0)`, a resource is released by scope and not by a `goto` chain: C5 (the statement macro and `goto` checks below).
 - M7 A variant is chosen at build time by capability: C7.
 - M8 Clean code costs nothing in hot paths. `place_diff.py`, a per-function object A/B (`scripts/place/obj_ab.py`) and a board A/B prove it: C6.
-- M9 A refactor changes no behaviour: strings, includes and public API names stay. Checked by `test_refactor_literals.py`.
+- M9 A refactor changes no behavior: strings, includes and public API names stay. Checked by `test_refactor_literals.py`.
 - M10 A module is refactored from a measured baseline, each step is reviewed, and a plan item that does not hold is dropped: review.
 - M11 A mechanical rename is bounded by the function scope and then rebuilt, never a `sed` over a line range: review.
 - M12 Every decidable rule is a test. This page says what is checked and what stays with review, and a meta test in `test_code_rules.py` checks that every rule heading says so.
@@ -89,7 +89,7 @@ A comment names the constraint, the measurement, the datasheet section or the tr
 
 ### C5 Repeated patterns go to libraries
 
-A pattern that occurs 3 or more times goes into a helper header. The shared ones live in `include/zsdr/util/` (planned). Reuse Zephyr first: `WAIT_FOR`, `sys_put_le16`, `K_SPINLOCK`, `FIELD_PREP`, `FIELD_GET`, `GENMASK`.
+A pattern that occurs 3 or more times goes into a helper header. The shared ones live in `include/zsdr/util/`. Reuse Zephyr first: `WAIT_FOR`, `sys_put_le16`, `K_SPINLOCK`, `FIELD_PREP`, `FIELD_GET`, `GENMASK`.
 
 A module does not define its own `ALWAYS_INLINE` (or a macro whose body is the `always_inline` attribute), does not wrap the hot tag in a file-level macro of its own (`HOT`, `GL_HOT`, `LORA_HOT`, `OFDM_HOT`, `QAM_HOT`, any `#define` of a name with the word `HOT`), and does not read a cycle counter with inline assembly or a macro (`rsr ... ccount`, `csrr` or `csrrs` with `cycle`, `mcycle`, `0xc00`, `0xb00` or `0x7e2`, `rdcycle`). The tags come from `zsdr/zsdr_place.h` (`ZSDR_HOT`, `ZSDR_HOT_WITH`), the reader is `zsdr_cycles()` from `zsdr/util/cycles.h`. `test_code_rules.py` checks all of it and names a reader by its own function or macro. A wrapper stays only with an allowlist reason that says what it adds beyond `ZSDR_HOT` (an attribute such as `noinline`, a Kconfig switch, an empty host build). A pattern that occurs 3 times is found by reading: that stays manual.
 
@@ -104,9 +104,9 @@ Meta programming through macros is allowed, in Zephyr's style:
 `test_code_rules.py` checks two more things on the macros and the control flow, both under C5:
 
 - A function-like `#define` whose body has a `;` outside every pair of brackets is a `do { } while (0)` block. Not flagged: a scope macro (the body ends in a `for`, `if` or `while` header that takes the block after the call), a definition or declaration macro (the body starts with `static`, `extern`, `const`, a type and a name, an `UPPER_CASE` macro call such as `K_THREAD_DEFINE(...)`, or declares a cleanup guard), a body in `{ }` or `({ })`, and an object-like macro. Blind spot: a statement macro that starts with an `UPPER_CASE` call, or with a declaration, is taken for a definition macro.
-- No `goto` in a function body. The symbol of a finding is the function. The functions that use `goto` today are listed as debts, 20 entries. The scan reads function bodies only, so a `goto` in a macro is not seen.
+- No `goto` in a function body. The symbol of a finding is the function. The functions that use `goto` today are listed as debts, 22 entries. The scan reads function bodies only, so a `goto` in a macro is not seen.
 
-A third check, that every `#define` name is `UPPER_CASE`, runs only as `python3 tests/host/test_code_rules.py --names <paths>`. It finds 215 macros on the converted paths, which is too many to list: 156 are the pin and place tokens of `place.h` (`ZSDR_PIN_CODE_<app>_<function>`, mixed case on purpose, pasted from a function name), and the rest are aliases of lower-case Zephyr, ROM and vendor names. It is not enforced until those are renamed or exempted by rule.
+A third check, that every `#define` name is `UPPER_CASE`, runs only as `python3 tests/host/test_code_rules.py --names <paths>`. It finds 209 macros on the converted paths, which is too many to list: 156 are the pin and place tokens of `place.h` (`ZSDR_PIN_CODE_<app>_<function>`, mixed case on purpose, pasted from a function name), and the rest are aliases of lower-case Zephyr, ROM and vendor names. It is not enforced until those are renamed or exempted by rule.
 
 ### C6 Hot code
 
@@ -114,9 +114,9 @@ Hot code is a function whose placement category is `PACED_SAMPLE`, `PACED_CHUNK`
 
 ### C7 Chip differences
 
-Choose a chip difference once, at build time, not inside a function body. A difference that is a constant or a register address goes into a table or a helper in a header. A difference in behaviour goes behind a function declared in a shared header, with one implementation file per chip under `src/soc/<soc>/`, picked in `CMakeLists.txt` by `CONFIG_SOC_*`. Shared code then calls the function on every chip and stays free of `#if`. Where an `#if` is unavoidable, test a capability (a Kconfig `HAS_*` symbol, `DT_HAS_COMPAT_STATUS_OKAY`), not a chip name, because the next chip with the same block then needs no edit. The Great Scott Gadgets Apollo debugger keeps its board code apart in the same way.
+Choose a chip difference once, at build time, not inside a function body. A difference that is a constant or a register address goes into a table or a helper in a header. A difference in behavior goes behind a function declared in a shared header, with one implementation per chip in its own source file (`zsdr_s31.c`, `zsdr_c6_rom.c`), picked in `sources.cmake` by `CONFIG_SOC_SERIES_*`. Shared code then calls the function on every chip and stays free of `#if`. Where an `#if` is unavoidable, test a capability (a Kconfig symbol of the feature, `DT_HAS_COMPAT_STATUS_OKAY`, `DT_HAS_ALIAS`), not a chip name.
 
-`test_code_rules.py` fails an `#if`, `#ifdef` or `#elif` on `CONFIG_SOC_*` (also inside `IS_ENABLED()` or `defined()`) between the braces of a function. A test of a capability, such as `CONFIG_ZSDR_HAS_*`, is not looked at.
+`test_code_rules.py` fails an `#if`, `#ifdef` or `#elif` on `CONFIG_SOC_*` (also inside `IS_ENABLED()` or `defined()`) between the braces of a function. A test of a feature or devicetree symbol is not looked at. The functions that still do this are listed as debts in `code_rules_allow.tsv`.
 
 ### C8 Use the hardware for speed
 

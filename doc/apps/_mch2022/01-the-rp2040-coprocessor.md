@@ -87,7 +87,7 @@ firmware (`include/zsdr/mch2022_coproc.h`): <!-- term-ok -->
 
 `usb_vendor.c` and `usb_dev.c` make every function one class on one bulk engine. A thread
 (`bridge.c`) moves the data, woken by completions, by the UARTs' DMA and every millisecond for what
-the UARTs bring. What follows was learnt on the badge.
+the UARTs bring. What follows was learned on the badge.
 
 #### CDC buffers
 
@@ -183,7 +183,7 @@ the badge's display controller and spectrum engine:
 |---|---|---|
 | Panel | Zephyr's ILI9341 driver and LVGL, through `zsdr,mch2022-fpga-dbi` | 8080 bus, passthrough, its own regions |
 | Samples | snapshots from `lib/zsdr`, sent as they are (WORD32) or packed | 8192-sample ring |
-| Spectrum | settings in dB (`zsdr_fpga_dsp_config()`) | window, FFT 16..512, power, log2, average, columns |
+| Spectrum | settings in dB (`zsdr_fpga_dsp_config()`) | window, FFT 16..512, power, log2, average, columns | <!-- term-ok -->
 | Graphics | palette, region placement | waterfall ring (64 KiB), trace, rendering per TE |
 
 #### The panel's bus
@@ -195,7 +195,7 @@ the badge's display controller and spectrum engine:
 
 ### The SPI link
 
-One SPI frame (CS low) is one command. The opcodes, memory windows and registers are in
+One SPI frame (CS low) is one command. The opcodes, memory ranges and registers are in
 `include/zsdr/zsdr_fpga_regs.h`, generated from `gateware/zsdr_fpga/regs.py`.
 
 | Opcode | Payload |

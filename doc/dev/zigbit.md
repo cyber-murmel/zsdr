@@ -97,7 +97,7 @@ From the ZigBit Extension User Guide (Atmel 42186C):
 | Reset | J100 pin 7, button SW1. |
 | Power | 3.3 V on J100 pin 20 or J4 (reverse-protected). The J5 strap must be fitted (current measurement). |
 | Programming | J2, the JTAGICE header; or the preprogrammed AVR2054 serial bootloader over the UART (SREC files, reset on request). |
-| Shipped image | Bootloader and Performance Analyzer (driven by Atmel's Windows GUI, not scriptable). |
+| Shipped image | Bootloader and Performance Analyzer (driven by Atmel's Windows GUI, not scriptable). | <!-- term-ok -->
 | Persistent memory | Factory MAC (EUI-64) and an XTAL calibration value. |
 | LEDs, button | LED1 red PA6, LED2 green PA7, LED3 yellow PA5; SW2 on PF2. |
 | RF | Chip antenna and an RF test connector. |
@@ -187,7 +187,7 @@ board-specific is in the devicetree overlay.
 
 - HDLC-style flags and escapes with a CRC-16.
 - 1 Mbaud to start: the XMEGA's 32 MHz clock gives exact baud rates of 1 and 2 Mbaud.
-- Flow control by a window of outstanding commands.
+- Flow control by a limit on outstanding commands.
 - A 127-byte frame takes about 1.4 ms on the link against 4.3 ms on the air.
 
 #### SPI

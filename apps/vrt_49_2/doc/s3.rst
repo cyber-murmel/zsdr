@@ -153,8 +153,8 @@ set the transmitter:
 - Signal data packets are placed by their timestamps; missing packets become zero filled holes.
 - TX starts with the first data packet and stops 500 ms after the last.
 
-Measured on air (``sdr status``): 100 % at 16 bit / 200 kS/s, 12 bit / 250 kS/s and 8 bit /
-400 kS/s, which is also where USB full speed tops out. `Transmit <../../../doc/samples/transmit.md>`__
+``sdr status`` shows 100 % on air at 16 bit / 200 kS/s, 12 bit / 250 kS/s and 8 bit /
+400 kS/s, the highest transmit rates measured. The receive limits above are a separate figure. `Transmit <../../../doc/samples/transmit.md>`__
 describes the DAC stream behind it.
 
 Host tools

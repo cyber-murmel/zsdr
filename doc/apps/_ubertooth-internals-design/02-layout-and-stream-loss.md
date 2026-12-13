@@ -43,7 +43,7 @@ Measured 2026-11-13.
 #### The cache's counters
 
 - The counters are `EXTMEM_IBUS_ACS_CNT` and `EXTMEM_IBUS_ACS_MISS_CNT` at 0x600C40CC and 0x600C40C8.
-- Their window at 0x600C40B4 and 0x600C40B8 was set to the flash text, and they were read with
+- Their window at 0x600C40B4 and 0x600C40B8 was set to the flash text, and they were read with <!-- term-ok -->
   `devmem`.
 - They read alike most of the time, some 8000 misses a second. The moved layout once showed 6.4
   million in one second: the stream goes in bursts, when CPU 0's flash code thrashes.

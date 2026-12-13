@@ -23,7 +23,7 @@ This is the API as built. The per-channel rate is given directly instead of an o
 
 ```c
 struct zsdr_chancap_cfg {
-    uint32_t first_freq_hz;    /* centre of channel 0 */
+    uint32_t first_freq_hz;    /* center of channel 0 */
     uint32_t spacing_hz;       /* 2 MHz BLE, 5 MHz 802.15.4 */
     uint16_t n_channels;
     uint32_t channel_rate_hz;  /* the spacing or twice it (filter bank), 16 MHz / n (decimators) */

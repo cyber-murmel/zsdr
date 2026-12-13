@@ -2,7 +2,7 @@
 
 The LO comes from a fractional-N RF PLL. A VCO with a capacitor bank is locked to the crystal through a sigma-delta divider (SDM) in its feedback. Below 2210 MHz a 5/6 divider follows the PLL.
 
-The library tunes through the vendor's PHY calls, which calibrate the VCO and write the divider word. The library itself sets the 5/6 divider and reads the VCO's window flag.
+The library tunes through the vendor's PHY calls, which calibrate the VCO and write the divider word. The library itself sets the 5/6 divider and reads the VCO's window flag. <!-- term-ok -->
 
 :::{dropdown} PLL formula and fields
 The SDM word sits in analog block 0x63, registers 3 to 5 on the S3 and 3 to 6 on the C6:

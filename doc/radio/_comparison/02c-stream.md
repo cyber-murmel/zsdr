@@ -8,7 +8,7 @@ A {term}`stream` is gapless and ring-based.
 | ESP32-S3 | 16 MS/s ring, FIR output 500 to 15.625 kS/s gapless (M) [details](#cmp-acq-stream-esp32-s3) | 10+10 (S) [Gapless receive](../../samples/rings.md) | 80 or 40 MS/s loop, gapless (M) [details](#cmp-acq-stream-esp32-s3) | 10+10 (S); host side 8-bit items (M) [vrt_49_2 on the ESP32-S3](../../../apps/vrt_49_2/doc/s3.rst) | RX to TX 143 to 156 us, TX to RX 140 to 158 us (M) [Transmit](../../samples/transmit.md#front-end-switch-cost); condition: 50 us settle (S) |
 | ESP32-C5 | 40 MS/s, 4+4 bit / 40 MB/s for 40 s (M) [details](#cmp-acq-stream-esp32-c5) | 4+4 (M) [Gapless receive](../../samples/rings.md) | 80 or 40 MS/s / about 80 MS/s (M) [details](#cmp-acq-stream-esp32-c5) | 10+10, I in the low 10 bits, Q in the next 10 (S) [Transmit](../../samples/transmit.md#esp32-c5) | not measured (half duplex only) |
 | ESP32-C6 | 80 MS/s gapless at the radio for 120 s; kept 1.07 to 1.87 MS/s (D) [details](#cmp-acq-stream-esp32-c6) | 10+10 sent as int8 (S) [Gapless receive](../../samples/rings.md) | N/A: no dump-engine loop transmit [Transmit](../../samples/transmit.md) | N/A | not measured |
-| ESP32-C6 behind P4 (WHY2025) | 3.9 M pairs/s through the P4 bridge (M) [details](#cmp-acq-stream-esp32-c6-p4) | 10+10 sent as int8 (S) [Gapless receive](../../samples/rings.md) | N/A: no dump-engine loop transmit | N/A | not measured |
+| ESP32-C6 behind P4 (WHY2025) | 3.9 MS/s through the P4 bridge (M) [details](#cmp-acq-stream-esp32-c6-p4) | 10+10 sent as int8 (S) [Gapless receive](../../samples/rings.md) | N/A: no dump-engine loop transmit | N/A | not measured |
 | ESP32-S31 | 40 MS/s 8+8, 80 MS/s 4+4 (wide mode) (M)<br>dump ring 20 MS/s 10+10 (M) [details](#cmp-acq-stream-esp32-s31) | diag16 8+8 and 4+4 (wide mode); dump ring 10+10 (S) [Gapless receive](../../samples/rings.md) | 80, 40 or 20 MS/s loop; Gigabit Ethernet 20 MS/s clean, 40 MS/s marginal (M) [details](#cmp-acq-stream-esp32-s31) | 10+10 (S); host side iq8, 8+8 (M) [vrt_49_2](../../../apps/vrt_49_2/README.rst) | RX to TX: receive quiet after 1.8 to 1.9 ms, ring running; TX to RX 16 to 23 ms (M) [details](#cmp-acq-stream-esp32-s31); RF off |
 
 **Details**
@@ -32,12 +32,12 @@ A {term}`stream` is gapless and ring-based.
 (cmp-acq-stream-esp32-c6)=
 **ESP32-C6**
 
-- Receive: `zsdr_gapless` with no Wi-Fi driver: 80 MS/s, or 40 with `ZSDR_GAPLESS_F_HALF` / gapless at the radio for 120 s, 9.6 G samples [Gapless receive](../../samples/rings-c6.md). The kept rate is 1.07 to 1.87 MS/s at 80 and 2.10 to 2.31 MS/s at 40 (D). The SDIO budget is 11 MB/s (S).
+- Receive: `zsdr_gapless` with no Wi-Fi driver: 80 MS/s for 120 s, 9.6 G samples, or 40 with `ZSDR_GAPLESS_F_HALF` for up to 20 s / gapless at the radio [Gapless receive](../../samples/rings-c6.md). The kept rate is 1.07 to 1.87 MS/s at 80 and 2.10 to 2.31 MS/s at 40 (D). The SDIO budget is 11 MB/s (S).
 
 (cmp-acq-stream-esp32-c6-p4)=
 **ESP32-C6 behind P4, WHY2025**
 
-- Receive: the C6's ring through the P4 bridge gives 3.9 M pairs/s (M) [Gapless receive](../../samples/rings-c6.md), [Channelizer](../../modem/channelizer.md).
+- Receive: the C6's ring through the P4 bridge gives 3.9 MS/s (M) [Gapless receive](../../samples/rings-c6.md), [Channelizer](../../modem/channelizer.md).
 
 (cmp-acq-stream-esp32-s31)=
 **ESP32-S31**

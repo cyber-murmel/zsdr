@@ -7,7 +7,7 @@
 
 / {
 	chosen {
-		/* The crystal calibration (esp_sdr/cal): settings on ZMS in a partition of its own. */
+		/* The crystal calibration (zsdr/cal): settings on ZMS in a partition of its own. */
 		zephyr,settings-partition = &cal_partition;
 	};
 

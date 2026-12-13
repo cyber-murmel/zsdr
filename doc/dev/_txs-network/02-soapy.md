@@ -42,7 +42,7 @@ User documentation (device arguments, formats, the GNU Radio example, `SoapySDRU
     receive stream too. The receive stream's renewals (`rxLoop`, 4 a second) keep the subscription; `stopStreaming()` does not send VRTX
     while the transmit stream is in use either. With no receive stream the session ends with VRTX as for the transmit-only image. A VRTX held
     back is **owed** (`vrtxOwed_`): `setKeepSub(false)` (from `stopStreaming()` and `stop()`) and the end of `stop()` send it once
-    nothing needs the subscription any more, in either order of the two deactivations and in the window between the control thread's
+    nothing needs the subscription any more, in either order of the two deactivations and in the interval between the control thread's
     DONE and `txEnd()` of a concurrent shutdown: afterwards the board has no subscriber (`soapy_hdx -O 1|2`, then another client
     subscribes at once and is not told VRTB).
   - The gate opens at the first **data or context** packet of the board's receive mode (`gateOpens()`; not at a status, an acknowledge or
@@ -75,7 +75,7 @@ User documentation (device arguments, formats, the GNU Radio example, `SoapySDRU
   ring, `txc_header()`, `sendmmsg`, `clock_nanosleep` to the plan's wake time less `tx_spin_us` (the thread's timer slack is 1 ns, not
   the 50 us default, which is as much as a burst's gap at 40 MS/s), the rest spun. Only whole packets are
   planned (the plan is committed when it is made), so when the ring has fewer than a plan the sender waits; if the board has less than
-  half a window (`group / 2` = 16384 words) ahead of its play index and the ring is empty it plans two zero packets instead
+  half a range (`group / 2` = 16384 words) ahead of its play index and the ring is empty it plans two zero packets instead
   (counted as one UNDERFLOW event per episode, `starvedPk_` packets). Before the first packet it waits for a quarter of the ring (or 60
   ms), so that the credit's lead (about 46k words) is there when the board starts: the board stops a run that gets no data for 200 ms.
 - **Samples.** `writeStream()` converts outside the lock into iq8 (or w32 words), saturates to `tx_max_amp` (4 by default; 4 DAC counts
@@ -164,7 +164,7 @@ User documentation (device arguments, formats, the GNU Radio example, `SoapySDRU
   `iq8-40` and `w32-40`) report their failed checks as "info" and never fail the suite: CI sets it (a shared runner
   stalls a thread for milliseconds now and then, and a case fails about one run in 30 even on a quiet host),
   a local run does not.
-  **40 MS/s on a loopback.** A window is 0.82 ms there and the real board's credit depth 0.33 ms (`TX_DEPTH_PKTS` packets), so a
+  **40 MS/s on a loopback.** A free range is 0.82 ms there and the real board's credit depth 0.33 ms (`TX_DEPTH_PKTS` packets), so a
   thread of the host that is stalled for a few hundred us is an underrun of the model board (measured: the board's statuses reach the
   receive thread up to 1 ms apart, wakes from `clock_nanosleep` come 100 to 200 us late, a `sendmmsg` of 4 packets to the loopback takes
   up to 200 us). `vrt_tx` itself, against `tx_fake` with the real depth, underruns in more than half of its 3 s runs on a host (8 of
@@ -177,4 +177,4 @@ User documentation (device arguments, formats, the GNU Radio example, `SoapySDRU
   A check that fails anyway prints the fake's log: its last line says how often the fake itself was stalled (`own stalls over 300 us`, and
   the longest), and a stall of milliseconds there is the host (the fake is one busy thread on the same machine), not the module.
   The build matters: module and tools in one shell with one libc (`nix-shell -p soapysdr cmake gcc libusb1 gnumake`, not the
-  Zephyr shell), the module optimised (SoapySDR's cmake default).
+  Zephyr shell), the module optimized (SoapySDR's cmake default).

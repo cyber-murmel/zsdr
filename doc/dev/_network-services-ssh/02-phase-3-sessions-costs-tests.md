@@ -8,7 +8,7 @@ instance (`ssh_sh`: transport over `ssh_channel_read`/`_write`, prompt `zsdr:~$ 
 |---|---|---|
 | `ssh <host>` | shell | the console registered with `multiapp_console_register()` if there is one, else the interactive Zephyr shell |
 | `ssh <host> shell` | exec "shell" | the interactive Zephyr shell, also when a console is registered |
-| `ssh <host> '<command>'` | exec | the command in the Zephyr shell (`shell_execute_cmd()`, on the `sshd_work` thread: the server thread has to move the output): its output, then the exit status (`exit-status`, EOF, close). The command is at most 255 characters: a longer one, or a busy shell, is answered on stderr with status 1. No echo, no prompt, no colours. The shell's negative errno becomes its absolute value as status (a missing command: 8). Input of the client is ignored |
+| `ssh <host> '<command>'` | exec | the command in the Zephyr shell (`shell_execute_cmd()`, on the `sshd_work` thread: the server thread has to move the output): its output, then the exit status (`exit-status`, EOF, close). The command is at most 255 characters: a longer one, or a busy shell, is answered on stderr with status 1. No echo, no prompt, no colors. The shell's negative errno becomes its absolute value as status (a missing command: 8). Input of the client is ignored |
 | `pty-req`, `env`, `window-change` | | accepted and ignored (the client's terminal does the editing) |
 | `ssh -s <host> sftp` | subsystem | refused, the channel is closed (SFTP was not built, [Phases 5 and 6](../network-services-repl.md#phases-5-and-6-decided-against-2026-11-27)) |
 
@@ -95,10 +95,10 @@ this was fixed that left `multiapp_net_stream_busy()` true until a later client 
 SIGTERM to `zsdr_usb` kept `ssh keys reload` refused for more than 50 s, and MCUmgr's image and file commands with it). Now a ring that
 runs counts as a stream only while the host finishes IN transfers of the SDR's USB class (`multiapp_osmosdr_last_in_ms()`, noted in
 `usb_sdr_in_done()`; the rule is `stream_consumer_live()` in `src/streamgate.h`, tested on the host with wrap-around of the 32 bit uptime,
-a stale transfer of an earlier stream, a consumer that stops and a slow one). The window is 5 s: with no finished transfer for 5 s,
+a stale transfer of an earlier stream, a consumer that stops and a slow one). The limit is 5 s: with no finished transfer for 5 s,
 counted from the ring's first look while there has been none, the flash is free, so updates and key changes work 5 s after the program
 died (the HIL test allows 10 s). A host that pauses its reads for more than 5 s looks gone and a flash write may then take samples from
-the stream that resumes; a shorter window made an MCUmgr upload (its first chunk erases the slot) run into a resumed stream. The ring
+the stream that resumes; a shorter limit made an MCUmgr upload (its first chunk erases the slot) run into a resumed stream. The ring
 itself keeps running; whether osmosdr should stop it when the host went away is a question for its owner. A ring in a boot without
 that USB class (an app that does not stream to the host) is a stream for as long as it runs.
 

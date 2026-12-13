@@ -35,7 +35,7 @@ The **{term}`app type`** is set by what the app's main use needs. A {term}`stand
 Stream rates per chip (M):
 
 - S3: 16 MS/s.
-- C6: 80 or 40 MS/s.
+- C6: 80 MS/s, or 40 with `ZSDR_GAPLESS_F_HALF` (gapless ring only; snapshots are 80 only).
 - C5: 40 MS/s, 4+4.
 - S31: dump ring 20 MS/s; diag16 up to 40 MS/s; `wide4` 80 MS/s, 4+4.
 
@@ -55,9 +55,9 @@ Stream rates per chip (M):
 
 | Value | What it means | Apps | Page |
 |---|---|---|---|
-| standalone | needs no host | micropython, capture, rfprobe, link, wpan, zstack | [Apps](../apps/index.md#apps-per-chip) |
+| standalone | needs no host | micropython, capture, rfprobe, tx_tone, link, wpan, zstack | [Apps](../apps/index.md#apps-per-chip) |
 | host-assisted | demodulates or decodes on the chip, the host completes it | ubertooth, pcap, chancap | [Apps](../apps/index.md#apps-per-chip) |
-| radio interface | moves raw sample streams to or from the host | vrt_49_2, stream, osmosdr, osmosdr serial | [Apps](../apps/index.md#apps-per-chip) |
+| radio interface | moves raw sample streams to or from the host | vrt_49_2, osmosdr, osmosdr serial, usb_bulk_iq, osmosdr on the P4 | [Apps](../apps/index.md#apps-per-chip) |
 
 ## Details
 

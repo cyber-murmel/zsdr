@@ -13,7 +13,7 @@ The S31 streams gapless through the modem's diagnostic bus, at up to 80 MS/s. Th
 | Library call | `zsdr_diag16_*()` (`zsdr_diag16.h`, `CONFIG_ZSDR_DIAG16`) |
 | Source | the diagnostic bus: the top 8 of the 10 bits of each I/Q value |
 | Path | 16 pads into PARLIO, then an AXI GDMA ring in TCM |
-| Rates | 40, 20, 10 and 5 MS/s; 80 MS/s with `cfg.wide4` |
+| Rates | 40 down to 0.64 MS/s (160 MHz over an even integer); 80 MS/s with `cfg.wide4` |
 | Wide mode | `CONFIG_ZSDR_DIAG16_WIDE4`, 4 bits each of I/Q |
 
 Lower rates are every n-th sample, so 10 and 5 MS/s alias under a 13 MHz floor of the low-pass ([Filters](../radio/filters.md)).
@@ -37,18 +37,18 @@ The pads are GPIO 20 to 25, 36 to 40, 42 to 44, 47 and 48. Upstream's GPIO 33 an
 
 | Option | Effect |
 |---|---|
-| `CONFIG_ZSDR_DIAG16` | the ring at 40, 20, 10 and 5 MS/s |
+| `CONFIG_ZSDR_DIAG16` | the ring at 40 down to 0.64 MS/s (160 MHz over an even integer) |
 | `CONFIG_ZSDR_DIAG16_WIDE4` | the 80 MS/s 4+4 bit mode (`cfg.wide4`) |
 | `CONFIG_ZSDR_DIAG16_RING_BURST` | `zsdr_diag16_ring_burst()`, off by default, for tests and bring-up |
 | `cfg.phase_required` | makes a failed phase check return `-EIO` |
 
 ## The 80 MS/s mode
 
-`cfg.wide4` streams one byte a sample at 80 MB/s: I[lsb+3:lsb] in the high nibble and Q[lsb+3:lsb] in the low one. PARLIO's 16 data lines at 40 MHz take each bit twice, through two stages of the GPIO input synchroniser, so memory holds the stream in time order. The pads' drive stays at 0, because stronger lines couple into the receiver.
+`cfg.wide4` streams one byte a sample at 80 MB/s: I[lsb+3:lsb] in the high nibble and Q[lsb+3:lsb] in the low one. PARLIO's 16 data lines at 40 MHz take each bit twice, through two stages of the GPIO input synchronizer, so memory holds the stream in time order. The pads' drive stays at 0, because stronger lines couple into the receiver.
 
-- The synchroniser has two clock edges, and after each boot exactly one of them is clean.
-- A start tries them with dump engine snapshots. 3 clean windows make an edge, and 2 with a wrong sample unmake it.
-- No clean edge fails the start with `-EIO`, and a caller tries again. The wrong edge shows 900 to 1200 wrong samples of 2048 in each window it matches in at all.
+- The synchronizer has two clock edges, and after each boot exactly one of them is clean.
+- A start tries them with dump engine snapshots. 3 clean intervals make an edge, and 2 with a wrong sample unmake it.
+- No clean edge fails the start with `-EIO`, and a caller tries again. The wrong edge shows 900 to 1200 wrong samples of 2048 in each interval it matches in at all.
 - The start then checks the run once against a snapshot, before the consumer sees a byte (`stats.mode.verified`). The half duplex layout has no group for it, so `verified` is false there.
 - There is no phase search and no DC servo in this mode (`dc_correct` is `-EINVAL`).
 - A real transmit run with the chain on was not tried, so what the chain does to the edge is not measured.
@@ -57,7 +57,7 @@ The pads are GPIO 20 to 25, 36 to 40, 42 to 44, 47 and 48. Upstream's GPIO 33 an
 Do not use it in an app whose receive mode keeps stacks or frames a MAC reads there, unless the app holds them still.
 
 :::{dropdown} Why a start can be refused
-In 24 boots at 80 MS/s, 22 were clean and 2 not, both half duplex with one core (M, [log](../dev/ring-measurements.md#s31-diag16-wide4-mode-2026-11-30)). Such boots are 6 of some 90 in all, in both half duplex variants and the bank one. A refused start is `-EIO` and the next one can succeed. Why this happens, and whether the board's temperature or the pads' wiring has a part, is open. The log holds the windows, timings and counters.
+In 24 boots at 80 MS/s, 22 were clean and 2 not, both half duplex with one core (M, [log](../dev/ring-measurements.md#s31-diag16-wide4-mode-2026-11-30)). Such boots are 6 of some 90 in all, in both half duplex variants and the bank one. A refused start is `-EIO` and the next one can succeed. Why this happens, and whether the board's temperature or the pads' wiring has a part, is open. The log holds the intervals, timings and counters.
 :::
 
 ## Pitfalls

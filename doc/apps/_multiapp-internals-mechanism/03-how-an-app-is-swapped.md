@@ -61,7 +61,7 @@ no stop hook (`capture` has one, between two steps of its survey: `rfprobe` is t
    (phy, wifi, sdr, espnow) to `wifitest` (phy, wifi) drops espnow and sdr; `wifitest` to `rfprobe` (phy, <!-- term-ok -->
    sdr) drops wifi and keeps phy; `rfprobe` to `wpan` keeps phy and sdr. The prefix rule also makes <!-- term-ok -->
    the SDR reload after Wi-Fi attaches or detaches, which it needs: an SDR that initialized without
-   Wi-Fi holds the radio for good, one that initialized beside it claims per window. Per module,
+   Wi-Fi holds the radio for good, one that initialized beside it claims per window. Per module, <!-- term-ok -->
    `multiapp_module_down()` runs first (below), then `ext_unload()`, then the area owner is cleared,
    and its entry leaves the table (the devices it defined are forgotten there:
    `multiapp_device_get_binding()` no longer finds them).
@@ -110,7 +110,7 @@ Symmetric to `multiapp_module_up()`, exported by name. A nonzero return keeps th
   It prints what the private heap still holds (a leak) and any clock reference left.
 - **sdr** (`ext/sdr_up.c`): `zsdr_release_radio()` stops a ring run (`zsdr_ring_stop()`, waits)
   and a snapshot, ends the DAC's player and filler threads (`zsdr_tx_dac_release()`: quit flag,
-  semaphores, `k_thread_join()`), releases the arbiter's claim (standing or window: the PHY powers
+  semaphores, `k_thread_join()`), releases the arbiter's claim (standing or window: the PHY powers <!-- term-ok -->
   down unless Wi-Fi holds it) and clears the arbiter's hooks into the library (`set_ops(NULL)`,
   stop hook).
 - **espnow** (`ext/espnow.c`): callbacks off, `esp_now_deinit()`, the receive queue and callback

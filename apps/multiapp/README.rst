@@ -167,7 +167,7 @@ Commands
      - starts the app, in place or by a reboot (below)
    * - ``multiapp info``
      - the loader's build id, the loaded app and its heaps (below)
-   * - ``multiapp stage list|put|data|end|load|revert``
+   * - ``multiapp stage list|put|data|end|abort|load|revert``
      - hot-swaps a stage of the running app for a kernel
    * - ``multiapp crash``
      - what ended the previous boot (below)
@@ -239,8 +239,8 @@ Limitations
 ***********
 
 - The S31 multiapp has no 80 MS/s mode (``cfg.wide4``, ``CONFIG_ZSDR_DIAG16_WIDE4``).
-- Its apps that use diag16, ``rfprobe`` and ``osmosdr``, receive 8+8 bit at up to 40 MS/s
-  (`M <../../doc/dev/rate-measurements.md>`__).
+- Its apps that use diag16 receive 8+8 bit: ``rfprobe`` up to 40 MS/s
+  (`M <../../doc/dev/rate-measurements.md>`__), ``osmosdr`` up to 20 MS/s.
 - The 80 MS/s receive is ``apps/vrt_49_2``'s, in the half duplex layout.
 
 Internals

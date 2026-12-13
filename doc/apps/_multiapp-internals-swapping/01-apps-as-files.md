@@ -2,7 +2,7 @@
 
 ### The volume
 
-- A FAT volume in the upper 4 MB of the flash holds `<name>.llext` (`src/drive.c`). The board's
+- A FAT volume in the upper 4 MB (ESP32-S3) or 8 MB (ESP32-S31) of the flash holds `<name>.llext` (`src/drive.c`). The S3 board's
   4 MB partition table leaves that part out (partition `fat` at 0x400000, flash disk `FLASH`).
 - The loader mounts it read-only at boot, before USB starts and before an app runs, and compares
   every file with the built-in copy (`multiapp list`: the boot's scan, not what the host copied
@@ -13,7 +13,7 @@
 - The FATFS object (564 bytes), the flash disk's cache and the drive's SCSI buffer are in internal
   RAM but not in bank 0, so the volume can be read while an app's ring runs. It was in bank 0 until
   2026-11-26 ([History](#history)).
-- Reads go in 256-byte chunks through the FATFS window, so the flash driver never gets a PSRAM
+- Reads go in 256-byte chunks through the FATFS window, so the flash driver never gets a PSRAM <!-- term-ok -->
   buffer.
 
 ### The trailer
@@ -24,8 +24,8 @@
   the headers both sides compile against and the compiler.
 - The loader checks the trailer before llext reads the file. A truncated, damaged or foreign file
   (built for another loader) is refused and the built-in copy runs.
-- `CONFIG_MULTIAPP_EMBEDDED` (default y) keeps the built-in copies. They hold 340 KB of the image;
-  the [multiapp](../../../apps/multiapp/README.rst) README gives them as 165 KB of flash.
+- `CONFIG_MULTIAPP_EMBEDDED` (default y) keeps the built-in copies. They hold 340 KB of the image
+  (an older note gave 165 KB of flash; neither figure was re-measured, so read both as rough).
 - Without them, a boot whose file is refused comes up without an app.
 - `multiapp info` says where the app came from.
 
@@ -59,7 +59,7 @@
 
 ### The calibration partition
 
-- On the ESP32-S31 the crystal calibration (`esp_sdr/cal`, `lib/zsdr/src/zsdr_calstore.c`) is a
+- On the ESP32-S31 the crystal calibration (`zsdr/cal`, `lib/zsdr/src/zsdr_calstore.c`) is a
   Zephyr settings record on ZMS in `cal_partition`, so that nothing of the device writes the FAT
   volume. The table's 124 KiB of free flash between Espressif's `storage` (to 0x7e0000) and the
   coredump (0x7ff000) hold it: 16 KiB at 0x7e0000. MCUboot's slots and the FAT start (0x800000) did

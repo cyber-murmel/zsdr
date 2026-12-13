@@ -270,7 +270,7 @@ squared: measured against the dump's own samples of the same inputs, 28 runs at
 three frequencies and four gains, DC from 1 to 19 and noise to strong Wi-Fi, all
 within 0.1 % once the count is matched by FE_IQE_SUM_I_REG. It keeps counting while
 the dump engine runs, so it is a wideband power detector next to a capture: the
-library's triggered snapshots difference it every 10 us and take the window's mean
+library's triggered snapshots difference it every 10 us and take the interval's mean
 out with FE_IQE_SUM_I_REG and FE_IQE_SUM_Q_REG. Whether it saturates or wraps past
 2^32 is not known: the library restarts the run every 8000 inputs.
 

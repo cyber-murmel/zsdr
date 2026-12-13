@@ -44,5 +44,5 @@ Findings of the same investigation (2026-11-26), not designed further:
   is not chosen; the slot format, the discovery frame and the transparent clock are not
   specified.
 - Setup B needs the VDDPST_SD level and the GPIO33 and GPIO34 idle level measured first.
-- The dual-module board's RGMII clock window (1.0 to 2.6 ns at 125 MHz) is met by a typical
+- The dual-module board's RGMII clock delay range (1.0 to 2.6 ns at 125 MHz) is met by a typical
   buffer only; see its README.

@@ -118,7 +118,7 @@ stack in the timer interrupt on CPU 0 and, through IPIs, on the other CPU (`perf
   `printbuf`) to functions, samples per byte and section, or to collapsed stacks for a flame
   graph.
 - `scripts/place/icache.py <port>` reads the ESP32-S3 I-cache's access and miss counters through
-  Zephyr's devmem shell (`CONFIG_DEVMEM_SHELL`), window by window.
+  Zephyr's devmem shell (`CONFIG_DEVMEM_SHELL`), block by block.
 
 ## The hot block
 

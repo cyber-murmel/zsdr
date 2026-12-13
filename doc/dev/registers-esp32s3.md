@@ -6,13 +6,13 @@ Previous: [Sample memory](sample-memory.md) · Up: [Reference](index.md) · Next
 
 This page records what this project knows about the ESP32-S3 registers that `lib/zsdr` relies
 on, or that a later feature could use, and that Espressif does not document, or documents without
-the behaviour that matters. For each register it gives where it is, its fields, what it does, the
+the behavior that matters. For each register it gives where it is, its fields, what it does, the
 values seen, and how sure we are.
 
 - The ESP32-C6 has its own page, [ESP32-C6 registers](registers-esp32c6.md).
 - What the registers do in the radio's chain is taught in [Transceiver](../radio/transceiver.md)
   (the blocks, the analog I2C access and the vendor PHY functions), [Tuning](../radio/tuning.md)
-  (the measured PLL behaviour) and [Samples in and out](../samples/index.md) (the sample word
+  (the measured PLL behavior) and [Samples in and out](../samples/index.md) (the sample word
   formats and the SRAM bank ownership).
 - How the library copes with the chips' quirks is in those guides and in
   [Chip notes](chips.md).

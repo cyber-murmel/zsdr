@@ -188,7 +188,7 @@ The banks by field bit:
 | 3 | 0x3fce0000 | never: it holds ROM data |
 
 The library saves the register and restores it after each use. Undocumented
-behaviour:
+behavior:
 
 - While the engine owns a bank the CPUs cannot reach any of it, so nothing else
   may live there; the linker snippets reserve the banks and lower
