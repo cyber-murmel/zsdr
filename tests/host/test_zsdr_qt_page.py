@@ -9,6 +9,7 @@ Working command (NixOS, from the repository root; the first nix-shell builds Qt 
     nix-shell web/zsdr-qt/shell.nix --run 'python3 -m pytest -q tests/host/test_zsdr_qt_page.py'
 """
 
+import contextlib
 import gzip
 import re
 import shutil
@@ -31,12 +32,14 @@ GL_ARGS = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-g
 LOAD_TIMEOUT_MS = 60000
 ROWS_WANTED = 100
 VIEWPORT = {"width": 960, "height": 640}
-# The layout of qml/Main.qml, in canvas pixels: the plots start at the margin and the waterfall below the spectrum.
+# The layout of qml/Main.qml, in canvas pixels: the controls (two rows of 32 px and 4 px between) and the status
+# line above the plots, which start at the margin, and the waterfall below the spectrum.
 MARGIN_PX = 12
 PLOT_WIDTH_PX = VIEWPORT["width"] - 2 * MARGIN_PX
+CONTROLS_HEIGHT_PX = 68
 STATUS_HEIGHT_PX = 17
 SPECTRUM_HEIGHT_PX = 200
-WATERFALL_TOP_PX = MARGIN_PX + STATUS_HEIGHT_PX + SPECTRUM_HEIGHT_PX
+WATERFALL_TOP_PX = MARGIN_PX + CONTROLS_HEIGHT_PX + STATUS_HEIGHT_PX + SPECTRUM_HEIGHT_PX
 WATERFALL_ROWS_PX = 90   # of its 380 pixel rows: one history row per pixel row, ROWS_WANTED rows have arrived
 TONE_COLUMN_TOLERANCE_PX = 6
 FFT_SIZE = 1024
@@ -55,33 +58,63 @@ def dist():
     return DIST
 
 
+@contextlib.contextmanager
+def mock_board(dist, *args):
+    """The mock server serving the dist, with extra options; yields its URL."""
+    proc = subprocess.Popen([sys.executable, str(REPO / "apps/zsdr-web/tools/mock_server.py"), "--port", "0",
+                             "--www", str(dist), *args], stdout=subprocess.PIPE, text=True)
+    port = re.search(r":(\d+)/", proc.stdout.readline()).group(1)
+    try:
+        yield f"http://127.0.0.1:{port}/"
+    finally:
+        proc.terminate()
+        proc.wait(5)
+
+
 @pytest.fixture(scope="module")
 def mock_url(dist):
-    proc = subprocess.Popen([sys.executable, str(REPO / "apps/zsdr-web/tools/mock_server.py"), "--port", "0",
-                             "--www", str(dist)], stdout=subprocess.PIPE, text=True)
-    port = re.search(r":(\d+)/", proc.stdout.readline()).group(1)
-    yield f"http://127.0.0.1:{port}/"
-    proc.terminate()
-    proc.wait(5)
+    with mock_board(dist) as url:
+        yield url
 
 
 @pytest.fixture(scope="module")
-def run(mock_url):
-    """The page after it has received ROWS_WANTED rows in C++: (page, console errors, canvas screenshot)."""
-    errors = []
+def browser():
+    """One browser for the module: only one sync Playwright can run at a time."""
     with sync_playwright() as pw:
         try:
-            browser = pw.chromium.launch(args=GL_ARGS)
+            chromium = pw.chromium.launch(args=GL_ARGS)
         except Exception as error:   # no browser installed
             pytest.skip(f"no chromium: {str(error)[:100]}")
+        yield chromium
+        chromium.close()
+
+
+@pytest.fixture(scope="module")
+def open_page(browser):
+    """open_page(url) -> (page, console errors) after the first rows have reached C++; pages close at the end."""
+    pages = []
+
+    def open_it(url):
+        errors = []
         page = browser.new_page(viewport=VIEWPORT)
+        pages.append(page)
         page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
         page.on("pageerror", lambda exc: errors.append(str(exc)))
-        page.goto(mock_url)
-        page.wait_for_function(f"window.zsdr && window.zsdr.qt_rows >= {ROWS_WANTED}", timeout=LOAD_TIMEOUT_MS)
-        page.wait_for_timeout(1000)   # the scene graph draws the counter after the signal
-        yield page, errors, page.locator("canvas").first.screenshot()
-        browser.close()
+        page.goto(url)
+        return page, errors
+
+    yield open_it
+    for page in pages:
+        page.close()
+
+
+@pytest.fixture(scope="module")
+def run(mock_url, open_page):
+    """The page after it has received ROWS_WANTED rows in C++: (page, console errors, canvas screenshot)."""
+    page, errors = open_page(mock_url)
+    page.wait_for_function(f"window.zsdr && window.zsdr.qt_rows >= {ROWS_WANTED}", timeout=LOAD_TIMEOUT_MS)
+    page.wait_for_timeout(1000)   # the scene graph draws the counter after the signal
+    return page, errors, page.locator("canvas").first.screenshot()
 
 
 def decode_png(data):
@@ -173,3 +206,68 @@ def test_wasm_gzip_size(dist):
     size = len(gzip.compress((dist / "zsdr_qt.wasm").read_bytes(), 9))
     print(f"zsdr_qt.wasm: {(dist / 'zsdr_qt.wasm').stat().st_size} B raw, {size} B gzip -9")
     assert size < GZIP_WASM_MAX_BYTES
+
+
+def wait_for_stream(page):
+    page.wait_for_function("window.zsdr && window.zsdr.qt_rows > 0", timeout=LOAD_TIMEOUT_MS)
+
+
+def test_configure_hook_reaches_the_board(mock_url, open_page):
+    page, errors = open_page(mock_url)
+    wait_for_stream(page)
+    page.evaluate("window.zsdr.configure({ freq_mhz: 2450, rate: 2500000, gain: 30 })")
+    page.wait_for_function("window.zsdr.stats && window.zsdr.stats.freq_hz === 2450e6 "
+                           "&& window.zsdr.stats.rate_hz === 2500000", timeout=10000)
+    state = page.evaluate("({ freq: window.zsdr.qt_freq_mhz, rate: window.zsdr.qt_rate, gain: window.zsdr.qt_gain })")
+    assert state == {"freq": 2450, "rate": 2500000, "gain": "30"}
+    assert errors == []
+
+
+def test_set_freq_mhz_hook_clamps_to_the_boards_range(mock_url, open_page):
+    page, _ = open_page(mock_url)
+    wait_for_stream(page)
+    page.evaluate("window.zsdr.set_freq_mhz(3000)")
+    page.wait_for_function("window.zsdr.stats && window.zsdr.stats.freq_hz === 2900e6", timeout=10000)
+    assert page.evaluate("window.zsdr.qt_freq_mhz") == 2900
+
+
+def test_stop_and_start_reach_the_board(mock_url, open_page):
+    page, _ = open_page(mock_url)
+    wait_for_stream(page)
+    page.evaluate("window.zsdr.configure({ running: false })")
+    page.wait_for_function("window.zsdr.qt_running === false", timeout=5000)
+    page.wait_for_timeout(1000)
+    rows = page.evaluate("window.zsdr.qt_rows")
+    page.wait_for_timeout(1000)
+    assert page.evaluate("window.zsdr.qt_rows") - rows < 5   # a stopped board sends nothing
+    page.evaluate("window.zsdr.configure({ running: true })")
+    page.wait_for_function(f"window.zsdr.qt_rows > {rows} + 20", timeout=10000)
+
+
+def test_display_settings_configure_the_core(mock_url, open_page):
+    page, _ = open_page(mock_url)
+    wait_for_stream(page)
+    page.evaluate("window.zsdr.configure({ fft_size: 2048 })")
+    page.wait_for_function("window.zsdr.qt_bins === 2048", timeout=10000)
+
+
+def test_set_db_hook_and_auto_db(mock_url, open_page):
+    page, errors = open_page(mock_url)
+    wait_for_stream(page)
+    page.evaluate("window.zsdr.set_db(-50, -40)")
+    assert page.evaluate("[window.zsdr.qt_db_min, window.zsdr.qt_db_max]") == [-50, -40]
+    page.evaluate("window.zsdr.set_db(-40, -50)")   # low must stay below high
+    assert page.evaluate("[window.zsdr.qt_db_min, window.zsdr.qt_db_max]") == [-50, -40]
+    page.evaluate("window.zsdr.auto_db()")
+    low, high, peak = page.evaluate("[window.zsdr.qt_db_min, window.zsdr.qt_db_max, "
+                                    "Math.max(...window.zsdr.last_max)]")
+    assert low % 10 == 0 and high % 10 == 0 and high - low >= 30, (low, high)
+    assert low < peak < high, (low, high, peak)
+    assert errors == []
+
+
+def test_refused_tune_is_reported_and_the_stream_still_starts(dist, open_page):
+    with mock_board(dist, "--refuse-tune") as url:
+        page, _ = open_page(url)
+        wait_for_stream(page)   # rate, gain and start went out although the tune was refused
+        assert "board: frequency not reachable" in page.evaluate("window.zsdr.qt_status")

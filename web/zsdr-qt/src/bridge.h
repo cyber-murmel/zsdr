@@ -4,6 +4,9 @@
 // for the workers go out through the JS function zsdr_command(target, message) of loader.js.
 #pragma once
 
+#include "board_control.h"
+#include "controls_model.h"
+
 #include <QJsonObject>
 #include <QObject>
 #include <QQmlEngine>
@@ -21,6 +24,8 @@ class Bridge : public QObject
     Q_PROPERTY(qint64 rows READ rows NOTIFY rowsChanged)
     Q_PROPERTY(int bins READ bins NOTIFY binsChanged)
     Q_PROPERTY(qint64 drawnRows READ drawnRows NOTIFY drawnRowsChanged)
+    Q_PROPERTY(double rowPeriodS READ rowPeriodS NOTIFY rowPeriodChanged)
+    Q_PROPERTY(ControlsModel *controls READ controls CONSTANT)
 
 public:
     // The one instance; created on first use, which may be before QML or the first worker message.
@@ -31,6 +36,9 @@ public:
     qint64 rows() const { return m_rows; }
     int bins() const { return m_bins; }
     qint64 drawnRows() const { return m_drawn_rows; }
+    // Seconds per row, from the rows_per_s the core runs (the spectrum hold decays with it).
+    double rowPeriodS() const { return m_row_period_s; }
+    ControlsModel *controls() { return &m_controls; }
     // The waterfall has handed rows to the GPU (window.zsdr.qt_drawn_rows).
     void noteDrawnRows(int count);
     // The row buffers of the latest batch (count * bins floats), to be filled before onRows().
@@ -44,13 +52,14 @@ public:
     void onConfigured(const QVariantMap &settings);
     // The buffers hold the latest batch, already checked against the settings.
     void onRows(int bins, int count);
-    void onStats(const QVariantMap &stats);
+    // The whole stats message of the DSP worker: "stats" is the core's, the rest is the worker's and the rx worker's.
+    void onStats(const QVariantMap &message);
     void onCtl(const QVariantMap &message);
     void onOpen();
     void onClosed(bool replaced);
     void onError(const QString &text);
-    // The sample rate the stream is started with, chosen by loader.js.
-    void onRate(int rate_hz);
+    // /info of the board, and the sample rate loader.js started the workers with.
+    void onInfo(const QVariantMap &info, int rate_hz);
 
     // A command object for one worker: target "dsp" or "rx".
     void command(const QString &target, const QJsonObject &message);
@@ -61,6 +70,7 @@ signals:
     void statusChanged();
     void rowsChanged();
     void binsChanged();
+    void rowPeriodChanged();
     void drawnRowsChanged();
     void ready(const QVariantMap &settings);
     void configured(const QVariantMap &settings);
@@ -72,19 +82,19 @@ signals:
     void errorReceived(const QString &text);
 
 private:
-    Bridge() = default;
+    Bridge();
     void setStatus(const QString &text);
     void setBins(int bins);
-    void startStream();
-    void sendNextOp();
-    void stopStream(const QString &reason);
+    void setSettings(const QVariantMap &settings);
+    void publishControls();
 
     QString m_status = QStringLiteral("starting");
     qint64 m_rows = 0;
     qint64 m_drawn_rows = 0;
     int m_bins = 0;
-    int m_rate_hz = 0;
-    QList<QJsonObject> m_ops_waiting;   // board ops not sent yet; each goes out after the ack of the one before
+    double m_row_period_s = 1.0 / 60;
+    BoardControl m_board;
+    ControlsModel m_controls{m_board};
     std::vector<float> m_max;    // all rows of the latest batch, count * bins
     std::vector<float> m_mean;
 };

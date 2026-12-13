@@ -13,8 +13,6 @@ using emscripten::val;
 
 namespace {
 
-constexpr qint64 DEFAULT_CENTER_HZ = 2437000000;   // the default of the JS page: 2.437 GHz, Wi-Fi channel 6
-
 QVariantMap toVariantMap(const val &object)
 {
     const std::string json = val::global("JSON").call<std::string>("stringify", object);
@@ -36,15 +34,29 @@ void copyFloats(const val &source, std::vector<float> &target)
     val(emscripten::typed_memory_view(count, target.data())).call<void>("set", source);
 }
 
-QJsonObject makeOp(const QString &name, const QString &key = {}, const QJsonValue &value = {})
+}   // namespace
+
+Bridge::Bridge()
 {
-    QJsonObject message{{"op", name}};
-    if (!key.isEmpty())
-        message[key] = value;
-    return message;
+    connect(&m_board, &BoardControl::send, this, &Bridge::sendToBoard);
+    connect(&m_board, &BoardControl::refused, this,
+            [this](const QString &, const QString &reason) { onError(QStringLiteral("board: ") + reason); });
+    connect(&m_controls, &ControlsModel::reconnectRequested, this,
+            [this] { command("rx", QJsonObject{{"cmd", "connect"}}); });
+    connect(&m_controls, &ControlsModel::stateChanged, this, &Bridge::publishControls);
 }
 
-}   // namespace
+// The controls as window.zsdr.qt_* fields, for the browser tests.
+void Bridge::publishControls()
+{
+    val zsdr = hook();
+    zsdr.set("qt_freq_mhz", m_controls.freqMhz());
+    zsdr.set("qt_rate", m_controls.rate());
+    zsdr.set("qt_gain", m_controls.gain().toStdString());
+    zsdr.set("qt_running", m_controls.isRunning());
+    zsdr.set("qt_db_min", m_controls.dbMin());
+    zsdr.set("qt_db_max", m_controls.dbMax());
+}
 
 Bridge *Bridge::instance()
 {
@@ -63,6 +75,7 @@ void Bridge::setStatus(const QString &text)
     if (text == m_status)
         return;
     m_status = text;
+    hook().set("qt_status", text.toStdString());
     emit statusChanged();
 }
 
@@ -80,15 +93,25 @@ void Bridge::sendToBoard(const QJsonObject &message)
 
 void Bridge::onReady(const QVariantMap &settings)
 {
-    setBins(settings.value("fft_size").toInt());
+    setSettings(settings);
     setStatus("ready");
     emit ready(settings);   // loader.js has asked the rx worker to connect
 }
 
 void Bridge::onConfigured(const QVariantMap &settings)
 {
-    setBins(settings.value("fft_size").toInt());
+    setSettings(settings);
     emit configured(settings);
+}
+
+void Bridge::setSettings(const QVariantMap &settings)
+{
+    setBins(settings.value("fft_size").toInt());
+    const double rows_per_s = settings.value("rows_per_s").toDouble();
+    if (rows_per_s > 0 && 1 / rows_per_s != m_row_period_s) {
+        m_row_period_s = 1 / rows_per_s;
+        emit rowPeriodChanged();
+    }
 }
 
 void Bridge::setBins(int bins)
@@ -99,9 +122,9 @@ void Bridge::setBins(int bins)
     emit binsChanged();
 }
 
-void Bridge::onRate(int rate_hz)
+void Bridge::onInfo(const QVariantMap &info, int rate_hz)
 {
-    m_rate_hz = rate_hz;
+    m_controls.applyInfo(info, rate_hz);
 }
 
 void Bridge::onRows(int bins, int count)
@@ -110,7 +133,9 @@ void Bridge::onRows(int bins, int count)
     val zsdr = hook();
     zsdr.set("qt_rows", double(m_rows));
     zsdr.set("qt_bins", bins);
-    const float *newest = m_max.data() + size_t(count - 1) * bins;
+    const size_t newest_first = size_t(count - 1) * bins;
+    const float *newest = m_max.data() + newest_first;
+    m_controls.noteRow(newest, m_mean.data() + newest_first, bins);
     zsdr.set("qt_peak_bin", int(std::max_element(newest, newest + bins) - newest));
     emit rowsReceived(bins, count);
     emit rowsChanged();
@@ -123,54 +148,31 @@ void Bridge::noteDrawnRows(int count)
     emit drawnRowsChanged();
 }
 
-void Bridge::onStats(const QVariantMap &stats)
+void Bridge::onStats(const QVariantMap &message)
 {
-    emit statsReceived(stats);
+    emit statsReceived(message);
+    m_controls.reflectContext(message.value("stats").toMap());
 }
 
-// An ack or err answers the oldest op sent; the board echoes no id (control.js matches them the same way).
 void Bridge::onCtl(const QVariantMap &message)
 {
     emit ctlReceived(message);
-    const QString kind = message.value("op").toString();
-    if (kind == "ack")
-        sendNextOp();
-    else if (kind == "err")
-        stopStream(message.value("msg").toString());
-}
-
-void Bridge::startStream()
-{
-    m_ops_waiting = {makeOp("tune", "hz", DEFAULT_CENTER_HZ), makeOp("rate", "sps", m_rate_hz),
-                     makeOp("gain", "db", "auto"), makeOp("start")};
-    sendNextOp();
-}
-
-void Bridge::sendNextOp()
-{
-    if (m_ops_waiting.isEmpty())
-        return;
-    sendToBoard(m_ops_waiting.takeFirst());
-}
-
-// A refused op ends the sequence: the later ones depend on it (no start without the rate).
-void Bridge::stopStream(const QString &reason)
-{
-    m_ops_waiting.clear();
-    onError(QStringLiteral("board refused: ") + reason);
+    m_board.handleMessage(message);
 }
 
 void Bridge::onOpen()
 {
     setStatus("connected");
+    m_board.setOpen(true);
     emit opened();
-    startStream();
+    m_controls.connectionOpened();
 }
 
 void Bridge::onClosed(bool replaced)
 {
-    m_ops_waiting.clear();
+    m_board.setOpen(false);
     setStatus(replaced ? "replaced by another client" : "closed, retrying");
+    m_controls.connectionClosed(replaced);
     emit closed(replaced);
 }
 
@@ -209,12 +211,20 @@ void zsdr_on_rows(const val &max, const val &mean, int bins, int count)
 
 void zsdr_on_ready(const val &settings) { Bridge::instance()->onReady(toVariantMap(settings)); }
 void zsdr_on_configured(const val &settings) { Bridge::instance()->onConfigured(toVariantMap(settings)); }
-void zsdr_on_rate(int rate_hz) { Bridge::instance()->onRate(rate_hz); }
-void zsdr_on_stats(const val &stats) { Bridge::instance()->onStats(toVariantMap(stats)); }
+void zsdr_on_info(const val &info, int rate_hz) { Bridge::instance()->onInfo(toVariantMap(info), rate_hz); }
+void zsdr_on_stats(const val &message) { Bridge::instance()->onStats(toVariantMap(message)); }
 void zsdr_on_ctl(const val &message) { Bridge::instance()->onCtl(toVariantMap(message)); }
 void zsdr_on_open() { Bridge::instance()->onOpen(); }
 void zsdr_on_closed(bool replaced) { Bridge::instance()->onClosed(replaced); }
 void zsdr_on_error(const std::string &text) { Bridge::instance()->onError(QString::fromStdString(text)); }
+
+// The test hooks of window.zsdr that set a control, as the control would.
+void zsdr_set_freq_mhz(double mhz) { Bridge::instance()->controls()->tuneTo(mhz); }
+void zsdr_select_rate(int sps) { Bridge::instance()->controls()->selectRate(sps); }
+void zsdr_select_gain(const std::string &db) { Bridge::instance()->controls()->selectGain(QString::fromStdString(db)); }
+void zsdr_set_running(bool running) { Bridge::instance()->controls()->setRunning(running); }
+void zsdr_set_db(double low, double high) { Bridge::instance()->controls()->setDbRange(low, high); }
+void zsdr_auto_db() { Bridge::instance()->controls()->autoDb(); }
 
 }   // namespace
 
@@ -223,10 +233,16 @@ EMSCRIPTEN_BINDINGS(zsdr_bridge)
     emscripten::function("zsdr_on_rows", &zsdr_on_rows);
     emscripten::function("zsdr_on_ready", &zsdr_on_ready);
     emscripten::function("zsdr_on_configured", &zsdr_on_configured);
-    emscripten::function("zsdr_on_rate", &zsdr_on_rate);
+    emscripten::function("zsdr_on_info", &zsdr_on_info);
     emscripten::function("zsdr_on_stats", &zsdr_on_stats);
     emscripten::function("zsdr_on_ctl", &zsdr_on_ctl);
     emscripten::function("zsdr_on_open", &zsdr_on_open);
     emscripten::function("zsdr_on_closed", &zsdr_on_closed);
     emscripten::function("zsdr_on_error", &zsdr_on_error);
+    emscripten::function("zsdr_set_freq_mhz", &zsdr_set_freq_mhz);
+    emscripten::function("zsdr_select_rate", &zsdr_select_rate);
+    emscripten::function("zsdr_select_gain", &zsdr_select_gain);
+    emscripten::function("zsdr_set_running", &zsdr_set_running);
+    emscripten::function("zsdr_set_db", &zsdr_set_db);
+    emscripten::function("zsdr_auto_db", &zsdr_auto_db);
 }

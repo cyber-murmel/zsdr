@@ -9,7 +9,7 @@ project(zsdr_qt LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-find_package(Qt6 REQUIRED COMPONENTS Quick ShaderTools)
+find_package(Qt6 REQUIRED COMPONENTS Quick QuickControls2 ShaderTools)
 qt_standard_project_setup(REQUIRES 6.8)
 
 # Size first: the page is served by a board, so the wasm is built for size and linked with LTO.
@@ -19,9 +19,10 @@ qt_add_executable(zsdr_qt src/main.cpp)
 qt_add_qml_module(zsdr_qt
     URI ZsdrQt
     VERSION 1.0
-    QML_FILES qml/Main.qml
+    QML_FILES qml/Main.qml qml/Controls.qml
     SOURCES src/bridge.cpp src/bridge.h src/colormaps.cpp src/colormaps.h src/ring_texture.cpp src/ring_texture.h
         src/waterfall_item.cpp src/waterfall_item.h src/spectrum_item.cpp src/spectrum_item.h
+        src/board_control.cpp src/board_control.h src/controls_model.cpp src/controls_model.h
 )
 qt_add_shaders(zsdr_qt "zsdr_shaders"
     PREFIX "/zsdr"
@@ -32,7 +33,7 @@ qt_add_shaders(zsdr_qt "zsdr_shaders"
 target_include_directories(zsdr_qt PRIVATE src)
 target_compile_options(zsdr_qt PRIVATE ${ZSDR_QT_SIZE_FLAGS})
 target_link_options(zsdr_qt PRIVATE ${ZSDR_QT_SIZE_FLAGS} -lembind)
-target_link_libraries(zsdr_qt PRIVATE Qt6::Quick Qt6::GuiPrivate)
+target_link_libraries(zsdr_qt PRIVATE Qt6::Quick Qt6::QuickControls2 Qt6::GuiPrivate)
 
 # Room for an 8192-bin waterfall history in 32-bit floats (8192 * 4 B * 2 rows kinds * 1024 rows = 64 MiB) next to
 # Qt's own heap; the heap still grows when needed.

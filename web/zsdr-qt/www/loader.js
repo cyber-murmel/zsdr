@@ -14,15 +14,23 @@ const hook = { ready: false, stats: null, info: null, bins: 0, batches: 0, rows:
   last_mean: null, row_listeners: [], batches_dropped: 0, batches_oversize: 0, busy: 0, rx_busy: 0, rx_messages: 0,
   rx_batches: 0, messages_handled: 0, messages_refused: 0, rx_discarded_messages: 0, rx_discarded_bytes: 0,
   rx_outstanding_bytes: 0, rx_peak_outstanding_bytes: 0, load: { net: null, dsp: null, main: null }, msps: 0,
-  lag_ms: 0, qt_rows: 0, qt_drawn_rows: 0, qt_bins: 0, qt_peak_bin: -1, qt_copy_ms: 0, qt_rows_dropped: 0,
+  lag_ms: 0, qt_status: "", qt_freq_mhz: 0, qt_rate: 0, qt_gain: "", qt_running: false, qt_db_min: 0, qt_db_max: 0,
+  qt_rows: 0, qt_drawn_rows: 0, qt_bins: 0, qt_peak_bin: -1, qt_copy_ms: 0, qt_rows_dropped: 0,
   set_analysis_delay_ms: (delay_ms) => dsp_worker.postMessage({ cmd: "delay", delay_ms }),
   set_rx_limit_bytes: (bytes) => rx_worker.postMessage({ cmd: "limit", bytes }),
-  stall_worker_ms: (stall_ms) => dsp_worker.postMessage({ cmd: "stall", stall_ms }) };
+  stall_worker_ms: (stall_ms) => dsp_worker.postMessage({ cmd: "stall", stall_ms }),
+  // The Qt page has no DOM controls to click: these hooks do what the controls do. Until the Qt module is up they
+  // are queued like the worker messages.
+  set_freq_mhz: (mhz) => void call_qt("zsdr_set_freq_mhz", mhz),
+  set_db: (low, high) => void call_qt("zsdr_set_db", low, high),
+  auto_db: () => void call_qt("zsdr_auto_db"),
+  configure: (options) => configure(options) };
 window.zsdr = hook;
 
 const dsp_worker = new Worker("dsp_worker.js", { type: "module" });
 const rx_worker = new Worker("rx_worker.js", { type: "module" });
 const workers = { dsp: dsp_worker, rx: rx_worker };
+let display_settings = { ...DEFAULT_SETTINGS };   // what the core runs, as the worker last reported it
 
 let qt_module = null;
 let qt_failed = false;
@@ -43,6 +51,20 @@ function show_load_failure(error) {
   message.style.color = "white";
   message.textContent = `Cannot load the Qt app: ${error.message || error}`;
   document.body.append(message);
+}
+
+// The options of the controls: freq_mhz, rate, gain ("auto" or dB) and running go to the board as the controls
+// send them; fft_size, window and rows_per_s are the display settings of the core, as in main.js configure_worker.
+function configure(options) {
+  if (options.freq_mhz !== undefined) call_qt("zsdr_set_freq_mhz", options.freq_mhz);
+  if (options.rate !== undefined) call_qt("zsdr_select_rate", options.rate);
+  if (options.gain !== undefined) call_qt("zsdr_select_gain", String(options.gain));
+  if (options.running !== undefined) call_qt("zsdr_set_running", Boolean(options.running));
+  const requested = Object.fromEntries(["fft_size", "window", "rows_per_s"]
+    .filter((key) => options[key] !== undefined).map((key) => [key, options[key]]));
+  if (Object.keys(requested).length > 0) {
+    dsp_worker.postMessage({ cmd: "configure", settings: { ...display_settings, ...requested } });
+  }
 }
 
 window.zsdr_command = (target, message) => workers[target].postMessage(message);
@@ -71,11 +93,13 @@ function handle_worker_message({ data: message }) {
     case "ready":
       hook.ready = true;
       hook.bins = message.settings.fft_size;
+      display_settings = message.settings;
       call_qt("zsdr_on_ready", message.settings);
       rx_worker.postMessage({ cmd: "connect" });   // as main.js does: the worker is up, the socket may open
       break;
     case "configured":
       hook.bins = message.settings.fft_size;
+      display_settings = message.settings;
       call_qt("zsdr_on_configured", message.settings);
       break;
     case "rows":
@@ -85,7 +109,7 @@ function handle_worker_message({ data: message }) {
       break;
     case "stats":
       note_stats(message);
-      call_qt("zsdr_on_stats", message.stats);
+      call_qt("zsdr_on_stats", message);
       break;
     case "ctl": call_qt("zsdr_on_ctl", message.message); break;
     case "open": call_qt("zsdr_on_open"); break;
@@ -123,7 +147,7 @@ function choose_rate(info) {
 
 function start_workers(info) {
   const rate_hz = choose_rate(info);
-  call_qt("zsdr_on_rate", rate_hz);
+  call_qt("zsdr_on_info", info, rate_hz);
   const scheme = location.protocol === "https:" ? "wss:" : "ws:";
   // The socket's data goes from the rx worker to the dsp worker over this channel, not through this thread.
   const channel = new MessageChannel();
