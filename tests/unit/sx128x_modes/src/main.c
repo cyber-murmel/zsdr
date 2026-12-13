@@ -28,6 +28,8 @@
 /* ---- The fake chip ---- */
 
 struct txn {
+	/* Bytes shipped in all, the log keeps the first TXN_MAX */
+	uint16_t full;
 	uint8_t n;
 	uint8_t b[TXN_MAX];
 };
@@ -40,7 +42,12 @@ static struct {
 	/* The frame SetRx() delivers */
 	bool rx_timeout;
 	bool rx_crc_irq;
-	uint8_t rx_data[64];
+	bool rx_header_irq;
+	/* SetRx() raises nothing: the receiver stays on */
+	bool rx_hold;
+	uint8_t regs[0x10000];
+	uint8_t rx_start;
+	uint8_t rx_data[300];
 	uint8_t rx_data_len;
 	uint8_t rx_reported_len;
 	uint8_t rx_rssi;
@@ -83,10 +90,12 @@ static int chip_io(const struct emul *target, const struct spi_config *config,
 	ARG_UNUSED(target);
 	ARG_UNUSED(config);
 
+	t->full = 0;
 	for (size_t i = 0; tx != NULL && i < tx->count; i++) {
 		if (tx->buffers[i].buf == NULL) {
 			continue;
 		}
+		t->full += tx->buffers[i].len;
 		size_t len = MIN(tx->buffers[i].len, (size_t)TXN_MAX - n);
 
 		memcpy(&t->b[n], tx->buffers[i].buf, len);
@@ -96,6 +105,20 @@ static int chip_io(const struct emul *target, const struct spi_config *config,
 	chip.nlog++;
 
 	switch (t->b[0]) {
+	case 0x18: { /* WriteRegister: 0x18, addr hi, addr lo, data */
+		uint16_t addr = (uint16_t)((t->b[1] << 8) | t->b[2]);
+
+		for (size_t i = 3; i < t->n; i++) {
+			chip.regs[(uint16_t)(addr + i - 3)] = t->b[i];
+		}
+		break;
+	}
+	case 0x19: { /* ReadRegister: 0x19, addr hi, addr lo, status, then the data */
+		uint16_t addr = (uint16_t)((t->b[1] << 8) | t->b[2]);
+
+		chip_reply(rx, &chip.regs[addr], 1);
+		break;
+	}
 	case 0x8A: /* SetPacketType */
 		chip.pkt_type = t->b[1];
 		break;
@@ -117,8 +140,13 @@ static int chip_io(const struct emul *target, const struct spi_config *config,
 		chip_irq_raise(BIT(0));
 		break;
 	case 0x82: /* SetRx */
+		if (chip.rx_hold) {
+			break;
+		}
 		if (chip.rx_timeout) {
 			chip_irq_raise(BIT(14));
+		} else if (chip.rx_header_irq) {
+			chip_irq_raise(BIT(5));
 		} else {
 			chip_irq_raise(BIT(1) | (chip.rx_crc_irq ? BIT(6) : 0));
 		}
@@ -130,7 +158,7 @@ static int chip_io(const struct emul *target, const struct spi_config *config,
 		break;
 	}
 	case 0x17: { /* GetRxBufferStatus: payload length, start pointer */
-		uint8_t v[2] = {chip.rx_reported_len, 0};
+		uint8_t v[2] = {chip.rx_reported_len, chip.rx_start};
 
 		chip_reply(rx, v, 2);
 		break;
@@ -187,15 +215,33 @@ static bool has(const uint8_t *e, size_t n)
 
 #define EXPECT_HAS(...) zassert_true(HAS(__VA_ARGS__), "missing transaction " #__VA_ARGS__)
 
-/* Number of SetTxParams or all transactions starting with an opcode, and the highest power byte */
-static int count_op(uint8_t op)
+/* Is there a transaction that starts with these bytes? */
+static bool has_prefix(const uint8_t *e, size_t n)
 {
-	int c = 0;
-
 	for (int i = 0; i < chip.nlog && i < LOG_MAX; i++) {
-		c += chip.log[i].b[0] == op;
+		if (chip.log[i].n >= n && memcmp(chip.log[i].b, e, n) == 0) {
+			return true;
+		}
 	}
-	return c;
+	return false;
+}
+
+#define HAS_PREFIX(...)                                                                            \
+	({                                                                                         \
+		const uint8_t _p[] = {__VA_ARGS__};                                                \
+		has_prefix(_p, sizeof(_p));                                                        \
+	})
+
+/* Copy the last transaction that starts with @p op into @p out (n bytes) */
+static void last_op(uint8_t op, uint8_t *out, size_t n)
+{
+	for (int i = chip.nlog - 1; i >= 0; i--) {
+		if (chip.log[i].b[0] == op) {
+			memcpy(out, chip.log[i].b, n);
+			return;
+		}
+	}
+	zassert_unreachable("no transaction with opcode %02x", op);
 }
 
 static void lora_cfg_set(int8_t power)
@@ -225,7 +271,7 @@ static void flrc_cfg(struct sx128x_flrc_cfg *c)
 		.sync_word = {0x11223344, 0x55667788, 0x99AABBCC},
 		.header = SX128X_HEADER_VARIABLE,
 		.payload_len = 20,
-		.crc_bytes = 2,
+		.crc = SX128X_FLRC_CRC_CODE2,
 	};
 }
 
@@ -252,6 +298,9 @@ static void before(void *f)
 	log_clear();
 	chip.rx_timeout = false;
 	chip.rx_crc_irq = false;
+	chip.rx_header_irq = false;
+	chip.rx_hold = false;
+	chip.rx_start = 0;
 	chip.rx_data_len = 0;
 	chip.rx_reported_len = 0;
 	chip.rx_rssi = 0;
@@ -344,7 +393,7 @@ ZTEST(sx128x_modes, test_flrc_variants)
 	c.sync_match = 0;
 	c.header = SX128X_HEADER_FIXED;
 	c.payload_len = 12;
-	c.crc_bytes = 0;
+	c.crc = SX128X_FLRC_CRC_OFF;
 	c.agc_preamble = SX128X_FLRC_PREAMBLE_32;
 	zassert_equal(sx128x_flrc_config(dev(), &c), 0);
 	log_clear();
@@ -353,15 +402,16 @@ ZTEST(sx128x_modes, test_flrc_variants)
 
 	zassert_equal(sx128x_mode_tx(dev(), f12, 12, 100), 0);
 	EXPECT_HAS(0x8C, 0x70, 0x00, 0x00, 0x00, 0x0C, 0x00, 0x08);
-	zassert_false(HAS(0x18, 0x09, 0xCF, 0, 0, 0, 0), "sync words written without a sync word");
+	zassert_false(HAS_PREFIX(0x18, 0x09, 0xCF), "sync word written without a sync word");
+	zassert_false(HAS_PREFIX(0x18, 0x09, 0xD4), "sync word written without a sync word");
 
 	flrc_cfg(&c);
-	c.crc_bytes = 3;
+	c.crc = SX128X_FLRC_CRC_CODE3;
 	zassert_equal(sx128x_flrc_config(dev(), &c), 0);
 	log_clear();
 	zassert_equal(sx128x_mode_tx(dev(), frame8, 8, 100), 0);
 	EXPECT_HAS(0x8C, 0x30, 0x04, 0x10, 0x20, 0x08, 0x30, 0x08);
-	c.crc_bytes = 1;
+	c.crc = SX128X_FLRC_CRC_CODE1;
 	zassert_equal(sx128x_flrc_config(dev(), &c), 0);
 	log_clear();
 	zassert_equal(sx128x_mode_tx(dev(), frame8, 8, 100), 0);
@@ -631,10 +681,18 @@ ZTEST(sx128x_modes, test_lora_after_flrc)
 	struct sx128x_flrc_cfg c;
 	struct sx128x_gfsk_cfg g;
 	uint8_t pp[8] = {0};
+	uint8_t rxpp[8] = {0};
 	uint8_t mp[4] = {0};
 	uint8_t buf[16];
 	int16_t rssi;
 	int8_t snr;
+
+	/* A LoRa receive first, to learn its packet parameters */
+	chip.rx_timeout = true;
+	log_clear();
+	zassert_equal(lora_recv(dev(), buf, sizeof(buf), K_MSEC(50), &rssi, &snr), -EAGAIN);
+	last_op(0x8C, rxpp, sizeof(rxpp));
+	chip.rx_timeout = false;
 
 	/* A LoRa frame, to learn its modulation and packet parameters (lora_config() writes them) */
 	log_clear();
@@ -674,7 +732,7 @@ ZTEST(sx128x_modes, test_lora_after_flrc)
 	log_clear();
 	zassert_equal(lora_recv(dev(), buf, sizeof(buf), K_MSEC(50), &rssi, &snr), -EAGAIN);
 	EXPECT_HAS(0x8A, 0x01);
-	zassert_true(has(pp, 8) || count_op(0x8C) >= 1, "LoRa packet parameters missing");
+	zassert_true(has(rxpp, 8), "LoRa receive packet parameters not sent again");
 	EXPECT_HAS(0x8B, 0x70, 0x18, 0x01);
 	zassert_equal(sx128x_get_mode(dev()), SX128X_MODE_LORA);
 
@@ -695,4 +753,341 @@ ZTEST(sx128x_modes, test_no_mode_configured_errors)
 	zassert_equal(sx128x_mode_tx(dev(), frame8, 8, 0), -EINVAL, "timeout 0");
 	zassert_equal(sx128x_mode_rx(dev(), NULL, 8, 10, NULL), -EINVAL);
 	ARG_UNUSED(buf);
+}
+
+ZTEST(sx128x_modes, test_flrc_crc_codes)
+{
+	static const uint8_t codes[] = {0x00, 0x10, 0x20, 0x30};
+	struct sx128x_flrc_cfg c;
+
+	sx128x_flrc_cfg_default(&c);
+	zassert_equal(c.crc, SX128X_FLRC_CRC_CODE1, "the default is code 1");
+	for (int i = 0; i < 4; i++) {
+		flrc_cfg(&c);
+		c.crc = codes[i];
+		zassert_equal(sx128x_flrc_config(dev(), &c), 0);
+		log_clear();
+		zassert_equal(sx128x_mode_tx(dev(), frame8, 8, 100), 0);
+		/* The code goes out as it is: packetParam6 */
+		zassert_true(HAS(0x8C, 0x30, 0x04, 0x10, 0x20, 0x08, codes[i], 0x08), "code %02x",
+			     codes[i]);
+	}
+	flrc_cfg(&c);
+	c.crc = 0x40;
+	zassert_equal(sx128x_flrc_config(dev(), &c), -EINVAL);
+	c.crc = 0x11;
+	zassert_equal(sx128x_flrc_config(dev(), &c), -EINVAL);
+}
+
+ZTEST(sx128x_modes, test_sync_tolerance_rmw)
+{
+	struct sx128x_flrc_cfg f;
+	struct sx128x_gfsk_cfg g;
+
+	/* The upper nibble the chip holds stays, the low one is the tolerance */
+	chip.regs[0x09CD] = 0xA7;
+	flrc_cfg(&f);
+	f.sync_tolerance_set = true;
+	f.sync_tolerance = 0x05;
+	zassert_equal(sx128x_flrc_config(dev(), &f), 0);
+	log_clear();
+	zassert_equal(sx128x_mode_tx(dev(), frame8, 8, 100), 0);
+	EXPECT_HAS(0x19, 0x09, 0xCD, 0x00);
+	EXPECT_HAS(0x18, 0x09, 0xCD, 0xA5);
+
+	chip.regs[0x09CD] = 0x3C;
+	gfsk_cfg(&g);
+	g.sync_tolerance_set = true;
+	g.sync_tolerance = 0x0F;
+	zassert_equal(sx128x_gfsk_config(dev(), &g), 0);
+	log_clear();
+	zassert_equal(sx128x_mode_tx(dev(), frame8, 8, 100), 0);
+	EXPECT_HAS(0x18, 0x09, 0xCD, 0x3F);
+
+	/* Above 15 is refused, in both modes */
+	f.sync_tolerance = 16;
+	zassert_equal(sx128x_flrc_config(dev(), &f), -EINVAL);
+	g.sync_tolerance = 16;
+	zassert_equal(sx128x_gfsk_config(dev(), &g), -EINVAL);
+
+	/* Not set: the register is left alone */
+	flrc_cfg(&f);
+	zassert_equal(sx128x_flrc_config(dev(), &f), 0);
+	log_clear();
+	zassert_equal(sx128x_mode_tx(dev(), frame8, 8, 100), 0);
+	zassert_false(HAS_PREFIX(0x18, 0x09, 0xCD));
+	zassert_false(HAS_PREFIX(0x19, 0x09, 0xCD));
+}
+
+ZTEST(sx128x_modes, test_preamble_rules)
+{
+	struct sx128x_gfsk_cfg g;
+	struct sx128x_flrc_cfg f;
+
+	/* GFSK: 8 bits from 1 Mb/s up, 16 below */
+	gfsk_cfg(&g);
+	g.rate = SX128X_GFSK_BR_1000_BW_2400;
+	g.preamble_bits = 4;
+	zassert_equal(sx128x_gfsk_config(dev(), &g), -EINVAL);
+	g.preamble_bits = 8;
+	zassert_equal(sx128x_gfsk_config(dev(), &g), 0);
+	g.rate = SX128X_GFSK_BR_2000_BW_2400;
+	zassert_equal(sx128x_gfsk_config(dev(), &g), 0);
+	g.rate = SX128X_GFSK_BR_800_BW_2400;
+	zassert_equal(sx128x_gfsk_config(dev(), &g), -EINVAL);
+	g.preamble_bits = 12;
+	zassert_equal(sx128x_gfsk_config(dev(), &g), -EINVAL);
+	g.preamble_bits = 16;
+	zassert_equal(sx128x_gfsk_config(dev(), &g), 0);
+
+	/* FLRC: 8 bits at 1.3 Mb/s, 16 below */
+	flrc_cfg(&f);
+	f.agc_preamble = SX128X_FLRC_PREAMBLE_8;
+	zassert_equal(sx128x_flrc_config(dev(), &f), 0);
+	f.rate = SX128X_FLRC_BR_1040_BW_1200;
+	zassert_equal(sx128x_flrc_config(dev(), &f), -EINVAL);
+	f.agc_preamble = SX128X_FLRC_PREAMBLE_12;
+	zassert_equal(sx128x_flrc_config(dev(), &f), -EINVAL);
+	f.agc_preamble = SX128X_FLRC_PREAMBLE_16;
+	zassert_equal(sx128x_flrc_config(dev(), &f), 0);
+
+	/* A variable header needs a payload length, a fixed one may have none */
+	gfsk_cfg(&g);
+	g.payload_len = 0;
+	zassert_equal(sx128x_gfsk_config(dev(), &g), -EINVAL);
+	g.header = SX128X_HEADER_FIXED;
+	zassert_equal(sx128x_gfsk_config(dev(), &g), 0);
+}
+
+ZTEST(sx128x_modes, test_gfsk_sync_len_placement)
+{
+	struct sx128x_gfsk_cfg g;
+
+	gfsk_cfg(&g);
+	g.sync_len = 1;
+	zassert_equal(sx128x_gfsk_config(dev(), &g), 0);
+	log_clear();
+	zassert_equal(sx128x_mode_tx(dev(), frame8, 8, 100), 0);
+	/* The last byte of each 5 byte slot: 0x09CE + 4, 0x09D3 + 4, 0x09D8 + 4 */
+	EXPECT_HAS(0x18, 0x09, 0xD2, 1);
+	EXPECT_HAS(0x18, 0x09, 0xD7, 6);
+	EXPECT_HAS(0x18, 0x09, 0xDC, 11);
+	EXPECT_HAS(0x8C, 0x30, 0x00, 0x10, 0x20, 0x08, 0x20, 0x00);
+
+	g.sync_len = 3;
+	zassert_equal(sx128x_gfsk_config(dev(), &g), 0);
+	log_clear();
+	zassert_equal(sx128x_mode_tx(dev(), frame8, 8, 100), 0);
+	EXPECT_HAS(0x18, 0x09, 0xD0, 1, 2, 3);
+	EXPECT_HAS(0x18, 0x09, 0xD5, 6, 7, 8);
+	EXPECT_HAS(0x18, 0x09, 0xDA, 11, 12, 13);
+	EXPECT_HAS(0x8C, 0x30, 0x04, 0x10, 0x20, 0x08, 0x20, 0x00);
+}
+
+/* Bytes of the last WriteBuffer in the log, its 2 byte header included */
+static int wb_full(void)
+{
+	for (int i = chip.nlog - 1; i >= 0; i--) {
+		if (chip.log[i].b[0] == 0x1A) {
+			return chip.log[i].full;
+		}
+	}
+	return -1;
+}
+
+ZTEST(sx128x_modes, test_ble_pdu_checks)
+{
+	struct sx128x_ble_cfg c;
+	uint8_t pdu[260] = {0};
+
+	sx128x_ble_cfg_default(&c);
+	c.state = SX128X_BLE_PAYLOAD_MAX_255;
+	zassert_equal(sx128x_ble_config(dev(), &c), 0);
+
+	/* The length byte must be the length of what follows */
+	pdu[1] = 4;
+	zassert_equal(sx128x_mode_tx(dev(), pdu, 5, 100), -EINVAL);
+	pdu[1] = 2;
+	zassert_equal(sx128x_mode_tx(dev(), pdu, 5, 100), -EINVAL);
+	pdu[1] = 3;
+	zassert_equal(sx128x_mode_tx(dev(), pdu, 5, 100), 0);
+	zassert_equal(sx128x_mode_tx(dev(), pdu, 1, 100), -EINVAL, "no room for the header");
+
+	/* 255 and 256 bytes in all go out whole; 257 does not fit the 256 byte data buffer */
+	pdu[1] = 253;
+	log_clear();
+	zassert_equal(sx128x_mode_tx(dev(), pdu, 255, 100), 0);
+	zassert_equal(wb_full(), 2 + 255);
+	pdu[1] = 254;
+	log_clear();
+	zassert_equal(sx128x_mode_tx(dev(), pdu, 256, 100), 0);
+	zassert_equal(wb_full(), 2 + 256);
+	pdu[1] = 255;
+	zassert_equal(sx128x_mode_tx(dev(), pdu, 257, 100), -EINVAL);
+
+	/* The longest payload of the state */
+	c.state = SX128X_BLE_PAYLOAD_MAX_31;
+	zassert_equal(sx128x_ble_config(dev(), &c), 0);
+	pdu[1] = 31;
+	zassert_equal(sx128x_mode_tx(dev(), pdu, 33, 100), 0);
+	pdu[1] = 32;
+	zassert_equal(sx128x_mode_tx(dev(), pdu, 34, 100), -EINVAL);
+	c.state = SX128X_BLE_PAYLOAD_MAX_37;
+	zassert_equal(sx128x_ble_config(dev(), &c), 0);
+	pdu[1] = 37;
+	zassert_equal(sx128x_mode_tx(dev(), pdu, 39, 100), 0);
+	pdu[1] = 38;
+	zassert_equal(sx128x_mode_tx(dev(), pdu, 40, 100), -EINVAL);
+}
+
+ZTEST(sx128x_modes, test_rx_truncation)
+{
+	struct sx128x_ble_cfg b;
+	struct sx128x_gfsk_cfg g;
+	struct sx128x_rx_info info;
+	uint8_t buf[300];
+
+	/* A BLE PDU of 255 bytes is 257 with its header: the data buffer ends at 256, the rest is
+	 * flagged
+	 */
+	sx128x_ble_cfg_default(&b);
+	zassert_equal(sx128x_ble_config(dev(), &b), 0);
+	for (int i = 0; i < 256; i++) {
+		chip.rx_data[i] = (uint8_t)i;
+	}
+	chip.rx_data_len = 255;
+	chip.rx_reported_len = 253;
+	zassert_equal(sx128x_mode_rx(dev(), buf, sizeof(buf), 100, &info), 255);
+	zassert_false(info.truncated);
+	chip.rx_data_len = 255;
+	chip.rx_reported_len = 254;
+	zassert_equal(sx128x_mode_rx(dev(), buf, sizeof(buf), 100, &info), 256);
+	zassert_false(info.truncated);
+	chip.rx_reported_len = 255;
+	zassert_equal(sx128x_mode_rx(dev(), buf, sizeof(buf), 100, &info), 256);
+	zassert_true(info.truncated, "257 bytes do not fit the data buffer");
+
+	/* A caller's small buffer is flagged too */
+	gfsk_cfg(&g);
+	zassert_equal(sx128x_gfsk_config(dev(), &g), 0);
+	chip.rx_reported_len = 20;
+	chip.rx_data_len = 20;
+	zassert_equal(sx128x_mode_rx(dev(), buf, 10, 100, &info), 10);
+	zassert_true(info.truncated);
+	zassert_equal(sx128x_mode_rx(dev(), buf, 20, 100, &info), 20);
+	zassert_false(info.truncated);
+}
+
+ZTEST(sx128x_modes, test_header_error_and_counters)
+{
+	struct sx128x_gfsk_cfg g;
+	uint8_t buf[16];
+	uint32_t lora_crc, lora_hdr, crc, hdr, crc2, hdr2;
+
+	gfsk_cfg(&g);
+	zassert_equal(sx128x_gfsk_config(dev(), &g), 0);
+	sx128x_get_rx_errors(dev(), &lora_crc, &lora_hdr);
+	sx128x_get_mode_rx_errors(dev(), &crc, &hdr);
+
+	chip.rx_header_irq = true;
+	zassert_equal(sx128x_mode_rx(dev(), buf, sizeof(buf), 100, NULL), -EIO);
+	chip.rx_header_irq = false;
+	chip.rx_crc_irq = true;
+	chip.rx_errors = 0x10;
+	chip.rx_reported_len = 4;
+	chip.rx_data_len = 4;
+	zassert_equal(sx128x_mode_rx(dev(), buf, sizeof(buf), 100, NULL), 4);
+
+	sx128x_get_mode_rx_errors(dev(), &crc2, &hdr2);
+	zassert_equal(crc2, crc + 1);
+	zassert_equal(hdr2, hdr + 1);
+	sx128x_get_rx_errors(dev(), &crc2, &hdr2);
+	zassert_equal(crc2, lora_crc, "LoRa CRC counter moved");
+	zassert_equal(hdr2, lora_hdr, "LoRa header counter moved");
+}
+
+static void async_cb(const struct device *d, uint8_t *data, uint16_t size, int16_t rssi,
+		     int8_t snr, void *user_data)
+{
+	ARG_UNUSED(d);
+	ARG_UNUSED(data);
+	ARG_UNUSED(size);
+	ARG_UNUSED(rssi);
+	ARG_UNUSED(snr);
+	ARG_UNUSED(user_data);
+}
+
+ZTEST(sx128x_modes, test_busy_while_lora_rx_async)
+{
+	struct sx128x_flrc_cfg f;
+	uint8_t buf[16];
+
+	flrc_cfg(&f);
+	zassert_equal(sx128x_flrc_config(dev(), &f), 0);
+
+	chip.rx_hold = true;
+	zassert_equal(lora_recv_async(dev(), async_cb, NULL), 0);
+	zassert_equal(sx128x_mode_tx(dev(), frame8, 8, 100), -EBUSY);
+	zassert_equal(sx128x_mode_rx(dev(), buf, sizeof(buf), 10, NULL), -EBUSY);
+	zassert_equal(sx128x_flrc_config(dev(), &f), -EBUSY);
+	zassert_equal(sx128x_standby(dev()), 0);
+	chip.rx_hold = false;
+	zassert_equal(sx128x_mode_tx(dev(), frame8, 8, 100), 0);
+}
+
+ZTEST(sx128x_modes, test_lora_extras_after_mode)
+{
+	struct sx128x_flrc_cfg f;
+	int32_t fei;
+	int16_t rssi;
+
+	flrc_cfg(&f);
+	zassert_equal(sx128x_flrc_config(dev(), &f), 0);
+
+	/* CW test */
+	zassert_equal(sx128x_mode_tx(dev(), frame8, 8, 100), 0);
+	log_clear();
+	zassert_equal(lora_test_cw(dev(), 2450000000U, 10, 1), 0);
+	EXPECT_HAS(0x8A, 0x01);
+	EXPECT_HAS(0x86, 0xBC, 0x76, 0x27);
+	EXPECT_HAS(0x8E, 21, 0xE0);
+	EXPECT_HAS(0xD1);
+	zassert_equal(sx128x_get_mode(dev()), SX128X_MODE_LORA);
+
+	/* Continuous preamble: LoRa parameters first */
+	zassert_equal(sx128x_mode_tx(dev(), frame8, 8, 100), 0);
+	log_clear();
+	zassert_equal(sx128x_tx_continuous_preamble(dev()), 0);
+	EXPECT_HAS(0x8A, 0x01);
+	EXPECT_HAS(0x8B, 0x70, 0x18, 0x01);
+	EXPECT_HAS(0xD2);
+	zassert_equal(sx128x_standby(dev()), 0);
+
+	/* The LoRa registers come back after a mode: 0x925 (SF7), 0x93C, 0x944 */
+	zassert_equal(sx128x_mode_tx(dev(), frame8, 8, 100), 0);
+	log_clear();
+	uint8_t lora_frame[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+
+	zassert_equal(lora_send(dev(), lora_frame, 8), 0);
+	EXPECT_HAS(0x18, 0x09, 0x25, 0x37);
+	EXPECT_HAS(0x18, 0x09, 0x3C, 0x01);
+	zassert_true(HAS_PREFIX(0x18, 0x09, 0x44), "LoRa sync word not written again");
+
+	/* The LoRa only readings refuse while the chip is in a mode */
+	zassert_equal(sx128x_mode_tx(dev(), frame8, 8, 100), 0);
+	zassert_equal(sx128x_get_fei_hz(dev(), 812500, &fei), -ENOTSUP);
+	zassert_equal(lora_rssi(dev(), &rssi), -ENOTSUP);
+}
+
+ZTEST(sx128x_modes, test_timeout_clamp)
+{
+	struct sx128x_flrc_cfg f;
+	uint8_t buf[16];
+
+	flrc_cfg(&f);
+	zassert_equal(sx128x_flrc_config(dev(), &f), 0);
+	/* The interrupt comes at once; the wait must not wrap into a near zero one */
+	zassert_equal(sx128x_mode_tx(dev(), frame8, 8, UINT32_MAX), 0);
+	chip.rx_timeout = true;
+	zassert_equal(sx128x_mode_rx(dev(), buf, sizeof(buf), UINT32_MAX, NULL), -EAGAIN);
 }

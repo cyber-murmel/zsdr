@@ -69,6 +69,7 @@
 
 /* FLRC, GFSK and BLE registers (13.1 to 13.3) */
 #define SX128X_REG_SYNC_TOLERANCE 0x09CD
+#define SX128X_SYNC_TOLERANCE_MAX 0x0F /* low nibble; not in datasheet Rev 3.0, from open drivers */
 #define SX128X_REG_CRC_POLY       0x09C6 /* 2 bytes, MSB first */
 #define SX128X_REG_CRC_SEED       0x09C8 /* 2 bytes, MSB first */
 #define SX128X_REG_BLE_CRC_INIT   0x09C7 /* 3 bytes, MSB first */
