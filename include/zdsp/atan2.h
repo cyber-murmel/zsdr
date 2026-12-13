@@ -34,7 +34,7 @@ extern "C" {
  * 2^31 / (2^14 + 64 i) rounded up in bits 9 .. 26, its step down to entry i + 1 in bits 0 .. 8: the reciprocal of
  * a 15-bit major from its top 8 bits, interpolated linearly, never below 1 / major (the chord of a convex
  * curve): the quotient comes out right or one too large, and the correction of zdsp_atan2_ratio_recip()
- * takes that away (every pair of 15-bit major and minor <= major is checked by tests/unit/zdsp_atan2).
+ * takes that away (every pair of 15-bit major and minor <= major is checked by tests/unit/zdsp_ops, suite zdsp_atan2).
  * One definition, in lib/dsp/atan2/atan2.c (module atan2).
  */
 extern const uint32_t zdsp_atan2_recip[256];

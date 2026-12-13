@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * The survey path of apps/pcap for Bluetooth LE, end to end on native_sim: the golden packets
- * of tests/unit/ubertooth_le (le_vectors.h) GFSK modulated (BT 0.5, h 0.5) at 80 MS/s and put
+ * of tests/unit/ubertooth (le_vectors.h) GFSK modulated (BT 0.5, h 0.5) at 80 MS/s and put
  * off the centre at a bin of the 40-channel bank, noise added, quantized to int8 with the
  * shift the C6 picks, channelized by the fixed-point bank (zsdr_pfbq.h, the C kernels) as the
  * firmware runs it, one bin collected into a burst and decoded by dec_ble.c at 4 MS/s. Checks

@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * Host cross-check of the Ubertooth transmit and spectrum analyser math, with the
- * reference receiver and ideal model of the unit test (tests/unit/ubertooth_tx/src/txref.h).
+ * reference receiver and ideal model of the unit test (tests/unit/ubertooth/src/txref.h).
  *
  *   txcheck mod [-d dev_hz] [-i if_hz] [-n bits] [-r ramp] [-e hold] [-s seed] [-o words.txt]
  *       Random burst through the modulator: bit errors of the discriminator receiver, weakest
@@ -30,7 +30,7 @@
 #include "ubt_specan.h"
 #include "ubt_tx.h"
 #include "bluetooth_le.h"
-#include "../../../tests/unit/ubertooth_tx/src/txref.h"
+#include "../../../tests/unit/ubertooth/src/txref.h"
 
 #define NFFT (1U << 17)
 

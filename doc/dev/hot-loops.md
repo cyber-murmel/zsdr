@@ -131,7 +131,7 @@ is 4 MHz at 40 samples a symbol, so its periods cancel.
   differently from an exact quarter-turn grid. Compare EVM with `gfsk_ref.c`, not bit equality.
 - **RAM** is the cost on the S3. Keep one table per deviation in use, built at mode start.
 
-**Test.** `tests/unit/ubertooth_tx` (EVM, deviation, chunking) must hold for the reuse path.
+**Test.** `tests/unit/ubertooth` (EVM, deviation, chunking) must hold for the reuse path.
 
 **Status.** Implemented (S3): `gfsk_rows_init()`, `gen_replay()` in `lib/gfsk/gfsk_mod.c`,
 `CONFIG_APP_UBERTOOTH_GFSK_REPLAY` (default on), `ubt tx bench` on the board. The words equal the

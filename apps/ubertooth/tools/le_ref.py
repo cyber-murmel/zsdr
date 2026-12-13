@@ -4,7 +4,7 @@
 # Independent reference of the BLE 1M link layer bit handling, written from the
 # Core specification (Vol 6 Part B) and not from the C code under test: data
 # whitening, CRC-24, channel selection algorithms #1 and #2, and the on-air
-# bit order. Generates the golden vectors of tests/unit/ubertooth_le
+# bit order. Generates the golden vectors of tests/unit/ubertooth
 # (--emit-c) and checks its own models against the vendored upstream tables
 # (--selftest).
 #

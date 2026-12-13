@@ -783,3 +783,5 @@ b1023983	apps/zsdr-web	#include <zephyr/sys/slist.h>	ring.c keeps the receive bu
 c466d488	apps/multiapp	#include <esp_timer.h>	wifi_glue.c starts esp_timer through zsdr_esp_timer_start() of the host: no output text
 c466d488	apps/multiapp	#include <zsdr/zsdr_timer.h>	wifi_glue.c starts esp_timer through zsdr_esp_timer_start() of the host: no output text
 c466d488	lib/zsdr	#include <zsdr/zsdr_timer.h>	zsdr.c starts esp_timer through zsdr_esp_timer_start(), one start per boot for every module: no output text
+cd75f756	apps/ubertooth	#include "../../../tests/unit/ubertooth_tx/src/txref.h"	txcheck.c includes the reference model by path; tests/unit/ubertooth_tx was merged into tests/unit/ubertooth (same header, moved)
+cd75f756	apps/ubertooth	#include "../../../tests/unit/ubertooth/src/txref.h"	The moved path of the same txref.h after the ubertooth_core/le/tx suites became one image

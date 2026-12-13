@@ -193,7 +193,7 @@ Written and tested on the host; the table says what has also run on a board (a X
      - State
    * - USB function, vendor requests, clock, queue, register file
      - ``ubertooth-util``
-     - unit tests on ``native_sim`` (``tests/unit/ubertooth_core``); ``ubertooth-util`` runs on a
+     - unit tests on ``native_sim`` (``tests/unit/ubertooth``); ``ubertooth-util`` runs on a
        board
    * - Spectrum analyzer, LED spectrum analyzer
      - ``ubertooth-specan``, ``ubertooth-util -q``

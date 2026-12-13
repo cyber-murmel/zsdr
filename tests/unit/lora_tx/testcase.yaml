@@ -1,4 +1,5 @@
 tests:
+  # Suites lora_tx and lora_cal (the arithmetic of `slora cal run`).
   unit.zsdr.lora_tx:
     # 32 frames through the host receiver, up to SF12 at 4 MS/s.
     timeout: 600

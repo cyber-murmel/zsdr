@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * The arithmetic of `cal run` of the apps (app_cal.c): from the carrier offsets of received frames to the
- * crystal correction in ppb. No Zephyr dependency: tests/unit/lora_cal builds it on native_sim.
+ * crystal correction in ppb. No Zephyr dependency: tests/unit/lora_tx builds it on native_sim.
  */
 
 #ifndef APP_CAL_MATH_H_

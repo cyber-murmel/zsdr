@@ -7,6 +7,7 @@ common:
     - native_sim
     - native_sim/native/64
 tests:
+  # Suites vrt_eth (the receive path) and vrt_vfy (the 80 MS/s check).
   unit.zsdr.vrt_eth:
     integration_platforms:
       - native_sim

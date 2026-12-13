@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """apps/chancap/tools/ble_pcap.py: LE 1M packets out of channel captures, as pcap.
 
-The packets are the golden vectors of tests/unit/ubertooth_le (le_vectors.h, from the
+The packets are the golden vectors of tests/unit/ubertooth (le_vectors.h, from the
 specification's bit handling and checked against upstream Ubertooth's tables): their on-air
 bits, GFSK modulated here (BT 0.5, h 0.5) with noise and a carrier offset, must come back as
 their access address, PDU and CRC bytes."""
@@ -18,7 +18,7 @@ bp = load("apps/chancap/tools/ble_pcap.py")
 
 
 def vectors():
-    text = (REPO / "tests/unit/ubertooth_le/src/le_vectors.h").read_text()
+    text = (REPO / "tests/unit/ubertooth/src/le_vectors.h").read_text()
     arrays = {m.group(1): bytes(int(x, 16) for x in re.findall(r"0x([0-9a-f]{2})", m.group(2)))
               for m in re.finditer(r"static const uint8_t (\w+)\[\d+\] = \{(.*?)\};", text, re.S)}
     out = []

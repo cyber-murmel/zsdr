@@ -1,4 +1,5 @@
 tests:
+  # Suites zigbee_frame and zigbee_crypto.
   unit.zsdr.zigbee_frame:
     tags:
       - zsdr

@@ -21,5 +21,5 @@ target_include_directories(app PRIVATE
   ${REPO}/include
   ${REPO}/apps/pcap/src
   ${REPO}/lib/bluetooth_le
-  ${REPO}/tests/unit/ubertooth_le/src
+  ${REPO}/tests/unit/ubertooth/src
   ${CMAKE_CURRENT_LIST_DIR}/../../common/include)

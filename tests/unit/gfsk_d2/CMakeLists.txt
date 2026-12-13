@@ -4,7 +4,7 @@
 # generalised modulator (gfsk_modx.c) as the transmitter, the sync word search behind it and, for
 # the comparison, the 4 samples per symbol chain (gfsk_rate.c and the demodulator core). gfsk_attr.h
 # takes its __ZEPHYR__ branch inside any Zephyr app, so it is undefined for the demodulator sources
-# (as in tests/unit/gfsk_rate).
+# (as in tests/unit/gfsk).
 
 cmake_minimum_required(VERSION 3.20.0)
 

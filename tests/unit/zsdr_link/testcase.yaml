@@ -1,7 +1,9 @@
 tests:
+  # Suites zsdr_link (the codec) and zsdr_link_host (the host side of the transport).
   unit.zsdr.zsdr_link:
     tags:
       - zsdr
+      - gapless
       - ilp32
     platform_allow:
       - native_sim

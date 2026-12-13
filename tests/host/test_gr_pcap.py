@@ -3,7 +3,7 @@
 capture core, as pcapng.
 
 A synthetic recording at 2409 MHz holds Bluetooth LE packets (the golden vectors of
-tests/unit/ubertooth_le, GFSK modulated here) on advertising channel 37 and on data channel 0,
+tests/unit/ubertooth, GFSK modulated here) on advertising channel 37 and on data channel 0,
 whose access address only the CONNECT_IND on channel 37 tells, 802.15.4 frames (the PHY's own
 modulator) on channels 11, 12 and 13, and a band of noise 12 MHz wide, as Wi-Fi fills many
 channels. Each must come out once, on its channel: the data packet through the address the

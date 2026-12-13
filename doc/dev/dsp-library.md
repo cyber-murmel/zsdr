@@ -81,7 +81,7 @@ Hot kernels and their C wrappers carry `ZSDR_CODE(PACED_SAMPLE, <name>)` (`inclu
 2. Write `lib/dsp/<mod>/<mod>.c` with the model, and `<mod>.cmake` with `zdsp_module(<mod> C <mod>.c)`.
 3. Add `config ZDSP_<MOD>` to `lib/dsp/Kconfig` (selects `ZDSP`) and have each user select it. Add `ZDSP_<MOD>_FORCE_C` once a backend exists. Add the module's name to the `foreach` list in `lib/dsp/CMakeLists.txt`.
 4. Moving existing code: record its outputs first. Run the callers' old code on edge and random inputs, store the results as CRC-32 values in `tests/unit/zdsp_<mod>/src/golden.h` (with the commit it came from, and "do not edit by hand"), and make the unit test compare the new code against them bit for bit on `native_sim`. Then switch the callers and delete their copies, with no compatibility names. Compare object sizes of the apps before and after.
-5. Add the unit test as `tests/unit/zdsp_<mod>` (CMake as `tests/unit/zdsp_pack/CMakeLists.txt`: `zdsp_add(app MODULES <mod>)`).
+5. Add the unit test as a ztest suite `zdsp_<mod>` in `tests/unit/zdsp_ops` (a folder `src/<mod>/` with `<mod>.c` and its golden headers, listed in `tests/unit/zdsp_ops/CMakeLists.txt` and in its `zdsp_add(app MODULES ...)`), or, for a module with its own config, as `tests/unit/zdsp_<mod>`.
 6. Run `pytest tests/host -k zdsp_layout`.
 
 ## Add a backend

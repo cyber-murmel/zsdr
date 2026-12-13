@@ -9,16 +9,13 @@ common:
     - native_sim
 
 tests:
-  # The ring of the block path at its shortest and at the default length.
+  # The ring at its shortest (two blocks, the wrap of both indices) with the default 128 word block
+  # (whole 32 word miss columns).
   unit.zsdr.paced_blk:
-    extra_args: PBLOCKS=4
-  unit.zsdr.paced_blk.two_blocks:
     extra_args: PBLOCKS=2
-  # Block sizes that are not a multiple of 32 words: the miss maps' columns.
-  unit.zsdr.paced_blk.words16:
-    extra_args:
-      - PBLOCKS=3
-      - PWORDS=16
+  # A ring of more than two blocks and a block size that is not a multiple of 32 words: the miss
+  # maps' partial last column. The 16 word block (one column, partial) differs from this only in
+  # the column count, which 40 words (two columns) covers.
   unit.zsdr.paced_blk.words40:
     extra_args:
       - PBLOCKS=4

@@ -22,12 +22,12 @@ Each table lists the main ztest suites of one area and what they check. The dire
 | `dsp` | the shared signal processing helpers: the windows, sinc, the Kaiser window's I0 and beta of `zdsp/design.h` and the FFT against a direct DFT and whole-cycle tones of `zsdr_dsp.h` | <!-- term-ok -->
 | `zdsp_design` | the filter design of `lib/dsp/design` (`zdsp/design.h`): every window, sinc, Kaiser and tap builder against the outputs the callers' own code gave before it moved there (CRC-32 and first and last value, floats as bit patterns), `zdsp_rs_taps_init`, and that the module reproduces the fixed 802.15.4 receive taps | <!-- term-ok -->
 | `zdsp_fft16` | the int16 FFT of `lib/dsp/fft16` (`zdsp/fft16.h`): the twiddle builder and the C models against the tables and transforms the callers' own code gave before it moved there (CRC-32 and first and last value), a tone in its bin; the vector kernels (S3, P4) against the model are `tests/bench/zdsp_kern` on the board | <!-- term-ok -->
-| `zdsp_atan2` | the atan2 module of `lib/dsp/atan2` (`zdsp/atan2.h`): the binary angle (divide and reciprocal table), the fsk modem's shift down, the phase step, the Q16 angle of the GFSK receiver and the float arctangent of the rate estimate against the outputs the callers' own code gave before it moved there (CRC-32 per input magnitude); the reciprocal quotient against the divide for every 15 bit pair, the float leading zero count against the instruction | <!-- term-ok -->
-| `zdsp_polar` | the approximate phase and magnitude of `lib/dsp/polar` (`zdsp/polar.h`), the C reference against the exact angle and square root in double precision: the phase bound, the magnitude as the rounded root, the corners, axes and zero, the +-300 square and random samples of the whole int16 plane, and that the public name is the reference here |
-| `zdsp_pack` | the pack module of `lib/dsp/pack` (`zdsp/pack.h`): the block pack's C model, the int8 widening and the saturations against the outputs the callers' own code gave before it moved there (CRC-32 of both planes with guard bytes, over lengths and alignments), and the edges of the saturations; the vector kernels (S3, P4) against the model are `tests/bench/zdsp_kern` on the board | <!-- term-ok -->
-| `zdsp_rotate` | the Q15 rotation `zdsp_rotate_q15` of `zdsp/zdsp.h` (header only), against the outputs the GFSK front end's and the LoRa front end's own expressions gave before it moved there (CRC-32 over edge, random and full-circle phases), and the saturation at the extremes | <!-- term-ok -->
-| `zdsp_cic` | the CIC3 core of `lib/dsp/cic` (`zdsp/cic.h`, header only): the diag decimator through the real `zsdr_diag_dsp.h` fed in chunks and the receiver's decimator around the core, against the outputs the callers' own code gave before it moved there (CRC-32 over rates and extreme and alternating inputs) | <!-- term-ok -->
-| `zdsp_fs4` | the -fs/4 mixer of `lib/dsp/fs4` (`zdsp/fs4.h`): the block rotation's C model and the per-sample step against the ring's scalar rotation before the move (CRC-32 over group counts, patterns and phases), and the wrap of the int16 minimum; the vector kernels (S3, P4) against the model are `tests/bench/zdsp_kern` on the board | <!-- term-ok -->
+| `zdsp_ops` (suite `zdsp_atan2`) | the atan2 module of `lib/dsp/atan2` (`zdsp/atan2.h`): the binary angle (divide and reciprocal table), the fsk modem's shift down, the phase step, the Q16 angle of the GFSK receiver and the float arctangent of the rate estimate against the outputs the callers' own code gave before it moved there (CRC-32 per input magnitude); the reciprocal quotient against the divide for every 15 bit pair, the float leading zero count against the instruction | <!-- term-ok -->
+| `zdsp_ops` (suite `zdsp_polar`) | the approximate phase and magnitude of `lib/dsp/polar` (`zdsp/polar.h`), the C reference against the exact angle and square root in double precision: the phase bound, the magnitude as the rounded root, the corners, axes and zero, the +-300 square and random samples of the whole int16 plane, and that the public name is the reference here |
+| `zdsp_ops` (suite `zdsp_pack`) | the pack module of `lib/dsp/pack` (`zdsp/pack.h`): the block pack's C model, the int8 widening and the saturations against the outputs the callers' own code gave before it moved there (CRC-32 of both planes with guard bytes, over lengths and alignments), and the edges of the saturations; the vector kernels (S3, P4) against the model are `tests/bench/zdsp_kern` on the board | <!-- term-ok -->
+| `zdsp_ops` (suite `zdsp_rotate`) | the Q15 rotation `zdsp_rotate_q15` of `zdsp/zdsp.h` (header only), against the outputs the GFSK front end's and the LoRa front end's own expressions gave before it moved there (CRC-32 over edge, random and full-circle phases), and the saturation at the extremes | <!-- term-ok -->
+| `zdsp_ops` (suite `zdsp_cic`) | the CIC3 core of `lib/dsp/cic` (`zdsp/cic.h`, header only): the diag decimator through the real `zsdr_diag_dsp.h` fed in chunks and the receiver's decimator around the core, against the outputs the callers' own code gave before it moved there (CRC-32 over rates and extreme and alternating inputs) | <!-- term-ok -->
+| `zdsp_ops` (suite `zdsp_fs4`) | the -fs/4 mixer of `lib/dsp/fs4` (`zdsp/fs4.h`): the block rotation's C model and the per-sample step against the ring's scalar rotation before the move (CRC-32 over group counts, patterns and phases), and the wrap of the int16 minimum; the vector kernels (S3, P4) against the model are `tests/bench/zdsp_kern` on the board | <!-- term-ok -->
 | `lte` | the LTE crystal calibration's estimator and temperature model (below) |
 | `chancap_dsp` | the channelized + burst-gated capture's filter bank, decimator bank and detector, against a direct floating point model: tones per channel, rejection, the decimator, the detector |
 | `gapless_sort` | the C6 gapless receiver's width sorting on synthetic 80 MS/s dump words: Wi-Fi-wide noise wide; Bluetooth LE, 802.15.4 and two tones at any spacing narrow; the DC taken out; the mean frequency |
@@ -71,13 +71,15 @@ With `LORA_MATRIX_DIR` set to a directory of the 18 capture matrix recordings (`
 | `link_hamming` | Hamming(128,120) |
 | `link_qam`, `link_ofdm` | the QAM and OFDM modems: frames through a simulated channel, decoded as the host simulators in `apps/link/tools` do |
 
+The suites `lora_tx` and `lora_cal` (the arithmetic of `slora cal run`) are ztest suites of one image, `tests/unit/lora_tx` (`src/tx.c`, `cal.c`; scenario `unit.zsdr.lora_tx`). The suites `vrt_eth` and `vrt_vfy` (the 80 MS/s check of `apps/vrt_49_2`) are one image, `tests/unit/vrt_eth` (`src/eth.c`, `vfy.c`; scenario `unit.zsdr.vrt_eth`).
+
 #### P4 channelizer and pcap
 
 | Suite | Covers |
 |---|---|
 | `zsdr_pfb` | the P4's channelizer and burst detector of the gapless stream: the tests' float reference bank against numpy; M = 20 too (numpy reference regenerated with it) |
 | `zsdr_pfbq` | the fixed-point bank and its PIE kernels against that reference; M = 20 too; on the badge also the longest interrupts-off interval of each PIE step, bounded at 20 us |
-| `zsdr_link_host` | the P4 apps' host side of the serial transport to the C6: requests, replies and the splitter of the radio's stream |
+| `zsdr_link_host` (with `zsdr_link`, the codec, one image: `tests/unit/zsdr_link`, `src/link.c`, `host.c`) | the P4 apps' host side of the serial transport to the C6: requests, replies and the splitter of the radio's stream |
 | `pcapng` | the pcap app's pcapng writer and records, byte for byte: blocks, the records, the comment |
 | `pcap_ble` | its Bluetooth LE decoder: the ubertooth_le golden packets GFSK modulated at 2 and 4 samples a symbol, LE 1M and 2M, offsets, bad CRCs, CONNECT_IND, an SNR sweep |
 | `pcap_wpan` | its 802.15.4 decoder and the PHY's receiver instances: frames through the fixed-point bank, from one bin and from two neighbors combined; the combination's signs; bad FCS; the channel mode's 2 MS/s from the C6's boxcar at three chip offsets |
@@ -85,6 +87,8 @@ With `LORA_MATRIX_DIR` set to a directory of the 18 capture matrix recordings (`
 | `pcap_chain` | the survey path end to end: Bluetooth LE packets GFSK modulated at 80 MS/s at six bins, through the bank, decoded from their bin; nothing from the mirror bin |
 
 #### osmosdr and Ubertooth
+
+The suites `ubertooth_core`, `ubertooth_tx` and `ubertooth_le` are ztest suites of one image, `tests/unit/ubertooth` (`src/core.c`, `tx.c`, `le.c`; scenario `unit.zsdr.ubertooth`).
 
 | Suite | Covers |
 |---|---|
@@ -115,6 +119,8 @@ With `LORA_MATRIX_DIR` set to a directory of the 18 capture matrix recordings (`
 The suites of the generalized GFSK modem in `lib/gfsk` and of the FLRC and GFSK framers on it
 (`lib/flrc`):
 
+The suites `gfsk_rate`, `gfsk_sync` and `gfsk_modx` are ztest suites of one image, `tests/unit/gfsk` (`src/rate.c`, `sync.c`, `modx.c`; scenario `unit.zsdr.gfsk`).
+
 | Suite | Covers |
 |---|---|
 | `gfsk_rate` | the rate front end: round trips over bit rates, modulation indexes and Gaussian BT, a carrier offset and its estimate from the preamble, a clock offset, noise, chunk splits, the exact rate and a long stream's position, the DC remover, the NCO, gain and saturation, the limits of `init` |
@@ -136,7 +142,7 @@ The frozen Ubertooth path (`gfsk_demod`, `gfsk_mod`, `gfsk_ref`) stays in the `u
 
 The Zigbee stack of `lib/zigbee` has five suites:
 
-- `zigbee_crypto` and `zigbee_frame`, both against independent implementations;
+- `zigbee_crypto` and `zigbee_frame`, both against independent implementations (two ztest suites of one image, `tests/unit/zigbee_frame`: `src/crypto.c`, `frame.c`);
 - `zigbee_znp`;
 - `zigbee_mac`;
 - `zigbee_stack`.

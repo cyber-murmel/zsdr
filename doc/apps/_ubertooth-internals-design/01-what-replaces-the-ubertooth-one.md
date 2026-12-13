@@ -59,7 +59,7 @@ Measured 2026-11-12, afternoon.
 
 #### The model test
 
-- A unit test (`tests/unit/ubertooth_core/src/sring.c`) runs the bookkeeping against a model ring
+- A unit test (`tests/unit/ubertooth/src/sring.c`) runs the bookkeeping against a model ring
   whose slots remember the index written to them, the sink and the reader interleaved at random
   over 400000 steps.
 - It found an older flaw. The sink writes a call's samples (up to 80) before it publishes them;

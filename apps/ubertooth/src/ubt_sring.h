@@ -4,7 +4,7 @@
  * The sample ring's bookkeeping between its writer (the ring sink on CPU 1) and its reader (the
  * mode thread on CPU 0), apart from the samples themselves: how far the writer is, the holes the
  * ring left in the stream, laps (ubt_radio.c). Header only: the hot reader inlines its common
- * path, and tests/unit/ubertooth_core runs it on native_sim.
+ * path, and tests/unit/ubertooth runs it on native_sim.
  *
  * The writer publishes two positions: w, past the last sample written, and before it writes a
  * call's samples wmax, past the last one it is about to write (after a hole, far beyond w). Slots

@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * Unit test of the Bluetooth LE decoder of apps/pcap (apps/pcap/src/dec_ble.c). The twelve
- * golden packets of tests/unit/ubertooth_le (le_vectors.h), GFSK modulated as
+ * golden packets of tests/unit/ubertooth (le_vectors.h), GFSK modulated as
  * tests/host/test_ble_pcap.py does (BT 0.5, h 0.5, 40 samples of noise in front) with noise and
  * carrier offsets, as LE 1M at 4 and 2 samples a symbol and as LE 2M at 4 MS/s; two packets in a
  * burst, broken CRCs, noise only, cut packets, a CONNECT_IND's access address and CRCInit
@@ -22,7 +22,7 @@
 
 #include "decode.h"
 
-#include "../../ubertooth_le/src/le_vectors.h"
+#include "../../ubertooth/src/le_vectors.h"
 
 #define RNG_SEED 0x2545F4914F6CDD1DULL
 

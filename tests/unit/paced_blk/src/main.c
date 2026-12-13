@@ -6,7 +6,7 @@
  * and 8, filter designs and random coefficients, full-scale inputs (saturation), missing inputs,
  * blocks of random size and fill steps of random size between the pops, and the same counts of
  * samples and missing inputs at every point; a starved swap, stop and start again, rings of more
- * than two blocks (PBLOCKS) and block sizes that are not a multiple of 32 words (PWORDS 16, 40,
+ * than two blocks (PBLOCKS) and block sizes that are not a multiple of 32 words (PWORDS 40,
  * 128). The two sides run in turn on one thread here: the ordering between the cores is tested on
  * the board (tests/integration/zsdr_tx_paced_api).
  */

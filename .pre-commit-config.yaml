@@ -73,7 +73,7 @@ repos:
             include/zsdr/(zsdr_link|mch2022_coproc)\.h$|
             apps/ubertooth/tools/le_ref\.py$|
             boards/badgeteam/mch2022_rp2040/support/|
-            tests/unit/ubertooth_le/src/le_vectors\.h$|
+            tests/unit/ubertooth/src/le_vectors\.h$|
             gateware/zsdr_fpga/|
             include/zsdr/zsdr_fpga_regs\.h$|
             scripts/|

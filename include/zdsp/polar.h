@@ -10,7 +10,7 @@
  * is -32768 in the reference and 32767 on the CORDIC unit: the same angle to one step). Magnitude is
  * sqrt(i^2 + q^2) in sample units, 0 .. 46341.
  *
- * Bounds, measured by tests/unit/zdsp_polar (host) and tests/bench/zdsp_kern (board), over the corners,
+ * Bounds, measured by tests/unit/zdsp_ops, suite zdsp_polar (host) and tests/bench/zdsp_kern (board), over the corners,
  * the axes and zero, every sample of the +-300 square, and random samples of the whole int16 plane:
  * - reference phase: at most REF_PHASE_STEPS steps from the exact angle atan2(q, i) (see below);
  * - reference magnitude: the exact sqrt rounded to the nearest integer;
