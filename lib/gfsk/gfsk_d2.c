@@ -730,7 +730,9 @@ D2_HOT(atan2_q16) static int32_t atan2_q16(int64_t imag, int64_t real)
 	if (den == 0U) {
 		return 0;
 	}
-	ratio = (int64_t)((num << 15) / den);
+	/* The ratio is at most 1: below 2^17 the quotient is one 32 bit division (no libgcc call). */
+	ratio = den < (1ULL << 17) ? (int64_t)(((uint32_t)num << 15) / (uint32_t)den)
+				   : (int64_t)((num << 15) / den);
 	poly = ((25736 * ratio) >> 15) +
 	       ((((ratio * (32768 - ratio)) >> 15) * (8018 + ((2172 * ratio) >> 15))) >> 15);
 	turns = (poly * 20861) >> 16;
@@ -867,8 +869,10 @@ D2_HOT(timing_loop) static int64_t timing_loop(struct gfsk_d2 *recv, int32_t err
 	if (!acq) {
 		/* the mean of the first symbols, then the running average */
 		int32_t span = (int32_t)recv->cnt + 1;
+		int32_t delta = recv->fr - recv->fr_avg;
 
-		recv->fr_avg += (recv->fr - recv->fr_avg) / (span < CLK_AVG_LEN ? span : CLK_AVG_LEN);
+		/* a constant divisor is a shift and a bias, not a division */
+		recv->fr_avg += span < CLK_AVG_LEN ? delta / span : delta / CLK_AVG_LEN;
 	}
 	/* A positive error is a late instant: move it earlier. */
 	return -(int64_t)gain_p * norm_err;
@@ -1144,6 +1148,28 @@ static inline uint32_t slice_power(const int16_t *pl_i, const int16_t *pl_q)
 }
 
 /*
+ * ceil(span / inc) for the idle gate's span (a few slices of symbols, so a quotient of at most about
+ * a hundred): one 32 bit division of the operands shifted down, then exact corrections, in place of
+ * the 64 bit libgcc division. A span beyond 2^40 (never seen) takes the exact division.
+ */
+D2_HOT(ceil_div_span) static inline uint64_t ceil_div_span(uint64_t span, uint64_t inc)
+{
+	uint64_t quot;
+
+	if ((span >> 40) != 0U || (inc >> 8) == 0U) {
+		return (span + inc - 1U) / inc;
+	}
+	quot = (uint32_t)(span >> 8) / (uint32_t)(inc >> 8);
+	while (quot * inc < span) {
+		quot++;
+	}
+	while (quot > 0U && (quot - 1U) * inc >= span) {
+		quot--;
+	}
+	return quot;
+}
+
+/*
  * The idle power gate: true when the slice (already in the history) is as quiet as the noise, so that
  * its symbol events are not run. The raw floor follows the quiet slices (1/16, slices up to twice the
  * floor count as quiet), the gate holds below 1.5 times it. The events that fell due are stepped over
@@ -1180,7 +1206,7 @@ D2_HOT(idle_gate) static bool idle_gate(struct gfsk_d2 *recv, uint32_t power)
 	span = ((uint64_t)delta + 1U) << 32;
 	span -= recv->edge_pos & 0xFFFFFFFFULL;
 	recv->last_pos = recv->edge_pos;
-	recv->edge_pos += ((span + inc - 1U) / inc) * inc;
+	recv->edge_pos += ceil_div_span(span, inc) * inc;
 	recv->mid_pos = recv->edge_pos - (inc >> 1);
 	recv->ev = EV_EDGE;
 	schedule(recv, recv->edge_pos);
