@@ -8,7 +8,7 @@ Status: in use for converted modules; the rest follows module by module. This pa
 
 ## Overview
 
-The code structure and the names say what happens. A comment says why it happens. Four rules shape the structure (names, flat control flow, short functions, repeated patterns in helpers). Two keep hot code fast and chip differences in one place, and one asks for the chip's parallel and vector hardware when a path is too slow. Tests in `tests/host/` check what a scan can decide: `test_code_style.py` C1 to C3, `test_code_rules.py` C4 to C7, `test_refactor_literals.py` that a refactor keeps every string. Each rule below says what is checked and what stays with the reviewer.
+The code structure and the names say what happens. A comment says why it happens. Four rules shape the structure (names, flat control flow, short functions, repeated patterns in helpers). Two keep hot code fast and chip differences in one place, and one asks for the chip's parallel, vector and DMA hardware when a path is too slow. Tests in `tests/host/` check what a scan can decide: `test_code_style.py` C1 to C3, `test_code_rules.py` C4 to C7, `test_refactor_literals.py` that a refactor keeps every string. Each rule below says what is checked and what stays with the reviewer.
 
 ## Maxims
 
@@ -120,7 +120,7 @@ Choose a chip difference once, at build time, not inside a function body. A diff
 
 ### C8 Use the hardware for speed
 
-When a signal path is too slow for real time, use what the chip offers before giving up rate or features: both cores under SMP (a pipeline split with pinned threads and a single-producer, single-consumer block queue), the vector unit (PIE on the S3, S31 and P4), wide vector operations, and accelerators such as the S31 CORDIC for phase, magnitude, sine and cosine. Each vector kernel has a C model that gives the same bits, and the scalar, single-core path stays buildable for the `native_sim` unit tests. Measure before and after on the board (cycles per sample per core, share of real time) and give the figures in the commit message. No test checks this rule.
+When a signal path is too slow for real time, use what the chip offers before giving up rate or features: both cores under SMP (a pipeline split with pinned threads and a single-producer, single-consumer block queue), the vector unit (PIE on the S3, S31 and P4), wide vector operations, accelerators such as the S31 CORDIC for phase, magnitude, sine and cosine, and DMA (GDMA descriptor chains, peripheral-to-memory and memory-to-memory) so that copies and data moves leave the CPU ([DMA chains](dma-chains.md)). Each vector kernel has a C model that gives the same bits, and the scalar, single-core path stays buildable for the `native_sim` unit tests. Measure before and after on the board (cycles per sample per core, share of real time) and give the figures in the commit message. No test checks this rule.
 
 ## Where the checks apply
 
