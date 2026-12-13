@@ -22,6 +22,10 @@ bool flrc_rx_running(void);
 
 /* `sflrc rx start|stop|stats|frames|trace`. */
 extern const union shell_cmd_entry flrc_rx_cmds;
+#ifdef CONFIG_ZSDR_FLRC_PROF
+/** `sflrc rx prof [reset]`: cycles per receiver stage. */
+int flrc_rx_prof_cmd(const struct shell *sh, size_t argc, char **argv);
+#endif
 
 /* The receiver's LO in kHz (the stream's centre less the fs/4 mix), and a stop for `cal run`. */
 uint32_t flrc_rx_lo_khz(void);

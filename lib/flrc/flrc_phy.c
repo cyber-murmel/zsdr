@@ -7,6 +7,7 @@
  */
 
 #include <zsdr/flrc_phy.h>
+#include <zsdr/flrc_prof.h>
 
 #include <errno.h>
 #include <string.h>
@@ -1062,6 +1063,8 @@ FLRC_HOT(on_symbol) static void on_symbol(struct flrc_phy *rx, const struct gfsk
 	unsigned int bit = s->bit ^ (rx->cfg.invert ? 1U : 0U);
 	int16_t soft = rx->cfg.invert ? (int16_t)-s->soft : s->soft;
 
+	FLRC_PROF_BEGIN(t_sym);
+
 	if ((s->flags & GFSK_D2_SYM_FIRST) != 0U) { /* exact burst boundary, wherever it falls in the block */
 		new_burst(rx);
 	}
@@ -1076,18 +1079,29 @@ FLRC_HOT(on_symbol) static void on_symbol(struct flrc_phy *rx, const struct gfsk
 				if (rx->raw_n >= FLRC_PHY_RAW_BITS) {
 					abort_frame(rx, s->t);
 				}
+				FLRC_PROF_END(t_sym, FLRC_PROF_ON_SYMBOL);
 				return;
 			}
 		}
-		if (rx_bit(rx, bit)) {
+		FLRC_PROF_BEGIN(t_bit);
+		const bool done = rx_bit(rx, bit);
+
+		FLRC_PROF_END(t_bit, FLRC_PROF_RX_BIT);
+		if (done) {
 			frame_done(rx, s->t);
 		}
+		FLRC_PROF_END(t_sym, FLRC_PROF_ON_SYMBOL);
 		return;
 	}
+	FLRC_PROF_BEGIN(t_push);
 	(void)gfsk_sync_push_soft(&rx->sync, (uint8_t)bit, soft, s->t);
+	FLRC_PROF_END(t_push, FLRC_PROF_SYNC_PUSH);
 	if (rx->sync.nready != 0U || rx->ncand != 0U) {
+		FLRC_PROF_BEGIN(t_search);
 		search_step(rx, s->t, false);
+		FLRC_PROF_END(t_search, FLRC_PROF_SEARCH);
 	}
+	FLRC_PROF_END(t_sym, FLRC_PROF_ON_SYMBOL);
 }
 
 /* One block of n samples (already planar in bi/bq) through the receiver and the framer. */
@@ -1135,6 +1149,7 @@ FLRC_HOT(run_block) static void run_block(struct flrc_phy *rx, size_t n)
  */
 FLRC_HOT(stage) static void stage(struct flrc_phy *rx, const int16_t *iq, size_t n)
 {
+	FLRC_PROF_BEGIN(t_stage);
 	for (size_t k = 0; k < n; k++) {
 		rx->bi[rx->nstage] = (int16_t)(iq[2U * k] >> rx->cfg.in_shift);
 		rx->bq[rx->nstage] = (int16_t)(iq[2U * k + 1U] >> rx->cfg.in_shift);
@@ -1143,6 +1158,7 @@ FLRC_HOT(stage) static void stage(struct flrc_phy *rx, const int16_t *iq, size_t
 			run_block(rx, FLRC_PHY_BLK);
 		}
 	}
+	FLRC_PROF_END(t_stage, FLRC_PROF_STAGE);
 }
 
 void flrc_phy_feed(struct flrc_phy *rx, const int16_t *iq, size_t n)
@@ -1162,12 +1178,14 @@ uint32_t flrc_phy_fe_produce(struct flrc_phy *rx, const int16_t *iq, uint32_t n)
 	}
 	room = (r->mask + 1U) - (wr - __atomic_load_n(&r->rd, __ATOMIC_ACQUIRE));
 	take = n < room ? n : room;
+	FLRC_PROF_BEGIN(t_copy);
 	for (uint32_t k = 0; k < take; k++) {
 		uint32_t at = (wr + k) & r->mask;
 
 		r->iq[2U * at] = iq[2U * k];
 		r->iq[2U * at + 1U] = iq[2U * k + 1U];
 	}
+	FLRC_PROF_END(t_copy, FLRC_PROF_FE_PRODUCE);
 	__atomic_store_n(&r->wr, wr + take, __ATOMIC_RELEASE);
 	if (take != n) {
 		__atomic_store_n(&r->dropped, r->dropped + (n - take), __ATOMIC_RELEASE);

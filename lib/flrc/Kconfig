@@ -18,3 +18,10 @@ config ZSDR_FLRC_IRAM
 	  machine run from IRAM, not through the flash cache. The sources are listed in
 	  sources.cmake for apps that compile them into their own target; those define
 	  GFSK_D2_IRAM and FLRC_PHY_IRAM for the same effect.
+
+config ZSDR_FLRC_PROF
+	bool "Soft FLRC: per-stage cycle profile"
+	help
+	  Counts the CPU cycles of the receiver's stages (include/zsdr/flrc_prof.h) per call, for
+	  `sflrc rx prof`. Costs a few cycles a call and some data; off, the probes compile to
+	  nothing. Not tied to ZSDR_FLRC so that the unit tests of lib/gfsk can switch it on too.

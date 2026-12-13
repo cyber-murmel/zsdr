@@ -5,11 +5,21 @@
  */
 
 #include <zsdr/gfsk_d2.h>
+#include <zsdr/flrc_prof.h>
 
 #include <errno.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+
+#ifdef CONFIG_ZSDR_FLRC_PROF
+struct flrc_prof flrc_prof;
+
+void flrc_prof_reset(void)
+{
+	memset(&flrc_prof, 0, sizeof(flrc_prof));
+}
+#endif
 
 /* The per sample code runs from IRAM, not through the flash cache (CONFIG_ZSDR_FLRC_IRAM, S3). */
 #ifdef GFSK_D2_IRAM
@@ -536,6 +546,7 @@ static inline void filt(const struct gfsk_d2 *recv, uint64_t pos, int32_t *out_i
 	const int16_t *win_i = &recv->hi[start], *win_q = &recv->hq[start];
 	int32_t acc_i = 0, acc_q = 0, raw_i, raw_q;
 
+	FLRC_PROF_BEGIN(t_taps);
 	if (recv->lowif) {
 		for (uint32_t k = 0; k < recv->nt; k++) {
 			acc_i += tap_i[k] * (int32_t)win_i[k] - tap_q[k] * (int32_t)win_q[k];
@@ -547,6 +558,8 @@ static inline void filt(const struct gfsk_d2 *recv, uint64_t pos, int32_t *out_i
 			acc_q += tap_i[k] * (int32_t)win_q[k];
 		}
 	}
+	FLRC_PROF_END(t_taps, FLRC_PROF_FILT_TAPS);
+	FLRC_PROF_BEGIN(t_rot);
 	raw_i = sdr_sat16(acc_i >> 15);
 	raw_q = sdr_sat16(acc_q >> 15);
 	if (recv->ps != 0U) {
@@ -564,6 +577,7 @@ static inline void filt(const struct gfsk_d2 *recv, uint64_t pos, int32_t *out_i
 		*pwr = (uint32_t)((int64_t)*out_i * *out_i + (int64_t)*out_q * *out_q);
 	}
 	limit_magnitude(out_i, out_q);
+	FLRC_PROF_END(t_rot, FLRC_PROF_FILT_ROT);
 }
 
 /* Reciprocal of the running power: x / pavg is ((x >> psh) * prec) >> (24 - q) in Qq. */
@@ -815,6 +829,9 @@ D2_HOT(symbol_step) static int64_t symbol_step(struct gfsk_d2 *recv, struct gfsk
 	int32_t metric = diff_q;
 	int64_t corr = 0;
 
+	FLRC_PROF_BEGIN(t_step);
+	FLRC_PROF_DO(const enum flrc_prof_id step_id = recv->state == GFSK_D2_IDLE ?
+			FLRC_PROF_STEP_IDLE : FLRC_PROF_STEP_BURST;)
 	if (recv->cfg.det == GFSK_D2_DET_HALF) {
 		metric = (recv->ym_q * recv->yp_i - recv->ym_i * recv->yp_q) +
 			 (cur_q * recv->ym_i - cur_i * recv->ym_q);
@@ -823,24 +840,34 @@ D2_HOT(symbol_step) static int64_t symbol_step(struct gfsk_d2 *recv, struct gfsk
 	if (++recv->npow >= (recv->state == GFSK_D2_TRACK ? 16U : 1U)) {
 		pow_refresh(recv);
 	}
+	FLRC_PROF_BEGIN(t_emit);
 	emit_symbol(recv, out, cap, nout, metric, diff_i, diff_q);
+	FLRC_PROF_END(t_emit, FLRC_PROF_EMIT);
 	if (recv->state == GFSK_D2_IDLE) {
+		FLRC_PROF_BEGIN(t_idle);
 		idle_step(recv, power);
+		FLRC_PROF_END(t_idle, FLRC_PROF_IDLE);
+		FLRC_PROF_END(t_step, step_id);
 		return 0;
 	}
 	/* The clock is not followed once the burst is over (the power fell 12 dB below its peak). */
 	recv->ppk = power > recv->ppk ? power : recv->ppk - (recv->ppk >> 8);
 	if ((int64_t)power * 16 >= (int64_t)recv->ppk) {
+		FLRC_PROF_BEGIN(t_timing);
 		corr = timing_loop(recv, err);
+		FLRC_PROF_END(t_timing, FLRC_PROF_TIMING);
 	}
 	if (recv->state != GFSK_D2_TRACK) {
+		FLRC_PROF_BEGIN(t_acq);
 		acquisition_step(recv, diff_i, diff_q);
+		FLRC_PROF_END(t_acq, FLRC_PROF_ACQ);
 	} else {
 		recv->cnt = recv->cnt < 255U ? recv->cnt + 1U : 255U;
 	}
 	if (recv->cfg.trig_db != 0U) {
 		release_step(recv, power);
 	}
+	FLRC_PROF_END(t_step, step_id);
 	return corr;
 }
 
@@ -852,7 +879,10 @@ D2_HOT(edge_event) static void edge_event(struct gfsk_d2 *recv, struct gfsk_d2_s
 	int64_t corr = 0;
 	int64_t inc;
 
+	FLRC_PROF_BEGIN(t_filt);
 	filt(recv, recv->edge_pos, &cur_i, &cur_q, &raw_pw);
+	FLRC_PROF_END(t_filt, FLRC_PROF_FILT_EDGE);
+	FLRC_PROF_DO(flrc_prof.edge_events++;)
 	recv->rssi = recv->have_prev ? recv->rssi + (int32_t)((raw_pw >> 3) - (recv->rssi >> 3)) : raw_pw;
 	recv->last_pos = recv->edge_pos;
 	power = cur_i * cur_i + cur_q * cur_q;
@@ -884,7 +914,10 @@ D2_HOT(run_events) static void run_events(struct gfsk_d2 *recv, struct gfsk_d2_s
 {
 	while ((int32_t)(recv->nin - recv->due) >= 0) {
 		if (recv->ev == EV_MID) {
+			FLRC_PROF_BEGIN(t_filt);
 			filt(recv, recv->mid_pos, &recv->ym_i, &recv->ym_q, NULL);
+			FLRC_PROF_END(t_filt, FLRC_PROF_FILT_MID);
+			FLRC_PROF_DO(flrc_prof.mid_events++;)
 			recv->last_pos = recv->mid_pos;
 			recv->ev = EV_EDGE;
 			schedule(recv, recv->edge_pos);
@@ -900,20 +933,33 @@ D2_HOT(gfsk_d2_push) size_t gfsk_d2_push(struct gfsk_d2 *recv, const int16_t *in
 	int16_t tmp_i[FE_SLICE], tmp_q[FE_SLICE];
 	size_t nout = 0;
 
+	FLRC_PROF_BEGIN(t_push);
+	FLRC_PROF_DO(flrc_prof.samples += count;)
 	for (size_t pos = 0; pos < count; pos += FE_SLICE) {
 		size_t len = count - pos < FE_SLICE ? count - pos : FE_SLICE;
 		const int16_t *src_i = &in_i[pos], *src_q = &in_q[pos];
 
 		if (recv->cfg.dc_shift != 0U) {
+			FLRC_PROF_BEGIN(t_fe);
 			gfsk_fe_run(&recv->fe, src_i, src_q, len, tmp_i, tmp_q);
+			FLRC_PROF_END(t_fe, FLRC_PROF_FE_RUN);
 			src_i = tmp_i;
 			src_q = tmp_q;
 		}
+		/* summed over the slice: one add per slice, not per sample */
+		FLRC_PROF_DO(uint32_t cyc_hist = 0, cyc_ev = 0;)
 		for (size_t idx = 0; idx < len; idx++) {
+			FLRC_PROF_BEGIN(t_hist);
 			history_put(recv, src_i[idx], src_q[idx]);
+			FLRC_PROF_BEGIN(t_ev);
+			FLRC_PROF_DO(cyc_hist += t_ev - t_hist;)
 			run_events(recv, out, out_cap, &nout);
+			FLRC_PROF_DO(cyc_ev += flrc_prof_now() - t_ev;)
 		}
+		FLRC_PROF_DO(flrc_prof_add(FLRC_PROF_HIST_PUT, cyc_hist, (uint32_t)len);)
+		FLRC_PROF_DO(flrc_prof_add(FLRC_PROF_RUN_EVENTS, cyc_ev, (uint32_t)len);)
 	}
+	FLRC_PROF_END(t_push, FLRC_PROF_D2_PUSH);
 	return nout;
 }
 

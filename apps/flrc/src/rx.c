@@ -845,6 +845,9 @@ static const struct shell_static_entry rx_entries[] = {
 	SHELL_CMD(stats, NULL, "PHY, ring and CPU statistics", cmd_stats),
 	SHELL_CMD_ARG(frames, NULL, "[clear]: the queued frames, one line each", cmd_frames, 1, 1),
 	SHELL_CMD_ARG(trace, NULL, "[on|off|clear|<n>]: event trace", cmd_trace, 1, 1),
+#ifdef CONFIG_ZSDR_FLRC_PROF
+	SHELL_CMD_ARG(prof, NULL, "[reset]: cycles per receiver stage", flrc_rx_prof_cmd, 1, 1),
+#endif
 	SHELL_SUBCMD_SET_END};
 
 const union shell_cmd_entry flrc_rx_cmds = {.entry = rx_entries};

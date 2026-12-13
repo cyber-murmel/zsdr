@@ -18,3 +18,11 @@ tests:
     platform_allow:
       - native_sim/native/64
     timeout: 900
+  unit.zsdr.gfsk_d2.prof:
+    tags:
+      - zsdr
+      - gfsk
+    extra_configs:
+      - CONFIG_ZSDR_FLRC_PROF=y
+    platform_allow:
+      - native_sim/native/64
