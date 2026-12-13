@@ -24,7 +24,7 @@ private slots:
     void aChangeOfSettingsStartsAgainAndDropsTheStraddlingPeriod();
     void aSlowerRowRateIsJudgedAgainstItself();
     void theDisplayRateLimitsTheWantedFrames();
-    void noDisplayRateYetNoJudgement();
+    void noDisplayRateYetStillJudgesTheRowsAndAssumes60();
     void aPeriodWithoutFramesCountsAsNone();
     void resetClearsTheWarningAndDropsTheNextPeriod();
 };
@@ -223,13 +223,18 @@ void TstPerfWarning::theDisplayRateLimitsTheWantedFrames()
     QCOMPARE(fast.text(), QString("240 rows/s set, 60 of 144 frames/s drawn: lower FFT size or Rows/s"));
 }
 
-void TstPerfWarning::noDisplayRateYetNoJudgement()
+void TstPerfWarning::noDisplayRateYetStillJudgesTheRowsAndAssumes60()
 {
-    PerfWarning perf;
     PerfWarning::Settings unknown = RUNNING;
     unknown.display_hz = 0;
-    settle(perf, unknown, 1, 100);
-    QVERIFY(perf.text().isEmpty());
+    PerfWarning overloaded;
+    settle(overloaded, unknown, 20, 50);   // a page that stays busy never gets a rate: 20 of 60 rows/s drawn
+    QVERIFY(!overloaded.text().isEmpty());
+    PerfWarning fine;
+    feedQuiet(fine, unknown, 6, 60, 1000.0 / 60);
+    PerfWarning slow_frames;
+    settle(slow_frames, unknown, 60, 50);   // 20 frames/s of the assumed 60
+    QVERIFY(slow_frames.text().contains("frames/s"));
 }
 
 void TstPerfWarning::aPeriodWithoutFramesCountsAsNone()

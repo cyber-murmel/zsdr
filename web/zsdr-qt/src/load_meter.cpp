@@ -67,17 +67,28 @@ void LoadMeter::endDraw(double started_ms, double now_ms)
     m_frames++;
 }
 
-QVariantMap LoadMeter::take()
+void LoadMeter::noteWork(double duration_ms)
+{
+    const std::lock_guard<std::mutex> guard(m_lock);
+    m_work_sum_ms += duration_ms;
+}
+
+QVariantMap LoadMeter::take(double now_ms)
 {
     const std::lock_guard<std::mutex> guard(m_lock);
     const int frames = std::max(1, m_frames);
+    const double period_ms = now_ms - m_period_start_ms;
     const QVariantMap report{{"late_mean_ms", m_ticks ? m_late_sum_ms / m_ticks : 0.0},
                              {"late_max_ms", m_late_max_ms}, {"ticks", m_ticks}, {"frames", m_frames},
                              {"frame_mean_ms", m_interval_sum_ms / frames}, {"frame_max_ms", m_interval_max_ms},
-                             {"draw_mean_ms", m_draw_sum_ms / frames}, {"draw_max_ms", m_draw_max_ms}};
+                             {"draw_mean_ms", m_draw_sum_ms / frames}, {"draw_max_ms", m_draw_max_ms},
+                             {"busy_share", period_ms > 0 ? std::min(1.0, (m_draw_sum_ms + m_work_sum_ms) / period_ms)
+                                                          : 0.0}};
     m_late_sum_ms = m_late_max_ms = 0;
     m_ticks = 0;
     m_interval_sum_ms = m_interval_max_ms = m_draw_sum_ms = m_draw_max_ms = 0;
     m_frames = 0;
+    m_work_sum_ms = 0;
+    m_period_start_ms = now_ms;
     return report;
 }

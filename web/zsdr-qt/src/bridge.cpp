@@ -59,6 +59,7 @@ constexpr int DISPLAY_PROBE_GAPS = 30;
 constexpr int DISPLAY_PROBE_MIN_GAPS = 5;
 constexpr int DISPLAY_PROBE_MAX_MS = 4000;
 constexpr int DISPLAY_PROBE_EVERY_MS = 20000;
+constexpr int DISPLAY_PROBE_RETRY_MS = 2000;
 
 }   // namespace
 
@@ -66,8 +67,8 @@ constexpr int DISPLAY_PROBE_EVERY_MS = 20000;
 // source). A busy main loop only makes the gaps longer, so DisplayRate keeps the best of the last probes. Probes are
 // repeated when the page is shown again and every DISPLAY_PROBE_EVERY_MS; one runs at a time and ends after
 // max_ms at the latest (a stalled loop or a hidden tab gives too few gaps: no report, the rate stays as it was).
-// Visibility changes go to the bridge from here too.
-EM_JS(void, zsdr_start_display_probe, (int gaps_wanted, int min_gaps, int max_ms, int every_ms), {
+// Visibility changes go to the bridge from here too. The first probe is started by zsdr_probe_display_now().
+EM_JS(void, zsdr_install_display_probe, (int gaps_wanted, int min_gaps, int max_ms, int every_ms), {
     let probing = false;
     const probe = () => {
         if (probing)
@@ -105,8 +106,11 @@ EM_JS(void, zsdr_start_display_probe, (int gaps_wanted, int min_gaps, int max_ms
             probe();
     });
     setInterval(() => { if (!document.hidden) probe(); }, every_ms);
-    probe();
+    Module.zsdr_probe_display = probe;
 });
+
+// The first probe runs once the window has swapped a frame, not while QML loads.
+EM_JS(void, zsdr_probe_display_now, (), { Module.zsdr_probe_display(); });
 
 Bridge::Bridge()
 {
@@ -115,8 +119,8 @@ Bridge::Bridge()
     connect(&m_controls, &ControlsModel::bandsChanged, this, &Bridge::syncBands);
     m_load.startTimer();
     m_hidden = val::global("document")["hidden"].as<bool>();
-    zsdr_start_display_probe(DISPLAY_PROBE_GAPS, DISPLAY_PROBE_MIN_GAPS, DISPLAY_PROBE_MAX_MS,
-                             DISPLAY_PROBE_EVERY_MS);
+    zsdr_install_display_probe(DISPLAY_PROBE_GAPS, DISPLAY_PROBE_MIN_GAPS, DISPLAY_PROBE_MAX_MS,
+                               DISPLAY_PROBE_EVERY_MS);
     connect(&m_board, &BoardControl::send, this, &Bridge::sendToBoard);
     connect(&m_board, &BoardControl::refused, this,
             [this](const QString &, const QString &reason) { onError(QStringLiteral("board: ") + reason); });
@@ -420,31 +424,27 @@ void Bridge::onVisibility(bool hidden)
     m_hidden = hidden;
     m_load.forgetFrameMark();
     m_load.take();   // the window up to now is the other state's: a hidden tab has no draws and throttled timers
+    m_probe_gate.clear();
     resetPerfWarning();
 }
 
-// A probe is not judged on the load figures it finds: those come from before it (QML still loading in the
-// constructor, the hidden period before a tab show) or are empty. It waits for a load window that starts after it:
-// the window that is open when it arrives is skipped, the next one with enough frames judges it. A newer probe
-// replaces one that still waits.
+// A probe is judged on a load window after it, see ProbeGate.
 void Bridge::onDisplayHz(double hertz)
 {
-    m_pending_probe_hz = hertz;
-    m_probe_window_seen = false;
+    m_probe_gate.noteProbe(hertz);
 }
 
 void Bridge::judgePendingProbe()
 {
-    if (m_pending_probe_hz <= 0)
+    const double probe_hz = m_probe_gate.noteWindow(m_main_load.value("frames").toInt());
+    if (probe_hz <= 0)
         return;
-    if (!std::exchange(m_probe_window_seen, true))
-        return;
-    if (m_main_load.value("frames").toInt() < DISPLAY_PROBE_MIN_GAPS)
-        return;
-    m_display_rate.note(m_pending_probe_hz, m_main_load.value("draw_mean_ms").toDouble(),
-                        m_main_load.value("late_mean_ms").toDouble());
-    m_pending_probe_hz = 0;
+    m_display_rate.note(probe_hz, m_main_load.value("busy_share").toDouble());
     hook().set("qt_display_hz", m_display_rate.hz());
+    // A busy probe is not taken while no rate is known (the start of the page is busy): measure again soon, not
+    // only at the next DISPLAY_PROBE_EVERY_MS, as the warning assumes a rate until then.
+    if (m_display_rate.hz() <= 0)
+        QTimer::singleShot(DISPLAY_PROBE_RETRY_MS, this, [] { zsdr_probe_display_now(); });
 }
 
 // window.zsdr.load.main of the JS page: timer lateness, frame interval and draw time, one report per stats message.
@@ -489,6 +489,14 @@ void Bridge::attachWindow(QObject *window)
     // renders only what an item has changed; asking for the next frame after each swap keeps that interval the
     // same also while paused or stopped (at the price of rendering at the display rate all the time).
     connect(quick_window, &QQuickWindow::frameSwapped, quick_window, &QQuickWindow::update);
+    connect(quick_window, &QQuickWindow::frameSwapped, this, [] { zsdr_probe_display_now(); },
+            Qt::SingleShotConnection);
+    // A window that moves to another monitor may have another refresh rate: measure again. Qt for wasm has one
+    // canvas and may never emit this; then a reload measures again (see DisplayRate).
+    connect(quick_window, &QWindow::screenChanged, this, [this] {
+        m_display_rate.reset();
+        hook().set("qt_display_hz", 0);
+    });
 }
 
 double Bridge::traceDbAt(double data_fraction) const
@@ -573,8 +581,20 @@ bool rowsFitSettings(const Bridge &bridge, const val &max, const val &mean, int 
     return max["length"].as<size_t>() == expected_floats && mean["length"].as<size_t>() == expected_floats;
 }
 
+// Adds the time of the entry point to the work of the main loop, see LoadMeter::noteWork.
+class WorkTimer
+{
+public:
+    WorkTimer() : m_start_ms(emscripten_get_now()) {}
+    ~WorkTimer() { Bridge::instance()->noteWork(emscripten_get_now() - m_start_ms); }
+
+private:
+    double m_start_ms;
+};
+
 void zsdr_on_rows(const val &max, const val &mean, int bins, int count)
 {
+    const WorkTimer work;
     Bridge *bridge = Bridge::instance();
     if (!rowsFitSettings(*bridge, max, mean, bins, count))
         return;
@@ -585,13 +605,48 @@ void zsdr_on_rows(const val &max, const val &mean, int bins, int count)
     bridge->onRows(bins, count);
 }
 
-void zsdr_on_ready(const val &settings) { Bridge::instance()->onReady(toVariantMap(settings)); }
-void zsdr_on_configured(const val &settings) { Bridge::instance()->onConfigured(toVariantMap(settings)); }
-void zsdr_on_info(const val &info, int rate_hz) { Bridge::instance()->onInfo(toVariantMap(info), rate_hz); }
-void zsdr_on_stats(const val &message) { Bridge::instance()->onStats(toVariantMap(message)); }
-void zsdr_on_ctl(const val &message) { Bridge::instance()->onCtl(toVariantMap(message)); }
-void zsdr_on_open() { Bridge::instance()->onOpen(); }
-void zsdr_on_closed(bool replaced) { Bridge::instance()->onClosed(replaced); }
+void zsdr_on_ready(const val &settings)
+{
+    const WorkTimer work;
+    Bridge::instance()->onReady(toVariantMap(settings));
+}
+
+void zsdr_on_configured(const val &settings)
+{
+    const WorkTimer work;
+    Bridge::instance()->onConfigured(toVariantMap(settings));
+}
+
+void zsdr_on_info(const val &info, int rate_hz)
+{
+    const WorkTimer work;
+    Bridge::instance()->onInfo(toVariantMap(info), rate_hz);
+}
+
+void zsdr_on_stats(const val &message)
+{
+    const WorkTimer work;
+    Bridge::instance()->onStats(toVariantMap(message));
+}
+
+void zsdr_on_ctl(const val &message)
+{
+    const WorkTimer work;
+    Bridge::instance()->onCtl(toVariantMap(message));
+}
+
+void zsdr_on_open()
+{
+    const WorkTimer work;
+    Bridge::instance()->onOpen();
+}
+
+void zsdr_on_closed(bool replaced)
+{
+    const WorkTimer work;
+    Bridge::instance()->onClosed(replaced);
+}
+
 void zsdr_on_visibility(bool hidden) { Bridge::instance()->onVisibility(hidden); }
 void zsdr_on_display_hz(double hertz) { Bridge::instance()->onDisplayHz(hertz); }
 void zsdr_on_error(const std::string &text) { Bridge::instance()->onError(QString::fromStdString(text)); }

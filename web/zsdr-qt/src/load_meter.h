@@ -33,9 +33,12 @@ public:
     // The next frame is the first of a new run: its interval to the last one (a hidden tab, a stopped loop) is no
     // frame interval and is not recorded.
     void forgetFrameMark();
-    // {late_mean_ms, late_max_ms, ticks, frames, frame_mean_ms, frame_max_ms, draw_mean_ms, draw_max_ms}, then a new
-    // period.
-    QVariantMap take();
+    // Time the main thread spent in an entry point of the bridge (rows, stats, messages): work besides the draws.
+    void noteWork(double duration_ms);
+    // {late_mean_ms, late_max_ms, ticks, frames, frame_mean_ms, frame_max_ms, draw_mean_ms, draw_max_ms, busy_share},
+    // then a new period. busy_share is (draw time + work time) over the length of the period, up to 1.
+    QVariantMap take() { return take(nowMs()); }
+    QVariantMap take(double now_ms);
 
 private:
     void armTimer();
@@ -51,5 +54,7 @@ private:
     double m_interval_max_ms = 0;
     double m_draw_sum_ms = 0;
     double m_draw_max_ms = 0;
+    double m_work_sum_ms = 0;
+    double m_period_start_ms = 0;
     int m_frames = 0;
 };

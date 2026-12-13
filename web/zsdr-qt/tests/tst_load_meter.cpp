@@ -15,6 +15,7 @@ private slots:
     void drawTimesGiveMeanAndMax();
     void takeStartsANewPeriodButKeepsTheLastFrame();
     void aForgottenFrameMarkRecordsNoGap();
+    void busyShareIsDrawPlusWorkOverThePeriod();
 };
 
 void TstLoadMeter::emptyPeriodReportsZeros()
@@ -93,6 +94,18 @@ void TstLoadMeter::aForgottenFrameMarkRecordsNoGap()
     meter.endDraw(60016, 60017);
     const QVariantMap report = meter.take();
     QCOMPARE(report.value("frame_max_ms").toDouble(), 16.0);
+}
+
+void TstLoadMeter::busyShareIsDrawPlusWorkOverThePeriod()
+{
+    LoadMeter meter;
+    meter.endDraw(0, 6);
+    meter.endDraw(10, 16);
+    meter.noteWork(28);
+    QCOMPARE(meter.take(100).value("busy_share").toDouble(), 0.4);
+    QCOMPARE(meter.take(200).value("busy_share").toDouble(), 0.0);   // a new period
+    meter.noteWork(500);
+    QCOMPARE(meter.take(300).value("busy_share").toDouble(), 1.0);   // capped
 }
 
 QTEST_APPLESS_MAIN(TstLoadMeter)

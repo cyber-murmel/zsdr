@@ -8,6 +8,7 @@
 #include "board_control.h"
 #include "controls_model.h"
 #include "display_rate.h"
+#include "probe_gate.h"
 #include "frequency_axis.h"
 #include "load_meter.h"
 #include "perf_warning.h"
@@ -104,6 +105,8 @@ public:
     // One measurement of the display refresh rate; the best of them counts, a busy loop only measures too slow.
     void onDisplayHz(double hertz);
     void judgePendingProbe();
+    // Time spent in an entry point from JS, for the busy share of the load window.
+    void noteWork(double duration_ms) { m_load.noteWork(duration_ms); }
     void onError(const QString &text);
     // /info of the board, and the sample rate loader.js started the workers with.
     void onInfo(const QVariantMap &info, int rate_hz);
@@ -182,9 +185,7 @@ private:
     qint64 m_drawn_at_last_stats = 0;
     qint64 m_rows_at_last_stats = 0;
     DisplayRate m_display_rate;   // from the rAF probes
-    // A probe that came in and waits for a load window that lies after it (see onDisplayHz).
-    double m_pending_probe_hz = 0;
-    bool m_probe_window_seen = false;
+    ProbeGate m_probe_gate;
     bool m_hidden = false;
     std::atomic<double> m_draw_started_ms{0};
     QString m_connection = QStringLiteral("connecting");

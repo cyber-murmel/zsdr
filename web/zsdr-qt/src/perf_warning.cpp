@@ -33,7 +33,7 @@ void PerfWarning::restart(const Settings &settings)
 void PerfWarning::note(const Settings &given, const Period &period)
 {
     Settings settings = given;
-    settings.active = given.active && given.display_hz > 0 && given.rows_per_s > 0;
+    settings.active = given.active && given.rows_per_s > 0;
     if (!sameSettings(settings, m_settings))
         restart(settings);
     m_settings.display_hz = settings.display_hz;
@@ -75,7 +75,8 @@ PerfWarning::Rates PerfWarning::rates(const Settings &settings) const
         if (period.frame_mean_ms > 0)
             frames += period.seconds * 1000.0 / period.frame_mean_ms;
     }
-    return {double(settings.rows_per_s), std::min<double>(settings.rows_per_s, settings.display_hz),
+    const double display_hz = settings.display_hz > 0 ? settings.display_hz : ASSUMED_DISPLAY_HZ;
+    return {double(settings.rows_per_s), std::min<double>(settings.rows_per_s, display_hz),
             received / m_window_s, drawn / m_window_s, frames / m_window_s};
 }
 

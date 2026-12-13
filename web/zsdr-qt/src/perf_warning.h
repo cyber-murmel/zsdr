@@ -4,8 +4,9 @@
 // window.zsdr.load.main, qt_rows and qt_drawn_rows); the last WINDOW_S seconds of them are judged together, so one
 // slow second does not flicker. The warning comes on below WARN_RATIO of the wanted rate and goes off again at
 // CLEAR_RATIO (hysteresis), and the text names what falls short: the rows that arrive (board, link, DSP), the rows
-// drawn or the frames drawn. Nothing is judged while the settings say inactive (paused, stopped, closed, hidden)
-// or before the display rate is known. A change of the settings, or of activity, starts the window again and drops
+// drawn or the frames drawn. Nothing is judged while the settings say inactive (paused, stopped, closed, hidden).
+// The rows terms are judged without a display rate too; the frames term then assumes ASSUMED_DISPLAY_HZ. A change of
+// the settings, or of activity, starts the window again and drops
 // the period it falls in: that period is partly the old state (the rows of the old FFT size are thrown away undrawn,
 // the first frame after a hidden tab records the whole gap). A real board answers a change or a reconnect after a
 // while, so the window also waits for the first rows of the new state, counted from the period after the change (at
@@ -22,6 +23,10 @@ public:
     static constexpr double WINDOW_S = 3.0;
     static constexpr double WARN_RATIO = 0.85;
     static constexpr double CLEAR_RATIO = 0.95;
+    // The display rate to judge the frames against while none is known: a page that stays busy never gets one (every
+    // probe reads low), and it must still warn. 60 Hz is what most displays do; a slower display of a page that is
+    // busy from the start is told frames/s short until a probe of an idle loop gives the rate.
+    static constexpr double ASSUMED_DISPLAY_HZ = 60.0;
     static constexpr double MAX_WAIT_FOR_ROWS_S = 5.0;   // a board that sends nothing is judged after this long
 
     struct Settings
@@ -29,7 +34,7 @@ public:
         int fft_size = 0;
         int rows_per_s = 0;
         bool active = false;      // running, connected, shown, not paused
-        double display_hz = 0;    // the measured refresh rate of the display, 0: not known yet
+        double display_hz = 0;    // the measured refresh rate of the display, 0: not known yet (ASSUMED_DISPLAY_HZ)
     };
 
     struct Period
