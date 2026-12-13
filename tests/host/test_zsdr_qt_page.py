@@ -286,9 +286,14 @@ def test_the_max_hold_is_cleared_by_a_retune_and_by_a_rate_change(mock_url, open
     page, _ = open_page(mock_url)
     wait_for_stream(page)
     for change in ("window.zsdr.set_freq_mhz(2450)", "window.zsdr.configure({ rate: 2000000 })"):
+        page.evaluate("window.zsdr.set_paused(false)")
+        page.wait_for_function("window.zsdr.qt_hold_peak > -100", timeout=10000)   # the hold has a signal
+        page.evaluate("window.zsdr.set_paused(true)")   # a paused display does not refill the hold
+        before = page.evaluate("window.zsdr.qt_hold_peak")
         resets = page.evaluate("window.zsdr.qt_hold_resets")
         page.evaluate(change)
         page.wait_for_function(f"window.zsdr.qt_hold_resets > {resets}", timeout=10000)
+        assert page.evaluate("window.zsdr.qt_hold_peak") < before - 50
 
 
 def click_control(page, name):
@@ -316,9 +321,26 @@ def test_arrow_keys_and_the_wheel_step_the_number_boxes(mock_url, open_page):
     page.wait_for_function(f"window.zsdr.qt_db_min === {low + 5}", timeout=5000)
     item = click_control(page, "dbMax")
     high = page.evaluate("window.zsdr.qt_db_max")
+    page.mouse.wheel(100, 0)    # a horizontal swipe is no step
+    page.wait_for_timeout(500)
+    assert page.evaluate("window.zsdr.qt_db_max") == high
     page.mouse.wheel(0, -100)   # the wheel up steps up, over the focused box
     page.wait_for_function(f"window.zsdr.qt_db_max === {high + 5}", timeout=5000)
     assert errors == [], item
+
+
+def test_the_wheel_does_nothing_on_a_box_that_has_no_focus(mock_url, open_page):
+    page, errors = open_page(mock_url)
+    wait_for_stream(page)
+    page.wait_for_function("window.zsdr.qt_layout().some((item) => item.name === 'dbMax')", timeout=LOAD_TIMEOUT_MS)
+    item = next(item for item in page.evaluate("window.zsdr.qt_layout()") if item["name"] == "dbMax")
+    canvas = page.locator("canvas").first.bounding_box()
+    high = page.evaluate("window.zsdr.qt_db_max")
+    page.mouse.move(canvas["x"] + item["x"] + item["width"] / 2, canvas["y"] + item["y"] + item["height"] / 2)
+    page.mouse.wheel(0, -100)
+    page.wait_for_timeout(500)
+    assert page.evaluate("window.zsdr.qt_db_max") == high
+    assert errors == []
 
 
 NARROW_WIDTH_PX = 600
@@ -330,11 +352,15 @@ def test_controls_and_status_wrap_in_a_narrow_window(mock_url, open_page):
     page.set_viewport_size({"width": NARROW_WIDTH_PX, "height": VIEWPORT["height"]})
     page.wait_for_function(f"window.zsdr.qt_layout().some((item) => item.name === 'plots' "
                            f"&& item.width < {NARROW_WIDTH_PX})", timeout=10000)
-    page.wait_for_timeout(500)
+    page.evaluate("window.zsdr.qt_set_status(Array(40).fill('a long message of words').join(' '))")
+    page.wait_for_function("window.zsdr.qt_layout().some((item) => item.name === 'statusMessage' "
+                           "&& item.height > 40)", timeout=10000)   # it wrapped into lines
     items = page.evaluate("window.zsdr.qt_layout()")
     names = {item["name"] for item in items}
     assert {"freq", "dbMax", "bandZigbee", "statusField", "statusMessage"} <= names
-    outside = [item for item in items if item["x"] < 0 or item["x"] + item["width"] > NARROW_WIDTH_PX + 0.5]
+    margin = next(item["x"] for item in items if item["name"] == "controls")
+    right_edge = NARROW_WIDTH_PX - margin   # the content ends at the margin, as it starts at it
+    outside = [item for item in items if item["x"] < margin - 0.5 or item["x"] + item["width"] > right_edge + 0.5]
     assert outside == []
     assert errors == []
 

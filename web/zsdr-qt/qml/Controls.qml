@@ -144,7 +144,8 @@ Column {
         WheelHandler {
             acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
             enabled: parent.activeFocus
-            onWheel: (event) => parent.stepped(event.angleDelta.y > 0 ? 1 : -1)
+            // A horizontal swipe (angleDelta.y 0) is no step.
+            onWheel: (event) => { if (event.angleDelta.y !== 0) parent.stepped(event.angleDelta.y > 0 ? 1 : -1); }
         }
     }
 
@@ -153,8 +154,7 @@ Column {
         anchors.verticalCenter: parent.verticalCenter
     }
 
-    // The display bar of index.html on two rows: they are 32 px each, so the plots start at a fixed height (the
-    // page tests count on it).
+    // The display bar of index.html: two rows of 32 px while the groups fit the width, more when they wrap.
     Column {
         spacing: 4
 

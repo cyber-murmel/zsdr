@@ -112,6 +112,8 @@ public:
     void judgePendingProbe();
     // The spectrum cleared its max-hold (window.zsdr.qt_hold_resets counts them).
     void countHoldReset();
+    // The highest level of the max-hold (window.zsdr.qt_hold_peak, for the page tests).
+    void publishHoldPeak(double peak_db);
     // Time spent in an entry point from JS, for the busy share of the load window.
     void noteWork(double duration_ms) { m_load.noteWork(duration_ms); }
     void onError(const QString &text);

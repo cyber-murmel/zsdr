@@ -167,6 +167,7 @@ void SpectrumItem::resetHold()
 {
     std::fill(m_hold_db.begin(), m_hold_db.end(), NO_SIGNAL_DB);
     Bridge::instance()->countHoldReset();
+    Bridge::instance()->publishHoldPeak(NO_SIGNAL_DB);
     update();
 }
 
@@ -183,6 +184,7 @@ void SpectrumItem::takeRows(int bins, int count)
             m_hold_db[bin] = std::max(max_row[bin], m_hold_db[bin] - decay_db);
     }
     const size_t last = size_t(count - 1) * bins;
+    Bridge::instance()->publishHoldPeak(*std::max_element(m_hold_db.begin(), m_hold_db.end()));
     std::copy_n(bridge->maxBuffer().begin() + last, bins, m_max_db.begin());
     std::copy_n(bridge->meanBuffer().begin() + last, bins, m_mean_db.begin());
     update();

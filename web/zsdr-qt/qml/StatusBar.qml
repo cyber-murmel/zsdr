@@ -5,14 +5,14 @@ import ZsdrQt
 // The status line of the JS page: one field per figure (red when it signals loss), then the message of the page.
 Item {
     id: root
-    // Three lines at most keep the plots where the page tests expect them; more fields push the plots down.
+    // Room for three lines, as the plots start where the page tests expect them; more lines push the plots down.
     height: Math.max(48, fields.height)
 
     Flow {
         id: fields
         width: parent.width
         spacing: 0   // the fields carry their own right padding: a Flow has one spacing for both directions
-        // First: what the user can act on must not fall into the clipped part of the 48 px.
+        // First: what the user can act on comes before the figures.
         Text {
             objectName: "perfWarning"
             visible: text !== ""
@@ -20,6 +20,8 @@ Item {
             color: "#ff6666"
             font.pixelSize: 12
             font.family: "monospace"
+            width: Math.min(implicitWidth, fields.width)   // a long text wraps instead of leaving the window
+            wrapMode: Text.Wrap
             rightPadding: 14
         }
         Repeater {
@@ -40,6 +42,8 @@ Item {
             color: "#ff6666"
             font.pixelSize: 12
             font.family: "monospace"
+            width: Math.min(implicitWidth, fields.width)   // a long text wraps instead of leaving the window
+            wrapMode: Text.Wrap
             rightPadding: 14
         }
     }

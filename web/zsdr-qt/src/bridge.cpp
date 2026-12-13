@@ -396,6 +396,11 @@ void Bridge::countHoldReset()
     hook().set("qt_hold_resets", hook()["qt_hold_resets"].as<int>() + 1);
 }
 
+void Bridge::publishHoldPeak(double peak_db)
+{
+    hook().set("qt_hold_peak", peak_db);
+}
+
 void Bridge::setConnection(const QString &connection)
 {
     m_connection = connection;
