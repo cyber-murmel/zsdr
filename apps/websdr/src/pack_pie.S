@@ -9,17 +9,6 @@
  * Per 16 byte block: the raw load (stored to the copy), the widening load of the same bytes, two adds, max, min.
  */
 
-/* void ws_pie_enable(void): CSR 0x7f2 on for this core (per core, not saved by the context switch) */
-	.section .text.ws_pie_enable, "ax", @progbits
-	.align	2
-	.global	ws_pie_enable
-	.type	ws_pie_enable, @function
-ws_pie_enable:
-	li	a0, 1
-	csrw	0x7f2, a0
-	ret
-	.size	ws_pie_enable, . - ws_pie_enable
-
 /* void ws_pie_copy_sum(uint8_t *dst, const uint8_t *src, uint32_t blocks16, uint32_t out[16])  a0, a1, a2, a3
  * dst, src, out 16 byte aligned. out: bytes 0..31 eight u32 sum lanes, 32..47 signed byte max, 48..63 signed byte min.
  */
