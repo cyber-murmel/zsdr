@@ -254,9 +254,11 @@ ZTEST(zdsp_kern, test_core_other_core_runs_the_model)
 	}
 	pin_current_thread(0);
 	key = zdsp_vec_begin();
-	zassert_false(zdsp_vec_usable(), "usable on the core without the unit");
+	const bool usable = zdsp_vec_usable();
+
 	zdsp_core_smoke(out, in);
 	zdsp_vec_end(key);
+	zassert_false(usable, "usable on the core without the unit");
 	zassert_mem_equal(out, in, sizeof(in), "the model's value is wrong on the other core");
 	assert_interrupts_on();
 	pin_current_thread(PIE_CPU);
@@ -753,7 +755,7 @@ ZTEST(zdsp_kern, test_pow_sum)
 static const int16_t pow_exact_terms[4] = {32767, 362, 32767, 5};
 
 /* Four values whose squares sum to 2^31 - 1 (32767^2 twice, 362^2, 5^2) in zeros: at the start of the spectrum
- * (place 0), at its end (1) or spread by 266 values, a different chunk of the P4 kernel each (2); then the
+ * (place 0), at its end (1) or spread by 266 values, a different chunk of the P4 and S31 kernels each (2); then the
  * last one a little less (the sum stays exact), and one more value 1 (the sum saturates). */
 static void pow_exact_case(uint32_t bins, uint32_t place, struct cost *cost)
 {
@@ -774,13 +776,14 @@ static void pow_exact_case(uint32_t bins, uint32_t place, struct cost *cost)
 	pow_check(bins, cost, "2^31");
 }
 
-/* Counts of vectors around the loop's pair step and the chunk of the P4 kernel (32 vectors, 128 bins), the
+/* Counts of vectors around the loop's pair step and the chunk of the P4 and S31 kernels (32 vectors, 128 bins), the
  * minimum and maximum in every lane, and sums at 2^31. The S3's 40 bit accumulator wraps from 2^39 on, so
- * full scale data stays at 128 bins there (the P4 kernel sums in chunks and saturates for any count). */
+ * full scale data stays at 128 bins there (the P4 and S31 kernels sum in chunks and saturate for any count). */
 ZTEST(zdsp_kern, test_pow_sum_edges)
 {
 	static const uint32_t bin_counts[] = {0, 4, 8, 12, 16, 20, 124, 128, 132, 136, 144, 148, 152, 260, 272, 276, 516, 1024};
-	const uint32_t full_scale_bins_max = IS_ENABLED(CONFIG_ZDSP_CAP_PIE_V2P1) ? POW_BINS_MAX : 128U;
+	const uint32_t full_scale_bins_max = (IS_ENABLED(CONFIG_ZDSP_CAP_PIE_V2P1) || IS_ENABLED(CONFIG_ZDSP_CAP_PIE_V2P2)) ?
+						   POW_BINS_MAX : 128U;
 	struct cost cost = {0};
 
 	for (uint32_t index = 0; index < ARRAY_SIZE(bin_counts); index++) {
@@ -842,6 +845,75 @@ ZTEST(zdsp_kern, test_loop_counts_back_to_back)
 		}
 	}
 }
+
+#if HAS_CPU_PIN
+/* Under the policy "C model on the other core" every public kernel of the S31 gives the model's bits on CPU 0
+ * (and does not fault there): one case of each against its _c, between begin and end as the callers do. */
+static void other_core_copy_pack_fs4(void)
+{
+	static ZDSP_ALIGN int16_t planes[2][2][8 * 3];
+	unsigned int key;
+
+	memset(hist, 0x5a, sizeof(hist));
+	zdsp_copy_mirror_c(plane_i, plane_q, hist[1], hist[1] + 1024, 3);
+	key = zdsp_vec_begin();
+	zdsp_copy_mirror(plane_i, plane_q, hist[0], hist[0] + 1024, 3);
+	zdsp_vec_end(key);
+	zassert_equal(differences(hist[0], hist[1], HIST_SAMPLES), 0, "copy_mirror on CPU 0");
+
+	fill(planes[0][0], 8 * 3, 32767, true);
+	fill(planes[0][1], 8 * 3, 32767, true);
+	memcpy(planes[1], planes[0], sizeof(planes[0]));
+	zdsp_fs4_rotate_planes_c(planes[1][0], planes[1][1], 3);
+	key = zdsp_vec_begin();
+	zdsp_fs4_rotate_planes(planes[0][0], planes[0][1], 3);
+	zdsp_vec_end(key);
+	zassert_mem_equal(planes[0], planes[1], sizeof(planes[0]), "fs4 on CPU 0");
+
+	fill(pack_src[0], PACK_SAMPLES, 32767, true);
+	fill(pack_src[1], PACK_SAMPLES, 32767, true);
+	memset(pack_dst, 0x5a, sizeof(pack_dst));
+	zdsp_pack_planes_shr6_c(pack_dst[1][0] + PACK_GUARD + 3, pack_dst[1][1] + PACK_GUARD + 3, pack_src[0] + 1,
+				pack_src[1] + 2, 100);
+	key = zdsp_vec_begin();
+	zdsp_pack_planes_shr6(pack_dst[0][0] + PACK_GUARD + 3, pack_dst[0][1] + PACK_GUARD + 3, pack_src[0] + 1,
+			      pack_src[1] + 2, 100);
+	zdsp_vec_end(key);
+	zassert_mem_equal(pack_dst[0], pack_dst[1], sizeof(pack_dst[0]), "pack on CPU 0");
+}
+
+static void other_core_rs_pow_fe(void)
+{
+	struct cost cost = {0};
+	unsigned int key;
+
+	fill(taps, 24, 16383, true);
+	zdsp_rs_vec_c(plane_i + 3, plane_q + 3, taps, 3, out_i[1], out_q[1]);
+	key = zdsp_vec_begin();
+	zdsp_rs_vec(plane_i + 3, plane_q + 3, taps, 3, out_i[0], out_q[0]);
+	zdsp_vec_end(key);
+	zassert_equal(out_i[0][0], out_i[1][0], "rs_vec I on CPU 0");
+	zassert_equal(out_q[0][0], out_q[1][0], "rs_vec Q on CPU 0");
+	fill(taps, 129 * 8 * 4, 16383, true);
+	rs_run_check(rs_job_random(4, 0, out_i[0], out_q[0]), &cost, "on CPU 0");
+	fill(spectrum, 2 * 144, 2047, false);
+	pow_check(144, &cost, "on CPU 0");
+	fe_prepare(256, 32767, 0x00ab1234U);
+	fe_run_check(8, 3, 24, &cost, "on CPU 0");
+	hb_case(3, 3, 1, &cost);
+}
+
+ZTEST(zdsp_kern, test_every_kernel_on_the_other_core)
+{
+	if (!IS_ENABLED(CONFIG_ZDSP_VEC_OFF_CORE_FALLBACK_C)) {
+		ztest_test_skip();
+	}
+	pin_current_thread(0);
+	other_core_copy_pack_fs4();
+	other_core_rs_pow_fe();
+	pin_current_thread(PIE_CPU);
+}
+#endif
 
 /* The transform of the kernel and of its model on every size the callers use: 8 points (the link app's
  * smallest receive FFT) to 4096 (the soft LoRa receiver at spreading factor 12), small values and full

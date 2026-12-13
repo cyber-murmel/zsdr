@@ -93,7 +93,7 @@ void zdsp_core_smoke_c(int16_t *out, const int16_t *input);
  * model on the other core". Valid while the thread cannot migrate (inside begin and end).
  */
 #if defined(CONFIG_ZDSP_VEC_OFF_CORE_FALLBACK_C)
-static inline bool zdsp_vec_usable(void)
+static ALWAYS_INLINE bool zdsp_vec_usable(void)
 {
 	return arch_curr_cpu()->id == CONFIG_ZDSP_CAP_VEC_CORE;
 }
@@ -128,7 +128,7 @@ static inline bool zdsp_vec_usable(void)
 		}                                                                                  \
 	}
 #else
-static inline bool zdsp_vec_usable(void)
+static ALWAYS_INLINE bool zdsp_vec_usable(void)
 {
 	return true;
 }
