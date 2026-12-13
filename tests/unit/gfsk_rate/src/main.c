@@ -9,6 +9,7 @@
 
 #include <math.h>
 #include <stdint.h>
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -17,6 +18,7 @@
 #include <test_rng.h>
 
 #include <zsdr/gfsk_rate.h>
+#include <zsdr/gfsk_sync.h>
 
 #define ARRAY_LEN(a) (sizeof(a) / sizeof((a)[0]))
 
@@ -137,20 +139,28 @@ static size_t run_rx(const struct gfsk_rate_cfg *cfg, size_t n, size_t chunk, st
 	return got;
 }
 
-/* Errors of the data bits against the best symbol alignment (the decisions trail the input). */
+/*
+ * Errors of the data bits. A symbol's time stamp t counts output samples (4 per symbol) and sits at the
+ * middle of its bit, 4 k + 2 for bit k: the known group delay is nil, so the alignment is within one symbol.
+ */
 static unsigned int data_errors(const struct gfsk_sym *s, size_t ns)
 {
+	static int8_t rx[NSYM + 8U];
 	unsigned int best = NDATA;
 
-	for (int d = -24; d <= 48; d++) {
+	memset(rx, -1, sizeof(rx));
+	for (size_t j = 0; j < ns; j++) {
+		size_t slot = (size_t)(s[j].t / 4U);
+
+		if (slot < NSYM) {
+			rx[slot] = (int8_t)s[j].bit;
+		}
+	}
+	for (int d = -1; d <= 1; d++) {
 		unsigned int e = 0;
 
 		for (unsigned int k = DATA0; k < DATA0 + NDATA; k++) {
-			int idx = (int)k + d;
-
-			if (idx < 0 || idx >= (int)ns || s[idx].bit != txbits[k]) {
-				e++;
-			}
+			e += rx[k + d] != (int8_t)txbits[k] ? 1U : 0U;
 		}
 		best = e < best ? e : best;
 	}
@@ -234,32 +244,59 @@ ZTEST(gfsk_rate, test_cfo)
 	zassert_equal(fails, 0U, "%u failed cases", fails);
 }
 
+/* CFO estimate over the alternating preamble of a burst at @p rb with index @p h, error in Hz. */
+static double cfo_estimate_error(double rb, double h, double bt, double cfo, double fs)
+{
+	struct gfsk_rate_cfg cfg = {
+		.in_rate_hz = (uint32_t)fs, .bit_rate_hz = (uint32_t)rb, .h_q12 = (uint16_t)lrint(h * 4096.0),
+		.dc_shift = 14,
+	};
+	size_t lead = (size_t)((double)(LEAD + 8U) / rb * fs), pre = (size_t)((double)(LEAD + NPRE - 8U) / rb * fs);
+	size_t n;
+
+	make_bits();
+	make_phase(h, bt);
+	n = make_iq(rb, fs, cfo, 0, 0.0);
+	zassert_true(pre < n);
+	zassert_equal(gfsk_rate_init(&rate, &cfg), 0);
+	zassert_equal(gfsk_rate_cfo_est_hz(&rate), 0, "nothing accumulated yet");
+	(void)gfsk_rate_push(&rate, xi, xq, lead, syms, gfsk_rate_out_cap(&rate, lead));
+	gfsk_rate_cfo_start(&rate);
+	for (size_t at = lead; at < pre; at += 1000U) {
+		size_t c = pre - at < 1000U ? pre - at : 1000U;
+
+		(void)gfsk_rate_push(&rate, &xi[at], &xq[at], c, syms, gfsk_rate_out_cap(&rate, c));
+	}
+	gfsk_rate_cfo_stop(&rate);
+	return (double)gfsk_rate_cfo_est_hz(&rate) - cfo;
+}
+
 ZTEST(gfsk_rate, test_cfo_estimate)
 {
-	static const double cfo_frac[] = {-1.0, -0.4, 0.4, 1.0};
+	static const double hs[] = {0.35, 0.5, 1.0};
+	static const double cfos[] = {-1.0, -0.4, 0.0, 0.4, 1.0};
+	static const struct { double rb, span; } cases[] = {{125e3, 100e3}, {1.3e6, 150e3}};
+	double worst = 0.0;
 
-	/* Offsets up to 0.1 bit rates (where the levels are still a linear measure), at most 50 kHz. */
-	for (unsigned int c = 0; c < ARRAY_LEN(cfo_frac); c++) {
-		for (unsigned int k = 0; k < ARRAY_LEN(rates); k++) {
-			double cfo = cfo_frac[c] * fmin(50e3, 0.1 * rates[k]);
-			struct gfsk_rate_cfg cfg = {
-				.in_rate_hz = 4000000U, .bit_rate_hz = (uint32_t)rates[k],
-				.h_q12 = 2048, .dc_shift = 14,
-			};
-			size_t n;
-			int32_t est;
+	/* Up to +-100 kHz at 125 kb/s (0.8 bit rates) and +-150 kHz at 1.3 Mb/s: within 3 percent of the
+	 * bit rate whatever the index (the filter's droop weighs the two tones of an index 1 preamble
+	 * unequally when the offset pushes one of them to the passband edge), from an alternating preamble with a Gaussian BT 0.5 filter. */
+	for (unsigned int k = 0; k < ARRAY_LEN(cases); k++) {
+		for (unsigned int a = 0; a < ARRAY_LEN(hs); a++) {
+			for (unsigned int c = 0; c < ARRAY_LEN(cfos); c++) {
+				double cfo = cfos[c] * cases[k].span;
+				double err = cfo_estimate_error(cases[k].rb, hs[a], 0.5, cfo, 4e6);
 
-			make_bits();
-			make_phase(0.5, 0.5);
-			n = make_iq(rates[k], 4e6, cfo, 0, 0.0);
-			(void)run_rx(&cfg, n, 1000, syms);
-			est = gfsk_rate_cfo_est_hz(&rate);
-			if (fabs((double)est - cfo) >= 0.3 * fabs(cfo) + 0.01 * rates[k]) {
-				printk("FAIL rb %d cfo %d estimated %d\n", (int)rates[k], (int)cfo, est);
-				fails++;
+				worst = fmax(worst, fabs(err) / cases[k].rb);
+				if (fabs(err) > 0.03 * cases[k].rb) {
+					printk("FAIL rb %d h %d cfo %d error %d\n", (int)cases[k].rb,
+					       (int)(hs[a] * 100), (int)cfo, (int)err);
+					fails++;
+				}
 			}
 		}
 	}
+	printk("worst CFO estimate error: %d per mille of the bit rate\n", (int)(worst * 1000.0));
 	zassert_equal(fails, 0U, "%u failed cases", fails);
 }
 
@@ -453,4 +490,267 @@ ZTEST(gfsk_rate, test_fe_nco_negative_and_full_scale)
 	}
 	zassert_equal(gfsk_fe_init(&fe, 4000000U, 10, 123456), 0);
 	gfsk_fe_run(&fe, in_i, in_q, 2000U, out_i, out_q);
+}
+
+/*
+ * Errors in @p trials bursts of 1000 bits at Eb/N0 @p ebn0_db (4 MS/s, index 0.5, BT 0.5).
+ */
+static unsigned int ber_errors(double rb, double ebn0_db, unsigned int trials)
+{
+	unsigned int tot = 0;
+
+	for (unsigned int t = 0; t < trials; t++) {
+		tot += trip(rb, 4e6, 0.5, 0.5, 0, 0, 0, ebn0_db);
+	}
+	fails = 0;
+	return tot;
+}
+
+/*
+ * The bit error rate at a threshold Eb/N0. Non-coherent 2-FSK would give 0.5 exp(-Eb/N0 / 2): 1.7e-4
+ * at 16 dB, 0.03 at 8 dB. The receiver here is a limiter-discriminator with the demodulator's
+ * 1 symbol integration behind a resampler 4 sps wide (not a matched filter) and a Gaussian filtered
+ * h 0.5 signal, which costs about 4 dB: the measured rate at 16 dB is 0 to 1e-3 and falls
+ * with the Eb/N0, more than 10 times between 10 and 20 dB.
+ */
+ZTEST(gfsk_rate, test_ber_at_threshold)
+{
+	static const double rbs[] = {0.325e6, 1.0e6, 2.6e6};
+
+	for (unsigned int r = 0; r < ARRAY_LEN(rbs); r++) {
+		unsigned int low = ber_errors(rbs[r], 10.0, 6), mid = ber_errors(rbs[r], 16.0, 6);
+		unsigned int high = ber_errors(rbs[r], 22.0, 6);
+
+		printk("BER rb %d: %u at 10 dB, %u at 16 dB, %u at 22 dB of 6000 bits\n", (int)rbs[r], low, mid, high);
+		/* Between 1.7e-4 (ideal) and 2.5e-2 at 16 dB, and nearly clean at 22 dB (acquisition limited). */
+		zassert_true(mid <= 150U, "rb %d: %u errors at 16 dB", (int)rbs[r], mid);
+		zassert_true(low > 10U * mid / 2U && low >= 100U, "rb %d: falls with Eb/N0", (int)rbs[r]);
+		zassert_true(high <= 12U, "rb %d: %u errors at 22 dB", (int)rbs[r], high);
+	}
+}
+
+/* The slowest and the fastest bit rate, and the fast ones from a 2 MS/s capture where it has the bandwidth. */
+ZTEST(gfsk_rate, test_round_trip_extremes)
+{
+	static const double hs[] = {0.35, 0.5, 1.0};
+
+	for (unsigned int a = 0; a < ARRAY_LEN(hs); a++) {
+		(void)trip(0.125e6, 4e6, hs[a], 0.5, 0, 0, 0, 99);
+		(void)trip(0.125e6, 4e6, hs[a], 0.0, 0, 0, 0, 99);
+		(void)trip(0.125e6, 2e6, hs[a], 0.5, 0, 0, 0, 99);
+	}
+	(void)trip(2.6e6, 4e6, 0.5, 0.5, 0, 0, 0, 99);
+	(void)trip(2.6e6, 4e6, 0.5, 0.0, 0, 0, 0, 99);
+	/* 2 MS/s is 2 MHz of complex bandwidth: the signal's Rb (1 + h) must fit. */
+	(void)trip(1.3e6, 2e6, 0.35, 0.5, 0, 0, 0, 99);
+	(void)trip(1.04e6, 2e6, 0.5, 0.5, 0, 0, 0, 99);
+	(void)trip(1.3e6, 2e6, 0.35, 0.5, 20e3, 20e3, 0, 99);
+	zassert_equal(fails, 0U, "%u failed cases", fails);
+}
+
+/* The hand over: nothing in the position logic depends on how many samples went before. */
+ZTEST(gfsk_rate, test_counters_near_the_wrap)
+{
+	static int16_t out_a[MAXN], out_b[MAXN], tmp_q[MAXN];
+	struct gfsk_rate_cfg cfg = {.in_rate_hz = 4000000U, .bit_rate_hz = 1300000U, .cfo_hz = 30000, .dc_shift = 12};
+	size_t n, na, nb;
+
+	make_bits();
+	make_phase(0.5, 0.5);
+	n = make_iq(1.3e6, 4e6, 30e3, 0.0, 100.0);
+	zassert_equal(gfsk_rate_init(&rate, &cfg), 0);
+	na = gfsk_rate_resample16(&rate, xi, xq, n, out_a, tmp_q, MAXN);
+	zassert_equal(gfsk_rate_init(&rate, &cfg), 0);
+	rate.nin = (1ULL << 32) - 100U; /* the counter crosses 2^32 in the stream */
+	nb = gfsk_rate_resample16(&rate, xi, xq, n, out_b, tmp_q, MAXN);
+	zassert_equal(na, nb);
+	zassert_mem_equal(out_a, out_b, na * 2U);
+	zassert_true(rate.nin > (1ULL << 32));
+	/* The position is relative to the input count, so it stays within a few samples of it. */
+	zassert_true(rate.rel < 0 && rate.rel > -((int64_t)40 << 32), "rel %lld", (long long)rate.rel);
+}
+
+/* Output count of a long stream (a few 2^24 samples): the position does not drift or grow. */
+ZTEST(gfsk_rate, test_long_stream_position)
+{
+	static int16_t blk_i[4096], blk_q[4096], out_i[4096], out_q[4096];
+	struct gfsk_rate_cfg cfg = {.in_rate_hz = 4000000U, .bit_rate_hz = 125000U, .sps = 2, .dc_shift = 0};
+	uint64_t total = 0, in_total = 0;
+
+	zassert_equal(gfsk_rate_init(&rate, &cfg), 0);
+	for (unsigned int k = 0; k < 4096U; k++) {
+		blk_i[k] = (int16_t)(1000 * ((k >> 4) & 1U));
+		blk_q[k] = 0;
+	}
+	for (unsigned int b = 0; b < 4096U; b++) { /* 16 M input samples */
+		total += gfsk_rate_resample16(&rate, blk_i, blk_q, 4096U, out_i, out_q, 4096U);
+		in_total += 4096U;
+	}
+	/* 250 kHz out from 4 MS/s: 1 / 16, to a sample. */
+	zassert_true(total + 16U >= in_total / 16U && total <= in_total / 16U + 1U, "%llu of %llu", (unsigned long long)total, (unsigned long long)in_total);
+	zassert_true(rate.rel > -((int64_t)80 << 32) && rate.rel < 0);
+}
+
+/*
+ * Anti-aliasing: tones at the output rate and its multiples plus or minus the signal band fold onto the
+ * signal band; their gain against the in band gain gives the noise folding loss of white noise.
+ */
+static double tone_gain(const struct gfsk_rate_cfg *cfg, double freq)
+{
+	const unsigned int count = 6000U;
+	static int16_t out_i[MAXN], out_q[MAXN];
+	double acc = 0.0;
+	unsigned int got, from;
+
+	for (unsigned int m = 0; m < count; m++) {
+		double ph = ZSDR_TAU * freq * (double)m / (double)cfg->in_rate_hz;
+
+		xi[m] = (int16_t)lrint(8000.0 * cos(ph));
+		xq[m] = (int16_t)lrint(8000.0 * sin(ph));
+	}
+	zassert_equal(gfsk_rate_init(&rate, cfg), 0);
+	got = (unsigned int)gfsk_rate_resample16(&rate, xi, xq, count, out_i, out_q, MAXN);
+	from = got / 2U;
+	for (unsigned int m = from; m < got; m++) {
+		acc += sqrt((double)out_i[m] * out_i[m] + (double)out_q[m] * out_q[m]);
+	}
+	return acc / (double)(got - from) / 8000.0;
+}
+
+ZTEST(gfsk_rate, test_noise_folding_loss)
+{
+	/* 125 kb/s from 4 MS/s: output 500 kS/s, signal band +-125 kHz (1 bit rate each side of the carrier). */
+	struct gfsk_rate_cfg cfg = {.in_rate_hz = 4000000U, .bit_rate_hz = 125000U, .dc_shift = 0};
+	double in_band = 0.0, folded = 0.0;
+
+	for (int step = -10; step <= 10; step++) {
+		double freq = 12.5e3 * step;
+
+		in_band += pow(tone_gain(&cfg, freq), 2);
+		for (int image = 1; image <= 3; image++) {
+			folded += pow(tone_gain(&cfg, 500e3 * image + freq), 2);
+			folded += pow(tone_gain(&cfg, -500e3 * image + freq), 2);
+		}
+	}
+	printk("noise folding: in band %d, folded %d (per 10000)\n", (int)(in_band * 10000.0 / 21.0), (int)(folded * 10000.0 / 21.0));
+	/* Below 0.5 dB: the folded power is less than 12 percent of the in band power. */
+	zassert_true(folded < 0.12 * in_band, "folded %d per mille", (int)(1000.0 * folded / in_band));
+	zassert_true(in_band / 21.0 > 0.95, "in band gain");
+}
+
+/* gain_q8 scales, the 16 and 8 bit outputs saturate instead of wrapping. */
+ZTEST(gfsk_rate, test_gain_and_saturation)
+{
+	static int16_t in_i[400], in_q[400], out_i[400], out_q[400];
+	static int8_t o8_i[400], o8_q[400];
+	struct gfsk_rate_cfg cfg = {.in_rate_hz = 4000000U, .bit_rate_hz = 1000000U, .dc_shift = 0, .gain_q8 = 256};
+	size_t got;
+
+	for (unsigned int k = 0; k < 400U; k++) {
+		in_i[k] = 4000;
+		in_q[k] = -2000;
+	}
+	zassert_equal(gfsk_rate_init(&rate, &cfg), 0);
+	got = gfsk_rate_resample16(&rate, in_i, in_q, 400, out_i, out_q, 400);
+	zassert_true(got > 50U);
+	zassert_within(out_i[got - 1U], 4000, 20);
+	zassert_within(out_q[got - 1U], -2000, 20);
+
+	cfg.gain_q8 = 512; /* x2 */
+	zassert_equal(gfsk_rate_init(&rate, &cfg), 0);
+	got = gfsk_rate_resample16(&rate, in_i, in_q, 400, out_i, out_q, 400);
+	zassert_within(out_i[got - 1U], 8000, 40);
+	zassert_within(out_q[got - 1U], -4000, 40);
+
+	/* The largest gain (x 255) on a large input saturates, positive and negative, and never wraps. */
+	for (unsigned int k = 0; k < 400U; k++) {
+		in_i[k] = 30000;
+		in_q[k] = -30000;
+	}
+	cfg.gain_q8 = 65535;
+	zassert_equal(gfsk_rate_init(&rate, &cfg), 0);
+	got = gfsk_rate_resample16(&rate, in_i, in_q, 400, out_i, out_q, 400);
+	zassert_equal(out_i[got - 1U], 32767);
+	zassert_equal(out_q[got - 1U], -32768);
+	zassert_equal(gfsk_rate_init(&rate, &cfg), 0);
+	got = gfsk_rate_resample8(&rate, in_i, in_q, 400, o8_i, o8_q, 400);
+	zassert_equal(o8_i[got - 1U], 127);
+	zassert_equal(o8_q[got - 1U], -128);
+
+	/* Unity gain on a full scale input does not overflow the resampler's sum either. */
+	for (unsigned int k = 0; k < 400U; k++) {
+		in_i[k] = (k & 4U) != 0U ? 32767 : -32768;
+		in_q[k] = (k & 8U) != 0U ? 32767 : -32768;
+	}
+	cfg.gain_q8 = 256;
+	zassert_equal(gfsk_rate_init(&rate, &cfg), 0);
+	got = gfsk_rate_resample16(&rate, in_i, in_q, 400, out_i, out_q, 400);
+	zassert_true(got > 50U);
+}
+
+/* Settings: a decimation beyond the filter's span and bad DC settings are refused. */
+ZTEST(gfsk_rate, test_init_limits)
+{
+	struct gfsk_rate_cfg cfg = {.in_rate_hz = 4000000U, .bit_rate_hz = 125000U};
+
+	zassert_equal(gfsk_rate_init(&rate, &cfg), 0);
+	cfg.in_rate_hz = 20000000U; /* ratio 40 */
+	zassert_equal(gfsk_rate_init(&rate, &cfg), -EINVAL);
+	cfg.in_rate_hz = 4000000U;
+	cfg.dc_shift = 6;
+	zassert_equal(gfsk_rate_init(&rate, &cfg), -EINVAL);
+	cfg.dc_shift = 10;
+	zassert_equal(gfsk_rate_init(&rate, &cfg), 0);
+	zassert_equal(rate.cfg.h_q12, 2048U, "an index of 0 means 0.5");
+}
+
+/*
+ * End to end: a burst with a 21 bit alternating preamble and a 32 bit sync word (as an FLRC like link
+ * sends it), through the rate front end, the demodulator and the sync detector, 1.3 Mb/s from 4 MS/s at
+ * 16 dB, with a carrier offset the front end removes. One match, at most one error, the right place.
+ */
+ZTEST(gfsk_rate, test_end_to_end_sync)
+{
+	const uint32_t word = 0x8E89BED6U;
+	struct gfsk_rate_cfg cfg = {.in_rate_hz = 4000000U, .bit_rate_hz = 1300000U, .cfo_hz = 40000,
+				    .h_q12 = 2048U, .dc_shift = 14};
+	struct gfsk_sync sync;
+	struct gfsk_sync_match mt;
+	unsigned int hits = 0, first_err = 99;
+	uint64_t at = 0;
+	size_t n, ns;
+
+	make_bits();
+	for (unsigned int k = 0; k < 21U; k++) {
+		txbits[DATA0 - 21U + k] = (uint8_t)(k & 1U);
+	}
+	for (unsigned int k = 0; k < 32U; k++) {
+		txbits[DATA0 + k] = (uint8_t)((word >> k) & 1U);
+	}
+	make_phase(0.5, 0.5);
+	n = make_iq(1.3e6, 4e6, 40e3, 0.0, sigma_for(16.0, 1.3e6, 4e6));
+	ns = run_rx(&cfg, n, 1000, syms);
+	zassert_true(ns > NDATA);
+	gfsk_sync_init(&sync);
+	zassert_equal(gfsk_sync_set(&sync, 0, word, 32, 2), 0);
+	for (size_t j = 0; j < ns; j++) {
+		if (gfsk_sync_push(&sync, &syms[j], &mt)) {
+			do {
+				hits++;
+				first_err = hits == 1U ? mt.errors : first_err;
+				at = mt.t_end;
+			} while (gfsk_sync_take(&sync, &mt));
+		}
+	}
+	if (gfsk_sync_flush(&sync, &mt)) {
+		do {
+			hits++;
+			first_err = hits == 1U ? mt.errors : first_err;
+			at = mt.t_end;
+		} while (gfsk_sync_take(&sync, &mt));
+	}
+	zassert_equal(hits, 1U, "%u matches", hits);
+	zassert_true(first_err <= 1U, "%u errors", first_err);
+	/* The last sync bit is symbol DATA0 + 31, at output sample 4 k + 2. */
+	zassert_within((int64_t)at, (int64_t)(4U * (DATA0 + 31U) + 2U), 8, "t_end %llu", (unsigned long long)at);
 }

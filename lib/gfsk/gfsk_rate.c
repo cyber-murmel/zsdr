@@ -10,15 +10,21 @@
 #include <stdbool.h>
 #include <string.h>
 
-/* The mean discriminator value of a modulated carrier is about 0.9 of the peak, as in the core. */
-#define DEV_Q8       230
+#ifndef MIN
+#define MIN(a, b) ((a) < (b) ? (a) : (b))
+#endif
+
 #define CUTOFF_Q8    243   /* 0.95 of the lower Nyquist frequency, Q8 */
 #define STEP_FRAC    32U
+#define ROW_ROUND    (1ULL << (STEP_FRAC - GFSK_RATE_PHB - 1U))
+#define RATIO_MAX    16U /* decimation refused above */
+#define SPAN_OUT     8U  /* output samples the filter spans */
 #define NCO_FRAC     32U
 #define FE_SLICE     64U /* input samples through the front end per call */
 
 _Static_assert(GFSK_RATE_BLK % 16U == 0U, "the demodulator's vector unit takes aligned blocks");
 _Static_assert((GFSK_IN_HIST % 16U) == 0U, "the history keeps the block aligned");
+_Static_assert(GFSK_RATE_NT_MAX < 256U, "the tap count fits its byte");
 
 static uint32_t nco_step(const struct gfsk_fe *front, int32_t cfo_hz)
 {
@@ -105,8 +111,12 @@ void gfsk_rate_set_cfo(struct gfsk_rate *rate, int32_t cfo_hz)
 
 void gfsk_rate_reset(struct gfsk_rate *rate)
 {
-	rate->next = 0;
+	rate->rel = 0;
 	rate->nin = 0;
+	rate->cfo_on = 0;
+	rate->prev_valid = 0;
+	rate->cfo_re = 0;
+	rate->cfo_im = 0;
 	rate->w = 0;
 	rate->fill = 0;
 	gfsk_fe_reset(&rate->fe);
@@ -119,7 +129,7 @@ void gfsk_rate_reset(struct gfsk_rate *rate)
 
 int gfsk_rate_init(struct gfsk_rate *rate, const struct gfsk_rate_cfg *cfg)
 {
-	uint32_t in_hz, out_hz, lo_hz;
+	uint32_t in_hz, out_hz, lo_hz, ratio;
 
 	if (cfg->bit_rate_hz < GFSK_RATE_RATE_MIN || cfg->bit_rate_hz > GFSK_RATE_RATE_MAX ||
 	    cfg->in_rate_hz < 1000000U || cfg->in_rate_hz > 20000000U) {
@@ -137,13 +147,20 @@ int gfsk_rate_init(struct gfsk_rate *rate, const struct gfsk_rate_cfg *cfg)
 	}
 	in_hz = cfg->in_rate_hz;
 	out_hz = rate->cfg.sps * cfg->bit_rate_hz;
+	if (rate->cfg.h_q12 == 0U) {
+		rate->cfg.h_q12 = 2048U;
+	}
+	ratio = (in_hz + out_hz - 1U) / out_hz;
+	if (ratio > RATIO_MAX) {
+		return -EINVAL;
+	}
+	rate->nt = (uint8_t)(ratio <= 2U ? GFSK_RATE_NT_MIN : MIN(SPAN_OUT * ratio, GFSK_RATE_NT_MAX));
 	rate->step = ((uint64_t)in_hz << STEP_FRAC) / out_hz;
 	lo_hz = in_hz < out_hz ? in_hz : out_hz;
 	/* Cutoff in cycles per input sample: 0.5 x 0.95 x min(1, out / in). */
-	sdr_taps_init(rate->taps, 1.0, GFSK_RATE_NT, GFSK_RATE_NT, GFSK_RATE_PH,
-		      (double)GFSK_RATE_NT / 2.0,
+	sdr_taps_init(rate->taps, 1.0, rate->nt, rate->nt, GFSK_RATE_PH, (double)rate->nt / 2.0,
 		      0.5 * ((double)CUTOFF_Q8 / 256.0) * (double)lo_hz / (double)in_hz,
-		      (double)(GFSK_RATE_NT / 2U - 1U));
+		      (double)(rate->nt / 2U - 1U));
 	if (gfsk_fe_init(&rate->fe, in_hz, cfg->dc_shift, cfg->cfo_hz) != 0) {
 		return -EINVAL;
 	}
@@ -192,10 +209,11 @@ static inline void front_sample(struct gfsk_rate *rate, int16_t in_i, int16_t in
 {
 	uint32_t write_idx = rate->w;
 
-	rate->hi[write_idx] = rate->hi[write_idx + GFSK_RATE_NT] = in_i;
-	rate->hq[write_idx] = rate->hq[write_idx + GFSK_RATE_NT] = in_q;
-	rate->w = (uint8_t)((write_idx + 1U) % GFSK_RATE_NT);
+	rate->hi[write_idx] = rate->hi[write_idx + rate->nt] = in_i;
+	rate->hq[write_idx] = rate->hq[write_idx + rate->nt] = in_q;
+	rate->w = (uint8_t)(write_idx + 1U == rate->nt ? 0U : write_idx + 1U);
 	rate->nin++;
+	rate->rel -= (int64_t)1 << STEP_FRAC;
 }
 
 static inline int8_t sat8(int32_t value)
@@ -203,22 +221,41 @@ static inline int8_t sat8(int32_t value)
 	return (int8_t)(value > 127 ? 127 : (value < -128 ? -128 : value));
 }
 
-/* The output at the position rate->next from the history window; advances the position. */
+/* Sum of z[n] conj(z[n - 1]) of the resampled samples while the CFO is being estimated. */
+static inline void cfo_accumulate(struct gfsk_rate *rate, int32_t cur_i, int32_t cur_q)
+{
+	if (rate->prev_valid) {
+		rate->cfo_re += (int64_t)cur_i * rate->prev_i + (int64_t)cur_q * rate->prev_q;
+		rate->cfo_im += (int64_t)cur_q * rate->prev_i - (int64_t)cur_i * rate->prev_q;
+	}
+	rate->prev_i = (int16_t)cur_i;
+	rate->prev_q = (int16_t)cur_q;
+	rate->prev_valid = 1;
+}
+
+/* The output at the position rate->rel from the history window; advances the position. */
 static inline void emit_output(struct gfsk_rate *rate, struct sink *sink)
 {
-	const int16_t *taps = &rate->taps[((uint32_t)(rate->next >> (STEP_FRAC - GFSK_RATE_PHB)) &
-					 (GFSK_RATE_PH - 1U)) * GFSK_RATE_NT];
+	/* Nearest of the 64 phases, rounding up into the 65th row (the next sample's phase 0). */
+	const uint32_t row = (uint32_t)((((uint64_t)rate->rel & 0xFFFFFFFFULL) + ROW_ROUND) >>
+					(STEP_FRAC - GFSK_RATE_PHB));
+	const int16_t *taps = &rate->taps[row * rate->nt];
 	const int16_t *win_i = &rate->hi[rate->w], *win_q = &rate->hq[rate->w];
 	const int32_t gain = rate->cfg.gain_q8;
 	int32_t acc_i = 0, acc_q = 0;
 
-	for (uint32_t tap = 0; tap < GFSK_RATE_NT; tap++) {
+	/* The taps sum to about 1 (below 2 in magnitude): the Q15 products fit 32 bits. */
+	for (uint32_t tap = 0; tap < rate->nt; tap++) {
 		acc_i += taps[tap] * (int32_t)win_i[tap];
 		acc_q += taps[tap] * (int32_t)win_q[tap];
 	}
-	acc_i >>= 15;
-	acc_q >>= 15;
-	rate->next += rate->step;
+	/* Saturated to 16 bit, so that the gain (below 2^16) cannot overflow the product. */
+	acc_i = sdr_sat16(acc_i >> 15);
+	acc_q = sdr_sat16(acc_q >> 15);
+	rate->rel += (int64_t)rate->step;
+	if (rate->cfo_on) {
+		cfo_accumulate(rate, acc_i, acc_q);
+	}
 	if (sink->out16_i != NULL) {
 		if (sink->nout < sink->cap) {
 			sink->out16_i[sink->nout] = sdr_sat16((acc_i * gain) >> 8);
@@ -250,12 +287,11 @@ static inline void emit_output(struct gfsk_rate *rate, struct sink *sink)
 static void resample_slice(struct gfsk_rate *rate, const int16_t *in_i, const int16_t *in_q,
 			   size_t count, struct sink *sink)
 {
-	const uint32_t half = GFSK_RATE_NT / 2U;
-
 	for (size_t idx = 0; idx < count; idx++) {
 		front_sample(rate, in_i[idx], in_q[idx]);
-		/* Outputs whose window's newest sample (centre + NT / 2) is this one. */
-		while (((rate->next >> STEP_FRAC) + half) < rate->nin) {
+		/* Outputs whose window's newest sample (centre + nt / 2) is this one: the position
+		 * relative to the input count, floored, plus nt / 2 is below zero. */
+		while (rate->rel < -((int64_t)(rate->nt / 2U) << STEP_FRAC)) {
 			emit_output(rate, sink);
 		}
 	}
@@ -320,15 +356,48 @@ size_t gfsk_rate_flush(struct gfsk_rate *rate, struct gfsk_sym *out, size_t out_
 	return nsym;
 }
 
+void gfsk_rate_cfo_start(struct gfsk_rate *rate)
+{
+	rate->cfo_re = 0;
+	rate->cfo_im = 0;
+	rate->prev_valid = 0;
+	rate->cfo_on = 1;
+}
+
+void gfsk_rate_cfo_stop(struct gfsk_rate *rate)
+{
+	rate->cfo_on = 0;
+}
+
+/* atan(x) for |x| <= 1, error below 1e-5 rad (the 5 term odd minimax polynomial). */
+static float atan_unit(float arg)
+{
+	float sqr = arg * arg;
+
+	return arg * (0.99986600f + sqr * (-0.33029950f + sqr * (0.18014100f + sqr * (-0.08513300f +
+		      sqr * 0.02083510f))));
+}
+
+/* atan2(im, re) in radians, once per estimate. */
+static float atan2_rad(float imag, float real)
+{
+	const float half_pi = 1.5707963f;
+	float abs_re = real < 0.0f ? -real : real, abs_im = imag < 0.0f ? -imag : imag, ang;
+
+	if (abs_re == 0.0f && abs_im == 0.0f) {
+		return 0.0f;
+	}
+	ang = abs_im <= abs_re ? atan_unit(abs_im / abs_re) : half_pi - atan_unit(abs_re / abs_im);
+	if (real < 0.0f) {
+		ang = 2.0f * half_pi - ang;
+	}
+	return imag < 0.0f ? -ang : ang;
+}
+
 int32_t gfsk_rate_cfo_est_hz(const struct gfsk_rate *rate)
 {
-	const struct gfsk_demod *demod = &rate->demod;
-	/* Mean deviation in Hz: DEV_Q8 / 256 of the peak h x bit rate / 2. */
-	int64_t dev_hz = ((int64_t)rate->cfg.h_q12 * rate->cfg.bit_rate_hz * DEV_Q8) >> (12 + 1 + 8);
-	int32_t half = (demod->m0 >> 1) - (demod->m1 >> 1), mid = (demod->m0 >> 1) + (demod->m1 >> 1);
+	float ang = atan2_rad((float)rate->cfo_im, (float)rate->cfo_re);
+	float freq = ang * (float)gfsk_rate_out_hz(rate) / 6.2831853f;
 
-	if (!demod->seeded || half <= 0) {
-		return 0;
-	}
-	return (int32_t)(-(dev_hz * mid) / half);
+	return (int32_t)(freq < 0.0f ? freq - 0.5f : freq + 0.5f);
 }

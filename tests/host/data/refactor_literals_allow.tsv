@@ -267,3 +267,4 @@
 25f7c167	lib/gfsk	#include <stdbool.h>	new gfsk_rate.c and gfsk_sync.c use bool, a system header, no behaviour
 25f7c167	lib/gfsk	#include <zsdr/gfsk_rate.h>	new rate front end gfsk_rate.c includes its own header
 25f7c167	lib/gfsk	#include <zsdr/gfsk_sync.h>	new sync correlator gfsk_sync.c includes its own header
+25f7c167	lib/gfsk	"the tap count fits its byte"	gfsk_rate.c static assertion message, no runtime string
