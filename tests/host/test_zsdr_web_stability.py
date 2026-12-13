@@ -1,9 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Stability of zsdr-web and zsdr-qt against faults of the mock server: radio restart pauses after a change, shed
+"""Stability of the Qt page against faults of the mock server: radio restart pauses after a change, shed
 messages, a board that goes silent or away, ops while disconnected, a broken core, a lost WebGL context.
-Every test runs on both pages (the `app` fixture), with its own mock server (apps/zsdr-web/tools/mock_server.py
-options) and its own page. What the JS page shows in DOM elements is read from the hooks of window.zsdr on the Qt
-page (the helpers below); the DOM branches go with the JS page (plan step 6).
+Every test has its own mock server (apps/zsdr-web/tools/mock_server.py options) and its own page, read through the
+hooks of window.zsdr.
 
 Working command (NixOS, from the repository root, see test_zsdr_web_browser.py for the toolchain):
   PW=$(nix-build '<nixpkgs>' -A playwright-driver.browsers --no-out-link)
@@ -25,9 +24,9 @@ from zsdr_web_dist import build_dist
 pytest.importorskip("playwright")
 pytest.importorskip("websockets")
 from playwright.sync_api import sync_playwright  # noqa: E402
-# the helpers that both pages share with the browser tests, and what the Qt context-loss test reads of the canvas
+# the helpers shared with the browser tests, and what the context-loss test reads of the canvas
 from test_zsdr_qt_page import LOSE_THE_CONTEXT, QT_GL, assert_the_waterfall_shows_the_tone  # noqa: E402
-from test_zsdr_web_browser import APPS, LOAD_TIMEOUT_MS, VIEWPORTS, select_rate, tune_mhz  # noqa: E402
+from test_zsdr_web_browser import LOAD_TIMEOUT_MS, VIEWPORT, select_rate, tune_mhz  # noqa: E402
 
 GL_ARGS = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"]
 RATE_SPS = 1250000
@@ -72,17 +71,12 @@ class Mock:
         return f"http://127.0.0.1:{self.port}/"
 
 
-@pytest.fixture(scope="module", params=APPS)
-def app(request):
-    return request.param
-
-
 @pytest.fixture(scope="module")
-def dist(app):
-    """The dist of the page under test, current (make, once per session): a stale dist is never served."""
-    if app == "zsdr-qt" and shutil.which("qt-cmake") is None:
+def dist():
+    """The dist of the page, current (make, once per session): a stale dist is never served."""
+    if shutil.which("qt-cmake") is None:
         pytest.skip("qt-cmake of Qt for wasm is not on PATH: run inside nix-shell web/zsdr-qt/shell.nix")
-    return build_dist(app)
+    return build_dist()
 
 
 @pytest.fixture(scope="module")
@@ -112,12 +106,11 @@ def mock_factory(dist):
 
 
 @pytest.fixture
-def open_page(browser, app):
+def open_page(browser):
     pages = []
 
     def open_at(mock, hash_text=HASH, init_script=None):
-        page = browser.new_page(viewport=VIEWPORTS[app])
-        page.app = app
+        page = browser.new_page(viewport=VIEWPORT)
         page.errors = []
         page.on("pageerror", lambda error: page.errors.append(str(error)))
         if init_script:
@@ -141,10 +134,8 @@ def wait_for_stream(page, timeout_ms=LOAD_TIMEOUT_MS):
 
 
 # The text of the connection (open, closed, retrying) and of the message line, as a JS expression in the page.
-CONNECTION_TEXT = {"zsdr-web": "document.getElementById('status-connection').textContent",
-                   "zsdr-qt": "(window.zsdr.qt_status_fields.split('|')[0] || '')"}
-MESSAGE_TEXT = {"zsdr-web": "document.getElementById('status-message').textContent",
-                "zsdr-qt": "window.zsdr.qt_status"}
+CONNECTION_TEXT = "(window.zsdr.qt_status_fields.split('|')[0] || '')"
+MESSAGE_TEXT = "window.zsdr.qt_status"
 
 
 def assert_analysis_advances(page, seconds=1.5):
@@ -161,24 +152,15 @@ def assert_stream_clean_since_reconnect(page):
 
 
 def select_gain(page, db):
-    if page.app == "zsdr-qt":
-        page.evaluate(f"window.zsdr.configure({{ gain: '{db}' }})")
-    else:
-        page.select_option("#gain", str(db))
+    page.evaluate(f"window.zsdr.configure({{ gain: '{db}' }})")
 
 
 def select_fft(page, size):
-    if page.app == "zsdr-qt":
-        page.evaluate(f"window.zsdr.configure({{ fft_size: {size} }})")
-    else:
-        page.select_option("#fft", str(size))
+    page.evaluate(f"window.zsdr.configure({{ fft_size: {size} }})")
 
 
 def stop_stream(page):
-    if page.app == "zsdr-qt":
-        page.evaluate("window.zsdr.configure({ running: false })")
-    else:
-        page.click("#startstop")
+    page.evaluate("window.zsdr.configure({ running: false })")
 
 
 def test_changes_during_a_radio_restart_pause_do_not_freeze_the_waterfall(mock_factory, open_page):
@@ -228,7 +210,7 @@ def test_an_op_while_disconnected_does_not_stall_the_next_connection(mock_factor
     page = open_page(mock)
     wait_for_stream(page)
     mock.stop()
-    page.wait_for_function(f"{CONNECTION_TEXT[page.app]}.includes('closed')", timeout=10000)
+    page.wait_for_function(f"{CONNECTION_TEXT}.includes('closed')", timeout=10000)
     select_rate(page, 1600000)
     tune_mhz(page, 2412)
     mock.start()
@@ -242,34 +224,34 @@ def links_say_retrying(page):
     return any("closed, retrying" in link for link in page.evaluate("window.__links"))
 
 
-def test_a_silent_board_is_dropped_and_reconnected(mock_factory, open_page, app):
+def test_a_silent_board_is_dropped_and_reconnected(mock_factory, open_page):
     mock = mock_factory("--freeze-after-s", str(FREEZE_AFTER_S))
-    record = "setInterval(() => { try { window.__links.push(" + CONNECTION_TEXT[app] + "); } catch (e) {} }, 100);"
+    record = "setInterval(() => { try { window.__links.push(" + CONNECTION_TEXT + "); } catch (e) {} }, 100);"
     page = open_page(mock, init_script="window.__links = [];" + record)
     wait_for_stream(page)
     deadline = time.monotonic() + FREEZE_AFTER_S + RECOVERY_S
     while time.monotonic() < deadline and not links_say_retrying(page):
         time.sleep(0.2)
     assert links_say_retrying(page), "no liveness timeout"
-    page.wait_for_function(f"{CONNECTION_TEXT[app]}.includes('open')", timeout=8000)
+    page.wait_for_function(f"{CONNECTION_TEXT}.includes('open')", timeout=8000)
     before = stats(page)["frames_analysed"]
     page.wait_for_function(f"window.zsdr.stats.frames_analysed > {before} + 50", timeout=8000)
     assert_stream_clean_since_reconnect(page)
 
 
-def test_a_broken_core_shows_an_error(mock_factory, open_page, dist, tmp_path, app):
+def test_a_broken_core_shows_an_error(mock_factory, open_page, dist, tmp_path):
     www = tmp_path / "www"
     shutil.copytree(dist, www)
     (www / "zsdr_core.wasm").write_bytes(b"not a wasm module")
     mock = mock_factory(www=www)
     page = open_page(mock)
-    page.wait_for_function(f"{MESSAGE_TEXT[app]}.length > 0", timeout=LOAD_TIMEOUT_MS)
-    assert "core" in page.evaluate(MESSAGE_TEXT[app]).lower()
+    page.wait_for_function(f"{MESSAGE_TEXT}.length > 0", timeout=LOAD_TIMEOUT_MS)
+    assert "core" in page.evaluate(MESSAGE_TEXT).lower()
 
 
-def test_info_failure_is_retried(mock_factory, open_page, browser, app):
+def test_info_failure_is_retried(mock_factory, open_page, browser):
     mock = mock_factory()
-    page = browser.new_page(viewport=VIEWPORTS[app])
+    page = browser.new_page(viewport=VIEWPORT)
     refusals = []
 
     def refuse_twice(route):
@@ -286,28 +268,7 @@ def test_info_failure_is_retried(mock_factory, open_page, browser, app):
     page.close()
 
 
-LOSE_THE_JS_CONTEXTS = """async (id) => {
-  const gl = document.getElementById(id).getContext('webgl2');
-  const lose = gl.getExtension('WEBGL_lose_context');
-  lose.loseContext();
-  await new Promise((resolve) => setTimeout(resolve, 200));
-  lose.restoreContext();
-  await new Promise((resolve) => setTimeout(resolve, 1500));
-  const pixel = new Uint8Array(4);
-  gl.readPixels(Math.floor(gl.drawingBufferWidth / 2), gl.drawingBufferHeight - 3, 1, 1, gl.RGBA,
-    gl.UNSIGNED_BYTE, pixel);
-  return { lost: gl.isContextLost(), pixel: Array.from(pixel) };
-}"""
 QT_CONTEXT_GAP_MS = 500
-
-
-def check_the_js_page_rebuilds_its_contexts(page):
-    for canvas_id in ("waterfall", "spectrum"):
-        result = page.evaluate(LOSE_THE_JS_CONTEXTS, canvas_id)
-        assert not result["lost"], canvas_id
-    assert page.evaluate("window.zsdr.rows") > 0
-    waterfall_pixel = page.evaluate(LOSE_THE_JS_CONTEXTS, "waterfall")["pixel"]
-    assert sum(waterfall_pixel[:3]) > 0, "the waterfall stays black after the restore"
 
 
 def check_the_qt_page_restarts_on_a_restored_context(page):
@@ -322,23 +283,17 @@ def check_the_qt_page_restarts_on_a_restored_context(page):
     assert_the_waterfall_shows_the_tone(page)
 
 
-def test_a_lost_webgl_context_is_rebuilt(mock_factory, open_page, app):
+def test_a_lost_webgl_context_is_rebuilt(mock_factory, open_page):
     mock = mock_factory()
     page = open_page(mock)
     wait_for_stream(page)
-    if app == "zsdr-qt":
-        check_the_qt_page_restarts_on_a_restored_context(page)
-    else:
-        check_the_js_page_rebuilds_its_contexts(page)
+    check_the_qt_page_restarts_on_a_restored_context(page)
     assert not page.errors, page.errors
 
 
-# What a new FFT size must not leave behind. The JS page counts vertex arrays only: it makes nothing else per size.
-# Qt makes textures, buffers and shaders for the new size too: its counters are the balance of create and delete.
-GL_COUNTED = {
-    "zsdr-web": ["VertexArray"],
-    "zsdr-qt": ["VertexArray", "Texture", "Buffer", "Framebuffer", "Program", "Shader", "Renderbuffer"],
-}
+# What a new FFT size must not leave behind: Qt makes textures, buffers and shaders for the new size, so the counters
+# are the balance of create and delete.
+GL_COUNTED = ["VertexArray", "Texture", "Buffer", "Framebuffer", "Program", "Shader", "Renderbuffer"]
 
 
 def counting_script(kinds):
@@ -368,9 +323,9 @@ def settled_gl_counts(page):
     return counts
 
 
-def test_a_new_fft_size_does_not_leak_gl_objects(mock_factory, open_page, app):
+def test_a_new_fft_size_does_not_leak_gl_objects(mock_factory, open_page):
     mock = mock_factory()
-    page = open_page(mock, init_script=counting_script(GL_COUNTED[app]))
+    page = open_page(mock, init_script=counting_script(GL_COUNTED))
     wait_for_stream(page)
     select_fft(page, 512)
     baseline = settled_gl_counts(page)
@@ -411,13 +366,13 @@ def test_a_stalled_browser_sheds_its_backlog_and_catches_up(mock_factory, open_p
     assert_analysis_advances(page)
 
 
-def test_a_refused_tune_does_not_keep_the_stream_from_starting(mock_factory, open_page, app):
+def test_a_refused_tune_does_not_keep_the_stream_from_starting(mock_factory, open_page):
     mock = mock_factory("--refuse-tune")
     page = open_page(mock)
     wait_for_stream(page)
-    page.wait_for_function(f"{MESSAGE_TEXT[app]}.includes('board:')", timeout=5000)
+    page.wait_for_function(f"{MESSAGE_TEXT}.includes('board:')", timeout=5000)
     mock.stop()
-    page.wait_for_function(f"{CONNECTION_TEXT[app]}.includes('closed')", timeout=10000)
+    page.wait_for_function(f"{CONNECTION_TEXT}.includes('closed')", timeout=10000)
     mock.start()
     page.wait_for_function("window.zsdr.stats.frames_analysed > 0", timeout=15000)
     assert_analysis_advances(page)

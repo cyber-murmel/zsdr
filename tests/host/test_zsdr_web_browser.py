@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""zsdr-web and zsdr-qt in headless Chromium (Playwright) against the mock server: the page, the wasm core, the
-views and the board contract end to end. Every test runs on both pages (the `app` fixture); what the JS page shows in
-DOM elements is read from the hooks of window.zsdr on the Qt page (the helpers below). The mock carries a CW
+"""The Qt page (web/zsdr-qt) in headless Chromium (Playwright) against the mock server: the page, the wasm core, the
+views and the board contract end to end. What the page shows is read from the hooks of window.zsdr (the helpers
+below). The mock carries a CW
 tone and short FSK bursts at known offsets (/info tone_hz, burst_hz); the bursts are shorter than one row, so they
 must show in the max row and stay small in the mean row.
 
@@ -9,7 +9,7 @@ Working command (NixOS, from the repository root):
   PW=$(nix-build '<nixpkgs>' -A playwright-driver.browsers --no-out-link)
   PLAYWRIGHT_BROWSERS_PATH=$PW PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS=true \\
     nix-shell web/zsdr-qt/shell.nix --run 'python3 -m pytest -q tests/host/test_zsdr_web_browser.py'
-(web/zsdr-web/shell.nix runs the zsdr-web part only: the Qt part is skipped without qt-cmake.)
+(Without qt-cmake the tests skip.)
 """
 
 import re
@@ -29,9 +29,8 @@ pytest.importorskip("playwright")
 pytest.importorskip("websockets")
 from playwright.sync_api import sync_playwright  # noqa: E402
 
-APPS = ("zsdr-web", "zsdr-qt")
-# The Qt page needs room for the banner of gpu_check.js above its canvas; the JS page keeps the default viewport.
-VIEWPORTS = {"zsdr-web": None, "zsdr-qt": {"width": 960, "height": 800}}
+# The page needs room for the banner of gpu_check.js above its canvas.
+VIEWPORT = {"width": 960, "height": 800}
 LOAD_TIMEOUT_MS = 60000   # the Qt app loads about 30 MB of wasm
 RATE_SPS = 2500000
 FFT_SIZE = 1024
@@ -43,17 +42,12 @@ WINDOW_S = 10
 STREAM_CLOCK_SAMPLES_TOLERANCE = 2   # the stream time is a float of picoseconds; a sample is 400 ns
 
 
-@pytest.fixture(scope="module", params=APPS)
-def app(request):
-    return request.param
-
-
 @pytest.fixture(scope="module")
-def dist(app):
-    """The dist of the page under test, current (make, once per session): a stale dist is never served."""
-    if app == "zsdr-qt" and shutil.which("qt-cmake") is None:
+def dist():
+    """The dist of the page, current (make, once per session): a stale dist is never served."""
+    if shutil.which("qt-cmake") is None:
         pytest.skip("qt-cmake of Qt for wasm is not on PATH: run inside nix-shell web/zsdr-qt/shell.nix")
-    return build_dist(app)
+    return build_dist()
 
 
 def start_mock(dist):
@@ -79,21 +73,20 @@ def playwright_driver():
 
 
 @pytest.fixture(scope="module")
-def page(mock_url, playwright_driver, app):
+def page(mock_url, playwright_driver):
     try:
         browser = playwright_driver.chromium.launch(args=GL_ARGS)
     except Exception as error:   # no browser installed
         pytest.skip(f"no chromium: {str(error)[:100]}")
-    page = browser.new_page(viewport=VIEWPORTS[app])
+    page = browser.new_page(viewport=VIEWPORT)
     page.add_init_script(HOST_PROBE_INIT)   # tells a slow host from a slow page, for the pacing test
-    page.app = app
     page.errors = []
     page.on("pageerror", lambda error: page.errors.append(str(error)))
     page.goto(f"{mock_url}#rate={RATE_SPS}&fft={FFT_SIZE}&rps=60&window=1&running=1")
     page.wait_for_function("window.zsdr && window.zsdr.stats && window.zsdr.stats.contexts > 0",
                            timeout=LOAD_TIMEOUT_MS)
-    if app == "zsdr-qt":   # /info is applied in C++ once the Qt module is up, which can be after the first stats
-        page.wait_for_function("window.zsdr.qt_rates.length > 0", timeout=LOAD_TIMEOUT_MS)
+    # /info is applied in C++ once the Qt module is up, which can be after the first stats
+    page.wait_for_function("window.zsdr.qt_rates.length > 0", timeout=LOAD_TIMEOUT_MS)
     yield page
     browser.close()
 
@@ -116,22 +109,14 @@ def assert_books_balance(s):
     assert 0 <= unframed_samples(s) < FFT_SIZE, s
 
 
-# The DOM branches below (page.app == "zsdr-web") are a temporary bridge: they go with the JS page (plan step 6). The
-# tests call these helpers only, so they then read window.zsdr hooks alone.
 def board_lists(page):
-    """(rate options, gain options, board name) as the page offers them: the DOM of the JS page, the hooks of Qt."""
-    if page.app == "zsdr-qt":
-        return page.evaluate("[window.zsdr.qt_rates.length, window.zsdr.qt_gains.length, window.zsdr.qt_board_name]")
-    return page.evaluate("""[document.querySelectorAll('#rate option').length,
-                             document.querySelectorAll('#gain option').length,
-                             document.getElementById('board').innerText]""")
+    """(rate options, gain options, board name) as the page offers them."""
+    return page.evaluate("[window.zsdr.qt_rates.length, window.zsdr.qt_gains.length, window.zsdr.qt_board_name]")
 
 
 def status_fields(page):
     """The texts of the status bar fields, in order, without the message."""
-    if page.app == "zsdr-qt":
-        return page.evaluate("window.zsdr.qt_status_fields").split("|")
-    return page.evaluate("Array.from(document.querySelectorAll('#status .status-field')).map((e) => e.innerText)")
+    return page.evaluate("window.zsdr.qt_status_fields").split("|")
 
 
 STATUS_FIELD_TIMEOUT_S = 10
@@ -150,18 +135,11 @@ def wait_for_status_field(page, pattern):
 
 
 def tune_mhz(page, mhz):
-    if page.app == "zsdr-qt":
-        page.evaluate(f"window.zsdr.configure({{ freq_mhz: {mhz} }})")
-    else:
-        page.fill("#freq", str(mhz))
-        page.dispatch_event("#freq", "change")
+    page.evaluate(f"window.zsdr.configure({{ freq_mhz: {mhz} }})")
 
 
 def select_rate(page, sps):
-    if page.app == "zsdr-qt":
-        page.evaluate(f"window.zsdr.configure({{ rate: {sps} }})")
-    else:
-        page.select_option("#rate", str(sps))
+    page.evaluate(f"window.zsdr.configure({{ rate: {sps} }})")
 
 
 def test_page_loads_with_board_info(page):
@@ -339,7 +317,7 @@ def test_a_busy_main_thread_shows_in_its_lateness(page):
     page.wait_for_function("window.zsdr.load.main.late_mean_ms >= 3", polling=50, timeout=5000)
 
 
-WEBGL2_MESSAGE = "/WebGL2/.test(document.getElementById('status-message')?.textContent || '')"   # both pages
+WEBGL2_MESSAGE = "/WebGL2/.test(document.getElementById('status-message')?.textContent || '')"
 
 
 VULKAN_FLAG = "--enable-features=Vulkan"
@@ -364,7 +342,7 @@ def gpu_mock_url(playwright_driver, dist):
 
 
 @pytest.fixture
-def open_gpu_page(gpu_mock_url, playwright_driver, app):
+def open_gpu_page(gpu_mock_url, playwright_driver):
     """A page of its own browser with the given launch args; `host` swaps the mock's loopback host for a name."""
     browsers = []
 
@@ -374,8 +352,7 @@ def open_gpu_page(gpu_mock_url, playwright_driver, app):
         except Exception as error:   # no browser installed
             pytest.skip(f"no chromium: {str(error)[:100]}")
         browsers.append(browser)
-        page = browser.new_page(viewport=VIEWPORTS[app])
-        page.app = app
+        page = browser.new_page(viewport=VIEWPORT)
         if init_script:
             page.add_init_script(init_script)
         url = gpu_mock_url if host is None else gpu_mock_url.replace("127.0.0.1", host)

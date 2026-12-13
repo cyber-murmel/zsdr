@@ -15,7 +15,7 @@ def install(src, dst):
     src, dst = Path(src), Path(dst)
     missing = [n for n in REQUIRED if not (src / n).is_file()]
     if missing:   # an unbuilt dist would install an empty app that only fails in the browser
-        raise SystemExit(f"{src} lacks {', '.join(missing)}: build the web app first (make -C web/zsdr-web all)")
+        raise SystemExit(f"{src} lacks {', '.join(missing)}: build the web app first (make -C web/zsdr-qt all)")
     dst.mkdir(parents=True, exist_ok=True)
     written = []
     for f in sorted(p for p in src.rglob("*") if p.is_file()):
@@ -34,7 +34,7 @@ def install(src, dst):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("target", help="directory to write, e.g. /run/media/USB/www")
-    ap.add_argument("--www", default=str(Path(__file__).resolve().parents[3] / "web" / "zsdr-web" / "dist"))
+    ap.add_argument("--www", default=str(Path(__file__).resolve().parents[3] / "web" / "zsdr-qt" / "dist"))
     a = ap.parse_args()
     for p in install(a.www, a.target):
         print(p)

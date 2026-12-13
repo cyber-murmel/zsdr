@@ -52,9 +52,9 @@ from websockets.exceptions import WebSocketException  # noqa: E402
 
 sys.path.insert(0, str(REPO / "apps/zsdr-web/tools"))
 import install_www  # noqa: E402
-# the helpers that both pages share with the other browser tests: the Qt page is driven through window.zsdr
+# the helpers of the other browser tests: the page is driven through window.zsdr
 from test_zsdr_web_board_e2e import start_proxy, stop  # noqa: E402
-from test_zsdr_web_browser import (LOAD_TIMEOUT_MS, VIEWPORTS, board_lists, select_rate,  # noqa: E402
+from test_zsdr_web_browser import (LOAD_TIMEOUT_MS, VIEWPORT, board_lists, select_rate,  # noqa: E402
                                    status_fields, tune_mhz)
 from test_zsdr_web_stability import select_fft, select_gain  # noqa: E402
 
@@ -63,7 +63,6 @@ APP = "zsdr-qt"
 # Rows the bridge has taken: the loader counts them before it hands them to Qt (and counts those it queues or
 # drops), so only the bridge's own counter shows that Qt got them.
 ROWS_EXPRESSION = "window.zsdr.qt_rows"
-VIEWPORT = VIEWPORTS[APP]
 pytestmark = [pytest.mark.skipif(not BOARD_URL, reason="no board: set ZSDR_WEB_URL=http://<board>/"),
               pytest.mark.usefixtures("dist_built")]
 
@@ -143,7 +142,7 @@ def wait_board_alive(timeout_s=RECOVER_S):
 
 @pytest.fixture(scope="module")
 def dist():
-    return build_dist("zsdr-web")
+    return build_dist()
 
 
 @pytest.fixture(scope="module")
@@ -258,7 +257,6 @@ class Tab:
 
     def __init__(self, context, url):
         self.page = context.new_page()
-        self.page.app = APP   # the helpers shared with the other browser tests read it
         self.url = url
         self.first_rows_wait_s = ROW_WAIT_S
         self.page.set_default_timeout(PAGE_CALL_TIMEOUT_S * 1000)   # a hung page must fail the call, not the run
@@ -333,7 +331,7 @@ def page_url():
     """The Qt page, from a board_proxy.py serving the freshly built dist in front of the board."""
     if shutil.which("qt-cmake") is None:
         pytest.skip("qt-cmake of Qt for wasm is not on PATH: run inside nix-shell web/zsdr-qt/shell.nix")
-    proc, url = start_proxy(urlparse(BOARD_URL).hostname, build_dist(APP))
+    proc, url = start_proxy(urlparse(BOARD_URL).hostname, build_dist())
     yield url
     stop(proc)
 

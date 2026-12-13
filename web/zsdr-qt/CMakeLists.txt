@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 # zsdr-qt: the Qt Quick front end of zsdr-web for WebAssembly. Built through web/zsdr-qt/Makefile (qt-cmake of
-# nix-shell web/zsdr-qt/shell.nix). The workers and the wasm core are the ones of web/zsdr-web, bridged in by
+# nix-shell web/zsdr-qt/shell.nix). The workers and the wasm core are the ones of web/zsdr-core, bridged in by
 # www/loader.js.
 cmake_minimum_required(VERSION 3.21)
 project(zsdr_qt LANGUAGES CXX)

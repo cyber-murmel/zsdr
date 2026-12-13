@@ -29,7 +29,7 @@ BURST_THRESHOLD = 32          # |sample minus tone| over this is a burst (amplit
 
 @pytest.fixture(scope="module")
 def www():
-    return build_dist("zsdr-web")
+    return build_dist()
 
 
 @pytest.fixture(scope="module")
@@ -68,7 +68,7 @@ def context_fields(pkt):
 
 
 def test_static_and_info(mock, www):
-    for name, ctype in (("/", "text/html"), ("/main.js", "javascript"), ("/style.css", "text/css"),
+    for name, ctype in (("/", "text/html"), ("/loader.js", "javascript"), ("/zsdr_qt.wasm", "application/wasm"),
                         ("/zsdr_core.wasm", "application/wasm")):
         r = get(mock, name)
         assert ctype in r.headers["Content-Type"]

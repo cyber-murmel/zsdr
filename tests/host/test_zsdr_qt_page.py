@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """zsdr-qt in headless Chromium (Playwright) against the mock board: the Qt for WebAssembly app is built with
-`make -C web/zsdr-qt` and served by the mock server. The JS workers of web/zsdr-web must run, their rows must
+`make -C web/zsdr-qt` and served by the mock server. The workers of web/zsdr-core must run, their rows must
 reach C++ (window.zsdr.qt_rows), the canvas must show the QML text and the console must stay free of errors.
 
 Working command (NixOS, from the repository root; the first nix-shell builds Qt for wasm, about an hour):
@@ -65,7 +65,7 @@ GZIP_DIST_MAX_BYTES = 10 * 1000 * 1000   # every file of the dist gzipped on its
 def dist():
     if shutil.which("qt-cmake") is None:
         pytest.skip("qt-cmake of Qt for wasm is not on PATH: run inside nix-shell web/zsdr-qt/shell.nix")
-    return build_dist("zsdr-qt")
+    return build_dist()
 
 
 @contextlib.contextmanager

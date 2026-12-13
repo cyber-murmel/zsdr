@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Serve a page dist (web/zsdr-web/dist by default) from this PC and forward /info and the /iq WebSocket to a board.
+"""Serve a page dist (web/zsdr-qt/dist by default) from this PC and forward /info and the /iq WebSocket to a board.
 
 Lets the page run against a real board without uploading it, e.g. when the board has no stick or no
 /FLASH:/www. Needs aiohttp: nix-shell -p python3Packages.aiohttp --run 'python3 board_proxy.py 192.168.178.164'
@@ -11,7 +11,7 @@ from pathlib import Path
 
 from aiohttp import ClientSession, WSMsgType, web
 
-DIST = Path(__file__).resolve().parents[3] / "web" / "zsdr-web" / "dist"
+DIST = Path(__file__).resolve().parents[3] / "web" / "zsdr-qt" / "dist"
 
 
 async def forward_info(request):

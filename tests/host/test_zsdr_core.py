@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The C core of zsdr-web (web/zsdr-web/core), built natively and loaded through ctypes, against numpy.
+"""The C core of zsdr-web (web/zsdr-core/core), built natively and loaded through ctypes, against numpy.
 
 Also checks the wasm build when clang and wasm-ld are available: no imports, size under 50 KB.
 
 Working command (NixOS, from the repository root; the toolchain is for the wasm test, it skips without):
   nix-shell -p 'python3.withPackages(p:[p.numpy p.pytest])' gnumake gcc \\
     --run 'python3 -m pytest -q tests/host/test_zsdr_core.py'
-  nix-shell web/zsdr-web/shell.nix --run 'python3 -m pytest -q tests/host/test_zsdr_core.py'   # with the wasm test
+  nix-shell web/zsdr-core/shell.nix --run 'python3 -m pytest -q tests/host/test_zsdr_core.py'   # with the wasm test
 """
 
 import ctypes
@@ -20,7 +20,7 @@ from conftest import REPO
 
 np = pytest.importorskip("numpy")
 
-WEB = REPO / "web/zsdr-web"
+WEB = REPO / "web/zsdr-core"
 sys.path.insert(0, str(REPO / "apps/zsdr-web/tools"))
 import vrt_build  # noqa: E402
 
@@ -367,7 +367,7 @@ def test_push_without_any_good_configuration_returns(lib, tmp_path):
     assert core.stat("samples") == 0 and core.stat("frames_analysed") == 0
 
 
-# The wasm build: needs clang with the wasm32 target and wasm-ld (web/zsdr-web/shell.nix).
+# The wasm build: needs clang with the wasm32 target and wasm-ld (web/zsdr-core/shell.nix).
 
 def wasm_sections(data):
     """(section id, payload) of a wasm module."""
@@ -424,7 +424,7 @@ def wasm_names(data, section_id):
 @pytest.fixture(scope="module")
 def wasm():
     if not shutil.which("clang") or not shutil.which("wasm-ld"):
-        pytest.skip("no clang with wasm-ld (nix-shell web/zsdr-web/shell.nix)")
+        pytest.skip("no clang with wasm-ld (nix-shell web/zsdr-core/shell.nix)")
     done = subprocess.run(["make", "-C", str(WEB), "dist/zsdr_core.wasm"], capture_output=True, text=True)
     assert done.returncode == 0, done.stdout + done.stderr
     return (WEB / "dist/zsdr_core.wasm").read_bytes()

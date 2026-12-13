@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Concatenate the ES modules of www/ into one file per entry point (www/main.js, www/dsp_worker.js, www/rx_worker.js).
+"""Concatenate the ES modules of js/ into one file per entry point (js/dsp_worker.js, js/rx_worker.js).
 
 The board's TCP stack has a handful of free connections, and a browser that loads 16 module files
 opens six at once (cold load, reload, a second tab) and gets connection refused. One file per entry
-point needs three or four requests for the whole page.
+point needs few requests for the whole page.
 
   bundle.py WWW_DIR OUT_DIR ENTRY.js...
 
 Imports of the form  import { a, b } from "./x.js";  are dropped and the file is placed before its
 importer; a leading `export ` is dropped. A top-level name used by two modules is an error, because the
 modules share one scope in the bundle. The sources stay plain modules that a browser can load as they
-are (the www/ directory works served as is)."""
+are (the js/ directory works served as is)."""
 import re
 import sys
 from pathlib import Path

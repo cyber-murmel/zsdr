@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# make            dist/ with the page (modules bundled into one file per entry point) and zsdr_core.wasm (needs clang and wasm-ld: nix-shell shell.nix)
+# make            dist/ with zsdr_core.wasm (needs clang and wasm-ld: nix-shell shell.nix), the two workers and
+#                 gpu_check.js; web/zsdr-qt copies them into its dist
 # make native     build/libzsdr_core.so with the host cc, for tests/host/test_zsdr_core.py
 # make clean
 #
 # libvrt (MIT) is compiled from its checkout, not copied and not edited.
-# libvrt sits in the west workspace at modules/lib/libvrt: three levels up from zsdr/web/zsdr-web, five from a
-# worktree wt/<stream>/zsdr/web/zsdr-web. Override with LIBVRT=... for any other layout.
+# libvrt sits in the west workspace at modules/lib/libvrt: three levels up from zsdr/web/zsdr-core, five from a
+# worktree wt/<stream>/zsdr/web/zsdr-core. Override with LIBVRT=... for any other layout.
 HERE := $(dir $(lastword $(MAKEFILE_LIST)))
 LIBVRT_CANDIDATES := $(abspath $(HERE)../../../modules/lib/libvrt $(HERE)../../../../../modules/lib/libvrt)
 LIBVRT ?= $(firstword $(wildcard $(LIBVRT_CANDIDATES)) $(firstword $(LIBVRT_CANDIDATES)))
@@ -30,10 +31,10 @@ WASM_OBJ := $(addprefix build/wasm/,$(addsuffix .o,$(CORE_NAMES))) \
 NATIVE_OBJ := $(addprefix build/native/,$(addsuffix .o,$(CORE_NAMES))) \
 	$(addprefix build/native/vrt_,$(addsuffix .o,$(LIBVRT_SRC)))
 
-WWW_FILES := $(wildcard www/*)
+JS_FILES := $(wildcard js/*.js)
 
 .PHONY: all native clean
-all: dist/zsdr_core.wasm dist/index.html
+all: dist/zsdr_core.wasm dist/dsp_worker.js dist/rx_worker.js dist/gpu_check.js
 
 build/wasm/%.o: $(CORE)/%.c $(HEADERS)
 	@mkdir -p $(@D)
@@ -55,17 +56,17 @@ dist/zsdr_core.wasm: $(WASM_OBJ)
 	@mkdir -p dist
 	$(CLANG) $(WASM_LDFLAGS) $^ -o $@
 
-# The page is served by a board with a handful of free TCP connections: the modules of www/ go out as one file per
-# entry point (bundle.py), the rest is copied.
-ENTRY_POINTS := main.js dsp_worker.js rx_worker.js
-STATIC_FILES := $(filter-out %.js,$(WWW_FILES))
+# The workers go out as one file per entry point (bundle.py): a board has a handful of free TCP connections. The
+# gpu_check.js module is imported by the loader of the page as it is.
+ENTRY_POINTS := dsp_worker.js rx_worker.js
 
-dist/index.html: $(WWW_FILES) bundle.py
+dist/dsp_worker.js dist/rx_worker.js: $(JS_FILES) bundle.py
 	@mkdir -p dist
-	rm -f dist/*.js
-	cp $(STATIC_FILES) dist/
-	python3 bundle.py www dist $(ENTRY_POINTS)
-	touch $@
+	python3 bundle.py js dist $(ENTRY_POINTS)
+
+dist/gpu_check.js: js/gpu_check.js
+	@mkdir -p dist
+	cp $< $@
 
 native: build/libzsdr_core.so
 
