@@ -93,7 +93,12 @@ def gfsk_whitening(n: int) -> np.ndarray:
     return np.array(s[:n], dtype=np.uint8)
 
 
-def msk_decode(f, alt: int = 0, inv: int = 1) -> np.ndarray:
+# The alternation phase that the SX1280 uses, relative to the first AGC preamble bit, with the precoder state 0 before it (measured).
+FLRC_ALT = 1
+FLRC_INV = 0
+
+
+def msk_decode(f, alt: int = FLRC_ALT, inv: int = FLRC_INV) -> np.ndarray:
     """Discriminator bits f (1 = positive frequency) to data: d_k = d_{k-1} ^ f_k ^ alt_k, then
     inverted when inv; alt_k = (k + alt) & 1. A coherent MSK receiver yields d directly."""
     f = np.asarray(f, dtype=np.uint8)
@@ -101,7 +106,7 @@ def msk_decode(f, alt: int = 0, inv: int = 1) -> np.ndarray:
     return (np.bitwise_xor.accumulate(f ^ a.astype(np.uint8)) ^ inv).astype(np.uint8)
 
 
-def msk_precode(d, alt: int = 0, inv: int = 1) -> np.ndarray:
+def msk_precode(d, alt: int = FLRC_ALT, inv: int = FLRC_INV) -> np.ndarray:
     """Inverse of msk_decode: data to the frequency bits f_k = d_k ^ d_{k-1} ^ alt_k (after undoing inv)."""
     x = np.asarray(d, dtype=np.uint8) ^ inv
     prev = np.concatenate(([0], x[:-1])).astype(np.uint8)
@@ -109,9 +114,6 @@ def msk_precode(d, alt: int = 0, inv: int = 1) -> np.ndarray:
     return (x ^ prev ^ a).astype(np.uint8)
 
 
-# The alternation phase that the SX1280 uses, relative to the first AGC preamble bit, with the precoder state 0 before it (measured).
-FLRC_ALT = 1
-FLRC_INV = 0
 
 
 # ---------------------------------------------------------------- frames
@@ -258,7 +260,7 @@ def gfsk_parse(d, header: str = "fixed", crc: int = 0, whiten: bool = False,
 def _pulse_freq(a, sps: float, n: int, bt: Optional[float]) -> np.ndarray:
     """Frequency waveform (unit peak for a run of equal symbols) for symbols a (+-1) at sps samples
     per symbol, n samples long; bt None or 0 is a rectangular pulse, else a Gaussian of that BT."""
-    t = np.arange(n) / sps                      # in symbols
+    t = (np.arange(n) + 0.5) / sps              # in symbols, at the middle of each sample interval
     k = np.minimum((t).astype(int), len(a) - 1)
     if not bt:
         return a[k].astype(float)
@@ -287,7 +289,8 @@ def cpfsk_mod(bits, fs: float, rate: float, h: float = 0.5, bt: Optional[float] 
         a = -a
     n = int(round(len(a) * sps))
     f = _pulse_freq(a, sps, n, bt) * (h * rate / 2.0)
-    ph = 2 * np.pi * np.cumsum(f + cfo + fif) / fs
+    w = f + cfo + fif                           # frequency during interval [n, n+1)
+    ph = 2 * np.pi * (np.cumsum(w) - w) / fs
     x = np.exp(1j * ph)
     g = int(round(guard_us * 1e-6 * fs))
     x = np.concatenate([np.zeros(g, complex), x, np.zeros(g, complex)])
@@ -312,7 +315,7 @@ def gfsk_modulate(payload: bytes, fs: float, rate: float, h: float = 0.5, bt: Op
     return cpfsk_mod(gfsk_frame_bits(payload, pre_bits, sync, header, crc, whiten), fs, rate, h, bt, **kw)
 
 
-def burst_samples(bits: int, rate: float) -> float:
+def burst_us(bits: int, rate: float) -> float:
     """Burst length in microseconds: bits / rate plus the TX ramp (measured: 60.5 us)."""
     return bits / rate * 1e6 + FLRC_RAMP_US
 
@@ -404,7 +407,8 @@ def wpcr(f, sps: float, span: float = 0.05, min_peak: float = 4.0):
     sps_m = n / k
     # angle of the pulse train's spectrum at the (fractional) peak: evaluate the DTFT there
     ph = np.angle(np.sum(e * np.exp(-2j * np.pi * (k / n) * np.arange(len(e)))))
-    edge = (-ph / (2 * np.pi)) % 1.0 * sps_m          # first symbol boundary (sample, < sps)
+    # e[i] = |s[i+1] - s[i]| sits at i + 0.5: the boundary phase is half a sample later
+    edge = (-ph / (2 * np.pi)) % 1.0 * sps_m + 0.5    # first symbol boundary (f index, < sps + 0.5)
     return sps_m, edge + 0.5 * sps_m
 
 
@@ -447,7 +451,7 @@ def slice_bursts(iq, fs: float, rate: float, fif: float = 0.0, min_symbols: int 
                 mid = (np.median(up) + np.median(lo)) / 2
         up, lo = fv[fv > mid], fv[fv <= mid]
         dev = (np.median(up) - np.median(lo)) / 2 if len(up) and len(lo) else 0.0
-        out.append(Burst(int(r0), fv, pos + r0, float(mid), float(dev), (fv > mid).astype(np.uint8),
+        out.append(Burst(int(r0), fv, pos + r0 + 0.5, float(mid), float(dev), (fv > mid).astype(np.uint8),
                          fs / sps_b, how))
     return out
 

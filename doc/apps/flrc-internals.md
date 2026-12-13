@@ -4,7 +4,7 @@
 Previous: [lora internals](lora-internals.md) · Up: [Apps](index.md) · Next: [usb_bulk_iq](../../samples/usb_bulk_iq/README.rst)
 <!-- nav-end -->
 
-The framing of the SX1280's FLRC and GFSK packet modes as measured on air for the [flrc](../../apps/flrc/README.rst) app, and the host reference that implements it. Everything below is measured from recordings, not taken from a datasheet. The reference is `apps/flrc/tools/flrc_ref.py`, the capture tool is `apps/flrc/tools/flrc_cap.py`, the tests are `tests/host/test_flrc_ref.py`.
+The framing of the SX1280's FLRC and GFSK packet modes as measured on air for the [flrc](../../apps/flrc/README.rst) app, and the host reference that implements it. What was measured: FLRC coding rate 1 at 260 kb/s with BT off (and one frame with BT 0.5), GFSK `rate=250_600` (250 kb/s, h 0.5), payloads of 6 bytes, and the recordings that vary the sync word, header, CRC code and whitening. Everything else below (the field ranges, the other bit rates, BT 1.0, the preamble lengths) comes from the datasheet or from the SX1280's setting names and is not checked on air. The reference is `apps/flrc/tools/flrc_ref.py`, the capture tool is `apps/flrc/tools/flrc_cap.py`, the tests are `tests/host/test_flrc_ref.py`.
 
 ## How it was measured
 
@@ -80,7 +80,7 @@ Whitening is optional. It is applied after the CRC, over header, payload and CRC
 - Timing: whole packet clock recovery. The edges of the discriminator output form a pulse train, the peak of its zero padded FFT near the nominal rate gives the exact rate of that burst and its angle gives the clock phase. The old search (nominal rate, the phase with the largest mean |f|) is the fallback when the peak is weak and can be chosen with `timing="search"`.
 - Sync search: the marker (21 bit preamble and sync, or the last preamble bits and sync for GFSK) is correlated against the decoded stream with a number of tolerated bit errors; the result carries the CRC verdict, payload, header, marker position, CFO and deviation.
 
-Recordings: 8 FLRC and 6 GFSK bursts in `tests/host/data/flrc` and `tests/host/data/gfsk`, each a 16 MS/s capture mixed to baseband, averaged by 4 (4 MS/s) and trimmed to the burst plus 50 us, as interleaved int16 in `.npy` files. A `manifest.json` per directory gives the configuration and the expected payload. WPCR and the phase search both decode every recording; WPCR is the more robust of the two: with a transmitter clock 0.3 percent off the nominal rate it decodes 20 of 20 frames where the search decodes 12, and at 1 percent the search fails always while WPCR still decodes.
+Recordings: 8 FLRC and 6 GFSK bursts in `tests/host/data/flrc` and `tests/host/data/gfsk`, each a 16 MS/s capture mixed to baseband, averaged by 4 (4 MS/s) and trimmed to the burst plus 50 us, as interleaved int16 in `.npy` files. A `manifest.json` per directory gives the configuration and the expected payload. WPCR and the phase search both decode every recording; WPCR is the more robust of the two: with a transmitter clock 1 percent off the nominal rate the search fails on a 50 byte frame while WPCR decodes it (a test checks this). The tool's `per` subcommand (packet error rate of the live receiver) is not part of this phase: it moves to Phase 5, because it needs the live receiver in C.
 
 ## Open items
 
@@ -88,4 +88,13 @@ Recordings: 8 FLRC and 6 GFSK bursts in `tests/host/data/flrc` and `tests/host/d
 - CRC coverage with the sync word off: the reference covers header and payload only, unmeasured.
 - The programmable CRC polynomial and seed (registers 09C6 to 09C9) and what they do to the CRC in each mode.
 - Whether the GFSK whitening seed depends on anything (it is the fixed value above in every capture so far).
-- The FLRC header with a payload over 127 bytes, and the BLE mode, are not covered.
+- FLRC bit rates other than 260 kb/s, and their modulation index h (65 kHz deviation is measured at 260 kb/s only; 0.5 is assumed for the rest), and BT 1.0.
+- The variable FLRC header across payload lengths 6 to 127 (only 6 bytes seen).
+- Sync word slots 2 and 3 and the errata prefixes of the sync word.
+- GFSK at 1 and 2 Mb/s and h 1.0 (only 250 kb/s, h 0.5 measured).
+- GFSK whitening against the BLE whitening (`le_dewhiten`): the sequence here is the one measured for GFSK; whether it equals BLE's with some seed is not compared.
+- The BLE mode.
+
+<!-- nav-start -->
+Previous: [lora internals](lora-internals.md) · Up: [Apps](index.md) · Next: [usb_bulk_iq](../../samples/usb_bulk_iq/README.rst)
+<!-- nav-end -->

@@ -154,7 +154,14 @@ def cmd_cap(a):
 def print_frames(a, iq):
     R = load_ref()
     mode = a.mode or ("gfsk" if a.sx.split()[0] == "gfsk" else "flrc") if hasattr(a, "sx") else a.mode
-    kw = dict(fif=a.fif, header=a.header, crc=a.crc, length=a.length)
+    crc, length = a.crc, a.length
+    if hasattr(a, "sx"):        # what `cap --sx ... --len N` sent
+        tok = dict(t.split("=", 1) for t in a.sx.split()[1:] if "=" in t)
+        crc = int(tok.get("crc", crc))
+        length = a.len or length
+        a.header = tok.get("hdr", a.header)
+        a.whiten = a.whiten or tok.get("wh") == "1"
+    kw = dict(fif=a.fif, header=a.header, crc=crc, length=length)
     if mode == "gfsk":
         frames = R.gfsk_demod(iq, a.fs, a.rate, sync=bytes.fromhex(a.sync or "2dd42dd4"), whiten=a.whiten, **kw)
     else:
@@ -240,7 +247,7 @@ def build_parser():
         p.add_argument("--fif", type=float, default=IF_HZ)
         p.add_argument("--sync", help="hex sync word (flrc: 8 digits or 'off')")
         p.add_argument("--header", default="fixed", choices=("fixed", "var"))
-        p.add_argument("--crc", type=int, default=0)
+        p.add_argument("--crc", type=int, default=1, help="CRC code (default 1: what `cap` sends)")
         p.add_argument("--length", type=int, default=6)
         p.add_argument("--whiten", action="store_true")
 

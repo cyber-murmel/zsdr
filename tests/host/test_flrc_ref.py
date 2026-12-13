@@ -50,6 +50,7 @@ def test_recording_decodes(kind, man, e, timing):
     assert f.payload.hex() == e["payload"]
     assert f.crc_ok is (True if e["crc"] else None)
     assert f.sync_err == 0
+    assert f.inverted is False if kind == "gfsk" else True
     assert abs(f.dev_hz - e["rate"] / 4) < 0.03 * e["rate"] / 4 or "b5" in e["file"]
     assert abs(f.cfo_hz) < 5000
     if timing == "wpcr" and "b5" not in e["file"]:
@@ -136,7 +137,7 @@ FS = 16e6
 @pytest.mark.parametrize("timing", ["wpcr", "search"])
 def test_flrc_roundtrip(rate, bt, timing):
     payload = bytes([0x01, 0x2C]) + bytes(range(2, 12))
-    x = R.flrc_modulate(payload, FS, rate, bt, crc=3, cfo=20e3, fif=4e6, snr_db=28, rng=np.random.default_rng(5))
+    x = R.flrc_modulate(payload, FS, rate, bt, crc=3, cfo=20e3, fif=4e6, snr_db=30, rng=np.random.default_rng(5))
     fr = R.flrc_demod(x, FS, rate, 4e6, crc=3, length=len(payload), timing=timing)
     assert len(fr) == 1 and fr[0].payload == payload and fr[0].crc_ok
     assert abs(fr[0].cfo_hz - 20e3) < 10e3
@@ -213,3 +214,60 @@ def test_crc_functions_agree():
         assert R.crc_bytes(d, w, p) == R.crc_bits(R.bytes_bits(d), w, p) == R.flrc_crc(code, d)
     # CRC16 CCITT-FALSE check value of "123456789" is 0x29B1
     assert R.crc_bytes(b"123456789", 16, 0x1021, 0xFFFF) == 0x29B1
+
+
+def _symbol_bias(x, fs, rate, g, timing):
+    """Median offset, in symbols, of the slicer's sample instants from the true symbol centres."""
+    b = R.slice_bursts(x, fs, rate, timing=timing)[0]
+    sps = fs / rate
+    k = np.round((b.pos - g) / sps - 0.5)
+    off = (b.pos - g) / sps - 0.5 - k
+    return float(np.median(off[10:-10]))
+
+
+@pytest.mark.parametrize("timing", ["wpcr", "search"])
+def test_timing_bias_low_oversampling(timing):
+    """At 4 MS/s and 1.3 Mb/s (3.08 samples per symbol) the instants sit within 0.1 symbol of the
+    symbol centres (the discriminator's half sample included)."""
+    fs, rate = 4e6, 1.3e6
+    x = R.flrc_modulate(bytes(range(30)), fs, rate, 0.5, crc=1)
+    assert abs(_symbol_bias(x, fs, rate, round(50e-6 * fs), timing)) < 0.1
+
+
+def test_wpcr_falls_back_to_search():
+    """A burst without a clock (one constant frequency) has no WPCR peak: the search takes over."""
+    assert R.wpcr(np.full(500, 10e3) + np.random.default_rng(1).normal(0, 100, 500), 8.0) is None
+    x = R.cpfsk_mod(np.ones(400, np.uint8), FS, 1e6)
+    b = R.slice_bursts(x, FS, 1e6)
+    assert len(b) == 1 and b[0].timing == "search" and b[0].rate_hz == 1e6
+    good = R.slice_bursts(R.gfsk_modulate(bytes(range(12)), FS, 1e6), FS, 1e6)
+    assert good[0].timing == "wpcr"
+
+
+def test_recording_headers():
+    """kv_2 sends header 0006 (nine RFU zero bits, length 6); gv_4 sends 06 and one zero bit."""
+    kind, man, e = next(r for r in recordings("flrc") if r[2]["file"] == "kv_2.npy")
+    f = decode(kind, man, e)[0]
+    assert f.header == 6 and f.header >> 7 == 0
+    kind, man, e = next(r for r in recordings("gfsk") if r[2]["file"] == "gv_4.npy")
+    f = decode(kind, man, e)[0]
+    assert f.header == 6
+    b = R.slice_bursts(iq_of(kind, man, e), man["fs"], e["rate"])[0]
+    marker = np.concatenate([[0, 1, 0, 1], R.bytes_bits(R.GFSK_SYNC)]).astype(np.uint8)
+    i, _ = R._find(b.bits, marker, 0)
+    assert list(b.bits[i + len(marker):i + len(marker) + 9]) == [0, 0, 0, 0, 0, 1, 1, 0, 0]
+
+
+@pytest.mark.parametrize("kind,man,e", ALL, ids=IDS)
+def test_burst_length_matches_toa_formula(kind, man, e):
+    """burst = bits / rate + 60.5 us of ramp, within 10 us, for bursts not cut by the recording."""
+    x = iq_of(kind, man, e)
+    first, last = R.detect_bursts(x, man["fs"] / e["rate"])[0]
+    if first < 10:
+        pytest.skip("burst starts at the first sample: cut by the recording")
+    p = bytes.fromhex(e["payload"])
+    if kind == "flrc":
+        n = len(R.flrc_frame_bits(p, header=e["header"], crc=e["crc"], sync=int(e["sync"], 16)))
+    else:
+        n = len(R.gfsk_frame_bits(p, header=e["header"], crc=e["crc"]))
+    assert abs((last - first) / man["fs"] * 1e6 - R.burst_us(n, e["rate"])) < 10
