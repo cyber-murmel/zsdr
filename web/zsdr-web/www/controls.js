@@ -3,6 +3,7 @@
 import { COLORMAP_NAMES } from "./colormaps.js";
 import { PRESETS } from "./bands.js";
 
+const DEFAULT_RATE_SPS = 1250000;
 const DEFAULTS = { freq: "2437", rate: "", gain: "auto", fft: "1024", window: "1", reduction: "max", rps: "60",
   dbmin: "-110", dbmax: "-10", colormap: "turbo", wifi: "1", ble: "1", zigbee: "1", running: "1" };
 
@@ -38,7 +39,9 @@ export class Controls {
     fill_select(this.el.gain, info.gains.map((gain) => [String(gain), gain === "auto" ? "auto" : `${gain} dB`]));
     this.el.freq.min = info.freq_min_hz / 1e6;
     this.el.freq.max = info.freq_max_hz / 1e6;
-    if (!info.rates.map(String).includes(this.state.rate)) this.state.rate = String(info.rates[0]);
+    if (!info.rates.map(String).includes(this.state.rate)) {
+      this.state.rate = String(info.rates.includes(DEFAULT_RATE_SPS) ? DEFAULT_RATE_SPS : info.rates[0]);
+    }
     if (!info.gains.map(String).includes(this.state.gain)) this.state.gain = String(info.gains[0]);
     this.show_state();
     this.bind();

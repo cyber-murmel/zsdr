@@ -6,7 +6,6 @@ input, select, button { font: inherit; background: #333; color: #eee; border: 1p
 input[type=number] { width: 7em; }
 input[type=checkbox] { vertical-align: middle; }
 #status { padding: 4px 12px; font-family: monospace; display: flex; flex-wrap: wrap; gap: 14px; }
-.status-field::before { content: attr(data-label) " "; color: #888; }
 .err { color: #f66; }
 #plots { position: relative; display: grid; grid-template-columns: 3em 1fr; grid-template-rows: 200px 420px 1.6em;
   margin: 0 12px; }
