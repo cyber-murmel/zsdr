@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+mainmenu "flrc: SX1280 FLRC, GFSK and BLE packet modes and S3 recorder"
+
+config APP_SX_POWER_DBM
+	int "SX1280 output power in dBm, fixed"
+	default -18
+	range -18 3
+	help
+	  No shell argument sets it. The board's devicetree clamps every request to 3 dBm, the
+	  rated input of the external power amplifier; the default is the chip's minimum.
+
+config APP_SX_FREQ_MHZ
+	int "SX1280 frequency before any `sflrc sx cfg ... freq=`, MHz"
+	default 2475
+	range 2400 2500
+
+config APP_RX_FREQ_MHZ
+	int "S3 receiver centre before any `sflrc tune`, MHz"
+	default 2475
+	range 2410 2495
+	help
+	  The LO sits 4 MHz below it (the ring's fs/4 mix puts the band 4 MHz above the LO at 0 Hz).
+
+config APP_RX_GAIN
+	int "S3 receiver gain index before any `sflrc tune`"
+	default 8
+	range 0 255
+	help
+	  An index into the PHY's gain table (higher is more gain), clamped to its largest entry. The
+	  default is a low gain for a transmitter next to the board: `sflrc level` says whether it
+	  clips.
+
+config APP_CAP_KB
+	int "Burst capture buffer in PSRAM, KiB"
+	default 64
+	range 64 1024
+	help
+	  `sflrc cap` takes up to 16380 samples of 4 bytes, so 64 KiB is all it needs.
+
+rsource "../../lib/app_common/Kconfig"
+source "samples/subsys/usb/common/Kconfig.sample_usbd"
+
+source "Kconfig.zephyr"

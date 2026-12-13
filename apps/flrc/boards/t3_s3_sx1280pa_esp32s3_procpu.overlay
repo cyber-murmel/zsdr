@@ -1,0 +1,12 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * The CDC shell comes from socs/esp32s3_procpu.overlay (every S3 board).
+ */
+
+/* Both radios sit on one board: the chip's minimum drive. Raise it by hand, step by step, only
+ * after `sflrc level` showed the headroom; the board's own limit is 3 dBm.
+ */
+&lora0 {
+	tx-power-max-dbm = <(-18)>;
+};
