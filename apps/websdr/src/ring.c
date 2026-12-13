@@ -71,12 +71,14 @@ BUILD_ASSERT(!IS_ENABLED(CONFIG_WEBSDR_PIE) ||
 BUILD_ASSERT(NHDR >= CONFIG_DWMAC_NB_TX_DESCS, "a header for every descriptor");
 BUILD_ASSERT(TF_HDR6_LEN <= HDR_STRIDE, "a header fits");
 
-/* PSRAM: the slots, their metadata, the pool and the sender, the headers (the MAC reads them from there too) */
+/* PSRAM: the slots, the ring's retransmit copy. Internal RAM: their metadata, the
+ * pool, the sender and the headers (the MAC reads those too); every access of them was a PSRAM access, 37 MB/s became
+ * 42 at 40 MS/s requested */
 static uint8_t slot_buf[NSLOT][STRIDE] ZSDR_PSRAM_NOINIT_ATTR __aligned(64);
-static struct rs_slot slot_meta[NSLOT] ZSDR_PSRAM_NOINIT_ATTR;
-static struct rs_pool pool ZSDR_PSRAM_NOINIT_ATTR;
-static struct rt rt ZSDR_PSRAM_NOINIT_ATTR __aligned(64); /* the first two lines are the ACK path's */
-static uint8_t hdr_buf[NHDR][HDR_STRIDE] ZSDR_PSRAM_NOINIT_ATTR __aligned(64);
+static struct rs_slot slot_meta[NSLOT];
+static struct rs_pool pool;
+static struct rt rt __aligned(64); /* the first two lines are the ACK path's */
+static uint8_t hdr_buf[NHDR][HDR_STRIDE] __aligned(64);
 
 static struct k_spinlock lock;
 static uint8_t hdr_free[NHDR];
