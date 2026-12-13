@@ -46,6 +46,14 @@ QString contextText(const QVariantMap &stats)
 
 }   // namespace
 
+QStringList StatusFields::texts(const QVariantList &entries)
+{
+    QStringList list;
+    for (const QVariant &entry : entries)
+        list.append(entry.toMap().value("text").toString());
+    return list;
+}
+
 QVariantList StatusFields::build(const QString &connection, const QVariantMap &message, const QVariantMap &main_load)
 {
     if (message.isEmpty())

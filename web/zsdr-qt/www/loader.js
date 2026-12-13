@@ -20,7 +20,9 @@ const hook = { ready: false, stats: null, info: null, bins: 0, batches: 0, rows:
   lag_ms: 0, qt_status: "", qt_freq_mhz: 0, qt_rate: 0, qt_gain: "", qt_running: false, qt_db_min: 0,
   qt_db_max: 0, qt_fft_size: 0, qt_window: 0, qt_rows_per_s: 0, qt_reduction: "", qt_band_wifi: true, qt_band_ble: true,
   qt_band_zigbee: true, qt_colormap: "turbo", qt_x_ticks: "", qt_y_ticks: "", qt_readout: "",
-  qt_status_fields: "",
+  qt_status_fields: "", qt_band_tip: "",
+  get qt_failed() { return qt_failed; },   // the Qt app did not load: show_load_failure() ran
+  get qt_pending() { return pending.length; },   // messages that wait for the Qt app
   qt_rows: 0, qt_drawn_rows: 0, qt_bins: 0, qt_peak_bin: -1, qt_copy_ms: 0, qt_rows_dropped: 0,
   set_analysis_delay_ms: (delay_ms) => dsp_worker.postMessage({ cmd: "delay", delay_ms }),
   set_rx_limit_bytes: (bytes) => rx_worker.postMessage({ cmd: "limit", bytes }),
@@ -79,6 +81,16 @@ function configure(options) {
 }
 
 window.zsdr_command = (target, message) => workers[target].postMessage(message);
+
+// C++ writes the hash here: a browser limits history.replaceState (Firefox 200 and Safari 100 calls per 10 s) and
+// throws a SecurityError past it, which must not unwind into the Qt event loop. The hash is only a convenience.
+window.zsdr_replace_hash = (text) => {
+  try {
+    history.replaceState(null, "", text);
+  } catch (error) {
+    console.warn(`the address was not updated: ${error.message}`);
+  }
+};
 
 function note_rows(message) {
   const bins = message.bins;
@@ -150,7 +162,11 @@ async function fetch_info_until_answered() {
   }
 }
 
+// The rate the DSP worker starts with: the one of the hash when the board has it, as main.js does with the state of
+// the controls, else the default or the first of the board.
 function choose_rate(info) {
+  const hash_rate = Number(new URLSearchParams(location.hash.slice(1)).get("rate"));
+  if (info.rates.includes(hash_rate)) return hash_rate;
   return info.rates.includes(DEFAULT_RATE_SPS) ? DEFAULT_RATE_SPS : info.rates[0];
 }
 

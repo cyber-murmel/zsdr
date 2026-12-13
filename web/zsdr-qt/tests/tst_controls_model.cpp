@@ -32,6 +32,9 @@ private slots:
     void hashValuesTheBoardDoesNotOfferFallBack();
     void hashSettingsOfTheModelRoundTrip();
     void reloadFromHashAppliesWhatDiffers();
+    void gainFallbackIsTheFirstGainOfTheBoard();
+    void reloadFromHashFallsBackLikeTheJsPage();
+    void settersBeforeTheInfoAreIgnored();
 };
 
 namespace {
@@ -353,6 +356,58 @@ void TstControlsModel::hashValuesTheBoardDoesNotOfferFallBack()
     QCOMPARE(model.freqMhz(), 2900.0);   // clamped to the board's range
     QCOMPARE(model.rate(), 1250000);
     QCOMPARE(model.gain(), QString("auto"));
+}
+
+void TstControlsModel::gainFallbackIsTheFirstGainOfTheBoard()
+{
+    BoardControl board;
+    ControlsModel model(board);
+    QVariantMap other_gains = info();
+    other_gains["gains"] = QVariantList{0, 15, 30};   // no "auto"
+    model.applyInfo(other_gains, 1250000, HashSettings::parse("#gain=99"));
+    QCOMPARE(model.gain(), QString("0"));   // String(info.gains[0]) of controls.js
+}
+
+void TstControlsModel::reloadFromHashFallsBackLikeTheJsPage()
+{
+    Fixture f;
+    f.model.reloadFromHash(HashSettings::parse("#rate=640000&gain=30"));
+    f.sent.clear();
+    f.model.reloadFromHash(HashSettings::parse("#gain=30"));   // no rate in the hash: the default rate, not the current
+    QCOMPARE(f.model.rate(), 1250000);
+    QCOMPARE(f.sent, (QStringList{"rate"}));
+    f.sent.clear();
+    f.model.reloadFromHash(HashSettings::parse("#gain=99"));   // a gain the board lacks: its first gain
+    QCOMPARE(f.model.gain(), QString("auto"));
+    QCOMPARE(f.sent, (QStringList{"gain"}));
+    f.sent.clear();
+    f.model.reloadFromHash(HashSettings::parse("#freq=2437"));   // the frequency is already the one of the model
+    f.model.reloadFromHash(HashSettings::parse("#freq=9000"));   // 2900 MHz after the clamp
+    f.sent.clear();
+    f.model.reloadFromHash(HashSettings::parse("#freq=9500"));   // the same 2900 MHz: no second tune
+    QVERIFY(f.sent.isEmpty());
+}
+
+void TstControlsModel::settersBeforeTheInfoAreIgnored()
+{
+    BoardControl board;
+    ControlsModel model(board);
+    QStringList sent;
+    QObject::connect(&board, &BoardControl::send, [&sent](const QJsonObject &op) { sent.append(op["op"].toString()); });
+    board.setOpen(true);
+    model.setRunning(false);
+    model.setDbRange(-50, -40);
+    QVERIFY(!model.selectFftSize(2048));
+    QVERIFY(!model.selectWindow(2));
+    QVERIFY(!model.selectRowsPerS(30));
+    QVERIFY(!model.selectReduction("mean"));
+    QVERIFY(!model.setBand("ble", false));
+    QVERIFY(sent.isEmpty());   // nothing reached the closed board
+    model.applyInfo(info(), 1250000);
+    QVERIFY(model.isRunning());   // the defaults were not overwritten by the early calls
+    QCOMPARE(model.dbMin(), -110.0);
+    QCOMPARE(model.fftSize(), 1024);
+    QVERIFY(model.bandBle());
 }
 
 void TstControlsModel::hashSettingsOfTheModelRoundTrip()

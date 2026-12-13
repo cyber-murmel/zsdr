@@ -139,12 +139,12 @@ void ControlsModel::applyInfo(const QVariantMap &info, int initial_rate, const H
         m_freq_min_mhz = DEFAULT_FREQ_MHZ;   // a bad /info must not make std::clamp undefined
         m_freq_max_mhz = DEFAULT_FREQ_MHZ;
     }
-    const int fallback_rate = offersRate(initial_rate) ? initial_rate
-        : (m_rates.isEmpty() ? DEFAULT_RATE_SPS : m_rates.first().toMap().value("value").toInt());
-    m_rate = offersRate(hash.rate_sps) ? hash.rate_sps : fallback_rate;
-    const QString fallback_gain = gain_names.contains("auto") || gain_names.isEmpty() ? QString("auto")
-                                                                                      : gain_names.first();
-    m_gain = gain_names.contains(hash.gain) ? hash.gain : fallback_gain;
+    m_default_rate = offersRate(DEFAULT_RATE_SPS) || m_rates.isEmpty()
+        ? DEFAULT_RATE_SPS : m_rates.first().toMap().value("value").toInt();
+    m_first_gain = gain_names.isEmpty() ? QString("auto") : gain_names.first();
+    const int first_rate = m_rates.isEmpty() ? DEFAULT_RATE_SPS : m_rates.first().toMap().value("value").toInt();
+    m_rate = offersRate(hash.rate_sps) ? hash.rate_sps : (offersRate(initial_rate) ? initial_rate : first_rate);
+    m_gain = offersGain(hash.gain) ? hash.gain : m_first_gain;
     m_freq_mhz = clampedMhz(hash.freq_mhz);
     m_running = hash.running;
     m_db_min = hash.db_min;
@@ -190,17 +190,27 @@ HashSettings ControlsModel::hashSettings() const
     return hash;
 }
 
-// Each difference goes through the user's path (tune, rate, gain, start or stop, display), as reload_from_hash does.
+bool ControlsModel::offersGain(const QString &gain) const
+{
+    return m_gains.contains(entry(gain, gainText(gain)));
+}
+
+// Each difference goes through the user's path (tune, rate, gain, start or stop, display), as reload_from_hash does:
+// the new hash is first made to fit the board (offer_only_what_the_board_has: a rate or gain the board lacks, or none
+// in the hash, becomes the default or the first one, a frequency is clamped) and then compared with the state.
 void ControlsModel::reloadFromHash(const HashSettings &hash)
 {
     if (!m_ready)
         return;
-    if (hash.freq_mhz != m_freq_mhz)
-        tuneTo(hash.freq_mhz);
-    if (hash.rate_sps != m_rate && offersRate(hash.rate_sps))
-        selectRate(hash.rate_sps);
-    if (hash.gain != m_gain && m_gains.contains(entry(hash.gain, gainText(hash.gain))))
-        selectGain(hash.gain);
+    const double freq_mhz = clampedMhz(hash.freq_mhz);
+    const int rate_sps = offersRate(hash.rate_sps) ? hash.rate_sps : m_default_rate;
+    const QString gain = offersGain(hash.gain) ? hash.gain : m_first_gain;
+    if (freq_mhz != m_freq_mhz)
+        tuneTo(freq_mhz);
+    if (rate_sps != m_rate)
+        selectRate(rate_sps);
+    if (gain != m_gain)
+        selectGain(gain);
     applyDisplayDifferences(hash);
     setDbRange(hash.db_min, hash.db_max);
     if (hash.running != m_running)
@@ -226,6 +236,8 @@ bool ControlsModel::refuse(const QString &what)
 
 bool ControlsModel::selectFftSize(int size)
 {
+    if (!m_ready)
+        return false;   // the hash and the board have not been read: adoptDisplay() would overwrite it
     if (!DisplayLimits::isFftSize(size))
         return refuse(QString("FFT size %1 is not supported").arg(size));
     if (size != m_fft_size) {
@@ -237,6 +249,8 @@ bool ControlsModel::selectFftSize(int size)
 
 bool ControlsModel::selectWindow(int window)
 {
+    if (!m_ready)
+        return false;
     if (!DisplayLimits::isWindow(window))
         return refuse(QString("window %1 is not supported").arg(window));
     if (window != m_window) {
@@ -248,6 +262,8 @@ bool ControlsModel::selectWindow(int window)
 
 bool ControlsModel::selectRowsPerS(int rows)
 {
+    if (!m_ready)
+        return false;
     if (!DisplayLimits::isRowsPerS(rows))
         return refuse(QString("%1 rows per second is not supported").arg(rows));
     if (rows != m_rows_per_s) {
@@ -259,6 +275,8 @@ bool ControlsModel::selectRowsPerS(int rows)
 
 bool ControlsModel::selectReduction(const QString &name)
 {
+    if (!m_ready)
+        return false;
     if (!DisplayLimits::isReduction(name))
         return refuse(QString("row reduction %1 is not supported").arg(name));
     if (name != m_reduction) {
@@ -270,12 +288,14 @@ bool ControlsModel::selectReduction(const QString &name)
 
 bool ControlsModel::setBand(const QString &group, bool enabled)
 {
-    bool *flag = group == "wifi" ? &m_bands.wifi : group == "ble" ? &m_bands.ble
-        : group == "zigbee" ? &m_bands.zigbee : nullptr;
-    if (!flag)
+    if (!m_ready)
+        return false;
+    const std::optional<BandGroup> known = BandGroups::fromName(group);
+    if (!known)
         return refuse(QString("band group %1 is not known").arg(group));
-    if (*flag != enabled) {
-        *flag = enabled;
+    bool &flag = m_bands.of(*known);
+    if (flag != enabled) {
+        flag = enabled;
         emit bandsChanged();
     }
     return true;
@@ -350,6 +370,8 @@ void ControlsModel::selectGain(const QString &gain_db)
 
 void ControlsModel::setRunning(bool running)
 {
+    if (!m_ready)
+        return;
     showRunning(running);
     if (running)
         m_board.start();
@@ -364,6 +386,8 @@ void ControlsModel::toggleRunning()
 
 void ControlsModel::setDbRange(double low, double high)
 {
+    if (!m_ready)
+        return;
     if (!(low < high)) {
         emit dbRangeRejected();
         return;

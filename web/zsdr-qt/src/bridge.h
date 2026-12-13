@@ -41,6 +41,8 @@ class Bridge : public QObject
     Q_PROPERTY(QVariantList statusFields READ statusFields NOTIFY statusFieldsChanged)
     // The text under the cursor ("" when the cursor is not over a plot).
     Q_PROPERTY(QString readout READ readout WRITE setReadout NOTIFY readoutChanged)
+    // The title of the band mark under the cursor, or empty (window.zsdr.qt_band_tip).
+    Q_PROPERTY(QString bandTip MEMBER m_band_tip WRITE setBandTip NOTIFY bandTipChanged)
 
 public:
     // The one instance; created on first use, which may be before QML or the first worker message.
@@ -64,6 +66,7 @@ public:
     QVariantList statusFields() const { return m_status_fields; }
     QString readout() const { return m_readout; }
     void setReadout(const QString &text);
+    void setBandTip(const QString &text);
     // Measures frame interval and draw time of the window (QQuickWindow) from now on.
     Q_INVOKABLE void attachWindow(QObject *window);
     // The readouts under the cursor; fraction is from the left of the plot, vertical from its top.
@@ -110,6 +113,7 @@ signals:
     void drawnRowsChanged();
     void statusFieldsChanged();
     void readoutChanged();
+    void bandTipChanged();
     void ready(const QVariantMap &settings);
     void configured(const QVariantMap &settings);
     void rowsReceived(int bins, int count);
@@ -127,6 +131,7 @@ private:
     void publishControls();
     HashSettings currentHash() const;
     void writeHash();
+    void flushHash();
     void sendDisplaySettings();
     bool displayDiffers(const QVariantMap &settings) const;
     void setConnection(const QString &connection);
@@ -137,7 +142,7 @@ private:
     void syncBands();
     double traceDbAt(double data_fraction) const;
 
-    QString m_status = QStringLiteral("starting");
+    QString m_status;
     qint64 m_rows = 0;
     qint64 m_drawn_rows = 0;
     int m_bins = 0;
@@ -150,6 +155,8 @@ private:
     std::vector<float> m_max;    // all rows of the latest batch, count * bins
     std::vector<float> m_mean;
     size_t m_newest_row_offset = 0;   // of the newest row in m_max
+    int m_newest_row_bins = 0;        // the bins per row of that batch
+    bool m_hash_write_queued = false;
     FrequencyAxis m_axis;
     BandOverlay m_bands;
     LoadMeter m_load;
@@ -159,5 +166,6 @@ private:
     QVariantMap m_main_load;
     QVariantList m_status_fields;
     QString m_readout;
+    QString m_band_tip;
     qint64 m_last_epoch = -1;
 };

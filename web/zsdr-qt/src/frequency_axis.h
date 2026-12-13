@@ -63,7 +63,7 @@ signals:
     void changed();
 
 private:
-    int tickDecimals(double step_hz) const;
+    static int tickDecimals(double step_hz);
 
     double m_center_hz = 2437e6;
     double m_rate_hz = 1e6;

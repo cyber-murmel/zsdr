@@ -59,13 +59,13 @@ void FrequencyAxis::setSignal(double center_hz, double rate_hz)
 
 void FrequencyAxis::setBins(int bins)
 {
-    if (bins == m_bins)
+    if (bins <= 0 || bins == m_bins)
         return;
     m_bins = bins;
     emit changed();
 }
 
-int FrequencyAxis::tickDecimals(double step_hz) const
+int FrequencyAxis::tickDecimals(double step_hz)
 {
     return std::clamp(int(std::ceil(-std::log10(step_hz / 1e6))), 0, MAX_DECIMALS);
 }

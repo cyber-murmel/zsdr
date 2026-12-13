@@ -15,6 +15,12 @@ private slots:
     void disabledGroupsAreHidden();
     void marksOutsideTheSpanAreHidden();
     void changeIsEmittedOnlyOnARealChange();
+    void bleDataChannelsAreNumberedFrom0();
+    void labelsAreChannelNumbers();
+    void groupsSitInTheirLanes();
+    void advertisingFlagMarksOnlyBle();
+    void titleNamesTheStandardTheChannelAndTheFrequency();
+    void unknownGroupNamesDoNothing();
 };
 
 namespace {
@@ -33,9 +39,9 @@ void TstBandOverlay::planHasTheChannelsOfBandsJs()
 {
     int wifi = 0, ble = 0, zigbee = 0;
     for (const BandOverlay::Channel &channel : BandOverlay::channels()) {
-        wifi += channel.group == "wifi";
-        ble += channel.group == "ble";
-        zigbee += channel.group == "zigbee";
+        wifi += channel.group == BandGroup::Wifi;
+        ble += channel.group == BandGroup::Ble;
+        zigbee += channel.group == BandGroup::Zigbee;
     }
     QCOMPARE(wifi, 14);
     QCOMPARE(ble, 40);
@@ -47,7 +53,7 @@ void TstBandOverlay::bleAdvertisingChannelsAreThe37To39()
     QMap<int, double> advertising;
     int highest_data_channel = -1;
     for (const BandOverlay::Channel &channel : BandOverlay::channels()) {
-        if (channel.group != "ble")
+        if (channel.group != BandGroup::Ble)
             continue;
         if (channel.advertising)
             advertising[channel.number] = channel.center_hz;
@@ -63,9 +69,9 @@ void TstBandOverlay::bleAdvertisingChannelsAreThe37To39()
 void TstBandOverlay::wifiChannel14SitsAt2484()
 {
     for (const BandOverlay::Channel &channel : BandOverlay::channels()) {
-        if (channel.group == "wifi" && channel.number == 14)
+        if (channel.group == BandGroup::Wifi && channel.number == 14)
             QCOMPARE(channel.center_hz, 2484e6);
-        if (channel.group == "wifi" && channel.number == 6)
+        if (channel.group == BandGroup::Wifi && channel.number == 6)
             QCOMPARE(channel.center_hz, 2437e6);
     }
 }
@@ -117,6 +123,79 @@ void TstBandOverlay::changeIsEmittedOnlyOnARealChange()
     overlay.setEnabled("wifi", true);
     overlay.setEnabled("wifi", false);
     QCOMPARE(spy.count(), 2);
+}
+
+namespace {
+
+// The first mark of the group in the span 1 MHz around `center_mhz`; wifi channels overlap, so a label can pick one.
+QVariantMap markAt(BandOverlay &overlay, double center_mhz, const QString &group, const QString &label = QString())
+{
+    overlay.setSpan((center_mhz - 0.5) * 1e6, (center_mhz + 0.5) * 1e6);
+    for (const QVariant &entry : overlay.marks()) {
+        const QVariantMap mark = entry.toMap();
+        if (mark.value("group") == group && (label.isEmpty() || mark.value("label") == label))
+            return mark;
+    }
+    return {};
+}
+
+}   // namespace
+
+void TstBandOverlay::bleDataChannelsAreNumberedFrom0()
+{
+    BandOverlay overlay;
+    QCOMPARE(markAt(overlay, 2404, "ble").value("label").toString(), QString("0"));
+    QCOMPARE(markAt(overlay, 2428, "ble").value("label").toString(), QString("11"));   // 38 sits at 2426 between 10, 11
+    QCOMPARE(markAt(overlay, 2478, "ble").value("label").toString(), QString("36"));
+}
+
+void TstBandOverlay::labelsAreChannelNumbers()
+{
+    BandOverlay overlay;
+    QCOMPARE(markAt(overlay, 2412, "wifi").value("label").toString(), QString("1"));
+    QCOMPARE(markAt(overlay, 2484, "wifi").value("label").toString(), QString("14"));
+    QCOMPARE(markAt(overlay, 2405, "zigbee").value("label").toString(), QString("11"));
+    QCOMPARE(markAt(overlay, 2480, "zigbee").value("label").toString(), QString("26"));
+    QCOMPARE(markAt(overlay, 2402, "ble").value("label").toString(), QString("37"));
+}
+
+void TstBandOverlay::groupsSitInTheirLanes()
+{
+    BandOverlay overlay;
+    QCOMPARE(markAt(overlay, 2437, "wifi", "6").value("lane").toInt(), 0);
+    QCOMPARE(markAt(overlay, 2440, "ble").value("lane").toInt(), 1);
+    QCOMPARE(markAt(overlay, 2440, "zigbee").value("lane").toInt(), 2);
+}
+
+void TstBandOverlay::advertisingFlagMarksOnlyBle()
+{
+    BandOverlay overlay;
+    QVERIFY(markAt(overlay, 2426, "ble").value("advertising").toBool());
+    QVERIFY(!markAt(overlay, 2428, "ble").value("advertising").toBool());
+    QVERIFY(!markAt(overlay, 2437, "wifi", "6").value("advertising").toBool());
+    QVERIFY(!markAt(overlay, 2440, "zigbee").value("advertising").toBool());
+}
+
+void TstBandOverlay::titleNamesTheStandardTheChannelAndTheFrequency()
+{
+    BandOverlay overlay;
+    QCOMPARE(markAt(overlay, 2437, "wifi", "6").value("title").toString(), QString("WiFi channel 6, 2437 MHz"));
+    QCOMPARE(markAt(overlay, 2402, "ble").value("title").toString(), QString("BLE channel 37, 2402 MHz"));
+    QCOMPARE(markAt(overlay, 2480, "zigbee").value("title").toString(), QString("802.15.4 channel 26, 2480 MHz"));
+}
+
+void TstBandOverlay::unknownGroupNamesDoNothing()
+{
+    BandOverlay overlay;
+    overlay.setSpan(2400e6, 2500e6);
+    QSignalSpy spy(&overlay, &BandOverlay::changed);
+    QVERIFY(!overlay.isEnabled("lora"));
+    overlay.setEnabled("lora", false);   // is not the zigbee group
+    QCOMPARE(spy.count(), 0);
+    QVERIFY(overlay.isEnabled("zigbee"));
+    QCOMPARE(countOfGroup(overlay.marks(), "zigbee"), 16);
+    QVERIFY(!BandGroups::fromName("lora").has_value());
+    QCOMPARE(BandGroups::nameOf(*BandGroups::fromName("ble")), QString("ble"));
 }
 
 QTEST_APPLESS_MAIN(TstBandOverlay)

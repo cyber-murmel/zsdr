@@ -102,27 +102,43 @@ def browser():
 
 @pytest.fixture(scope="module")
 def open_page(browser):
-    """open_page(url) -> (page, console errors) after the first rows have reached C++; pages close at the end."""
+    """open_page(url, keep=False) -> (page, console errors); a page closes with its test unless it is kept, then
+    at the end of the module. The app draws every frame, so a page left open would starve the later tests."""
     pages = []
+    kept = []
 
-    def open_it(url):
+    def open_it(url, keep=False):
         errors = []
         page = browser.new_page(viewport=VIEWPORT)
         pages.append(page)
+        if keep:
+            kept.append(page)
         page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
         page.on("pageerror", lambda exc: errors.append(str(exc)))
         page.goto(url)
         return page, errors
 
+    def close_unkept():
+        for page in [page for page in pages if page not in kept]:
+            pages.remove(page)
+            page.close()
+
+    open_it.close_unkept = close_unkept
     yield open_it
     for page in pages:
         page.close()
 
 
+@pytest.fixture(autouse=True)
+def close_the_pages_of_the_test(open_page):
+    yield
+    open_page.close_unkept()
+
+
 @pytest.fixture(scope="module")
 def run(mock_url, open_page):
     """The page after it has received ROWS_WANTED rows in C++: (page, console errors, canvas screenshot)."""
-    page, errors = open_page(mock_url)
+    page, errors = open_page(mock_url, keep=True)
     page.wait_for_function(f"window.zsdr && window.zsdr.qt_rows >= {ROWS_WANTED}", timeout=LOAD_TIMEOUT_MS)
     page.wait_for_timeout(1000)   # the scene graph draws the counter after the signal
     return page, errors, page.locator("canvas").first.screenshot()
@@ -504,6 +520,100 @@ def test_hash_followed_under_the_page_is_applied(mock_url, open_page):
     assert errors == []
 
 
+# The hash of the JS page and of the Qt page are one format: controls.js of web/zsdr-web is loaded in the browser
+# (read_hash and write_hash, DEFAULTS; the last two are not exported, so a copy of the source exports them) on a page
+# of its own and compared with the Qt page both ways.
+JS_ORIGIN = "http://js.test"
+JS_WWW = REPO / "web/zsdr-web/www"
+JS_EXPORTS = "\nexport { write_hash, DEFAULTS };\n"
+CROSS_STATES = [
+    {"freq": "2450", "rate": "2500000", "gain": "30", "fft": "2048", "window": "2", "reduction": "mean", "rps": "30",
+     "dbmin": "-90", "dbmax": "-20", "colormap": "gray", "wifi": "0", "ble": "1", "zigbee": "0", "running": "0"},
+    {"freq": "2437.5", "rate": "640000", "gain": "0", "fft": "256", "window": "3", "reduction": "max", "rps": "120",
+     "dbmin": "-95.5", "dbmax": "-12.25", "colormap": "viridis", "wifi": "1", "ble": "0", "zigbee": "1",
+     "running": "1"},
+]
+QT_STATE_FIELDS = ("({ freq: String(window.zsdr.qt_freq_mhz), rate: String(window.zsdr.qt_rate), "
+                   "gain: window.zsdr.qt_gain, fft: String(window.zsdr.qt_fft_size), "
+                   "window: String(window.zsdr.qt_window), reduction: window.zsdr.qt_reduction, "
+                   "rps: String(window.zsdr.qt_rows_per_s), dbmin: String(window.zsdr.qt_db_min), "
+                   "dbmax: String(window.zsdr.qt_db_max), colormap: window.zsdr.qt_colormap, "
+                   "wifi: window.zsdr.qt_band_wifi ? '1' : '0', ble: window.zsdr.qt_band_ble ? '1' : '0', "
+                   "zigbee: window.zsdr.qt_band_zigbee ? '1' : '0', running: window.zsdr.qt_running ? '1' : '0' })")
+
+
+@pytest.fixture
+def js_page(browser):
+    """A page on JS_ORIGIN whose controls.js is the real one of web/zsdr-web, with `controls` its module."""
+    def serve(route):
+        name = route.request.url.removeprefix(JS_ORIGIN + "/").split("#")[0]
+        if name == "":
+            route.fulfill(content_type="text/html", body="<!DOCTYPE html><html></html>")
+            return
+        source = (JS_WWW / name.removesuffix(".exports")).read_text()
+        body = source + JS_EXPORTS if name.endswith(".exports") else source
+        route.fulfill(content_type="text/javascript", body=body)
+
+    page = browser.new_page()
+    page.route(JS_ORIGIN + "/**", serve)
+    page.goto(JS_ORIGIN + "/")
+    page.evaluate("import('/controls.js.exports').then((module) => { window.controls = module; })")
+    page.wait_for_function("window.controls !== undefined", timeout=10000)
+    yield page
+    page.close()
+
+
+def wait_for_settings(page, state):
+    """The controls show the state, the board has applied it and the hash has been written. The page follows the
+    board's stats (as the JS page does, reflect_context), which first show the old tune and rate of the shared mock
+    board and later the ones this page sent: the state is only settled once the stats carry the new ones."""
+    page.wait_for_function(f"window.zsdr.qt_fft_size === {state['fft']} && window.zsdr.qt_rate === {state['rate']}",
+                           timeout=LOAD_TIMEOUT_MS)
+    page.wait_for_function(f"window.zsdr.stats && window.zsdr.stats.rate_hz === {state['rate']}"
+                           f" && window.zsdr.stats.freq_hz === {float(state['freq']) * 1e6}",
+                           timeout=LOAD_TIMEOUT_MS)
+    page.wait_for_timeout(500)
+
+
+def js_read(js_page, hash_text):
+    return js_page.evaluate("(text) => { location.hash = text; return controls.read_hash(); }", hash_text)
+
+
+def test_the_hash_has_the_keys_of_controls_js_in_its_order(js_page, mock_url, open_page):
+    keys = js_page.evaluate("Object.keys(controls.DEFAULTS)")
+    page, _ = open_page(mock_url)
+    wait_for_stream(page)
+    assert [pair.split("=")[0] for pair in page.evaluate("location.hash.slice(1)").split("&")] == keys
+
+
+@pytest.mark.parametrize("state", CROSS_STATES)
+def test_a_hash_written_by_the_qt_page_gives_the_same_state_when_js_reads_it(js_page, mock_url, open_page, state):
+    link = "#" + "&".join(f"{key}={value}" for key, value in state.items())
+    page, _ = open_page(mock_url + link)
+    wait_for_settings(page, state)
+    qt_state = page.evaluate(QT_STATE_FIELDS)
+    assert qt_state == state
+    assert js_read(js_page, page.evaluate("location.hash")) == qt_state
+
+
+@pytest.mark.parametrize("state", CROSS_STATES)
+def test_a_hash_written_by_js_gives_the_same_state_on_the_qt_page(js_page, mock_url, open_page, state):
+    written = js_page.evaluate("(state) => { controls.write_hash(state); return location.hash; }", state)
+    assert js_read(js_page, written) == state   # the JS page reads back what it wrote
+    page, errors = open_page(mock_url + written)
+    wait_for_settings(page, state)
+    assert page.evaluate(QT_STATE_FIELDS) == state
+    assert errors == []
+
+
+def test_a_hash_the_js_page_repairs_is_repaired_the_same_way_by_the_qt_page(js_page, mock_url, open_page):
+    broken = "#fft=3000&window=9&rps=999&reduction=median&colormap=nope&dbmin=5&dbmax=-5&wifi=2&freq=abc&gain=loud"
+    expected = js_read(js_page, broken)
+    page, _ = open_page(mock_url + broken)
+    wait_for_stream(page)
+    assert page.evaluate(QT_STATE_FIELDS) == {**expected, "rate": "1250000"}   # the JS page picks this rate from /info
+
+
 # Part C: axes, band overlays, the readout, the status bar and the load figures, the GPU hint and the load failure.
 LANE_HEIGHT_PX = 14
 LANE_ROWS_PX = 8        # the rows inside a 12 px mark, away from its border
@@ -514,6 +624,9 @@ LABEL_PIXEL_MIN = 40           # label pixels in an axis strip
 REDUCTION_CHANGE_MIN = 10
 ACCEPTED_AXIS_ERROR_MHZ = 0.003   # a canvas pixel is 1.4 kHz at the default span, a mouse step may be a pixel off
 FRAME_MEAN_MAX_MS = 1000   # software WebGL with several open pages: 300 ms was seen
+PAUSED_SETTLE_MS = 2500
+PAUSED_FRAME_MEAN_MS = (8, 40)   # the display interval is 16.7 ms; software WebGL needs some of it
+PAUSED_FRAME_MAX_MS = 400   # a frame that is not drawn for a second would read 1000 or more
 
 
 def bright_pixels(png, left_px, top_px, width_px, height_px, minimum=110):
@@ -677,16 +790,134 @@ def test_reduction_changes_the_waterfall(mock_url, open_page):
     assert errors == []
 
 
-def test_a_qt_app_that_does_not_load_shows_the_error_and_drops_the_rows(mock_url, browser):
+def test_a_qt_app_that_does_not_load_shows_the_error_and_queues_nothing(mock_url, browser):
     page = browser.new_page(viewport=VIEWPORT)
     try:
         page.route("**/zsdr_qt.wasm", lambda route: route.fulfill(status=404, body="gone"))
         page.goto(mock_url)
         page.wait_for_function("document.body.innerText.includes('Cannot load the Qt app')", timeout=LOAD_TIMEOUT_MS)
         page.wait_for_function("window.zsdr.ready && window.zsdr.info !== null", timeout=LOAD_TIMEOUT_MS)
-        page.evaluate("window.zsdr.configure({ running: true })")
+        assert page.evaluate("[window.zsdr.qt_failed, window.zsdr.qt_pending]") == [True, 0]   # show_load_failure
+        page.evaluate("window.zsdr.configure({ running: true, freq_mhz: 2440 }); window.zsdr.set_band('ble', false)")
         page.wait_for_timeout(1000)   # nothing starts the stream without C++ (the controls do), so no rows come
         assert page.evaluate("[window.zsdr.qt_rows, window.zsdr.qt_rows_dropped, window.zsdr.rows]") == [0, 0, 0]
+        assert page.evaluate("window.zsdr.qt_pending") == 0   # call_qt queues nothing for a Qt app that is gone
         assert page.evaluate("window.zsdr.gpu !== null")   # the GPU check does not need Qt
+    finally:
+        page.close()
+
+
+def test_the_load_figures_of_the_frame_stay_at_the_display_interval_while_paused(mock_url, open_page):
+    """main.js draws every requestAnimationFrame, so load.main.frame_* is the display interval also when paused."""
+    page, errors = open_running(open_page, mock_url)
+    page.evaluate("window.zsdr.set_paused(true)")
+    page.wait_for_function("window.zsdr.qt_paused === true", timeout=5000)
+    page.wait_for_timeout(PAUSED_SETTLE_MS)   # the reports are one second apart: the last one is all paused time
+    load = page.evaluate("JSON.parse(JSON.stringify(window.zsdr.load.main))")
+    assert PAUSED_FRAME_MEAN_MS[0] < load["frame_mean_ms"] < PAUSED_FRAME_MEAN_MS[1], load
+    assert load["frame_max_ms"] < PAUSED_FRAME_MAX_MS, load
+    assert errors == []
+
+
+def test_the_status_message_is_empty_once_connected_and_red_only_for_errors(mock_url, open_page):
+    page, errors = open_running(open_page, mock_url)
+    assert page.evaluate("window.zsdr.qt_status") == ""   # main.js clears the message on open: no "connected" note
+    page.evaluate("window.zsdr.configure({ fft_size: 3000 })")
+    page.wait_for_function("window.zsdr.qt_status.startsWith('refused: FFT size 3000')", timeout=5000)
+    page.wait_for_timeout(500)
+    status_top = SPECTRUM_TOP_PX - STATUS_HEIGHT_PX
+    assert red_pixels(screenshot(page), MARGIN_PX, status_top, PLOT_WIDTH_PX, STATUS_HEIGHT_PX) > LABEL_PIXEL_MIN
+    assert errors == []
+
+
+def red_pixels(png, left_px, top_px, width_px, height_px):
+    """Pixels of the area that are the red of an error text (#ff6666), not the grey of the fields."""
+    _, _, bpp, rows = decode_png(png)
+    return sum(1 for row in rows[top_px:top_px + height_px] for column in range(left_px, left_px + width_px)
+               if row[column * bpp] > 200 and row[column * bpp + 1] < 140)
+
+
+def test_overlay_follows_the_hash_that_switches_groups_off(mock_url, open_page):
+    """The bands of the hash reach the overlay (applyInfo, bandsChanged, syncBands, BandOverlay), not only the hook."""
+    shown_page, _ = open_running(open_page, mock_url, f"#freq={BAND_VISIBLE_FREQ_MHZ}")
+    page, errors = open_running(open_page, mock_url, f"#freq={BAND_VISIBLE_FREQ_MHZ}&wifi=0&ble=0&zigbee=1")
+    for opened in (shown_page, page):
+        opened.wait_for_function(f"window.zsdr.stats && window.zsdr.stats.freq_hz === {BAND_VISIBLE_FREQ_MHZ}e6",
+                                 timeout=10000)
+        freeze(opened)
+    shown, hashed = screenshot(shown_page), screenshot(page)
+    for group in ("wifi", "ble"):
+        assert color_distance(lane_mean(shown, group), lane_mean(hashed, group)) > BAND_CHANGE_MIN, group
+    assert color_distance(lane_mean(shown, "zigbee"), lane_mean(hashed, "zigbee")) < BAND_CHANGE_MIN
+    assert errors == []
+
+
+def test_a_band_mark_has_its_title_as_a_tooltip(mock_url, open_page):
+    """bands.js gives every mark a title; the cursor over a mark names it (window.zsdr.qt_band_tip)."""
+    page, errors = open_running(open_page, mock_url, f"#freq={BAND_VISIBLE_FREQ_MHZ}")
+    page.wait_for_function(f"window.zsdr.stats && window.zsdr.stats.freq_hz === {BAND_VISIBLE_FREQ_MHZ}e6",
+                           timeout=10000)
+    centre_x = PLOT_LEFT_PX + PLOT_WIDTH_PX // 2   # several WiFi channels overlap here, the top one answers
+    hover(page, centre_x, SPECTRUM_TOP_PX + 6)
+    assert re.fullmatch(r"WiFi channel \d+, 24\d\d MHz", page.evaluate("window.zsdr.qt_band_tip"))
+    hover(page, centre_x, SPECTRUM_TOP_PX + SPECTRUM_HEIGHT_PX - 20)
+    assert page.evaluate("window.zsdr.qt_band_tip") == ""
+    assert errors == []
+
+
+INIT_MESSAGES = """(() => {
+  const post = Worker.prototype.postMessage;
+  window.init_messages = [];
+  Worker.prototype.postMessage = function (message, ...rest) {
+    if (message && message.cmd === "init") window.init_messages.push({ rate_hz: message.rate_hz });
+    return post.call(this, message, ...rest);
+  };
+})()"""
+
+
+def test_the_dsp_worker_starts_with_the_rate_of_the_hash(mock_url, browser):
+    page = browser.new_page(viewport=VIEWPORT)
+    try:
+        page.add_init_script(INIT_MESSAGES)
+        page.goto(mock_url + "#rate=2500000")
+        page.wait_for_function("window.zsdr && window.zsdr.ready", timeout=LOAD_TIMEOUT_MS)
+        rates = page.evaluate("window.init_messages.map((message) => message.rate_hz).filter((rate) => rate)")
+        assert rates == [2500000]   # main.js starts the worker with controls.rate_hz(), the rate of the hash
+    finally:
+        page.close()
+
+
+# The hash is written with a history.replaceState that browsers rate limit (Firefox 200 per 10 s, Safari 100 per 10 s)
+# and then make throw a SecurityError.
+REPLACE_STATE_LIMITED = """(() => {
+  const original = history.replaceState.bind(history);
+  window.replace_calls = 0;
+  history.replaceState = (...args) => {
+    if (++window.replace_calls > %d) throw new DOMException("rate limited", "SecurityError");
+    return original(...args);
+  };
+})()"""
+REPLACE_CALLS_AT_START_MAX = 2
+REPLACE_CALLS_PER_EVENT_MAX = 2
+
+
+def test_the_hash_is_written_once_per_event_and_a_refused_write_does_not_kill_the_page(mock_url, browser):
+    page = browser.new_page(viewport=VIEWPORT)
+    errors = []
+    page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
+    page.on("pageerror", lambda exc: errors.append(str(exc)))
+    try:
+        page.add_init_script(REPLACE_STATE_LIMITED % REPLACE_CALLS_AT_START_MAX)
+        page.goto(mock_url)
+        wait_for_stream(page)
+        page.wait_for_timeout(500)
+        assert page.evaluate("window.replace_calls") <= REPLACE_CALLS_AT_START_MAX   # /info sets eight controls
+        page.evaluate("location.hash = '#fft=512&window=3&rps=30&colormap=gray&ble=0&freq=2450&reduction=mean'")
+        page.wait_for_function("window.zsdr.qt_bins === 512", timeout=10000)   # the event is applied, written or not
+        page.wait_for_timeout(500)
+        assert page.evaluate("window.replace_calls") <= REPLACE_CALLS_AT_START_MAX + REPLACE_CALLS_PER_EVENT_MAX
+        rows = page.evaluate("window.zsdr.qt_rows")
+        page.wait_for_function(f"window.zsdr.qt_rows > {rows}", timeout=10000)   # the page is alive after the refusal
+        assert errors == []
     finally:
         page.close()

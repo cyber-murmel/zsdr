@@ -3,6 +3,8 @@
 
 #include <QVariantMap>
 
+#include <utility>
+
 namespace {
 
 constexpr double WIFI_CHANNEL_WIDTH_HZ = 22e6;
@@ -13,7 +15,7 @@ constexpr int BLE_CHANNELS = 40;
 constexpr int ZIGBEE_CHANNELS = 16;
 constexpr int ZIGBEE_FIRST_CHANNEL = 11;
 
-BandOverlay::Channel makeChannel(const QString &group, int lane, int number, double center_hz, double half_width_hz)
+BandOverlay::Channel makeChannel(BandGroup group, int lane, int number, double center_hz, double half_width_hz)
 {
     BandOverlay::Channel channel;
     channel.group = group;
@@ -40,7 +42,7 @@ void addWifi(QList<BandOverlay::Channel> &list)
 {
     for (int index = 0; index < WIFI_CHANNELS; index++) {
         const double center_mhz = index < WIFI_CHANNELS_ON_THE_GRID ? 2412 + 5 * index : 2484;
-        list.append(makeChannel("wifi", 0, index + 1, center_mhz * 1e6, WIFI_CHANNEL_WIDTH_HZ / 2));
+        list.append(makeChannel(BandGroup::Wifi, 0, index + 1, center_mhz * 1e6, WIFI_CHANNEL_WIDTH_HZ / 2));
     }
 }
 
@@ -50,7 +52,7 @@ void addBle(QList<BandOverlay::Channel> &list)
     for (int step = 0; step < BLE_CHANNELS; step++) {
         const double center_mhz = 2402 + 2 * step;
         const int advertising = advertisingNumber(center_mhz);
-        BandOverlay::Channel channel = makeChannel("ble", 1, advertising >= 0 ? advertising : data_channel++,
+        BandOverlay::Channel channel = makeChannel(BandGroup::Ble, 1, advertising >= 0 ? advertising : data_channel++,
                                                    center_mhz * 1e6, NARROW_HALF_WIDTH_HZ);
         channel.advertising = advertising >= 0;
         list.append(channel);
@@ -60,17 +62,56 @@ void addBle(QList<BandOverlay::Channel> &list)
 void addZigbee(QList<BandOverlay::Channel> &list)
 {
     for (int index = 0; index < ZIGBEE_CHANNELS; index++)
-        list.append(makeChannel("zigbee", 2, ZIGBEE_FIRST_CHANNEL + index, (2405 + 5 * index) * 1e6,
+        list.append(makeChannel(BandGroup::Zigbee, 2, ZIGBEE_FIRST_CHANNEL + index, (2405 + 5 * index) * 1e6,
                                 NARROW_HALF_WIDTH_HZ));
+}
+
+QString displayName(BandGroup group)
+{
+    switch (group) {
+    case BandGroup::Wifi:
+        return "WiFi";
+    case BandGroup::Ble:
+        return "BLE";
+    case BandGroup::Zigbee:
+        return "802.15.4";
+    }
+    return {};
 }
 
 QString titleOf(const BandOverlay::Channel &channel)
 {
-    const QString name = channel.group == "wifi" ? "WiFi" : channel.group == "ble" ? "BLE" : "802.15.4";
+    const QString name = displayName(channel.group);
     return QStringLiteral("%1 channel %2, %3 MHz").arg(name).arg(channel.number).arg(channel.center_hz / 1e6);
 }
 
 }   // namespace
+
+namespace BandGroups {
+
+std::optional<BandGroup> fromName(const QString &name)
+{
+    for (BandGroup group : {BandGroup::Wifi, BandGroup::Ble, BandGroup::Zigbee}) {
+        if (nameOf(group) == name)
+            return group;
+    }
+    return std::nullopt;
+}
+
+QString nameOf(BandGroup group)
+{
+    switch (group) {
+    case BandGroup::Wifi:
+        return "wifi";
+    case BandGroup::Ble:
+        return "ble";
+    case BandGroup::Zigbee:
+        return "zigbee";
+    }
+    return {};
+}
+
+}   // namespace BandGroups
 
 BandOverlay::BandOverlay(QObject *parent) : QObject(parent) {}
 
@@ -95,17 +136,36 @@ void BandOverlay::setSpan(double low_hz, double high_hz)
     emit changed();
 }
 
+const bool *BandOverlay::flagOf(BandGroup group) const
+{
+    switch (group) {
+    case BandGroup::Wifi:
+        return &m_wifi;
+    case BandGroup::Ble:
+        return &m_ble;
+    case BandGroup::Zigbee:
+        return &m_zigbee;
+    }
+    return nullptr;
+}
+
+bool *BandOverlay::flagOf(BandGroup group)
+{
+    return const_cast<bool *>(std::as_const(*this).flagOf(group));
+}
+
 bool BandOverlay::isEnabled(const QString &group) const
 {
-    return group == "wifi" ? m_wifi : group == "ble" ? m_ble : m_zigbee;
+    const std::optional<BandGroup> known = BandGroups::fromName(group);
+    return known && *flagOf(*known);
 }
 
 void BandOverlay::setEnabled(const QString &group, bool enabled)
 {
-    bool &flag = group == "wifi" ? m_wifi : group == "ble" ? m_ble : m_zigbee;
-    if (flag == enabled)
+    const std::optional<BandGroup> known = BandGroups::fromName(group);
+    if (!known || *flagOf(*known) == enabled)
         return;
-    flag = enabled;
+    *flagOf(*known) = enabled;
     emit changed();
 }
 
@@ -118,10 +178,11 @@ QVariantList BandOverlay::marks() const
     for (const Channel &channel : channels()) {
         const double left = (channel.low_hz - m_low_hz) / span_hz;
         const double right = (channel.high_hz - m_low_hz) / span_hz;
-        if (!isEnabled(channel.group) || right <= 0 || left >= 1)
+        if (!isEnabled(BandGroups::nameOf(channel.group)) || right <= 0 || left >= 1)
             continue;
         visible.append(QVariantMap{{"left", left}, {"right", right}, {"lane", channel.lane},
-                                   {"group", channel.group}, {"label", QString::number(channel.number)},
+                                   {"group", BandGroups::nameOf(channel.group)},
+                                   {"label", QString::number(channel.number)},
                                    {"title", titleOf(channel)}, {"advertising", channel.advertising}});
     }
     return visible;

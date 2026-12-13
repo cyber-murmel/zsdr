@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "frequency_axis.h"
+#include "status_fields.h"
 
 #include <QtTest>
 
@@ -22,19 +23,8 @@ private slots:
     void waterfallReadoutShowsTheAgeOfTheRow();
     void viewMapsPlotFractionsToDataFractions();
     void changeIsEmittedWhenTheSignalChanges();
+    void bogusBinCountsAreIgnored();
 };
-
-namespace {
-
-QStringList texts(const QVariantList &ticks)
-{
-    QStringList list;
-    for (const QVariant &entry : ticks)
-        list.append(entry.toMap().value("text").toString());
-    return list;
-}
-
-}   // namespace
 
 void TstFrequencyAxis::tickStepIsOneTwoOrFiveTimesAPowerOfTen()
 {
@@ -65,7 +55,8 @@ void TstFrequencyAxis::ticksOfTheDefaultViewHaveTheLabelsOfAxisJs()
 {
     FrequencyAxis axis;
     axis.setSignal(2437e6, 1.25e6);   // 1024 bins: the span is [2436.3745, 2437.6245] MHz
-    QCOMPARE(texts(axis.xTicks()), (QStringList{"2436.4", "2436.6", "2436.8", "2437.0", "2437.2", "2437.4", "2437.6"}));
+    QCOMPARE(StatusFields::texts(axis.xTicks()),
+             (QStringList{"2436.4", "2436.6", "2436.8", "2437.0", "2437.2", "2437.4", "2437.6"}));
     QCOMPARE(axis.xTicks().first().toMap().value("fraction").toDouble() > 0, true);
     QVERIFY(axis.xTicks().last().toMap().value("fraction").toDouble() <= 1);
 }
@@ -74,9 +65,9 @@ void TstFrequencyAxis::tickLabelsGainDecimalsWithTheZoom()
 {
     FrequencyAxis axis;
     axis.setSignal(2437e6, 20e6);
-    QCOMPARE(texts(axis.xTicks()).first(), QString("2430"));   // 5 MHz steps need no decimals
+    QCOMPARE(StatusFields::texts(axis.xTicks()).first(), QString("2430"));   // 5 MHz steps need no decimals
     axis.setSignal(2437e6, 1e5);
-    QCOMPARE(texts(axis.xTicks()).first().section('.', 1).size(), 2);   // 20 kHz steps
+    QCOMPARE(StatusFields::texts(axis.xTicks()).first().section('.', 1).size(), 2);   // 20 kHz steps
 }
 
 void TstFrequencyAxis::dbTicksStepTenAndFollowTheRange()
@@ -84,7 +75,8 @@ void TstFrequencyAxis::dbTicksStepTenAndFollowTheRange()
     FrequencyAxis axis;
     axis.setProperty("dbMin", -105);
     axis.setProperty("dbMax", -15);
-    QCOMPARE(texts(axis.yTicks()), (QStringList{"-100", "-90", "-80", "-70", "-60", "-50", "-40", "-30", "-20"}));
+    QCOMPARE(StatusFields::texts(axis.yTicks()),
+             (QStringList{"-100", "-90", "-80", "-70", "-60", "-50", "-40", "-30", "-20"}));
     QCOMPARE(axis.yTicks().first().toMap().value("fraction").toDouble(), 5.0 / 90);
 }
 
@@ -138,6 +130,17 @@ void TstFrequencyAxis::changeIsEmittedWhenTheSignalChanges()
     axis.setBins(2048);
     axis.setBins(2048);
     QCOMPARE(spy.count(), 2);
+}
+
+void TstFrequencyAxis::bogusBinCountsAreIgnored()
+{
+    FrequencyAxis axis;
+    axis.setBins(2048);
+    QSignalSpy spy(&axis, &FrequencyAxis::changed);
+    axis.setBins(0);
+    axis.setBins(-4);
+    QCOMPARE(spy.count(), 0);
+    QCOMPARE(axis.property("bins").toInt(), 2048);
 }
 
 QTEST_APPLESS_MAIN(TstFrequencyAxis)

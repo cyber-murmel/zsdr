@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
+import QtQuick.Controls.Basic
 import ZsdrQt
 
-// The channel marks of bands.js over the spectrum: one lane of 14 px per group. The plot clips marks at its edges.
+// The channel marks of bands.js over the spectrum: one lane of 14 px per group, each with the title of bands.js as a
+// tooltip. The plot clips marks at its edges.
 Item {
     id: root
 
@@ -25,6 +27,13 @@ Item {
             color: root.fillColor(modelData)
             border.color: Qt.rgba(1, 1, 1, 0.35)
             clip: true
+
+            HoverHandler {
+                id: hover
+                onHoveredChanged: Bridge.bandTip = hovered ? parent.modelData.title : ""
+            }
+            ToolTip.visible: hover.hovered
+            ToolTip.text: modelData.title
 
             Text {
                 anchors.centerIn: parent

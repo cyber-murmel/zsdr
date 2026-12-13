@@ -9,6 +9,18 @@
 #include <QString>
 #include <QVariantList>
 
+#include <optional>
+
+enum class BandGroup { Wifi, Ble, Zigbee };
+
+namespace BandGroups {
+
+// "wifi", "ble" or "zigbee" (the keys of the hash and of window.zsdr.set_band); no value for any other name.
+std::optional<BandGroup> fromName(const QString &name);
+QString nameOf(BandGroup group);
+
+}   // namespace BandGroups
+
 class BandOverlay : public QObject
 {
     Q_OBJECT
@@ -23,7 +35,7 @@ class BandOverlay : public QObject
 public:
     struct Channel
     {
-        QString group;   // "wifi", "ble" or "zigbee"
+        BandGroup group = BandGroup::Wifi;
         int lane = 0;
         int number = 0;
         double center_hz = 0;
@@ -38,6 +50,7 @@ public:
     static const QList<Channel> &channels();
 
     void setSpan(double low_hz, double high_hz);
+    // An unknown group name is not enabled, and enabling it does nothing.
     bool isEnabled(const QString &group) const;
     void setEnabled(const QString &group, bool enabled);
     QVariantList marks() const;
@@ -46,6 +59,9 @@ signals:
     void changed();
 
 private:
+    const bool *flagOf(BandGroup group) const;
+    bool *flagOf(BandGroup group);
+
     double m_low_hz = 2.4e9;
     double m_high_hz = 2.5e9;
     bool m_wifi = true;

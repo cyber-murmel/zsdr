@@ -11,6 +11,7 @@
 
 #include <QJsonDocument>
 #include <QQuickWindow>
+#include <QTimer>
 
 #include <algorithm>
 #include <cmath>
@@ -53,14 +54,6 @@ val toVal(const QVariantMap &map)
     return object;
 }
 
-std::string tickTexts(const QVariantList &ticks)
-{
-    QStringList texts;
-    for (const QVariant &entry : ticks)
-        texts.append(entry.toMap().value("text").toString());
-    return texts.join(",").toStdString();
-}
-
 }   // namespace
 
 Bridge::Bridge()
@@ -96,12 +89,23 @@ HashSettings Bridge::currentHash() const
     return hash;
 }
 
+// One write per event: applyInfo() or a followed hash changes many controls, and a browser limits history.replaceState
+// (Firefox 200 and Safari 100 calls per 10 s, then a SecurityError), so the writes of one event are merged into one.
 void Bridge::writeHash()
 {
+    if (m_hash_write_queued)
+        return;
+    m_hash_write_queued = true;
+    QTimer::singleShot(0, this, &Bridge::flushHash);
+}
+
+void Bridge::flushHash()
+{
+    m_hash_write_queued = false;
     if (!m_controls.isReady())
         return;   // the hash of the link must reach applyInfo() unchanged
-    const std::string text = "#" + currentHash().format().toStdString();
-    val::global("history").call<void>("replaceState", val::null(), std::string(), text);
+    // zsdr_replace_hash of loader.js catches the refusal of a browser that limits the calls.
+    val::global("zsdr_replace_hash")("#" + currentHash().format().toStdString());
 }
 
 // The core runs what the settings of the page say. Before its "ready" it has not been initialised: a configure
@@ -178,7 +182,6 @@ void Bridge::onReady(const QVariantMap &settings)
 {
     setSettings(settings);
     m_core_ready = true;
-    setStatus("ready");
     emit ready(settings);   // loader.js has asked the rx worker to connect
     if (displayDiffers(settings))   // the worker started with the defaults, the hash names other settings
         sendDisplaySettings();
@@ -202,7 +205,7 @@ void Bridge::setSettings(const QVariantMap &settings)
 
 void Bridge::setBins(int bins)
 {
-    if (bins == m_bins)
+    if (bins <= 0 || bins == m_bins)
         return;
     m_bins = bins;
     m_axis.setBins(bins);
@@ -233,6 +236,7 @@ void Bridge::onRows(int bins, int count)
     zsdr.set("qt_bins", bins);
     const size_t newest_first = size_t(count - 1) * bins;
     m_newest_row_offset = newest_first;
+    m_newest_row_bins = bins;
     const float *newest = m_max.data() + newest_first;
     m_controls.noteRow(newest, m_mean.data() + newest_first, bins);
     zsdr.set("qt_peak_bin", int(std::max_element(newest, newest + bins) - newest));
@@ -309,10 +313,7 @@ void Bridge::setConnection(const QString &connection)
 void Bridge::refreshStatusFields()
 {
     m_status_fields = StatusFields::build(m_connection, m_last_stats, m_main_load);
-    QStringList texts;
-    for (const QVariant &entry : m_status_fields)
-        texts.append(entry.toMap().value("text").toString());
-    hook().set("qt_status_fields", texts.join("|").toStdString());
+    hook().set("qt_status_fields", StatusFields::texts(m_status_fields).join("|").toStdString());
     emit statusFieldsChanged();
 }
 
@@ -330,8 +331,8 @@ void Bridge::publishMainLoad()
 void Bridge::publishAxis()
 {
     val zsdr = hook();
-    zsdr.set("qt_x_ticks", tickTexts(m_axis.xTicks()));
-    zsdr.set("qt_y_ticks", tickTexts(m_axis.yTicks()));
+    zsdr.set("qt_x_ticks", StatusFields::texts(m_axis.xTicks()).join(",").toStdString());
+    zsdr.set("qt_y_ticks", StatusFields::texts(m_axis.yTicks()).join(",").toStdString());
 }
 
 void Bridge::syncBands()
@@ -352,12 +353,16 @@ void Bridge::attachWindow(QObject *window)
             [this] { m_load.endDraw(m_draw_started_ms, m_load.nowMs()); }, Qt::DirectConnection);
     connect(quick_window, &QQuickWindow::frameSwapped, this, [this] { m_load.beginFrame(m_load.nowMs()); },
             Qt::DirectConnection);
+    // main.js draws on every requestAnimationFrame, so load.main.frame_* is the display interval. The scene graph
+    // renders only what an item has changed; asking for the next frame after each swap keeps that interval the
+    // same also while paused or stopped (at the price of rendering at the display rate all the time).
+    connect(quick_window, &QQuickWindow::frameSwapped, quick_window, &QQuickWindow::update);
 }
 
 double Bridge::traceDbAt(double data_fraction) const
 {
-    const size_t bins = size_t(m_bins);
-    if (bins == 0 || m_max.size() < m_newest_row_offset + bins)
+    // After an FFT size change the last batch still has the old size, until the first rows of the new size arrive.
+    if (m_bins <= 0 || m_newest_row_bins != m_bins || m_max.size() < m_newest_row_offset + size_t(m_bins))
         return std::nan("");
     return m_max[m_newest_row_offset + FrequencyAxis::binAtFraction(data_fraction, m_bins)];
 }
@@ -381,10 +386,19 @@ void Bridge::setReadout(const QString &text)
     emit readoutChanged();
 }
 
+void Bridge::setBandTip(const QString &text)
+{
+    if (text == m_band_tip)
+        return;
+    m_band_tip = text;
+    hook().set("qt_band_tip", text.toStdString());
+    emit bandTipChanged();
+}
+
 void Bridge::onOpen()
 {
     setConnection("open");
-    setStatus("connected");
+    setStatus("");   // as main.js: an open socket clears the message of the last error
     m_board.setOpen(true);
     emit opened();
     m_controls.connectionOpened();
@@ -395,7 +409,6 @@ void Bridge::onClosed(bool replaced)
     m_board.setOpen(false);
     m_last_epoch = -1;
     setConnection(replaced ? "replaced by another client" : "closed, retrying");
-    setStatus(replaced ? "replaced by another client" : "closed, retrying");
     m_controls.connectionClosed(replaced);
     emit closed(replaced);
 }

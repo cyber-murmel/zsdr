@@ -5,6 +5,7 @@
 // No emscripten here, so it builds natively.
 #pragma once
 
+#include "band_overlay.h"
 #include "hash_state.h"
 
 #include <QObject>
@@ -149,6 +150,7 @@ private:
     void showRate(int sps);
     void showRunning(bool running);
     bool offersRate(int sps) const;
+    bool offersGain(const QString &gain) const;
     void adoptDisplay(const HashSettings &hash);
     void applyDisplayDifferences(const HashSettings &hash);
     bool refuse(const QString &what);
@@ -163,6 +165,8 @@ private:
     double m_freq_mhz = 0;
     double m_step_mhz = 20;
     int m_rate = 0;
+    int m_default_rate = 0;   // of the board: 1.25 MS/s, else its first rate
+    QString m_first_gain = "auto";
     QString m_gain = "auto";
     bool m_running = true;
     bool m_reconnect_visible = false;
@@ -176,6 +180,19 @@ private:
         bool wifi = true;
         bool ble = true;
         bool zigbee = true;
+
+        bool &of(BandGroup group)
+        {
+            switch (group) {
+            case BandGroup::Wifi:
+                return wifi;
+            case BandGroup::Ble:
+                return ble;
+            case BandGroup::Zigbee:
+                break;
+            }
+            return zigbee;
+        }
     } m_bands;
     int m_last_epoch = -1;
     std::vector<float> m_last_max;
