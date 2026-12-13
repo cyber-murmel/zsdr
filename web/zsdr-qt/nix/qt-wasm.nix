@@ -6,8 +6,8 @@
 #   nix-build web/zsdr-qt/nix/qt-wasm.nix -o build-clanker/zsdr-qt/qt-wasm
 #
 # Emscripten: Qt 6.11.3 names 4.0.7 as the version it is tested with; for source builds that is a minimum.
-# The nixpkgs emscripten (5.0.6 on the 26.05 channel) is used as it is.
-{ pkgs ? import <nixpkgs> { } }:
+# The emscripten of the pinned nixpkgs (5.0.6) is used as it is.
+{ pkgs ? import ./nixpkgs.nix }:
 let
   qt6 = pkgs.qt6;
   hostQt = pkgs.symlinkJoin {

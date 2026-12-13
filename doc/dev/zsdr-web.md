@@ -207,7 +207,7 @@ Build the page inside its own shell, from the repository root:
 nix-shell web/zsdr-qt/shell.nix --run 'make -C web/zsdr-qt'
 ```
 
-The result is `web/zsdr-qt/dist/`. The shell needs Qt 6 for WebAssembly, which nixpkgs does not ship. `web/zsdr-qt/nix/qt-wasm.nix` builds it once from the sources of the nixpkgs Qt (about an hour). The shell imports that file, so the first `nix-shell` runs the build. To keep the result from being garbage collected, pin it with a gcroot:
+The result is `web/zsdr-qt/dist/`. The shell needs Qt 6 for WebAssembly, which nixpkgs does not ship. `web/zsdr-qt/nix/qt-wasm.nix` builds it once from the sources of the nixpkgs Qt (about an hour). nixpkgs is pinned in `web/zsdr-qt/nix/nixpkgs.nix`: with a newer Qt the page may no longer fit the 8 MB flash drive, so check its size when you change the pin. The shell imports that file, so the first `nix-shell` runs the build. To keep the result from being garbage collected, pin it with a gcroot:
 
 ```
 nix-build web/zsdr-qt/nix/qt-wasm.nix -o build-clanker/zsdr-qt/qt-wasm
