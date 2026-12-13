@@ -63,6 +63,12 @@ static const char **root_slot;
 static bool usb_mounted;
 /* an unmount failed: the volume is unusable (the stick is gone) but still listed, and the next mount would be -EBUSY */
 static bool usb_stale;
+/* the last mount of the stick failed: not tried again until the stick is plugged in again */
+static bool usb_gave_up;
+/* the flash volume is mounted (set by mount_flash(), cleared when it is unmounted for a format) */
+static bool flash_mounted;
+/* the "no page" error is logged once per spell */
+static bool no_page_logged;
 
 /* the poll thread and the shell's mkfs both change the mount */
 static K_MUTEX_DEFINE(disk_lock);
@@ -106,13 +112,17 @@ static bool stick_has_page(void)
 /* The root changes only here, in one store: the stick when it is mounted with a page on it, else the flash. */
 static void select_root(bool ready)
 {
-	bool has_index = ready && usb_mounted && !usb_stale && stick_has_page();
-	bool use_usb = usb_serves_page(ready, usb_mounted, usb_stale, has_index);
-	const char *want = use_usb ? USB_ROOT : FLASH_ROOT;
+	bool stick_page = ready && usb_mounted && !usb_stale && stick_has_page();
+	enum usb_pick pick = usb_pick_root(ready, usb_mounted, usb_stale, stick_page, flash_mounted);
+	const char *want = pick == USB_PICK_STICK ? USB_ROOT : FLASH_ROOT;
 
 	if (want != root) {
 		LOG_INF("the page is served from %s", want);
 	}
+	if (pick == USB_PICK_NONE && !no_page_logged) {
+		LOG_ERR("no page: %s is not mounted and the stick has none", flash_mnt.mnt_point);
+	}
+	no_page_logged = pick == USB_PICK_NONE;
 	set_root(want);
 }
 
@@ -138,9 +148,11 @@ static int mount_stick(void)
 	int ret = fs_mount(&usb_mnt);
 
 	if (ret != 0) {
-		LOG_ERR("mount %s: %d", usb_mnt.mnt_point, ret);
+		LOG_ERR("mount %s: %d (not tried again until the stick is plugged in again)", usb_mnt.mnt_point, ret);
+		usb_gave_up = true;
 		return ret;
 	}
+	usb_gave_up = false;
 	usb_mounted = true;
 	return 0;
 }
@@ -152,7 +164,10 @@ static bool poll_disk(void)
 	bool failed = false;
 
 	k_mutex_lock(&disk_lock, K_FOREVER);
-	switch (usb_next_act(ready, usb_mounted, usb_stale)) {
+	if (!ready) {
+		usb_gave_up = false;
+	}
+	switch (usb_next_act(ready, usb_mounted, usb_stale, usb_gave_up)) {
 	case USB_ACT_UNMOUNT:
 		failed = unmount_stick() != 0;
 		if (!failed) {
@@ -190,6 +205,7 @@ static int mount_flash(void)
 	if (ret != 0) {
 		return ret;
 	}
+	flash_mounted = true;
 	if (dir_exists("/FLASH:/www")) {
 		return 0;
 	}
@@ -281,7 +297,7 @@ static int format_flash(const struct shell *sh)
 	int ret;
 
 	k_mutex_lock(&disk_lock, K_FOREVER);
-	(void)fs_unmount(&flash_mnt);
+	flash_mounted = fs_unmount(&flash_mnt) != 0 && flash_mounted;
 	(void)disk_access_ioctl(FLASH_DISK_NAME, DISK_IOCTL_GET_SECTOR_COUNT, &sector_count);
 	shell_print(sh, "formatting %s: %u sectors...", FLASH_DISK_NAME, (unsigned int)sector_count);
 	res = f_mkfs(FLASH_DISK_NAME ":", &opt, mkfs_work, sizeof(mkfs_work));
