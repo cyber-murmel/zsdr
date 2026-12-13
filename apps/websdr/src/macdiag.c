@@ -17,6 +17,9 @@ static int cmd_macdiag(const struct shell *sh, size_t argc, char **argv)
 	dwmac_rx_stats_get(dev, &ds);
 	shell_print(sh, "dwmac irqs %u starved %u missed %u fifo_overflow %u", ds.irqs, ds.starved, ds.missed, ds.fifo_overflow);
 #endif
+#if defined(CONFIG_ETH_DWMAC_TX_FAST)
+	shell_print(sh, "dwmac tx_underflow %u", dwmac_tx_underflows(dev));
+#endif
 #if defined(CONFIG_NET_STATISTICS_ETHERNET) && defined(CONFIG_NET_STATISTICS_ETHERNET_VENDOR)
 	const struct ethernet_api *api = dev->api;
 	struct net_stats_eth *stats = api->get_stats_type == NULL ? NULL : api->get_stats_type(dev, iface, ETHERNET_STATS_TYPE_VENDOR);
