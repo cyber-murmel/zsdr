@@ -515,6 +515,23 @@ ZTEST(websdr_ring, test_msg_gen_change_mid_message_ends_it_before_the_stale_slot
 	zassert_equal(pool.stale, 1U, "the stale slot behind the message is dropped");
 }
 
+ZTEST(websdr_ring, test_msg_stale_segment_ends_its_message_before_new_data)
+{
+	int old;
+	int fresh;
+
+	msg_reset(12);
+	old = msg_produce(2, 1);
+	fresh = msg_produce(2, 2);
+	msg_pop();
+	rs_set_gen(&pool, 2); /* the producer runs ahead: slots of the new settings already sit behind the open message */
+	zassert_equal(msg_pop(), old + 1);
+	zassert_equal(ws0[old + 1], 0x80, "the stale segment closes the message although new data follows");
+	zassert_false(pool.node_open, "the ack and context of the new settings may go first");
+	zassert_equal(msg_pop(), fresh);
+	zassert_equal(ws0[fresh], 0x02, "new settings start a new message");
+}
+
 ZTEST(websdr_ring, test_msg_stale_slots_before_a_message_are_dropped)
 {
 	struct rs_item it;

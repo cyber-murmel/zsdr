@@ -4,7 +4,7 @@
 synthetic complex tone in noise as VRT 49.2 packets, paced in real time (needs `websockets`).
 
   mock_server.py [--port 8080] [--www DIR] [--rate 1250000] [--tone 125000] [--burst -200000]
-                [--pkt-bytes 1360] [--pkts-per-msg 3] [--restart-ms 0] [--loss-percent 0] [--freeze-after-s S]
+                [--pkt-bytes 1360] [--pkts-per-msg 12] [--restart-ms 0] [--loss-percent 0] [--freeze-after-s S]
                 [--clock-ppm P] [--refuse-tune]
 
 Control (text JSON): tune, rate, gain, start, stop. Each setting change bumps the settings epoch, answers

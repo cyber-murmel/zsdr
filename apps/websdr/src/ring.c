@@ -761,7 +761,9 @@ static ALWAYS_INLINE uint32_t close_round(unsigned int frame_count, bool *idle)
 	}
 	/* the slots of the ACKs that came since the last rt_poll(): back to the pool also when no frame could be built */
 	rt_reap(&rt);
-	*idle = rt.cnt == 0U && rt.done == 0U && pool.ctl_n == 0U && frame_count == 0U && atomic_get(&outstanding) == 0;
+	/* an open message is not idle: a drain must not hand back a connection in the middle of a fragmented message */
+	*idle = rt.cnt == 0U && rt.done == 0U && pool.ctl_n == 0U && !pool.node_open && frame_count == 0U &&
+		atomic_get(&outstanding) == 0;
 	clk_cyc = k_cycle_get_32();
 	clk_ms = k_uptime_get_32();
 	wait_ms = rt_wait_ms(&rt, clk_ms);

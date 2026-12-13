@@ -172,7 +172,9 @@ static void ws_decide(struct rs_pool *pool, uint16_t id)
 	if (pool->rd_n >= 2U) {
 		const uint16_t next = pool->rd[(pool->rd_head + 1U) % RS_MAX_SLOTS];
 
-		fin = pool->s[next].gen != pool->gen || (unsigned int)pool->msg_segs + 1U >= pool->msg_max;
+		/* a stale segment ends its message: data of new settings must not ride along ahead of their ack */
+		fin = slot->gen != pool->gen || pool->s[next].gen != pool->gen ||
+		      (unsigned int)pool->msg_segs + 1U >= pool->msg_max;
 	}
 	byte0 = (uint8_t)((first ? 0x02U : 0x00U) | (fin ? 0x80U : 0x00U));
 	pool->node_open = !fin;
