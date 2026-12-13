@@ -61,7 +61,7 @@ Build and flash
    west flash -d build/rfprobe-c6
 
    # ESP32-C5 (Waveshare ESP32-C5-Zero): console on USB-Serial-JTAG, with ZSDR_DIAG and
-   # ZSDR_REPLAY (boards/waveshare_esp32c5_zero_hpcore.conf). No --sysbuild: MCUboot's reserved SRAM
+   # ZSDR_REPLAY (boards/waveshare_esp32c5_zero_hpcore.conf). No --sysbuild: the SRAM MCUboot reserves
    # leaves the image 17264 bytes short, and sysbuild.cmake refuses it
    west build -d build/rfprobe-c5 -b waveshare_esp32c5_zero/esp32c5/hpcore zsdr/tests/bench/rfprobe
    west flash -d build/rfprobe-c5
@@ -70,7 +70,7 @@ Build and flash
    west build -d build/rfprobe-s3 --sysbuild -b xiao_esp32s3/esp32s3/procpu zsdr/tests/bench/rfprobe
    west flash -d build/rfprobe-s3    # first install; later: west dfu -d build/rfprobe-s3
 
-   # ESP32-S31 (the CoreBoard's shell is on USB-Serial-JTAG, the VIEWE board's on its UART): MCUboot, too
+   # ESP32-S31 (shell on USB-Serial-JTAG on the CoreBoard, on the UART on the VIEWE board): MCUboot, too
    west build -d build/rfprobe-s31 --sysbuild -b esp32s31_function_coreboard/esp32s31/hpcore zsdr/tests/bench/rfprobe
    west flash -d build/rfprobe-s31
 
