@@ -6,8 +6,8 @@
  * settings changed and once a second; the connection thread reads the client's control messages. One client at a time.
  *
  * The buffers are PSRAM (plain static arrays: NBUF messages of 16 KB), the queues of their indices internal. Messages of an older
- * generation of the settings are dropped, not sent. When no buffer is free the oldest queued message is reused and the
- * next message sent carries the loss bit.
+ * generation of the settings are dropped, not sent. When no buffer is free the node is dropped unpacked and the next
+ * packet carries the loss bit.
  */
 
 #include <errno.h>
@@ -91,14 +91,15 @@ static bool take(void)
 
 	if (k_msgq_get(&free_q, &idx, K_NO_WAIT) != 0) {
 		/*
-		 * No free buffer: the live view prefers fresh samples, so the oldest message that waits is
-		 * overwritten. One the sender has taken out of the queue is in its hands and not touched.
-		 * The sender marks the next message it sends with the loss bit (gap of `seq`).
+		 * No free buffer: the link is slower than the radio. The node is dropped before it is packed or
+		 * copied (the next packet carries the loss bit). Overwriting the oldest queued message instead
+		 * looked fresher, but it made the sink pack and copy every node of the overload, and that CPU
+		 * and PSRAM traffic, on top of the queue churn, slowed the sender so that the
+		 * link delivered less than at a lower request (2.5 MS/s asked: 1.2 delivered, 2.0 asked: 1.9;
+		 * dropping the surplus unpacked: 1.8 at both). What waits in the queue is at most NBUF
+		 * messages old, the same with either policy.
 		 */
-		if (k_msgq_get(&ready_q, &idx, K_NO_WAIT) != 0) {
-			return false;
-		}
-		stale++;
+		return false;
 	}
 	cur = idx;
 	cur_len = 0U;
@@ -406,7 +407,7 @@ static void conn_entry(void *p1, void *p2, void *p3)
 	}
 	(void)websocket_unregister(s);
 	sock = -1;
-	LOG_INF("client gone, %u nodes dropped for lack of a buffer, %u overwritten, %u sends over 20 ms, longest %u ms", drops, stale, slow, slow_max);
+	LOG_INF("client gone, %u nodes dropped for lack of a buffer, %u dropped after packing, %u sends over 20 ms, longest %u ms", drops, stale, slow, slow_max);
 	atomic_set(&busy, 0);
 }
 
