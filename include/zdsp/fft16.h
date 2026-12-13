@@ -1,8 +1,9 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * int16 complex FFT (module fft16), kernel lib/dsp/fft16/fft16_s3pie.c (esp-dsp's radix 2 kernel on the
- * S3 vector unit), C model fft16.c.
+ * int16 complex FFT (module fft16), kernels lib/dsp/fft16/fft16_s3pie.c (esp-dsp's radix 2 kernel on the
+ * S3 vector unit) and fft16_p4pie.S (ours on the P4's: esp-dsp's on the P4 runs its loops wrong), C model
+ * fft16.c.
  *
  * The transform is forward (e^-j), radix 2 in place on interleaved int16 (re, im) pairs, natural order in,
  * BIT REVERSED order out, every stage halves, so the output is the DFT / n. The twiddle table is esp-dsp's:

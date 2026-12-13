@@ -26,9 +26,11 @@
  * zsdr_pfbq_flush() sends the quad the input has stopped in the same way but keeps the run: data
  * that continues it lands in the frames after.
  *
- * Use from one thread only: the PIE kernels' vector state is not saved across context switches,
- * so no other thread on the core may use PIE. PIE is switched on per core (in zsdr_pfbq_init()
- * and zsdr_detq_init()): with SMP that thread is pinned to its core before it starts.
+ * Use from one thread only. The PIE kernels' vector state is not saved across context switches,
+ * so each step (a branch pass, an FFT, a conversion, a slide, a block's power) runs between
+ * zdsp_vec_begin() and zdsp_vec_end() of lib/dsp: interrupts off for that step, PIE enabled on the
+ * core it runs on. Other PIE users of the core (the zdsp kernels) therefore do not disturb it, and it
+ * needs no pinning; a callback runs outside the steps.
  */
 
 #ifndef ZSDR_PFBQ_H_
@@ -149,14 +151,6 @@ static inline uint64_t zsdr_pfbq_cycles(void)
 
 /* True when the build has the PIE kernels (banks use them unless told otherwise). */
 bool zsdr_pfbq_pie(void);
-
-/*
- * What the kernels need on the calling core (with PIE: PIE and the hardware loops on, which
- * zsdr_pfbq_init() and zsdr_detq_init() do for theirs): a thread that pushes on another core than
- * the one it initialised on calls it there first. PIE's registers are in no thread's context:
- * one PIE thread a core, pinned (CONFIG_SCHED_CPU_MASK_PIN_ONLY with SMP).
- */
-void zsdr_pfbq_core_init(void);
 
 /* Runs @p pfb on the PIE kernels (@p pie) or the C ones: 0, -ENOTSUP without PIE. For tests. */
 int zsdr_pfbq_kernels(struct zsdr_pfbq *pfb, bool pie);

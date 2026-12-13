@@ -13,9 +13,9 @@
  * place in the band. The rest of the row reads each channel's floor with a little noise: the
  * gaps in time and frequency look quiet, the bursts stand out.
  *
- * The thread runs the P4's PIE kernels (zsdr_pfbq_pie.S); no other thread here uses PIE, whose
- * state is in no thread context. With two CPUs (the WHY2025 badge) it runs on CPU 1, away from
- * MicroPython, the link's threads and USB (CPU 0), and switches PIE on there itself.
+ * The thread runs the P4's PIE kernels (zsdr_pfbq_pie.S), each step between zdsp_vec_begin() and
+ * zdsp_vec_end(), so that the zdsp kernels of other threads do not disturb its PIE state. With two CPUs
+ * (the WHY2025 badge) it runs on CPU 1, away from MicroPython, the link's threads and USB (CPU 0).
  */
 
 #include <errno.h>
@@ -45,7 +45,7 @@
 /* Pin-only: the threads nobody pins (MicroPython, the link, USB) stay on CPU 0. */
 #define GL_CPU 1
 BUILD_ASSERT(IS_ENABLED(CONFIG_SCHED_CPU_MASK_PIN_ONLY),
-	     "the PIE thread must not move between cores, nor others onto its core");
+	     "the channelizer thread stays on CPU 1 and the others stay off it (pin-only scheduling)");
 #endif
 /* No block for this long: the stream stopped, its last quad and block decide. */
 #define GL_IDLE_MS 20
@@ -446,8 +446,6 @@ static void gl_fn(void *p1, void *p2, void *p3)
 	ARG_UNUSED(p1);
 	ARG_UNUSED(p2);
 	ARG_UNUSED(p3);
-	/* The bank was set up on MicroPython's CPU: PIE on on this one. */
-	zsdr_pfbq_core_init();
 	for (;;) {
 		uint8_t i;
 

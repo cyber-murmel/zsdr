@@ -20,9 +20,29 @@
 
 	.text
 
-/* esp.lp.setup 0, x<regnum>, end: the loop runs from the next instruction to end. */
+/* esp.lp.setup 0, x<regnum>, end: the loop runs from the next instruction to end (the label of its last one). */
 	.macro	LP_SETUP regnum, end
 	.word	0x402b | (\regnum << 15) | ((((\end) - .) >> 1) << 20)
+	.endm
+
+/*
+ * A hardware loop of cnt turns of body (a macro): cnt in a register, tmp a scratch. A count of 1 runs
+ * the body as straight code (the next hardware loop would run once, doc/dev/_chips/02-p4.md), the
+ * setup is 4 byte aligned and the body, which is all PIE and 4 byte instructions, has no compressed one.
+ * cnt is at least 1.
+ */
+	.macro	HWLOOP cnt, regnum, tmp, body
+	.option	push
+	.option	norvc
+	addi	\tmp, \cnt, -1
+	beqz	\tmp, 8f
+	.balign	4
+	LP_SETUP \regnum, 7f-4
+	\body
+7:	j	6f
+8:	\body
+6:
+	.option	pop
 	.endm
 
 	.macro	FN name
@@ -37,18 +57,9 @@
 	.equ	X_A2, 12
 
 /*
- * void zsdr_pfbq_pie_on(void): PIE and the hardware loops on (state CSRs 0x7f2, 0x7f1:
- * 1 = initial; Zephyr leaves them off), unaligned vector access allowed (cfg bit 1).
+ * The callers hold the unit (zdsp_vec_begin(): interrupts off, PIE and its hardware loops enabled,
+ * unaligned vector access allowed) around every kernel call.
  */
-FN zsdr_pfbq_pie_on
-	li	t0, 1
-	csrw	0x7f2, t0
-	csrw	0x7f1, t0
-	esp.movx.r.cfg	t6
-	ori	t6, t6, 2
-	esp.movx.w.cfg	t6
-	ret
-	.size	zsdr_pfbq_pie_on, . - zsdr_pfbq_pie_on
 
 /*
  * void zsdr_pfbq_pie_conv(int16_t *dst, const int8_t *src, uint32_t pairs, const int16_t *kv)
@@ -61,14 +72,16 @@ FN zsdr_pfbq_pie_conv
 	esp.movx.w.sar	t6
 	srli	a2, a2, 3
 	beqz	a2, 2f
-	LP_SETUP X_A2, 1f
+	.macro	CONV_BODY
 	esp.vldext.s8.ip	q0, q1, a1, 16
 	esp.vmul.s16	q0, q0, q6
 	esp.vmul.s16	q1, q1, q6
 	esp.vadd.s16	q0, q0, q7
 	esp.vadd.s16	q1, q1, q7
 	esp.vst.128.ip	q0, a0, 16
-1:	esp.vst.128.ip	q1, a0, 16
+	esp.vst.128.ip	q1, a0, 16
+	.endm
+	HWLOOP	a2, X_A2, t0, CONV_BODY
 2:	ret
 	.size	zsdr_pfbq_pie_conv, . - zsdr_pfbq_pie_conv
 
@@ -228,7 +241,7 @@ FN zsdr_pfbq_pie_r4f
 	esp.vld.128.ip	q7, t3, 0
 	li	t6, 15
 	esp.movx.w.sar	t6
-	LP_SETUP X_A2, 1f
+	.macro	R4F_BODY
 	esp.vld.128.ip	q0, a1, 16
 	esp.vld.128.ip	q1, a1, 16
 	esp.vld.128.ip	q2, a1, 16
@@ -237,7 +250,9 @@ FN zsdr_pfbq_pie_r4f
 	esp.vst.128.ip	q0, a0, 16
 	esp.vst.128.ip	q1, a0, 16
 	esp.vst.128.ip	q2, a0, 16
-1:	esp.vst.128.ip	q3, a0, 16
+	esp.vst.128.ip	q3, a0, 16
+	.endm
+	HWLOOP	a2, X_A2, t0, R4F_BODY
 	ret
 	.size	zsdr_pfbq_pie_r4f, . - zsdr_pfbq_pie_r4f
 
@@ -382,7 +397,7 @@ FN zsdr_pfbq_pie_r5
 	li	t6, 15
 	esp.movx.w.sar	t6
 	li	t5, 14
-	LP_SETUP X_A2, 1f
+	.macro	R5_BODY
 	esp.vld.128.ip	q0, a1, 16
 	esp.vld.128.ip	q1, a1, 16
 	esp.vld.128.ip	q2, a1, 16
@@ -404,7 +419,9 @@ FN zsdr_pfbq_pie_r5
 	R5OUT	q6, q5, 2, 1, 6, 3
 	R5OUT	q5, q6, 1, 2, 5, 6
 	nop
-1:	esp.vst.128.ip	q5, a0, 16
+	esp.vst.128.ip	q5, a0, 16
+	.endm
+	HWLOOP	a2, X_A2, t0, R5_BODY
 	ret
 	.size	zsdr_pfbq_pie_r5, . - zsdr_pfbq_pie_r5
 
@@ -429,7 +446,7 @@ FN zsdr_pfbq_pie_r2l
 	esp.vld.128.ip	q1, t3, 0
 	addi	t5, t3, 16
 	addi	a1, a1, -1
-	LP_SETUP X_A1, 1f
+	.macro	R2L_BODY
 	esp.vld.128.ip	q0, a0, 0
 	esp.cmul.s16	q1, q1, q4, 0
 	esp.cmul.s16	q1, q1, q4, 1
@@ -438,7 +455,9 @@ FN zsdr_pfbq_pie_r2l
 	esp.vsub.s16	q3, q0, q1
 	esp.vld.128.ip	q1, t5, 16
 	esp.vst.128.ip	q2, a0, 16
-1:	esp.vst.128.ip	q3, t3, 16
+	esp.vst.128.ip	q3, t3, 16
+	.endm
+	HWLOOP	a1, X_A1, t0, R2L_BODY
 	ret
 	.size	zsdr_pfbq_pie_r2l, . - zsdr_pfbq_pie_r2l
 
@@ -467,7 +486,7 @@ FN zsdr_pfbq_pie_r4l
 	esp.vst.128.xp	q2, t3, t4
 	esp.vst.128.xp	q3, t3, t4
 	addi	a1, a1, -1
-	LP_SETUP X_A1, 1f
+	.macro	R4L_BODY
 	addi	t2, t2, 16
 	mv	a5, t2
 	mv	t3, t2
@@ -488,7 +507,9 @@ FN zsdr_pfbq_pie_r4l
 	esp.vst.128.xp	q0, t3, t4
 	esp.vst.128.xp	q1, t3, t4
 	esp.vst.128.xp	q2, t3, t4
-1:	esp.vst.128.xp	q3, t3, t4
+	esp.vst.128.xp	q3, t3, t4
+	.endm
+	HWLOOP	a1, X_A1, t0, R4L_BODY
 	ret
 	.size	zsdr_pfbq_pie_r4l, . - zsdr_pfbq_pie_r4l
 
@@ -505,13 +526,15 @@ FN zsdr_pfbq_pie_flip
 	addi	t4, a0, 32
 	li	t5, 64
 	srli	a1, a1, 2
-	LP_SETUP X_A1, 1f
+	.macro	FLIP_BODY
 	esp.vld.128.ip	q0, a0, 0
 	esp.vld.128.ip	q1, t4, 0
 	esp.vmul.s16	q0, q0, q7
 	esp.vmul.s16	q1, q1, q7
 	esp.vst.128.xp	q0, a0, t5
-1:	esp.vst.128.xp	q1, t4, t5
+	esp.vst.128.xp	q1, t4, t5
+	.endm
+	HWLOOP	a1, X_A1, t0, FLIP_BODY
 	ret
 	.size	zsdr_pfbq_pie_flip, . - zsdr_pfbq_pie_flip
 
@@ -530,7 +553,7 @@ FN zsdr_pfbq_pie_power4
 	esp.vld.128.ip	q1, t4, 16
 	esp.vld.128.ip	q2, t5, 16
 	esp.vld.128.ip	q3, t6, 16
-	LP_SETUP X_A1, 1f
+	.macro	POWER4_BODY
 	esp.zero.xacc
 	esp.vmulas.s16.xacc.ld.ip	q0, t3, 16, q0, q0
 	esp.vmulas.s16.xacc.ld.ip	q1, t4, 16, q1, q1
@@ -538,7 +561,9 @@ FN zsdr_pfbq_pie_power4
 	esp.vmulas.s16.xacc.ld.ip	q3, t6, 16, q3, q3
 	esp.srs.s.xacc	a4, a3
 	sw	a4, 0(a2)
-1:	addi	a2, a2, 4
+	addi	a2, a2, 4
+	.endm
+	HWLOOP	a1, X_A1, t0, POWER4_BODY
 	ret
 	.size	zsdr_pfbq_pie_power4, . - zsdr_pfbq_pie_power4
 
@@ -553,10 +578,12 @@ FN zsdr_pfbq_pie_move
 	esp.vst.128.ip	q0, a0, 16
 1:	srli	a2, a2, 1
 	beqz	a2, 3f
-	LP_SETUP X_A2, 2f
+	.macro	MOVE_BODY
 	esp.vld.128.ip	q0, a1, 16
 	esp.vld.128.ip	q1, a1, 16
 	esp.vst.128.ip	q0, a0, 16
-2:	esp.vst.128.ip	q1, a0, 16
+	esp.vst.128.ip	q1, a0, 16
+	.endm
+	HWLOOP	a2, X_A2, t1, MOVE_BODY
 3:	ret
 	.size	zsdr_pfbq_pie_move, . - zsdr_pfbq_pie_move

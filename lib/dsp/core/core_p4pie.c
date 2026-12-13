@@ -5,7 +5,7 @@
  * registers and its enable are per core and Zephyr does not save them, so a run holds the interrupt lock
  * of its core from begin to end: no thread and no interrupt of this core touches the registers meanwhile
  * (include/zdsp/zdsp.h). Begin enables the unit on the core it runs on, so a thread may move between
- * runs. The enable is the one of lib/zsdr/src/zsdr_pfbq_pie.S.
+ * runs. The channelizer (lib/zsdr/src/zsdr_pfbq.c) uses it too.
  */
 
 #include <zephyr/kernel.h>

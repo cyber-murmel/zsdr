@@ -14,7 +14,7 @@
  * into the 40-bit accumulators. Frames are D apart and M is a multiple of 4, so with pair i at
  * a history position of i + 3 mod 4 the loads of frames 0 and 2 are aligned, and those of frames
  * 1 and 3 when D is a multiple of 4 too; for M = 20 (D = 10) they are 8 bytes off, which the
- * PIE kernels allow (zsdr_pfbq_pie_on()) at 3 to 4 cycles a load. The four frames' vectors are
+ * PIE kernels allow (zdsp_vec_begin()) at 3 to 4 cycles a load. The four frames' vectors are
  * transposed (lanes become frames) and stored at their branches' FFT input positions.
  *
  * DFT: every frame uses an even frame's input order ((M - r) mod M, digit reversed); an odd
@@ -33,6 +33,9 @@
 #include <zephyr/toolchain.h>
 
 #include <zdsp/design.h>
+#if defined(ZSDR_PFBQ_PIE)
+#include <zdsp/zdsp.h>
+#endif
 #include <zsdr/zsdr_dsp.h>
 
 #include "zsdr_pfb_impl.h"
@@ -99,6 +102,14 @@ struct zsdr_pfbq_kern {
 	void (*power4)(const int16_t *const *q, uint32_t m, uint32_t *pw);
 	/* n16 vectors from src down to dst (dst <= src), ascending: the history's slide. */
 	void (*move)(int16_t *dst, const int16_t *src, uint32_t n16);
+	/*
+	 * The unit of the kernels for one step (a branch pass, an FFT, a conversion, a slide, a block's
+	 * power): the lock and enable of lib/dsp (include/zdsp/zdsp.h) for PIE, nothing for C. The steps are
+	 * short and call no callback, so the thread stays preemptible between them while the registers a
+	 * zdsp kernel of this core clobbers are never live across a preemption.
+	 */
+	unsigned int (*begin)(void);
+	void (*end)(unsigned int key);
 };
 
 static inline int16_t sat16(int64_t value)
@@ -349,6 +360,17 @@ static void move_c(int16_t *dst, const int16_t *src, uint32_t n16)
 	memmove(dst, src, (size_t)n16 * VEC * sizeof(int16_t));
 }
 
+/* The C kernels need no unit. */
+static unsigned int no_unit_begin(void)
+{
+	return 0;
+}
+
+static void no_unit_end(unsigned int key)
+{
+	ARG_UNUSED(key);
+}
+
 static const struct zsdr_pfbq_kern kern_c = {
 	.conv = conv_c,
 	.branch = branch_c,
@@ -361,6 +383,8 @@ static const struct zsdr_pfbq_kern kern_c = {
 	.flip = flip_c,
 	.power4 = power4_c,
 	.move = move_c,
+	.begin = no_unit_begin,
+	.end = no_unit_end,
 };
 
 #if defined(ZSDR_PFBQ_PIE)
@@ -378,9 +402,6 @@ void zsdr_pfbq_pie_flip(int16_t *buf, uint32_t m, const struct consts *c);
 void zsdr_pfbq_pie_power4(const int16_t *const *q, uint32_t m, uint32_t *pw);
 void zsdr_pfbq_pie_move(int16_t *dst, const int16_t *src, uint32_t n16);
 
-/* PIE and the hardware loops on for this core, unaligned vector access allowed. */
-void zsdr_pfbq_pie_on(void);
-
 static const struct zsdr_pfbq_kern kern_pie = {
 	.conv = zsdr_pfbq_pie_conv,
 	.branch = zsdr_pfbq_pie_branch,
@@ -393,6 +414,8 @@ static const struct zsdr_pfbq_kern kern_pie = {
 	.flip = zsdr_pfbq_pie_flip,
 	.power4 = zsdr_pfbq_pie_power4,
 	.move = zsdr_pfbq_pie_move,
+	.begin = zdsp_vec_begin,
+	.end = zdsp_vec_end,
 };
 #define KERN (&kern_pie)
 #else
@@ -402,13 +425,6 @@ static const struct zsdr_pfbq_kern kern_pie = {
 bool zsdr_pfbq_pie(void)
 {
 	return KERN != &kern_c;
-}
-
-void zsdr_pfbq_core_init(void)
-{
-#if defined(ZSDR_PFBQ_PIE)
-	zsdr_pfbq_pie_on();
-#endif
 }
 
 int zsdr_pfbq_kernels(struct zsdr_pfbq *pfb, bool pie)
@@ -615,9 +631,6 @@ int zsdr_pfbq_init(struct zsdr_pfbq *pfb, const struct zsdr_pfbq_cfg *cfg, void 
 	}
 	init_twiddles(pfb);
 	init_offsets(pfb);
-#if defined(ZSDR_PFBQ_PIE)
-	zsdr_pfbq_pie_on();
-#endif
 	pfb->k = KERN;
 	return 0;
 }
@@ -661,6 +674,7 @@ static void fft(const struct zsdr_pfbq *pfb, int16_t *out)
 {
 	const struct zsdr_pfbq_kern *k = pfb->k;
 	unsigned int span = pfb->radix[0];
+	const unsigned int key = k->begin();
 
 	if (pfb->radix[0] == 5U) {
 		k->r5(out, pfb->work, pfb->m / 5U, &kc);
@@ -683,6 +697,7 @@ static void fft(const struct zsdr_pfbq *pfb, int16_t *out)
 		}
 	}
 	k->flip(out, pfb->m, &kc);
+	k->end(key);
 }
 
 /* The quad nq: its frames' windows are in the history (or the zeros a flush put after it). */
@@ -718,7 +733,10 @@ static void quad(struct zsdr_pfbq *pfb, zsdr_pfbq_quad_cb callback, void *user)
 
 	{
 		PROF_START();
+		const unsigned int key = pfb->k->begin();
+
 		pfb->k->branch(&args);
+		pfb->k->end(key);
 		PROF_END(0);
 	}
 	{
@@ -752,8 +770,10 @@ static void slide(struct zsdr_pfbq *pfb)
 {
 	const uint32_t keep = (uint32_t)(pfb->next + pfb->l - 1U - pfb->nq * pfb->d);
 	const uint32_t src = (pfb->fill - keep) & ~3U;
+	const unsigned int key = pfb->k->begin();
 
 	pfb->k->move(pfb->hist, pfb->hist + 2U * src, (pfb->fill - src + 3U) / 4U);
+	pfb->k->end(key);
 	pfb->fill -= src;
 }
 
@@ -843,6 +863,11 @@ static void kv_set(int16_t *conv_vec, unsigned int shift, int32_t dc_i, int32_t 
 	}
 }
 
+/* The most pairs one kernel call converts (a multiple of 8): the interrupts are off for a call, so a chunk
+ * up to 2^24 pairs goes in pieces, about 1 cycle a pair.
+ */
+#define CONV_PIECE 2048U
+
 /* @p pairs pairs to the history at the fill: the kernel for whole aligned vectors, C for the ends. */
 static void convert(struct zsdr_pfbq *pfb, const int8_t *src, uint32_t pairs, const int16_t *conv_vec)
 {
@@ -855,8 +880,12 @@ static void convert(struct zsdr_pfbq *pfb, const int8_t *src, uint32_t pairs, co
 	src += 2U * head;
 	pairs -= head;
 	body = pairs & ~7U;
-	if (body != 0U) {
-		pfb->k->conv(dst, src, body, conv_vec);
+	for (uint32_t done = 0U; done < body; done += CONV_PIECE) {
+		const uint32_t piece = body - done < CONV_PIECE ? body - done : CONV_PIECE;
+		const unsigned int key = pfb->k->begin();
+
+		pfb->k->conv(dst + 2U * done, src + 2U * done, piece, conv_vec);
+		pfb->k->end(key);
 	}
 	conv_c(dst + 2U * body, src + 2U * body, pairs - body, conv_vec);
 }
@@ -987,9 +1016,6 @@ int zsdr_detq_init(struct zsdr_detq *det, const struct zsdr_detq_cfg *cfg, void 
 	det->learnt = base + layout.learnt;
 	det->open = base + layout.open;
 	zsdr_detq_reset(det);
-#if defined(ZSDR_PFBQ_PIE)
-	zsdr_pfbq_pie_on();
-#endif
 	return 0;
 }
 
@@ -1055,11 +1081,14 @@ static void block_power(struct zsdr_detq *det, unsigned int complete_frames)
 	/* A block of B frames is B / 4 quads: one group of four for the usual B of 16. */
 	for (unsigned int i = 0; i < nuse; i += 4U) {
 		const int16_t *q[4];
+		unsigned int key;
 
 		for (unsigned int j = 0; j < 4U; j++) {
 			q[j] = i + j < nuse ? det->use[i + j] : det->zero;
 		}
+		key = KERN->begin();
 		KERN->power4(q, det->m, det->sum);
+		KERN->end(key);
 		for (unsigned int k = 0; k < det->m; k++) {
 			float channel_power = (float)det->sum[k] * scale;
 

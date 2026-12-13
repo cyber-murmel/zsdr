@@ -824,17 +824,38 @@ ZTEST(zdsp_kern, test_loop_counts_back_to_back)
 		}
 		zassert_equal(differences(hist[0], hist[1], HIST_SAMPLES), 0, "copy_mirror back to back, round %u",
 			      round);
+		{
+			const uint32_t points = 8U << (round % 3U);
+
+			zdsp_fft16_twiddles(fft_table, points);
+			fill(fft_data[0], 2U * points, 2047, false);
+			memcpy(fft_data[1], fft_data[0], 2U * points * sizeof(int16_t));
+			zdsp_fft16_run_c(fft_data[1], points, fft_table);
+			{
+				const unsigned int key = zdsp_vec_begin();
+
+				zdsp_fft16_run(fft_data[0], points, fft_table);
+				zdsp_vec_end(key);
+			}
+			zassert_equal(differences(fft_data[0], fft_data[1], 2U * points), 0,
+				      "fft16 back to back, round %u", round);
+		}
 	}
 }
 
 /* The transform of the kernel and of its model on every size the callers use: 8 points (the link app's
  * smallest receive FFT) to 4096 (the soft LoRa receiver at spreading factor 12), small values and full
- * scale ones. */
+ * scale ones, and on the P4 the 2 and 4 points that the kernel leaves to the model. The cycles of each
+ * size are printed too (a line each: the cost of a run varies with its size). */
 ZTEST(zdsp_kern, test_fft16)
 {
 	struct cost cost = {0};
+	char size_name[16];
 
-	for (uint32_t points = 8; points <= FFT_POINTS_MAX; points *= 2U) {
+	for (uint32_t points = IS_ENABLED(CONFIG_ZDSP_CAP_PIE_V2P1) ? 2U : 8U; points <= FFT_POINTS_MAX;
+	     points *= 2U) {
+		struct cost size_cost = {0};
+
 		zdsp_fft16_twiddles(fft_table, points);
 		for (int extremes = 0; extremes < 2; extremes++) {
 			uint32_t start;
@@ -845,15 +866,20 @@ ZTEST(zdsp_kern, test_fft16)
 			key = zdsp_vec_begin();
 			start = zsdr_cycles();
 			zdsp_fft16_run(fft_data[0], points, fft_table);
-			cost.kernel_cycles += zsdr_cycles() - start;
+			size_cost.kernel_cycles += zsdr_cycles() - start;
 			zdsp_vec_end(key);
 			start = zsdr_cycles();
 			zdsp_fft16_run_c(fft_data[1], points, fft_table);
-			cost.model_cycles += zsdr_cycles() - start;
-			cost.samples += points;
+			size_cost.model_cycles += zsdr_cycles() - start;
+			size_cost.samples += points;
 			zassert_equal(differences(fft_data[0], fft_data[1], 2U * points), 0,
 				      "fft16, %u points, extremes %d", points, extremes);
 		}
+		snprintk(size_name, sizeof(size_name), "fft16_%u", points);
+		report(size_name, &size_cost);
+		cost.kernel_cycles += size_cost.kernel_cycles;
+		cost.model_cycles += size_cost.model_cycles;
+		cost.samples += size_cost.samples;
 	}
 	report("fft16", &cost);
 }

@@ -13,6 +13,8 @@
 
 #include <zephyr/ztest.h>
 
+#include <zdsp/fft16.h>
+#include <zdsp/zdsp.h>
 #include <zsdr/zsdr_dsp.h>
 
 #include "zsdr_pfb_ref.h"
@@ -477,6 +479,55 @@ ZTEST(zsdr_pfbq, test_pie_vs_c)
 		printk("M %2u: %u quads, PIE and C equal\n", m, pca.total);
 		zassert_true(pca.total > 50U);
 	}
+}
+
+#define SHARE_POINTS 64U
+
+/*
+ * The PIE channelizer and a zdsp kernel (fft16, which clobbers the vector registers, the accumulator
+ * and a hardware loop) on one core: the transform runs between the pushes, and so does a push of 8
+ * to 15 pairs (a conversion of one vector turn, the straight-code case of the hardware loops).
+ */
+ZTEST(zsdr_pfbq, test_pie_with_zdsp_between)
+{
+	static int16_t fft_table[SHARE_POINTS], fft_data[2U * SHARE_POINTS], fft_ref[2U * SHARE_POINTS];
+	const uint16_t m = 40U;
+	uint32_t off = 0;
+
+	if (!zsdr_pfbq_pie()) {
+		ztest_test_skip();
+	}
+	test_rng_seed(77U);
+	for (uint32_t j = 0; j < 2U * SPAN_MAX; j++) {
+		items[j] = (int8_t)(test_rng_u32() >> 24);
+	}
+	zdsp_fft16_twiddles(fft_table, SHARE_POINTS);
+	setup_q(&pq, qmem, sizeof(qmem), m, 8, 1, 0, 32.0f);
+	setup_q(&pq2, fmem, sizeof(fmem), m, 8, 1, 0, 32.0f);
+	zassert_ok(zsdr_pfbq_kernels(&pq2, false));
+	memset(&pca, 0, sizeof(pca));
+	memset(&pcb, 0, sizeof(pcb));
+	for (unsigned int turn = 0; off < SPAN_MAX - 1000U; turn++) {
+		uint32_t pairs = turn % 3U == 0U ? 8U + test_rng_u32() % 8U : 1U + test_rng_u32() % 200U;
+		unsigned int key;
+
+		for (uint32_t j = 0; j < 2U * SHARE_POINTS; j++) {
+			fft_data[j] = (int16_t)(test_rng_u32() >> 16);
+		}
+		memcpy(fft_ref, fft_data, sizeof(fft_ref));
+		zdsp_fft16_run_c(fft_ref, SHARE_POINTS, fft_table);
+		key = zdsp_vec_begin();
+		zdsp_fft16_run(fft_data, SHARE_POINTS, fft_table);
+		zdsp_vec_end(key);
+		zassert_mem_equal(fft_data, fft_ref, sizeof(fft_ref), "transform %u", turn);
+		zassert_true(zsdr_pfbq_push(&pq, 7777777U + off, &items[2U * off], pairs, 0U, 0, 0,
+					    pc_quad, &pca) >= 0);
+		zassert_true(zsdr_pfbq_push(&pq2, 7777777U + off, &items[2U * off], pairs, 0U, 0, 0,
+					    pc_quad, &pcb) >= 0);
+		pc_compare(m);
+		off += pairs;
+	}
+	zassert_true(pca.total > 20U, "quads %u", pca.total);
 }
 
 /* ---- detector ---- */

@@ -12,6 +12,8 @@ project(zsdr_pfbq_unit)
 
 include(${CMAKE_CURRENT_LIST_DIR}/../../../lib/zsdr/zsdr_pfbq.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/../../common/zsdr_pfb_ref.cmake)
+# A zdsp kernel between the channelizer's pushes (test_pie_with_zdsp_between).
+zdsp_add(app MODULES core fft16)
 target_sources(app PRIVATE src/main.c)
 # The benchmark prints where the cycles go (zsdr_pfbq_prof[]).
 set_property(SOURCE ${CMAKE_CURRENT_LIST_DIR}/../../../lib/zsdr/src/zsdr_pfbq.c APPEND PROPERTY

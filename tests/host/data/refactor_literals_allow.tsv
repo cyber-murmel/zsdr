@@ -753,18 +753,21 @@ dc88fe7e	lib/gfsk	#include <zdsp/atan2.h>	the atan2 module (lib/dsp/atan2) repla
 dc88fe7e	lib/zsdr	#include <zdsp/cic.h>	The CIC3 core moves to lib/dsp/cic: the diag and receiver decimators include its header
 dc88fe7e	lib/zsdr	#include <zdsp/fs4.h>	The -fs/4 mixer moves to lib/dsp/fs4: its callers and the module sources include its header
 dc88fe7e	lib/dsp	#include <zdsp/fs4.h>	The -fs/4 mixer moves to lib/dsp/fs4: its callers and the module sources include its header
-dc88fe7e	lib/dsp	".word 0x80d007df\n\t"	The vector unit's enable of the P4 and S31 backends (core_p4pie.c, core_s31pie.c): CSR writes and the unit's cfg register as words, as zsdr_pfbq_pie.S and txs_pie.S do; not messages
-dc88fe7e	lib/dsp	".word 0x90d7805f"	The vector unit's enable of the P4 and S31 backends (core_p4pie.c, core_s31pie.c): CSR writes and the unit's cfg register as words, as zsdr_pfbq_pie.S and txs_pie.S do; not messages
-dc88fe7e	lib/dsp	".word 0x8080279b\n\t"	The vector unit's enable of the P4 and S31 backends (core_p4pie.c, core_s31pie.c): CSR writes and the unit's cfg register as words, as zsdr_pfbq_pie.S and txs_pie.S do; not messages
-dc88fe7e	lib/dsp	".word 0x9087a01b"	The vector unit's enable of the P4 and S31 backends (core_p4pie.c, core_s31pie.c): CSR writes and the unit's cfg register as words, as zsdr_pfbq_pie.S and txs_pie.S do; not messages
-dc88fe7e	lib/dsp	"csrwi 0x7f2, 1\n\t"	The vector unit's enable of the P4 and S31 backends (core_p4pie.c, core_s31pie.c): CSR writes and the unit's cfg register as words, as zsdr_pfbq_pie.S and txs_pie.S do; not messages
-dc88fe7e	lib/dsp	"csrwi 0x7f1, 1\n\t"	The vector unit's enable of the P4 and S31 backends (core_p4pie.c, core_s31pie.c): CSR writes and the unit's cfg register as words, as zsdr_pfbq_pie.S and txs_pie.S do; not messages
-dc88fe7e	lib/dsp	"ori %0, %0, 2\n\t"	The vector unit's enable of the P4 and S31 backends (core_p4pie.c, core_s31pie.c): CSR writes and the unit's cfg register as words, as zsdr_pfbq_pie.S and txs_pie.S do; not messages
-dc88fe7e	lib/dsp	"=r"	The vector unit's enable of the P4 and S31 backends (core_p4pie.c, core_s31pie.c): CSR writes and the unit's cfg register as words, as zsdr_pfbq_pie.S and txs_pie.S do; not messages
-dc88fe7e	lib/dsp	"memory"	The vector unit's enable of the P4 and S31 backends (core_p4pie.c, core_s31pie.c): CSR writes and the unit's cfg register as words, as zsdr_pfbq_pie.S and txs_pie.S do; not messages
-dc88fe7e	lib/dsp	"t6"	The vector unit's enable of the P4 and S31 backends (core_p4pie.c, core_s31pie.c): CSR writes and the unit's cfg register as words, as zsdr_pfbq_pie.S and txs_pie.S do; not messages
+dc88fe7e	lib/dsp	".word 0x80d007df\n\t"	The vector unit's enable of the P4 and S31 backends (core_p4pie.c, core_s31pie.c): CSR writes and the unit's cfg register as words, as txs_pie.S does; not messages
+dc88fe7e	lib/dsp	".word 0x90d7805f"	The vector unit's enable of the P4 and S31 backends (core_p4pie.c, core_s31pie.c): CSR writes and the unit's cfg register as words, as txs_pie.S does; not messages
+dc88fe7e	lib/dsp	".word 0x8080279b\n\t"	The vector unit's enable of the P4 and S31 backends (core_p4pie.c, core_s31pie.c): CSR writes and the unit's cfg register as words, as txs_pie.S does; not messages
+dc88fe7e	lib/dsp	".word 0x9087a01b"	The vector unit's enable of the P4 and S31 backends (core_p4pie.c, core_s31pie.c): CSR writes and the unit's cfg register as words, as txs_pie.S does; not messages
+dc88fe7e	lib/dsp	"csrwi 0x7f2, 1\n\t"	The vector unit's enable of the P4 and S31 backends (core_p4pie.c, core_s31pie.c): CSR writes and the unit's cfg register as words, as txs_pie.S does; not messages
+dc88fe7e	lib/dsp	"csrwi 0x7f1, 1\n\t"	The vector unit's enable of the P4 and S31 backends (core_p4pie.c, core_s31pie.c): CSR writes and the unit's cfg register as words, as txs_pie.S does; not messages
+dc88fe7e	lib/dsp	"ori %0, %0, 2\n\t"	The vector unit's enable of the P4 and S31 backends (core_p4pie.c, core_s31pie.c): CSR writes and the unit's cfg register as words, as txs_pie.S does; not messages
+dc88fe7e	lib/dsp	"=r"	The vector unit's enable of the P4 and S31 backends (core_p4pie.c, core_s31pie.c): CSR writes and the unit's cfg register as words, as txs_pie.S does; not messages
+dc88fe7e	lib/dsp	"memory"	The vector unit's enable of the P4 and S31 backends (core_p4pie.c, core_s31pie.c): CSR writes and the unit's cfg register as words, as txs_pie.S does; not messages
+dc88fe7e	lib/dsp	"t6"	The vector unit's enable of the P4 and S31 backends (core_p4pie.c, core_s31pie.c): CSR writes and the unit's cfg register as words, as txs_pie.S does; not messages
 dc88fe7e	lib/dsp	"the vector unit is another core's: pin the thread to it"	The assert of zdsp_vec_begin() under the CPU policy ZDSP_VEC_OFF_CORE_ASSERT (core_s31pie.c)
 dc88fe7e	include	#include <zdsp/zdsp_asm.h>	zdsp.h's wrappers of the CPU policy (ZDSP_VEC_WRAP) use the symbol name of zdsp_asm.h
 dc88fe7e	include	#include <zephyr/kernel.h>	zdsp_vec_usable() under ZDSP_VEC_OFF_CORE_FALLBACK_C reads arch_curr_cpu()
 dc88fe7e	include	#include <zsdr/zsdr_place.h>	zdsp.h's wrappers of the CPU policy (ZDSP_VEC_WRAP) place the public symbol (ZSDR_CODE)
 dc88fe7e	lib/dsp	"nvec %u: the 8 nvec products overflow the kernels' 40 bit accumulator"	The assert of the rs model on ZDSP_RS_NVEC_MAX (rs.c): the S3 and P4 kernels sum in a 40 bit accumulator; a new check, not a changed message
+dc88fe7e	lib/zsdr	#include <zdsp/zdsp.h>	zsdr_pfbq.c runs each PIE kernel step between zdsp_vec_begin() and zdsp_vec_end(), so that a zdsp kernel on its core cannot clobber the vector registers it holds
+dc88fe7e	apps/micropython	"the PIE thread must not move between cores, nor others onto its core"	The channelizer no longer owns the core's vector unit (its kernels run between zdsp_vec_begin() and zdsp_vec_end()), so the reason of the pin-only assert is reworded; a build message
+dc88fe7e	apps/micropython	"the channelizer thread stays on CPU 1 and the others stay off it (pin-only scheduling)"	The reworded reason of the pin-only assert (the thread stays on CPU 1 away from MicroPython, the link and USB); a build message

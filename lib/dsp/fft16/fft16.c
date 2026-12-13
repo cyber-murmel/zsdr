@@ -1,8 +1,8 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * The 16 bit FFT of fft16_s3pie.c (esp-dsp's dsps_fft2r_sc16_aes3_) in C, bit for bit, and the twiddle
- * table every caller uses. Always built: the
+ * The 16 bit FFT of fft16_s3pie.c (esp-dsp's dsps_fft2r_sc16_aes3_) and of fft16_p4pie.S in C, bit for
+ * bit, and the twiddle table every caller uses. Always built: the
  * public run aliases the kernel's model when the build has no kernel, and tests/bench/zdsp_kern compares
  * both on the board. Change the kernel and its model together.
  */
