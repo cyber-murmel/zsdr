@@ -656,22 +656,69 @@ ZTEST(zsdr_web_ring, test_rt_zero_window_and_probe)
 	zassert_equal(sent[0].kind, RT_TX_PROBE);
 	zassert_equal(sent[0].seq, 999U, "una - 1");
 	zassert_equal(sent[0].len, 0);
-	/* backoff: 400, 800, ..., up to 60 s */
+	/* backoff: 400, 800, ... while the window stays shut for less than RT_ZERO_WINDOW_MS */
 	uint32_t t = RT_RTO_INIT_MS, step = 2U * RT_RTO_INIT_MS;
 
-	for (unsigned int i = 0; i < 12; i++) {
+	for (unsigned int i = 0; i < 4; i++) {
 		zassert_equal(drain(t + step - 1U), 0U);
 		t += step;
 		zassert_equal(drain(t), 1U, "probe %u", i);
-		step = step * 2U > RT_PERSIST_MAX_MS ? RT_PERSIST_MAX_MS : step * 2U;
+		step *= 2U;
 	}
-	zassert_equal(step, RT_PERSIST_MAX_MS);
+	zassert_true(t < RT_ZERO_WINDOW_MS);
 	/* the peer opens the window with a probe answer: ack == una, a new window */
 	zassert_equal(rt_ack_in(&rt, &(struct rt_ack){.seq = 5000, .ack = 1000, .win = 65535, .flags = 0x10}, t),
 		      RT_ACK_WINDOW);
 	zassert_equal(drain(t), 2U);
 	zassert_equal(sent[0].kind, RT_TX_NEW);
 	/* no probe afterwards */
+	zassert_false(rt.persist_armed);
+}
+
+ZTEST(zsdr_web_ring, test_rt_zero_window_for_10s_aborts_a_frozen_reader)
+{
+	rt_setup(1000, 0, false);
+	feed(2);
+	zassert_equal(drain(0), 0U);
+	/* the peer lives (its probe answers keep coming, not modelled: they change nothing), the window stays shut */
+	for (uint32_t t = 0; t < RT_ZERO_WINDOW_MS; t += 100U) {
+		drain(t);
+		zassert_false(rt.aborted, "aborted at %u ms", t);
+	}
+	zassert_equal(drain(RT_ZERO_WINDOW_MS), 1U);
+	zassert_equal(sent[0].kind, RT_TX_ABORT);
+	zassert_true(rt.aborted);
+	zassert_true(rt.abort_zero_window, "the log names the shut window");
+	zassert_equal(rt.st.aborts, 1U);
+}
+
+ZTEST(zsdr_web_ring, test_rt_zero_window_wake_ends_on_the_limit_not_on_a_later_probe)
+{
+	uint32_t t = 0;
+
+	rt_setup(1000, 0, false);
+	feed(2);
+	zassert_equal(drain(0), 0U);
+	/* the probes at 0.2 s, 0.6 s ... 6.2 s, the next one would be at 12.6 s: the sender wakes at 10 s */
+	for (unsigned int guard = 0; guard < 20U && !rt.aborted; guard++) {
+		t += rt_wait_ms(&rt, t);
+		drain(t);
+	}
+	zassert_true(rt.aborted);
+	zassert_equal(t, RT_ZERO_WINDOW_MS);
+}
+
+ZTEST(zsdr_web_ring, test_rt_zero_window_reopened_in_time_keeps_the_peer)
+{
+	rt_setup(1000, 0, false);
+	feed(2);
+	zassert_equal(drain(0), 0U);
+	zassert_equal(drain(RT_ZERO_WINDOW_MS - 1U) , 1U, "a probe, no abort");
+	/* the reader resumed just before the limit: the window opens and the data go */
+	zassert_equal(rt_ack_in(&rt, &(struct rt_ack){.seq = 5000, .ack = 1000, .win = 65535, .flags = 0x10},
+				RT_ZERO_WINDOW_MS - 1U), RT_ACK_WINDOW);
+	zassert_equal(drain(RT_ZERO_WINDOW_MS - 1U), 2U);
+	zassert_false(rt.aborted);
 	zassert_false(rt.persist_armed);
 }
 
@@ -1131,6 +1178,7 @@ ZTEST(zsdr_web_ring, test_rt_abort_by_stall_rule)
 	zassert_equal(t, 11000U);
 	zassert_equal(rt.rto_count, 7U, "the count rule did not fire");
 	zassert_true(rt.aborted);
+	zassert_false(rt.abort_zero_window, "the RTO rule, not the shut window");
 	zassert_equal(rt.st.aborts, 1U);
 	/* nothing more after the abort */
 	zassert_equal(drain(t + 100000U), 0U);
@@ -1339,7 +1387,7 @@ ZTEST(zsdr_web_ring, test_rt_data_ack_with_payload_counts_no_dupack)
 	rt_setup(1000, 65535, false);
 	feed(4);
 	drain(0);
-	for (unsigned int i = 0; i < 5; i++) {
+	for (unsigned int i = 0; i < 4; i++) {
 		struct rt_ack k = ack(1000, 65535, 5000 + 100U * i);
 
 		k.len = 100; /* a segment with data: the stack's fallback path */

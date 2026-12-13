@@ -30,6 +30,8 @@ The build scenario is `sample.zsdr.multiapp.web` (build only), and its release i
 2. Plug the stick into J4 and the board into the network. The board logs its address on the UART.
 3. Open `http://<address>/`. It lists the apps with their state, an Open button and, while an app runs, a Stop button.
 
+While a browser holds the stream of `zsdr_web`, `/apps` reports the app as `in_use`. Stopping it, or starting the other app, is answered with 409 unless `force` is set. The client lets go by closing the page or by a new connection, which replaces it. A frozen client that stopped reading is dropped after 10 s with data waiting ([details](../../dev/zsdr-web.md#control)).
+
 The page belongs in `www/zsdr-web/` on the stick. Without a stick the server looks in `/FLASH:/www`.
 
 ## URLs

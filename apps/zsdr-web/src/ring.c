@@ -745,7 +745,12 @@ static ALWAYS_INLINE void build_burst(struct dwmac_tx_frame *frames, unsigned in
 			break;
 		}
 		if (plan.kind == RT_TX_ABORT) {
-			LOG_WRN("peer gone: abort");
+			if (rt.abort_zero_window) {
+				LOG_WRN("peer gone: its window stayed shut for %u s with data waiting, abort",
+					RT_ZERO_WINDOW_MS / 1000U);
+			} else {
+				LOG_WRN("peer gone: abort");
+			}
 			thread_aborted = true;
 			abort_lost_race = net_tcp_ext_abort(conn, -ETIMEDOUT) == -ENOENT;
 			atomic_set(&stop, 1);

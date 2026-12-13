@@ -181,6 +181,7 @@ unsigned int rs_free_count(const struct rs_pool *pool);
 #define RT_PERSIST_MAX_MS 60000U
 #define RT_MAX_RTOS     8U
 #define RT_STALL_MS     10000U
+#define RT_ZERO_WINDOW_MS RT_STALL_MS /* data wait and the window stays shut: the reader is frozen */
 
 /** The ACK of the peer as the stack's hook shows it (struct net_tcp_ext_ack of tcp_ext_tx.h, the same fields). */
 struct rt_ack {
@@ -257,8 +258,10 @@ struct rt {
 	bool rto_armed;
 	bool persist_armed;
 	bool aborted;
+	bool abort_zero_window; /* the abort was the shut window (RT_ZERO_WINDOW_MS), not the RTOs: for the log line */
 	struct rt_stats st;
 	uint32_t persist_at, persist_ms;
+	uint32_t persist_since; /* when the window shut with data waiting (persist_armed) */
 	struct rt_seg seg[RT_MAX_INFLIGHT];
 };
 

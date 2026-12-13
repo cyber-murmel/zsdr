@@ -696,8 +696,21 @@ static ALWAYS_INLINE void poll_persist(struct rt *sender, uint32_t now_ms, struc
 {
 	if (!sender->persist_armed) {
 		sender->persist_armed = true;
+		sender->persist_since = now_ms;
 		sender->persist_ms = sender->rto;
 		sender->persist_at = now_ms + sender->persist_ms;
+		return;
+	}
+	/*
+	 * A peer that answers the probes but keeps the window shut (a frozen or stopped reader: its kernel still
+	 * acknowledges) is no RTO case. The same 10 s as the RTO rule: a reader paused for a few seconds is kept (its
+	 * window reopens and ends the wait), a stalled WiFi link is judged the same way as without a window.
+	 */
+	if (elapsed_ms(now_ms, sender->persist_since) >= RT_ZERO_WINDOW_MS) {
+		sender->aborted = true;
+		sender->abort_zero_window = true;
+		sender->st.aborts++;
+		out->kind = RT_TX_ABORT;
 		return;
 	}
 	if (sdiff(now_ms, sender->persist_at) < 0) {
@@ -764,7 +777,10 @@ uint32_t rt_wait_ms(const struct rt *sender, uint32_t now_ms)
 		wait_ms = delta_ms > 0 ? (uint32_t)delta_ms : 0U;
 	}
 	if (sender->persist_armed) {
-		const int32_t delta_ms = sdiff(sender->persist_at, now_ms);
+		/* the next probe, or the end of RT_ZERO_WINDOW_MS when that comes first (a probe at 6.2 s, the next at 12.6 s) */
+		const int32_t probe_ms = sdiff(sender->persist_at, now_ms);
+		const int32_t abort_ms = sdiff(sender->persist_since + RT_ZERO_WINDOW_MS, now_ms);
+		const int32_t delta_ms = probe_ms < abort_ms ? probe_ms : abort_ms;
 		const uint32_t persist_wait_ms = delta_ms > 0 ? (uint32_t)delta_ms : 0U;
 
 		if (persist_wait_ms < wait_ms) {
