@@ -101,7 +101,14 @@ WRAPPER = re.compile(r"^[ \t]*#[ \t]*define[ \t]+(?P<name>\w+)(?:\((?P<params>[^
 COMMENT = re.compile(r"/\*.*?\*/|//[^\n]*", re.S)
 DEFINE_LINE = re.compile(r"^[ \t]*#[ \t]*define\b.*?(?<!\\)$", re.M | re.S)
 FILE_Q = re.compile(r"^[ \t]*#[ \t]*define[ \t]+ZSDR_PLACE_FILE[ \t]+(\w+)", re.M)
-CLONE = r"(?:[.$](?:constprop|isra|part|cold|lto_priv|localalias)(?:[.$]\d+)?)*"
+CLONE_SUFFIX = re.compile(r"(?:[.$](?:constprop|isra|part|cold|lto_priv|localalias)(?:[.$]\d+)?)+$")
+
+
+def strip_clone(name):
+    """The name without GCC's clone suffixes (.constprop.0, .isra.0, .part.0, .cold, $constprop$0, ...)."""
+    return CLONE_SUFFIX.sub("", name)
+
+
 EXT_TARGET = re.compile(r"CMakeFiles/(\w+)_ext_llext_lib\.dir/")
 # An extension's input sections (multiapp's ext.h and module scripts) and where they load.
 OBJ_REGIONS = [
@@ -258,7 +265,7 @@ def symbols_of(path, kinds=("STT_FUNC", "STT_OBJECT")):
                          names.get(sym["st_shndx"], "")))
     by_name = {}
     for s in syms:
-        base = re.sub(CLONE + "$", "", s[0])
+        base = strip_clone(s[0])
         base = re.sub(r"[.$]\d+$", "", base)
         by_name.setdefault(base, []).append(s)
     return by_name
@@ -596,7 +603,7 @@ def untagged(elf_path, cc_path, tags, threshold):
             ours.add(f"{archive}({out.name})")
     tagged = {base for t in tags for base in [t["name"]] + [x[0] for x in t["symbols"]]}
     tagged |= {f"_k_mem_slab_buf_{t['name']}" for t in tags}
-    tagged |= {re.sub(CLONE + "$", "", n) for n in tagged}
+    tagged |= {strip_clone(n) for n in tagged}
     with open(elf_path, "rb") as f:
         elf = ELFFile(f)
         osecs = sorted((s["sh_addr"], s["sh_addr"] + s["sh_size"], s.name)
@@ -620,7 +627,7 @@ def untagged(elf_path, cc_path, tags, threshold):
         lo = bisect.bisect_left(starts, addr)
         hi = bisect.bisect_left(starts, addr + size)
         names = sorted({n for _, n in syms[lo:hi]})
-        bases = {re.sub(r"[.$]\d+$", "", re.sub(CLONE + "$", "", n)) for n in names}
+        bases = {re.sub(r"[.$]\d+$", "", strip_clone(n)) for n in names}
         if not names or bases & tagged or len(names) > 8 or name in (".rodata", ".data", ".bss"):
             continue  # a table of many objects, or a file's unnamed constants: not one item
         sec = next((n for a, b, n in osecs if a <= addr < b), "?")

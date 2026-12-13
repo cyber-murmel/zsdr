@@ -26,8 +26,10 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import place_report  # noqa: E402
+
 FUNCTION_HEAD = re.compile(r"^[0-9a-fA-F]+ <([^>]+)>:\s*$")
-CLONE_SUFFIX = re.compile(r"(?:[.$](?:constprop|isra|part|cold|lto_priv|localalias)(?:[.$]\d+)?)+$")
 HEX_ONLY = re.compile(r"^[0-9a-fA-F ]*$")
 
 
@@ -59,7 +61,7 @@ def parse_objdump(text):
 
 def base_name(name):
     """The name without GCC clone suffixes (.constprop.0, .isra.0, .part.0, .cold, $constprop$0, ...)."""
-    return CLONE_SUFFIX.sub("", name) or name
+    return place_report.strip_clone(name) or name
 
 
 def compare(base, branch):

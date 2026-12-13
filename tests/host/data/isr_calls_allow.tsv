@@ -1,0 +1,20 @@
+# Exceptions to the flash call check of scripts/place/isr_calls.py (doc/dev/code-style.md), checked by
+# tests/host/test_isr_calls.py and, for the converted apps, by the build. Columns, tab separated: root, caller,
+# callee, reason. The entry covers the edge as reached from that root only. An entry whose root is in the image but
+# that no path from the root reaches fails. Each entry is a debt or a deliberate exception.
+#
+# ring_isr is the DMA ring interrupt of lib/zsdr/src/zsdr_diag16.c; its helpers prod_get() and prod_set() are plain
+# static inline functions, which the compiler may clone out of line, into the flash (a cache miss, no crash).
+ring_isr	ring_isr	prod_get	Debt: a static inline of zsdr_diag16.c the compiler cloned into the flash; fix: ALWAYS_INLINE
+ring_isr	ring_isr	prod_set	Debt: the same, prod_set()
+#
+# rx_batch and ring_isr wake a thread with k_sem_give(). The woken thread waits with a timeout (the sender on
+# `wake`), so the give aborts that timeout and reprograms the system timer (z_try_abort_timeout,
+# sys_clock_set_timeout, timer_core_arm), which takes the esp_timer lock. The HAL links the lock and unlock
+# (esp_timer_impl_common.c) into the flash: this flash call remains, made whenever the woken thread waits with a
+# timeout. Fix: place the two (132 bytes) in IRAM; the S31 image has no room (TCM full to the byte), 128 bytes must
+# be freed first.
+rx_batch	timer_core_arm	esp_timer_private_lock	Flash call that remains: the timer lock, see above
+rx_batch	timer_core_arm	esp_timer_private_unlock	Flash call that remains: the timer unlock, see above
+ring_isr	timer_core_arm	esp_timer_private_lock	Flash call that remains: the timer lock, see above
+ring_isr	timer_core_arm	esp_timer_private_unlock	Flash call that remains: the timer unlock, see above

@@ -56,6 +56,24 @@ if(ZSDR_PLACE_REPORT)
   endif()
 endif()
 
+# The converted apps (isr_calls_converted.txt) fail their build on a call from their code in IRAM into the flash, across
+# files and through the kernel (scripts/place/isr_calls.py, tests/host/data/isr_calls_allow.tsv).
+file(STRINGS ${zsdr_place_dir}/isr_calls_converted.txt zsdr_isr_calls_converted REGEX "^[^#]")
+# APPLICATION_CONFIG_DIR is the app's own directory also when a test builds the app from its own (tests/regression)
+get_filename_component(zsdr_isr_calls_app ${APPLICATION_CONFIG_DIR} NAME)
+if(zsdr_isr_calls_app IN_LIST zsdr_isr_calls_converted)
+  set(zsdr_isr_calls_cmd ${PYTHON_EXECUTABLE}
+    ${CMAKE_CURRENT_LIST_DIR}/../../scripts/place/isr_calls.py
+    ${ZEPHYR_BINARY_DIR}/${CONFIG_KERNEL_BIN_NAME}.elf
+    --objdump ${CMAKE_OBJDUMP} --sources ${CMAKE_BINARY_DIR}/compile_commands.json)
+  if(DEFINED logical_target_for_zephyr_elf)
+    add_custom_target(zsdr_isr_calls ALL COMMAND ${zsdr_isr_calls_cmd})
+    add_dependencies(zsdr_isr_calls ${logical_target_for_zephyr_elf})
+  else()
+    set_property(GLOBAL APPEND PROPERTY extra_post_build_commands COMMAND ${zsdr_isr_calls_cmd})
+  endif()
+endif()
+
 # The hot flash block (hot_text.cmake).
 include(${CMAKE_CURRENT_LIST_DIR}/hot_text.cmake)
 if(CONFIG_ZSDR_HOT_TEXT)

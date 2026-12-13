@@ -58,7 +58,7 @@ def map_sections(text, lo=FLASH_TEXT[0], hi=FLASH_TEXT[1]):
 
 def base_name(name):
     """A function's name without GCC's clone suffixes (foo$constprop$0, foo.part.0)."""
-    return re.split(r"[$.]", name, maxsplit=1)[0]
+    return place_report.strip_clone(name)
 
 
 def literal_sizes(secs):

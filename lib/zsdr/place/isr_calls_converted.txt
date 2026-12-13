@@ -1,0 +1,3 @@
+# The apps whose code in IRAM may call no flash (scripts/place/isr_calls.py): directory names, a list that only
+# grows.
+zsdr-web
