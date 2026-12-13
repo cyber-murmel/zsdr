@@ -38,8 +38,8 @@ extern struct k_mutex stream_tx_lock;
 /** Set by the control path after a change: a context is due. */
 extern atomic_t stream_ctx_req;
 
-/** The context packet for `st` into `words`: their number, or an error. */
-int stream_context(const struct radio_state *st, bool changed, uint8_t *count, uint32_t *words, size_t nwords);
+/** The context packet for `state` into `words`: their number, or an error. */
+int stream_context(const struct radio_state *state, bool changed, uint8_t *count, uint32_t *words, size_t nwords);
 
 /* the connection's side */
 

@@ -212,12 +212,12 @@ void stream_run_end(void)
 	atomic_set(&in_run, 0);
 }
 
-static int send_msg(const void *data, size_t len, enum websocket_opcode op)
+static int send_msg(const void *data, size_t len, enum websocket_opcode opcode)
 {
 	int ret;
 
 	k_mutex_lock(&stream_tx_lock, K_FOREVER);
-	ret = websocket_send_msg(sock, data, len, op, false, true, SEND_MS);
+	ret = websocket_send_msg(sock, data, len, opcode, false, true, SEND_MS);
 	k_mutex_unlock(&stream_tx_lock);
 	return ret;
 }
@@ -227,106 +227,128 @@ static void recycle(uint8_t idx)
 	(void)k_msgq_put(&free_q, &idx, K_NO_WAIT);
 }
 
-int stream_context(const struct radio_state *st, bool changed, uint8_t *count, uint32_t *words, size_t nwords)
+int stream_context(const struct radio_state *state, bool changed, uint8_t *count, uint32_t *words, size_t nwords)
 {
 	struct vrt_clock clk;
-	int n;
+	int word_count;
 
-	vrt_clock_seek(&clk, st->rate_sps, radio_boot_index(st->rate_sps));
-	n = vrt_cmd_context(words, nwords, STREAM_ID, st->rate_sps, st->freq_hz, st->gain, (uint8_t)st->gen,
-			    clk.sec, vrt_clock_ps(&clk), changed, *count & 0xfU);
-	if (n < 0) {
-		LOG_ERR("context: %d", n);
-		return n;
+	vrt_clock_seek(&clk, state->rate_sps, radio_boot_index(state->rate_sps));
+	word_count = vrt_cmd_context(words, nwords, STREAM_ID, state->rate_sps, state->freq_hz, state->gain,
+				     (uint8_t)state->gen, clk.sec, vrt_clock_ps(&clk), changed, *count & 0xfU);
+	if (word_count < 0) {
+		LOG_ERR("context: %d", word_count);
+		return word_count;
 	}
 	*count = (*count + 1U) & 0xfU;
-	return n;
+	return word_count;
 }
 
-static int send_context(const struct radio_state *st, bool changed, uint8_t *count)
+static int send_context(const struct radio_state *state, bool changed, uint8_t *count)
 {
 	static uint32_t words[CTX_WORDS];
-	int n = stream_context(st, changed, count, words, CTX_WORDS);
+	int word_count = stream_context(state, changed, count, words, CTX_WORDS);
 
-	if (n < 0) {
-		return n;
+	if (word_count < 0) {
+		return word_count;
 	}
-	return send_msg(words, (size_t)n * 4U, WEBSOCKET_OPCODE_DATA_BINARY);
+	return send_msg(words, (size_t)word_count * 4U, WEBSOCKET_OPCODE_DATA_BINARY);
+}
+
+/* what the sender thread remembers between two rounds */
+struct sender_state {
+	uint8_t count;       /* the context packet counter */
+	uint8_t last_epoch;  /* the settings generation of the last context */
+	bool ctx_valid;      /* a context went out on this connection */
+	int64_t last_ctx_ms; /* uptime of the last context */
+	uint32_t last_seq;   /* the sequence number of the last message handled */
+	bool have_seq;       /* last_seq is set */
+};
+
+/* the caller holds stream_tx_lock: the context goes out when the settings changed, was asked for or is a period old */
+static int send_context_if_due(struct sender_state *sender, const struct radio_state *state, int64_t now_ms)
+{
+	bool changed = !sender->ctx_valid || (uint8_t)state->gen != sender->last_epoch;
+	int ret;
+
+	if (!changed && !atomic_cas(&stream_ctx_req, 1, 0) && now_ms - sender->last_ctx_ms < CTX_PERIOD_MS) {
+		return 0;
+	}
+	ret = send_context(state, changed, &sender->count);
+	if (ret < 0) {
+		return ret;
+	}
+	sender->ctx_valid = true;
+	sender->last_epoch = (uint8_t)state->gen;
+	sender->last_ctx_ms = now_ms;
+	return 0;
+}
+
+/* sends the message of buffer idx, marks a gap in the sequence, counts a slow send, gives the buffer back */
+static int send_ready_message(struct sender_state *sender, uint8_t idx)
+{
+	int64_t started_ms = k_uptime_get();
+	int64_t took_ms;
+	int ret;
+
+	if (sender->have_seq && meta[idx].seq != sender->last_seq + 1U) {
+		ws_pack_mark_loss(bufs[idx]);
+	}
+	sender->last_seq = meta[idx].seq;
+	sender->have_seq = true;
+	ret = send_msg(bufs[idx], meta[idx].len, WEBSOCKET_OPCODE_DATA_BINARY);
+	took_ms = k_uptime_get() - started_ms;
+	if (took_ms >= 20) {
+		slow++;
+		slow_max = MAX(slow_max, (uint32_t)took_ms);
+	}
+	recycle(idx);
+	return ret;
 }
 
 static void sender_entry(void *p1, void *p2, void *p3)
 {
-	uint8_t count = 0U;
-	uint8_t last_epoch = 0U;
-	bool ctx_valid = false;
-	int64_t last_ctx = 0;
-	uint32_t last_seq = 0U;
-	bool have_seq = false;
+	struct sender_state sender = {0};
 
 	ARG_UNUSED(p1);
 	ARG_UNUSED(p2);
 	ARG_UNUSED(p3);
 	while (atomic_get(&stop_req) == 0) {
-		struct radio_state st;
+		struct radio_state state;
 		uint8_t idx = 0U;
 		bool have = k_msgq_get(&ready_q, &idx, K_MSEC(POLL_MS)) == 0;
-		int64_t now = k_uptime_get();
-		bool changed;
+		int64_t now_ms = k_uptime_get();
 		int ret;
 
 		/* one snapshot for the check and the context: data of settings that are gone is not sent */
 		k_mutex_lock(&stream_tx_lock, K_FOREVER); /* the settings and the context under one lock, see control() */
-		radio_get(&st);
-		if (have && meta[idx].gen != st.gen) {
+		radio_get(&state);
+		if (have && meta[idx].gen != state.gen) {
 			k_mutex_unlock(&stream_tx_lock);
-			last_seq = meta[idx].seq;
-			have_seq = true;
+			sender.last_seq = meta[idx].seq;
+			sender.have_seq = true;
 			recycle(idx);
 			continue;
 		}
-		changed = !ctx_valid || (uint8_t)st.gen != last_epoch;
-		if (changed || atomic_cas(&stream_ctx_req, 1, 0) || now - last_ctx >= CTX_PERIOD_MS) {
-			ret = send_context(&st, changed, &count);
-			if (ret < 0) {
-				k_mutex_unlock(&stream_tx_lock);
-				if (have) {
-					recycle(idx);
-				}
-				break;
-			}
-			ctx_valid = true;
-			last_epoch = (uint8_t)st.gen;
-			last_ctx = now;
-		}
+		ret = send_context_if_due(&sender, &state, now_ms);
 		k_mutex_unlock(&stream_tx_lock);
-		if (have) {
-			int64_t t0 = k_uptime_get();
-
-			if (have_seq && meta[idx].seq != last_seq + 1U) {
-				ws_pack_mark_loss(bufs[idx]);
+		if (ret < 0) {
+			if (have) {
+				recycle(idx);
 			}
-			last_seq = meta[idx].seq;
-			have_seq = true;
-			ret = send_msg(bufs[idx], meta[idx].len, WEBSOCKET_OPCODE_DATA_BINARY);
-			t0 = k_uptime_get() - t0;
-			if (t0 >= 20) {
-				slow++;
-				slow_max = MAX(slow_max, (uint32_t)t0);
-			}
-			recycle(idx);
-			if (ret < 0) {
-				break;
-			}
+			break;
+		}
+		if (have && send_ready_message(&sender, idx) < 0) {
+			break;
 		}
 	}
 	/* a send failed or the connection is over: the receiver notices through the socket, or has asked */
 	atomic_set(&stop_req, 1);
 }
 
-static void reply(int n, char *buf)
+static void reply(int length_bytes, char *buf)
 {
-	if (n > 0) {
-		(void)send_msg(buf, (size_t)n, WEBSOCKET_OPCODE_DATA_TEXT);
+	if (length_bytes > 0) {
+		(void)send_msg(buf, (size_t)length_bytes, WEBSOCKET_OPCODE_DATA_TEXT);
 	}
 }
 
@@ -466,7 +488,7 @@ static bool serve_client(int ws_fd)
 	atomic_set(&stream_ctx_req, 1);
 	/* the pool is reset by an attach: not while the producer is inside a run */
 	if (atomic_get(&in_run) == 0 && ring_attach(ws_fd) == 0) {
-		sender_gone = true; /* the ring'ws_fd thread sends */
+		sender_gone = true; /* the ring's thread sends */
 		ringed = true;
 		LOG_INF("client connected, ring sender");
 	} else {
@@ -504,7 +526,7 @@ static bool serve_client(int ws_fd)
 	}
 	atomic_set(&stop_req, 1);
 	(void)radio_set_on(false);
-	/* the sender'ws_fd send is bounded by SEND_MS; wait for it, never leave it running into the next connection */
+	/* the sender's send is bounded by SEND_MS; wait for it, never leave it running into the next connection */
 	for (int tries = 0; tries < 5 && !sender_gone; tries++) {
 		sender_gone = k_thread_join(&send_thread, K_SECONDS(SEND_MS / 1000 + 2)) == 0;
 	}
