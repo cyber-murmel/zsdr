@@ -25,7 +25,7 @@ qt_add_qml_module(zsdr_qt
         src/board_control.cpp src/board_control.h src/controls_model.cpp src/controls_model.h
         src/hash_state.cpp src/hash_state.h src/frequency_axis.cpp src/frequency_axis.h
         src/band_overlay.cpp src/band_overlay.h src/load_meter.cpp src/load_meter.h
-        src/status_fields.cpp src/status_fields.h
+        src/status_fields.cpp src/status_fields.h src/perf_warning.cpp src/perf_warning.h
 )
 qt_add_shaders(zsdr_qt "zsdr_shaders"
     PREFIX "/zsdr"

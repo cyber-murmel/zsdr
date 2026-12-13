@@ -282,6 +282,7 @@ void Bridge::onStats(const QVariantMap &message)
     m_last_stats = message;
     m_main_load = m_load.take();
     publishMainLoad();
+    updatePerfWarning();
     refreshStatusFields();
     noteContext(message.value("stats").toMap());
     emit statsReceived(message);
@@ -315,6 +316,21 @@ void Bridge::refreshStatusFields()
     m_status_fields = StatusFields::build(m_connection, m_last_stats, m_main_load);
     hook().set("qt_status_fields", StatusFields::texts(m_status_fields).join("|").toStdString());
     emit statusFieldsChanged();
+}
+
+void Bridge::updatePerfWarning()
+{
+    const double now_ms = m_load.nowMs();
+    const PerfWarning::Settings settings{m_controls.fftSize(), m_controls.rowsPerS(),
+                                         m_controls.isRunning() && !m_paused};
+    const QString before = m_perf.text();
+    m_perf.note(settings, (now_ms - m_last_stats_ms) / 1e3, int(m_drawn_rows - m_drawn_at_last_stats),
+                m_main_load.value("frame_mean_ms").toDouble());
+    m_last_stats_ms = now_ms;
+    m_drawn_at_last_stats = m_drawn_rows;
+    hook().set("qt_perf_warning", m_perf.text().toStdString());
+    if (m_perf.text() != before)
+        emit perfWarningChanged();
 }
 
 // window.zsdr.load.main of the JS page: timer lateness, frame interval and draw time, one report per stats message.

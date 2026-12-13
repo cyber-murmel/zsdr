@@ -13,10 +13,10 @@ find_package(Qt6 REQUIRED COMPONENTS Core Qml Test)
 enable_testing()
 
 set(SRC ${CMAKE_CURRENT_SOURCE_DIR}/../src)
-foreach(name board_control controls_model hash_state frequency_axis band_overlay load_meter status_fields)
+foreach(name board_control controls_model hash_state frequency_axis band_overlay load_meter status_fields perf_warning)
     add_executable(tst_${name} tst_${name}.cpp ${SRC}/board_control.cpp ${SRC}/controls_model.cpp
         ${SRC}/hash_state.cpp ${SRC}/colormaps.cpp ${SRC}/frequency_axis.cpp ${SRC}/band_overlay.cpp
-        ${SRC}/load_meter.cpp ${SRC}/status_fields.cpp)
+        ${SRC}/load_meter.cpp ${SRC}/status_fields.cpp ${SRC}/perf_warning.cpp)
     target_include_directories(tst_${name} PRIVATE ${SRC})
     target_link_libraries(tst_${name} PRIVATE Qt6::Core Qt6::Qml Qt6::Test)
     add_test(NAME ${name} COMMAND tst_${name})

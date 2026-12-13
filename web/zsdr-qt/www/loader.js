@@ -23,7 +23,7 @@ const hook = { ready: false, stats: null, info: null, bins: 0, batches: 0, rows:
   qt_status_fields: "", qt_band_tip: "",
   get qt_failed() { return qt_failed; },   // the Qt app did not load: show_load_failure() ran
   get qt_pending() { return pending.length; },   // messages that wait for the Qt app
-  qt_rows: 0, qt_drawn_rows: 0, qt_bins: 0, qt_peak_bin: -1, qt_copy_ms: 0, qt_rows_dropped: 0,
+  qt_perf_warning: "", qt_rows: 0, qt_drawn_rows: 0, qt_bins: 0, qt_peak_bin: -1, qt_copy_ms: 0, qt_rows_dropped: 0,
   set_analysis_delay_ms: (delay_ms) => dsp_worker.postMessage({ cmd: "delay", delay_ms }),
   set_rx_limit_bytes: (bytes) => rx_worker.postMessage({ cmd: "limit", bytes }),
   stall_worker_ms: (stall_ms) => dsp_worker.postMessage({ cmd: "stall", stall_ms }),

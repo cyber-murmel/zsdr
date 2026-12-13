@@ -11,6 +11,15 @@ Item {
     Flow {
         width: parent.width
         spacing: 0   // the fields carry their own right padding: a Flow has one spacing for both directions
+        Text {
+            objectName: "perfWarning"
+            visible: text !== ""
+            text: Bridge.perfWarning
+            color: "#ff6666"
+            font.pixelSize: 12
+            font.family: "monospace"
+            rightPadding: 14
+        }
         Repeater {
             model: Bridge.statusFields
             Text {

@@ -20,6 +20,7 @@ private slots:
     void unknownColormapAndGarbageAreIgnored();
     void numbersAreWrittenWithoutExponent();
     void limitsMatchTheValidTableOfControlsJs();
+    void everyFftSizeCombinesWithEveryRowsPerSecond();
 };
 
 void TstHashState::emptyHashGivesTheDefaults()
@@ -160,6 +161,20 @@ void TstHashState::limitsMatchTheValidTableOfControlsJs()
     QVERIFY(!DisplayLimits::isWindow(-1));
     QVERIFY(DisplayLimits::isRowsPerS(1) && DisplayLimits::isRowsPerS(240) && !DisplayLimits::isRowsPerS(241));
     QVERIFY(DisplayLimits::isReduction("max") && DisplayLimits::isReduction("mean") && !DisplayLimits::isReduction(""));
+}
+
+void TstHashState::everyFftSizeCombinesWithEveryRowsPerSecond()
+{
+    for (int fft : {256, 512, 1024, 2048, 4096, 8192}) {
+        for (int rows = 1; rows <= DisplayLimits::MAX_ROWS_PER_S; rows++) {
+            HashSettings settings;
+            settings.fft_size = fft;
+            settings.rows_per_s = rows;
+            const HashSettings back = HashSettings::parse(settings.format());
+            QCOMPARE(back.fft_size, fft);
+            QCOMPARE(back.rows_per_s, rows);
+        }
+    }
 }
 
 QTEST_APPLESS_MAIN(TstHashState)

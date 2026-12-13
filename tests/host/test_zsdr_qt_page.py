@@ -921,3 +921,30 @@ def test_the_hash_is_written_once_per_event_and_a_refused_write_does_not_kill_th
         assert errors == []
     finally:
         page.close()
+
+
+PERF_FFT = 8192
+PERF_ROWS_PER_S = 240
+PERF_WARNING_TIMEOUT_MS = 40000
+PERF_WARNING_TEXT = re.compile(rf"^{PERF_ROWS_PER_S} rows/s set, \d+ (drawn|frames/s drawn): lower FFT size or Rows/s$")
+
+
+def test_a_rate_the_machine_cannot_draw_warns_and_lowering_the_fft_clears_it(mock_url, open_page):
+    """FFT 8192 at 240 rows/s: the page draws fewer frames than the 60 a row rate that high wants (swiftshader)."""
+    page, errors = open_running(open_page, mock_url, f"#fft={PERF_FFT}&rps={PERF_ROWS_PER_S}&running=1")
+    page.wait_for_function("window.zsdr.qt_perf_warning !== ''", timeout=PERF_WARNING_TIMEOUT_MS)
+    assert PERF_WARNING_TEXT.match(page.evaluate("window.zsdr.qt_perf_warning"))
+    assert page.evaluate("window.zsdr.qt_status_fields").startswith("link"), "the fields stay"
+    page.evaluate("window.zsdr.configure({ fft_size: 256, rows_per_s: 30 })")
+    page.wait_for_function("window.zsdr.qt_perf_warning === ''", timeout=PERF_WARNING_TIMEOUT_MS)
+    page.wait_for_timeout(5000)   # judged afresh after a full window: the lowered settings are reached
+    assert page.evaluate("window.zsdr.qt_perf_warning") == ""
+    assert errors == []
+
+
+def test_no_warning_while_paused(mock_url, open_page):
+    page, errors = open_running(open_page, mock_url, f"#fft={PERF_FFT}&rps={PERF_ROWS_PER_S}&running=1")
+    page.evaluate("window.zsdr.set_paused(true)")
+    page.wait_for_timeout(8000)
+    assert page.evaluate("window.zsdr.qt_perf_warning") == ""
+    assert errors == []

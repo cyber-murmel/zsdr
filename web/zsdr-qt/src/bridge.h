@@ -9,6 +9,7 @@
 #include "controls_model.h"
 #include "frequency_axis.h"
 #include "load_meter.h"
+#include "perf_warning.h"
 
 #include <QJsonObject>
 #include <QObject>
@@ -39,6 +40,8 @@ class Bridge : public QObject
     Q_PROPERTY(BandOverlay *bands READ bands CONSTANT)
     // [{text, error}] of the status bar; empty until the first stats message.
     Q_PROPERTY(QVariantList statusFields READ statusFields NOTIFY statusFieldsChanged)
+    // Empty, or what the chosen FFT size and Rows/s ask beyond this machine (window.zsdr.qt_perf_warning).
+    Q_PROPERTY(QString perfWarning READ perfWarning NOTIFY perfWarningChanged)
     // The text under the cursor ("" when the cursor is not over a plot).
     Q_PROPERTY(QString readout READ readout WRITE setReadout NOTIFY readoutChanged)
     // The title of the band mark under the cursor, or empty (window.zsdr.qt_band_tip).
@@ -64,6 +67,7 @@ public:
     FrequencyAxis *axis() { return &m_axis; }
     BandOverlay *bands() { return &m_bands; }
     QVariantList statusFields() const { return m_status_fields; }
+    QString perfWarning() const { return m_perf.text(); }
     QString readout() const { return m_readout; }
     void setReadout(const QString &text);
     void setBandTip(const QString &text);
@@ -112,6 +116,7 @@ signals:
     void colormapChanged();
     void drawnRowsChanged();
     void statusFieldsChanged();
+    void perfWarningChanged();
     void readoutChanged();
     void bandTipChanged();
     void ready(const QVariantMap &settings);
@@ -138,6 +143,7 @@ private:
     void refreshStatusFields();
     void publishMainLoad();
     void publishAxis();
+    void updatePerfWarning();
     void noteContext(const QVariantMap &stats);
     void syncBands();
     double traceDbAt(double data_fraction) const;
@@ -160,6 +166,9 @@ private:
     FrequencyAxis m_axis;
     BandOverlay m_bands;
     LoadMeter m_load;
+    PerfWarning m_perf;
+    double m_last_stats_ms = 0;
+    qint64 m_drawn_at_last_stats = 0;
     std::atomic<double> m_draw_started_ms{0};
     QString m_connection = QStringLiteral("connecting");
     QVariantMap m_last_stats;
