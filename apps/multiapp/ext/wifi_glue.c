@@ -2,9 +2,10 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * What the wifi module gets from the rest of a build with the driver on. The host is built without
- * it, so it does not start esp_timer, has no wifi_module_enable(), and has a kernel heap for its
- * own needs: the driver and the blobs allocate from the area instead (--wrap, wifi.cmake), which
- * no other boot's module uses in a Wi-Fi boot.
+ * it, so its HAL does not start esp_timer (the host's zsdr_esp_timer_start() does, once per boot),
+ * it has no wifi_module_enable(), and it has a kernel heap for its own needs: the driver and the
+ * blobs allocate from the area instead (--wrap, wifi.cmake), which no other boot's module uses in a
+ * Wi-Fi boot.
  */
 
 #include <errno.h>
@@ -19,11 +20,11 @@
 
 #include <esp_private/periph_ctrl.h>
 #include <esp_private/wifi.h>
-#include <esp_timer.h>
 #include <hal/clk_gate_ll.h>
 
 #include <zsdr/zsdr_arb.h>
 #include <zsdr/zsdr_place.h>
+#include <zsdr/zsdr_timer.h>
 #include <multiapp/multiapp.h>
 
 ZSDR_BUF_DEFINE(STATE, uint8_t, wifi_heap_mem, [CONFIG_MULTIAPP_AREA_SIZE], 16, NOINIT);
@@ -39,9 +40,9 @@ static void __attribute__((constructor(101))) wifi_heap_setup(void)
 
 static void __attribute__((constructor(102))) wifi_timer_setup(void)
 {
-	esp_err_t err = esp_timer_init();
+	int err = zsdr_esp_timer_start();
 
-	if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
+	if (err != 0) {
 		printk("wifi: esp_timer_init failed (%d)\n", err);
 	}
 }

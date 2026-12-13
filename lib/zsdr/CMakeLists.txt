@@ -3,10 +3,15 @@
 # The placement rules of include/zsdr/zsdr_place.h.
 include(${CMAKE_CURRENT_LIST_DIR}/place.cmake)
 
-if(NOT CONFIG_ZSDR_AS_EXTENSION)
+# esp_timer's start, in the image that owns esp_timer's state: the host of apps/multiapp, whose
+# sdr module (and on the S3 the wifi module) imports it.
+if(CONFIG_ZSDR_AS_EXTENSION)
+  zephyr_library_named(zsdr_timer)
+  zephyr_library_sources(${CMAKE_CURRENT_LIST_DIR}/src/zsdr_timer.c)
+else()
   include(${CMAKE_CURRENT_LIST_DIR}/sources.cmake)
   zephyr_library()
-  zephyr_library_sources(${ZSDR_SOURCES})
+  zephyr_library_sources(${ZSDR_SOURCES} ${CMAKE_CURRENT_LIST_DIR}/src/zsdr_timer.c)
   zephyr_library_include_directories(${ZSDR_INCLUDES})
 endif()
 
