@@ -7,7 +7,7 @@
 
 /* ---- the slot pool ---- */
 
-WS_ISR_FN static void rs_free(struct rs_pool *pool, uint16_t id)
+static void rs_free(struct rs_pool *pool, uint16_t id)
 {
 	struct rs_slot *slot = &pool->s[id];
 	const unsigned int kind = slot->kind;
@@ -163,7 +163,7 @@ void rs_pop(struct rs_pool *pool)
 	pool->s[id].state = RS_SENT;
 }
 
-WS_ISR_FN void rs_acked(struct rs_pool *pool, uint16_t id)
+void rs_acked(struct rs_pool *pool, uint16_t id)
 {
 	struct rs_slot *slot = &pool->s[id];
 
@@ -223,7 +223,7 @@ static void ops_pop(void *user)
 	rs_pop(user);
 }
 
-WS_ISR_FN static void ops_release(void *user, uint16_t slot)
+static void ops_release(void *user, uint16_t slot)
 {
 	rs_acked(user, slot);
 }
@@ -371,15 +371,26 @@ WS_ISR_FN static void mark_hole(struct rt *sender, uint32_t *counter)
 	}
 }
 
-/* the segments the ACK covers go back to the pool */
+/* The segments the ACK covers leave the window. Their slots go back to the pool later, in rt_reap(): the pool and the
+ * slot table live in PSRAM, and a cache miss per slot is most of the time of an ACK in the interrupt. */
 WS_ISR_FN static inline __attribute__((always_inline)) void release_acked_segments(struct rt *sender,
 										 uint32_t acked_seq)
 {
 	while (sender->cnt != 0U &&
 	       sdiff(seg_at(sender, 0)->seq + seg_at(sender, 0)->len, acked_seq) <= 0) {
-		sender->ops->release(sender->user, seg_at(sender, 0)->slot);
 		sender->head = (uint16_t)((sender->head + 1U) % RT_MAX_INFLIGHT);
 		sender->cnt--;
+		sender->done++;
+	}
+}
+
+void rt_reap(struct rt *sender)
+{
+	while (sender->done != 0U) {
+		const unsigned int oldest = (sender->head + RT_MAX_INFLIGHT - sender->done) % RT_MAX_INFLIGHT;
+
+		sender->ops->release(sender->user, sender->seg[oldest].slot);
+		sender->done--;
 	}
 }
 
@@ -607,6 +618,7 @@ void rt_poll(struct rt *sender, uint32_t now_ms, struct rt_tx *out)
 	out->len = 0;
 	out->slot = 0;
 	out->seq = sender->nxt;
+	rt_reap(sender);
 	if (sender->aborted) {
 		return;
 	}
@@ -659,6 +671,7 @@ uint32_t rt_wait_ms(const struct rt *sender, uint32_t now_ms)
 
 void rt_flush(struct rt *sender)
 {
+	rt_reap(sender);
 	while (sender->cnt != 0U) {
 		sender->ops->release(sender->user, seg_at(sender, 0)->slot);
 		sender->head = (uint16_t)((sender->head + 1U) % RT_MAX_INFLIGHT);

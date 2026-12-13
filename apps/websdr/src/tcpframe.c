@@ -89,7 +89,7 @@ uint64_t cs_sum_replace32(uint64_t sum, uint32_t old, uint32_t now)
 	return (uint16_t)~cs_update32((uint16_t)~cs_fold(sum), old, now);
 }
 
-WS_ISR_FN static uint64_t sum_pseudo_header(const uint8_t *src, const uint8_t *dst, bool is_ipv6)
+uint64_t tf_pseudo_sum(const uint8_t *src, const uint8_t *dst, bool is_ipv6)
 {
 	const size_t address_bytes = is_ipv6 ? 16U : 4U;
 
@@ -97,12 +97,15 @@ WS_ISR_FN static uint64_t sum_pseudo_header(const uint8_t *src, const uint8_t *d
 	return cs_sum(src, address_bytes) + cs_sum(dst, address_bytes) + 6U;
 }
 
-WS_ISR_FN uint16_t tf_tcp_checksum(const uint8_t *src_ip, const uint8_t *dst_ip, bool is_ipv6, const uint8_t *tcp,
+WS_ISR_FN uint16_t tf_tcp_checksum_pseudo(uint64_t pseudo_sum, const uint8_t *tcp, size_t tcp_len_bytes)
+{
+	return cs_finish(pseudo_sum + tcp_len_bytes + cs_sum(tcp, tcp_len_bytes));
+}
+
+uint16_t tf_tcp_checksum(const uint8_t *src_ip, const uint8_t *dst_ip, bool is_ipv6, const uint8_t *tcp,
 				   size_t tcp_len_bytes)
 {
-	uint64_t sum = sum_pseudo_header(src_ip, dst_ip, is_ipv6) + tcp_len_bytes + cs_sum(tcp, tcp_len_bytes);
-
-	return cs_finish(sum);
+	return tf_tcp_checksum_pseudo(tf_pseudo_sum(src_ip, dst_ip, is_ipv6), tcp, tcp_len_bytes);
 }
 
 void tf_tmpl_init(struct tf_tmpl *tmpl, const uint8_t dst_mac[6], const uint8_t src_mac[6], bool is_ipv6,
@@ -140,7 +143,7 @@ void tf_tmpl_init(struct tf_tmpl *tmpl, const uint8_t dst_mac[6], const uint8_t 
 	put16(header, sport);
 	put16(header + 2, dport);
 	header[12] = 0x50; /* 5 words, no options */
-	tmpl->tcp_base = (uint32_t)cs_fold(sum_pseudo_header(src_ip, dst_ip, is_ipv6) + cs_sum(header, 4) + 0x5000U);
+	tmpl->tcp_base = (uint32_t)cs_fold(tf_pseudo_sum(src_ip, dst_ip, is_ipv6) + cs_sum(header, 4) + 0x5000U);
 }
 
 size_t tf_stamp(const struct tf_tmpl *tmpl, uint8_t *out, uint32_t seq, uint32_t ack, uint16_t win, uint8_t flags,

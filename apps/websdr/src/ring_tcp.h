@@ -155,13 +155,19 @@ struct rt_seg {
 	uint8_t flags;
 };
 
+/* The counters the ACK path bumps come first: they share a cache line with the sender's hot state (struct rt). */
 struct rt_stats {
+	uint32_t acks, dupacks, old_acks, high_acks, window_updates;
 	uint32_t tx_new, tx_retx, tx_probe;
 	uint32_t retx_fast, retx_sack, retx_rto, retx_partial;
-	uint32_t acks, dupacks, old_acks, high_acks, bad_sack;
-	uint32_t rtos, aborts, window_updates;
+	uint32_t bad_sack, rtos, aborts;
 };
 
+/*
+ * The fields the interrupt's ACK path reads and writes come first (about 100 bytes: two cache lines of the PSRAM when
+ * the struct is 64 byte aligned), the segment ring after them: an in sequence ACK touches those two lines and the line
+ * of the oldest segment.
+ */
 struct rt {
 	const struct rt_ops *ops;
 	void *user;
@@ -169,27 +175,26 @@ struct rt {
 	uint32_t wnd;
 	uint32_t wl1, wl2;
 	uint32_t rcv_nxt;
+	uint16_t head, cnt; /* in flight: seg[head .. head + cnt) */
+	uint16_t done;      /* acknowledged, not released to the pool yet: the `done` segments before head (rt_reap()) */
 	uint16_t rcv_wnd;
-	bool sack_perm;
-	struct rt_seg seg[RT_MAX_INFLIGHT];
-	uint16_t head, cnt;
-	unsigned int dupacks;
-	bool in_recovery;
+	uint32_t dupacks;
 	uint32_t recover;
-	/* RTT (RFC 6298, Karn) */
-	bool have_rtt;
 	uint32_t srtt, rttvar, rto;
-	bool timing;
 	uint32_t time_end, time_start; /* the ACK that covers time_end is a sample */
-	/* timers */
-	bool rto_armed;
 	uint32_t rto_at;
-	unsigned int rto_count;
 	uint32_t stall_start;
+	uint32_t rto_count;
+	bool sack_perm;
+	bool in_recovery;
+	bool have_rtt;
+	bool timing;
+	bool rto_armed;
 	bool persist_armed;
-	uint32_t persist_at, persist_ms;
 	bool aborted;
 	struct rt_stats st;
+	uint32_t persist_at, persist_ms;
+	struct rt_seg seg[RT_MAX_INFLIGHT];
 };
 
 enum rt_tx_kind {
@@ -230,6 +235,10 @@ void rt_poll(struct rt *sender, uint32_t now_ms, struct rt_tx *out);
 
 /** Milliseconds until rt_poll() has something to do for a timer (0: now, UINT32_MAX: nothing armed). */
 uint32_t rt_wait_ms(const struct rt *sender, uint32_t now_ms);
+
+/** Gives the slots of the acknowledged segments back to the pool. rt_ack_in() only counts them (it runs in the
+ * interrupt, and the pool lives in PSRAM); rt_poll() and rt_flush() call this first. */
+void rt_reap(struct rt *sender);
 
 /** The peer is gone or the ring detaches: release all in flight slots (they count as acknowledged). */
 void rt_flush(struct rt *sender);

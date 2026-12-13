@@ -10,7 +10,7 @@ WS_ISR_FN static uint16_t be16(const uint8_t *bytes)
 	return (uint16_t)(((uint16_t)bytes[0] << 8) | bytes[1]);
 }
 
-WS_ISR_FN static uint32_t be32(const uint8_t *bytes)
+WS_ISR_FN static inline __attribute__((always_inline)) uint32_t be32(const uint8_t *bytes)
 {
 	return ((uint32_t)bytes[0] << 24) | ((uint32_t)bytes[1] << 16) | ((uint32_t)bytes[2] << 8) | bytes[3];
 }
@@ -54,6 +54,12 @@ WS_ISR_FN static bool parse_options(const uint8_t *option_bytes, unsigned int op
 	return true;
 }
 
+void ap_conn_seal(struct ap_conn *conn)
+{
+	conn->pseudo = (uint32_t)tf_pseudo_sum(conn->remote_ip, conn->local_ip, conn->v6);
+	conn->pseudo_set = true;
+}
+
 WS_ISR_FN enum ap_res ap_parse(const uint8_t *frame, uint16_t frame_bytes, const struct ap_conn *conn,
 			       struct rt_ack *out)
 {
@@ -61,6 +67,7 @@ WS_ISR_FN enum ap_res ap_parse(const uint8_t *frame, uint16_t frame_bytes, const
 	const size_t address_bytes = conn->v6 ? 16U : 4U;
 	uint16_t tcp_len_bytes, ethertype;
 	unsigned int tcp_header_bytes;
+	uint64_t pseudo;
 
 	if (frame_bytes < TF_ETH_LEN + TF_IP4_LEN + TF_TCP_LEN) {
 		return AP_PASS;
@@ -109,7 +116,8 @@ WS_ISR_FN enum ap_res ap_parse(const uint8_t *frame, uint16_t frame_bytes, const
 	if (!parse_options(tcp + TF_TCP_LEN, tcp_header_bytes - TF_TCP_LEN, out)) {
 		return AP_FLAGS;
 	}
-	if (tf_tcp_checksum(conn->remote_ip, conn->local_ip, conn->v6, tcp, tcp_len_bytes) != 0U) {
+	pseudo = conn->pseudo_set ? conn->pseudo : tf_pseudo_sum(conn->remote_ip, conn->local_ip, conn->v6);
+	if (tf_tcp_checksum_pseudo(pseudo, tcp, tcp_len_bytes) != 0U) {
 		return AP_BADSUM;
 	}
 	out->seq = be32(tcp + 4);

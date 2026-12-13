@@ -17,7 +17,12 @@ struct ap_conn {
 	uint8_t remote_ip[16]; /* the peer's: their source */
 	uint16_t local_port, remote_port;
 	uint32_t rcv_nxt; /* the stack's receive sequence number: only seq == rcv_nxt is claimed */
+	bool pseudo_set;  /* pseudo is valid (ap_conn_seal()); else ap_parse() sums the addresses per frame */
+	uint32_t pseudo;  /* the addresses' part of the TCP checksum */
 };
+
+/** After the addresses are set: the sum of the pseudo header's addresses is computed once, not per frame. */
+void ap_conn_seal(struct ap_conn *conn);
 
 enum ap_res {
 	AP_PASS,    /* not ours (not TCP, another connection): the stack gets it */

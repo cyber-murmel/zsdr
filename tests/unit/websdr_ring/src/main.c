@@ -681,6 +681,69 @@ ZTEST(websdr_ring, test_rt_sack_islost_without_dupacks)
 	zassert_equal(drain(2), 0U);
 }
 
+static enum rt_ack_res ack_to(uint32_t acked, uint32_t now)
+{
+	struct rt_ack peer_ack = ack(acked, 65535, 5000);
+
+	return rt_ack_in(&rt, &peer_ack, now);
+}
+
+/* the interrupt's ACK only counts the covered segments (no pool access); rt_reap(), rt_poll() and rt_flush() release */
+ZTEST(websdr_ring, test_rt_ack_defers_the_release_to_reap)
+{
+	unsigned int free_before;
+
+	rt_setup(1000, 65535, false);
+	feed(10);
+	zassert_equal(drain(0), 10U);
+	free_before = rs_free_count(&bpool);
+	zassert_equal(ack_to(seq_of(4), 1), RT_ACK_ADVANCED);
+	zassert_equal(rt.cnt, 6U);
+	zassert_equal(rt.done, 4U);
+	zassert_equal(rs_free_count(&bpool), free_before, "no slot back yet");
+	zassert_equal(bslots[sent[0].slot].state, RS_SENT);
+	rt_reap(&rt);
+	zassert_equal(rt.done, 0U);
+	zassert_equal(rs_free_count(&bpool), free_before + 4U);
+	for (unsigned int k = 0; k < 4U; k++) {
+		zassert_equal(bslots[sent[k].slot].state, RS_FREE);
+	}
+	zassert_equal(bslots[sent[4].slot].state, RS_SENT, "the others stay");
+	/* a second ACK, then rt_poll() releases first */
+	zassert_equal(ack_to(seq_of(7), 2), RT_ACK_ADVANCED);
+	zassert_equal(rt.done, 3U);
+	feed(1);
+	zassert_equal(drain(3), 1U);
+	zassert_equal(rt.done, 0U);
+	zassert_equal(rs_free_count(&bpool), free_before + 7U - 1U);
+	/* a flush releases the acknowledged and the rest */
+	zassert_equal(ack_to(seq_of(9), 4), RT_ACK_ADVANCED);
+	rt_flush(&rt);
+	zassert_equal(rt.done, 0U);
+	zassert_equal(rt.cnt, 0U);
+	zassert_equal(rs_free_count(&bpool), free_before + 10U, "the ten sent and the eleventh, minus the one fed");
+}
+
+/* the segment ring wraps with acknowledged segments waiting behind its head, and the window never overruns them */
+ZTEST(websdr_ring, test_rt_reap_across_the_wrap)
+{
+	rt_setup(1000, 65535, false);
+	for (unsigned int round = 0; round < 5U; round++) {
+		unsigned int sent_n;
+
+		feed(40);
+		sent_n = drain(round);
+		zassert_equal(sent_n, 40U);
+		zassert_equal(ack_to(seq_of(40U * (round + 1U)), round),
+			      RT_ACK_ADVANCED);
+		zassert_equal(rt.cnt, 0U);
+		zassert_equal(rt.done, 40U);
+		zassert_true(rt.head < RT_MAX_INFLIGHT);
+		rt_reap(&rt);
+		zassert_equal(rs_free_count(&bpool), BIGSLOT);
+	}
+}
+
 /* the slot of a frame handed out by rt_poll() stays allocated until rs_tx_done(), whatever the ACK path does */
 ZTEST(websdr_ring, test_rt_poll_holds_the_slot_until_tx_done)
 {
@@ -695,6 +758,7 @@ ZTEST(websdr_ring, test_rt_poll_holds_the_slot_until_tx_done)
 	zassert_equal(bslots[a.slot].tx_pending, 1);
 	/* an ACK covering the first slot between rt_poll() and the MAC's done */
 	rt_ack_in(&rt, &(struct rt_ack){.seq = 5000, .ack = seq_of(1), .win = 65535, .flags = 0x10}, 1);
+	rt_reap(&rt);
 	zassert_equal(bslots[a.slot].state, RS_ACKED, "not freed under the MAC");
 	zassert_false(rs_take(&bpool) == a.slot);
 	rs_tx_done(&bpool, a.slot);
@@ -713,6 +777,7 @@ ZTEST(websdr_ring, test_rt_poll_holds_the_slot_until_tx_done)
 	zassert_equal(b.kind, RT_TX_RETX);
 	zassert_equal(bslots[a.slot].tx_pending, 2);
 	rt_ack_in(&rt, &(struct rt_ack){.seq = 5000, .ack = seq_of(1), .win = 65535, .flags = 0x10}, 300);
+	rt_reap(&rt);
 	rs_tx_done(&bpool, a.slot);
 	zassert_equal(bslots[a.slot].state, RS_ACKED);
 	rs_tx_done(&bpool, a.slot);
@@ -1307,6 +1372,33 @@ ZTEST(websdr_ring, test_ap_plain_ack_v4_v6)
 
 	check_plain(&c4);
 	check_plain(&c6);
+}
+
+/* the pseudo header's sum computed once per connection (ap_conn_seal()) gives the verdicts of the per frame sum */
+ZTEST(websdr_ring, test_ap_sealed_conn_same_verdicts)
+{
+	struct ap_conn plain[2] = {conn4(), conn6()};
+
+	for (unsigned int k = 0; k < 2U; k++) {
+		struct ap_conn sealed = plain[k];
+		struct rt_ack a, b;
+		struct fopt o = {0};
+		unsigned int n;
+
+		ap_conn_seal(&sealed);
+		zassert_true(sealed.pseudo_set);
+		zassert_false(plain[k].pseudo_set);
+		for (int csum_error = 0; csum_error < 3; csum_error++) {
+			o.csum_error = csum_error;
+			n = mkframe(fb, &plain[k], &o);
+			zassert_equal(ap_parse(fb, (uint16_t)n, &sealed, &a), ap_parse(fb, (uint16_t)n, &plain[k], &b));
+			zassert_equal(ap_parse(fb, (uint16_t)n, &sealed, &a), csum_error == 0 ? AP_ACK : AP_BADSUM);
+		}
+		/* a padded frame and a SACK block: the length enters the sum too */
+		o = (struct fopt){.pad = 6};
+		n = mkframe(fb, &plain[k], &o);
+		zassert_equal(ap_parse(fb, (uint16_t)n, &sealed, &a), AP_ACK);
+	}
 }
 
 ZTEST(websdr_ring, test_ap_padded_frame_and_truncation)

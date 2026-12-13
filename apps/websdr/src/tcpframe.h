@@ -56,6 +56,13 @@ uint64_t cs_sum_replace32(uint64_t sum, uint32_t old, uint32_t now);
 uint16_t tf_tcp_checksum(const uint8_t *src_ip, const uint8_t *dst_ip, bool is_ipv6, const uint8_t *tcp,
 			 size_t tcp_len_bytes);
 
+/** The pseudo header's part of the TCP checksum that does not depend on the segment: addresses and protocol (the
+ * length is added by tf_tcp_checksum_pseudo()). A connection computes it once. */
+uint64_t tf_pseudo_sum(const uint8_t *src_ip, const uint8_t *dst_ip, bool is_ipv6);
+
+/** tf_tcp_checksum() with the pseudo header's sum from tf_pseudo_sum(). */
+uint16_t tf_tcp_checksum_pseudo(uint64_t pseudo_sum, const uint8_t *tcp, size_t tcp_len_bytes);
+
 struct tf_tmpl {
 	uint8_t hdr[TF_HDR6_LEN];
 	uint8_t len; /* TF_HDR4_LEN or TF_HDR6_LEN */
