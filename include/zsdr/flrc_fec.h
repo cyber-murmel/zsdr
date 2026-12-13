@@ -33,9 +33,9 @@ enum flrc_fec_rate {
 /** A received bit that was not sent (punctured) or is unknown: counts for nothing. */
 #define FLRC_FEC_ERASED    0xFFU
 
-/** Coded position of mother code bit @p m (2 t is g1 and 2 t + 1 is g2 of input t), -1 when
+/** Coded position of mother code bit @p mother_idx (2 t is g1 and 2 t + 1 is g2 of input t), -1 when
  * punctured. */
-long flrc_fec_pos(size_t m, enum flrc_fec_rate rate);
+long flrc_fec_pos(size_t mother_idx, enum flrc_fec_rate rate);
 
 /** The coded bits of @p n_info data bits plus the tail. */
 size_t flrc_fec_coded_bits(size_t n_info, enum flrc_fec_rate rate);

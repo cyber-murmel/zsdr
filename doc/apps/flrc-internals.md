@@ -68,6 +68,12 @@ The data are not the frequency signs. With the discriminator's frequency bits f 
 
 The burst lasts bits / bit rate plus about 60.5 us of transmit ramp (from the earlier time-on-air matrix).
 
+With the coding rates 1/2 and 3/4 only the part behind the sync word is coded. The bits on air are
+start + coded, with start = AGC preamble + 21 + 32 (sync word) and coded = 2 K at rate 1/2 or
+ceil(4 K / 3) at rate 3/4, where K = header (16 bits, variable header) + 8 L + CRC bits + 6 (tail). A
+variable header frame of 6 bytes with a 16 bit CRC at 1/2 and 260 kb/s: start 69, K = 16 + 48 + 16 + 6 = 86,
+coded 172, so 241 bits and 927 us plus the ramp.
+
 ## GFSK
 
 Plain two-level GFSK with no precoding: bit 1 is the positive frequency. The index h comes from the modulation index setting (0.5 measured). Bits go out MSB first.

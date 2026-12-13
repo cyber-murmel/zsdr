@@ -12,8 +12,8 @@ of that description and the model a soft receiver or transmitter is checked agai
   demodulator slice_bursts (mix, boxcar low pass, discriminator, timing), flrc_demod, gfsk_demod:
               sync search with error tolerance, frames with CRC verdict, CFO and deviation
 
-FLRC: frames of coding rate 1, 1/2 and 3/4 (fec_encode, fec_decode); parse and demod handle rate 1 only. CRC coverage with the sync word
-off is not measured (header and payload only here). GFSK: the CRC does not cover the sync word.
+FLRC: frames of coding rate 1, 1/2 and 3/4 (fec_encode, fec_decode); parse and demod handle rate 1
+only. CRC coverage with the sync word off is not measured (header and payload only here). GFSK: the CRC does not cover the sync word.
 """
 
 import argparse
@@ -142,7 +142,8 @@ def fec_encode(info, cr="1/2", tail: bool = True) -> np.ndarray:
 
 
 def _coded_pos(m: int, cr) -> int:
-    """Index in the coded bits of mother code bit m (g1 of input m // 2 for even m), -1 when punctured."""
+    """Index in the coded bits of mother code bit m (g1 of input m // 2 for even m), -1 when
+    punctured."""
     mask = FEC_PUNCT[str(cr)]
     if not mask[m % len(mask)]:
         return -1
@@ -191,8 +192,8 @@ def flrc_frame_bits(payload: bytes, agc_pre: int = 16, sync: Optional[int] = FLR
                     header: str = "fixed", crc: int = 0, cr="1") -> np.ndarray:
     """Data domain bits (before the MSK precoding) of an FLRC frame: AGC preamble 1010..., the fixed
     21 bit preamble, the sync word (None: absent), the header ('var': 9 zero bits and the 7 bit
-    length), the payload and the CRC (covers sync bytes, header and payload). Coding rate 1/2 and 3/4
-    send header, payload and CRC through fec_encode (the AGC preamble, preamble and sync stay
+    length), the payload and the CRC (covers sync bytes, header and payload). Coding rate 1/2 and
+    3/4 send header, payload and CRC through fec_encode (the AGC preamble, preamble and sync stay
     uncoded)."""
     if str(cr) not in FEC_PUNCT:
         _cr(cr)

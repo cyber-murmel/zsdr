@@ -202,9 +202,10 @@ enum flrc_phy_state {
 /** Sync candidates kept while the search waits for a sync word it cannot tell from the preamble. */
 #define FLRC_PHY_CANDS 20U
 /** Bits recorded for the second chance, from the earliest candidate's end: the alternation that makes
- * the candidates, and the longest frame (GFSK: 9 + 255 * 8 + 16 bits), rounded up. A run of alternation
- * that fills it loses the frame. */
-#define FLRC_PHY_RAW_BITS 2176U
+ * the candidates, and the longest frame (GFSK: 9 + 255 * 8 + 16 bits; FLRC CR 1/2: 2 * (16 + 127 * 8 + 32
+ * + 6) = 2140 bits), with room for the alternation, rounded up. A run of alternation that fills it loses
+ * the frame. */
+#define FLRC_PHY_RAW_BITS 2304U
 
 struct flrc_phy_cand {
 	struct gfsk_sync_match m;
@@ -273,6 +274,7 @@ struct flrc_phy {
 	uint16_t clook;                     /* coded bits that give the header (0: known), */
 	uint16_t ctotal;                    /* coded bits of the frame (0: not known yet) */
 	uint16_t cinfo;                     /* its data bits */
+	bool cfail;                         /* the full decode read a longer header: not a frame */
 	uint32_t drop_syms_acc;             /* symbols dropped before the last flush */
 	/* the frame being received */
 	uint8_t nstage;

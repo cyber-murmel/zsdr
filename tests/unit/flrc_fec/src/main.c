@@ -75,22 +75,24 @@ ZTEST(flrc_fec, test_small_buffer)
 }
 
 /* The bare code against what the SX1280 sent. With a CRC the radio inverts g1 of the first CRC
- * input when it is 1 (doc/apps/flrc-internals.md, modelled by flrc_phy_data_bits()): at most one
- * bit differs. */
+ * input when it is 1 (doc/apps/flrc-internals.md, modelled by flrc_phy_data_bits()): the only bit
+ * that may differ is that one (one recorded 3/4 frame shows no flip). */
 ZTEST(flrc_fec, test_encoder_matches_recordings)
 {
 	for (unsigned int v = 0; v < ARRAY_LEN(FEC_VECS); v++) {
 		const struct fec_vec *f = &FEC_VECS[v];
-		unsigned int diff = 0;
+		const enum flrc_fec_rate rate = f->rate_34 ? FLRC_FEC_3_4 : FLRC_FEC_1_2;
+		const long flip = f->crc_start != 0U && bit_at(f->info, f->crc_start) != 0U
+					  ? flrc_fec_pos(2U * f->crc_start, rate)
+					  : -1L;
 
 		unpack(f->info, f->n_info, buf);
-		zassert_equal(flrc_fec_encode(buf, f->n_info, sizeof(buf),
-					      f->rate_34 ? FLRC_FEC_3_4 : FLRC_FEC_1_2),
-			      f->n_coded, "vector %u", v);
+		zassert_equal(flrc_fec_encode(buf, f->n_info, sizeof(buf), rate), f->n_coded,
+			      "vector %u", v);
 		for (unsigned int i = 0; i < f->n_coded; i++) {
-			diff += buf[i] != bit_at(f->coded, i);
+			zassert_true(buf[i] == bit_at(f->coded, i) || (long)i == flip,
+				     "vector %u: bit %u differs", v, i);
 		}
-		zassert_true(diff <= (f->crc ? 1U : 0U), "vector %u: %u bits differ", v, diff);
 	}
 }
 
@@ -105,7 +107,7 @@ ZTEST(flrc_fec, test_decoder_recovers_recordings)
 		metric = flrc_fec_decode(buf, f->n_coded, f->n_info,
 					 f->rate_34 ? FLRC_FEC_3_4 : FLRC_FEC_1_2, scratch, dec);
 		zassert_mem_equal(dec, info, f->n_info, "vector %u", v);
-		zassert_true(metric <= (f->crc ? 1U : 0U), "vector %u: metric %u", v, metric);
+		zassert_true(metric <= (f->crc_start != 0U ? 1U : 0U), "vector %u: metric %u", v, metric);
 	}
 }
 

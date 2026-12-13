@@ -23,29 +23,45 @@ static const int8_t PUNCT34_POS[6] = {0, 1, 2, -1, -1, 3};
 /* Kept bits of a 3/4 period before mother position r. */
 static const uint8_t KEPT34_BEFORE[6] = {0, 1, 2, 3, 3, 3};
 
-static unsigned int parity7(unsigned int x)
+static unsigned int parity7(unsigned int word)
 {
-	x ^= x >> 4;
-	x ^= x >> 2;
-	x ^= x >> 1;
-	return x & 1U;
+	word ^= word >> 4;
+	word ^= word >> 2;
+	word ^= word >> 1;
+	return word & 1U;
 }
 
-/* The two mother code bits (g1 in bit 1, g2 in bit 0) of register value r. */
-static unsigned int mother_pair(unsigned int r)
+/* The two mother code bits (g1 in bit 1, g2 in bit 0) of register value reg. */
+static unsigned int mother_pair(unsigned int reg)
 {
-	return (parity7(r & G1) << 1) | parity7(r & G2);
+	return (parity7(reg & G1) << 1) | parity7(reg & G2);
 }
 
-long flrc_fec_pos(size_t m, enum flrc_fec_rate rate)
+/*
+ * The mother pair on the branch into state next_state from the predecessor with the dropped
+ * oldest bit @c x, at [next_state * 2 + x] (the register is the new input in bit 6 over
+ * (next_state & 31) << 1 | x). The same as mother_pair(), built for the decoder's inner loop.
+ */
+static const uint8_t BRANCH_PAIR[2U * K_STATES] = {
+	0, 3, 2, 1, 0, 3, 2, 1, 3, 0, 1, 2, 3, 0, 1, 2,
+	3, 0, 1, 2, 3, 0, 1, 2, 0, 3, 2, 1, 0, 3, 2, 1,
+	1, 2, 3, 0, 1, 2, 3, 0, 2, 1, 0, 3, 2, 1, 0, 3,
+	2, 1, 0, 3, 2, 1, 0, 3, 1, 2, 3, 0, 1, 2, 3, 0,
+	3, 0, 1, 2, 3, 0, 1, 2, 0, 3, 2, 1, 0, 3, 2, 1,
+	0, 3, 2, 1, 0, 3, 2, 1, 3, 0, 1, 2, 3, 0, 1, 2,
+	2, 1, 0, 3, 2, 1, 0, 3, 1, 2, 3, 0, 1, 2, 3, 0,
+	1, 2, 3, 0, 1, 2, 3, 0, 2, 1, 0, 3, 2, 1, 0, 3,
+};
+
+long flrc_fec_pos(size_t mother_idx, enum flrc_fec_rate rate)
 {
-	int8_t p;
+	int8_t kept;
 
 	if (rate == FLRC_FEC_1_2) {
-		return (long)m;
+		return (long)mother_idx;
 	}
-	p = PUNCT34_POS[m % 6U];
-	return p < 0 ? -1L : (long)((m / 6U) * 4U + (size_t)p);
+	kept = PUNCT34_POS[mother_idx % 6U];
+	return kept < 0 ? -1L : (long)((mother_idx / 6U) * 4U + (size_t)kept);
 }
 
 size_t flrc_fec_coded_bits(size_t n_info, enum flrc_fec_rate rate)
@@ -59,16 +75,16 @@ size_t flrc_fec_coded_bits(size_t n_info, enum flrc_fec_rate rate)
 }
 
 /* The register after input t of the data bits (zero beyond them), from bits[t - 6 .. t]. */
-static unsigned int reg_at(const uint8_t *bits, size_t n_info, size_t t)
+static unsigned int reg_at(const uint8_t *bits, size_t n_info, size_t step)
 {
-	unsigned int r = 0;
+	unsigned int reg = 0;
 
-	for (unsigned int k = 0; k < 7U; k++) {
-		if (k <= t && t - k < n_info && bits[t - k] != 0U) {
-			r |= 1U << (6U - k);
+	for (unsigned int age = 0; age < 7U; age++) {
+		if (age <= step && step - age < n_info && bits[step - age] != 0U) {
+			reg |= 1U << (6U - age);
 		}
 	}
-	return r;
+	return reg;
 }
 
 size_t flrc_fec_encode(uint8_t *bits, size_t n_info, size_t cap, enum flrc_fec_rate rate)
@@ -80,38 +96,40 @@ size_t flrc_fec_encode(uint8_t *bits, size_t n_info, size_t cap, enum flrc_fec_r
 	}
 	/* Backwards: the coded bits of input t land at or behind position t, and the inputs still
 	 * to read are all before t. */
-	for (size_t t = n_info + FLRC_FEC_TAIL; t-- > 0;) {
-		unsigned int pair = mother_pair(reg_at(bits, n_info, t));
-		long p1 = flrc_fec_pos(2U * t, rate), p2 = flrc_fec_pos(2U * t + 1U, rate);
+	for (size_t step = n_info + FLRC_FEC_TAIL; step-- > 0;) {
+		unsigned int pair = mother_pair(reg_at(bits, n_info, step));
+		long pos_g1 = flrc_fec_pos(2U * step, rate);
+		long pos_g2 = flrc_fec_pos(2U * step + 1U, rate);
 
-		if (p2 >= 0) {
-			bits[p2] = (uint8_t)(pair & 1U);
+		if (pos_g2 >= 0) {
+			bits[pos_g2] = (uint8_t)(pair & 1U);
 		}
-		if (p1 >= 0) {
-			bits[p1] = (uint8_t)(pair >> 1);
+		if (pos_g1 >= 0) {
+			bits[pos_g1] = (uint8_t)(pair >> 1);
 		}
 	}
 	return n;
 }
 
 /* Received bit of mother position m: 0, 1 or erased. */
-static unsigned int rx_at(const uint8_t *coded, size_t n_coded, size_t m, enum flrc_fec_rate rate)
+static unsigned int rx_at(const uint8_t *coded, size_t n_coded, size_t mother_idx,
+			  enum flrc_fec_rate rate)
 {
-	long p = flrc_fec_pos(m, rate);
+	long pos = flrc_fec_pos(mother_idx, rate);
 
-	return (p < 0 || (size_t)p >= n_coded || coded[p] > 1U) ? FLRC_FEC_ERASED : coded[p];
+	return (pos < 0 || (size_t)pos >= n_coded || coded[pos] > 1U) ? FLRC_FEC_ERASED : coded[pos];
 }
 
 /* Cost of each of the four mother pairs against what step t received. */
-static void branch_costs(const uint8_t *coded, size_t n_coded, size_t t, enum flrc_fec_rate rate,
+static void branch_costs(const uint8_t *coded, size_t n_coded, size_t step, enum flrc_fec_rate rate,
 			 unsigned int cost[4])
 {
-	unsigned int a = rx_at(coded, n_coded, 2U * t, rate);
-	unsigned int b = rx_at(coded, n_coded, 2U * t + 1U, rate);
+	unsigned int rx_g1 = rx_at(coded, n_coded, 2U * step, rate);
+	unsigned int rx_g2 = rx_at(coded, n_coded, 2U * step + 1U, rate);
 
-	for (unsigned int p = 0; p < 4U; p++) {
-		cost[p] = (a != FLRC_FEC_ERASED && a != (p >> 1) ? 1U : 0U) +
-			  (b != FLRC_FEC_ERASED && b != (p & 1U) ? 1U : 0U);
+	for (unsigned int pair = 0; pair < 4U; pair++) {
+		cost[pair] = (rx_g1 != FLRC_FEC_ERASED && rx_g1 != (pair >> 1) ? 1U : 0U) +
+			     (rx_g2 != FLRC_FEC_ERASED && rx_g2 != (pair & 1U) ? 1U : 0U);
 	}
 }
 
@@ -120,20 +138,13 @@ static uint64_t trellis_step(const uint16_t *old, uint16_t *next, const unsigned
 {
 	uint64_t surv = 0;
 
-	for (unsigned int ns = 0; ns < K_STATES; ns++) {
-		unsigned int b = ns >> 5, best = METRIC_INF, pick = 0;
+	for (unsigned int next_state = 0; next_state < K_STATES; next_state++) {
+		const unsigned int pred = (next_state & 31U) << 1; /* the two predecessors: pred, pred + 1 */
+		const unsigned int via0 = old[pred] + cost[BRANCH_PAIR[2U * next_state]];
+		const unsigned int via1 = old[pred + 1U] + cost[BRANCH_PAIR[2U * next_state + 1U]];
 
-		for (unsigned int x = 0; x < 2U; x++) {
-			unsigned int st = ((ns & 31U) << 1) | x;
-			unsigned int m = old[st] + cost[mother_pair((b << 6) | st)];
-
-			if (m < best) {
-				best = m;
-				pick = x;
-			}
-		}
-		next[ns] = (uint16_t)best;
-		surv |= (uint64_t)pick << ns;
+		next[next_state] = (uint16_t)(via1 < via0 ? via1 : via0);
+		surv |= (uint64_t)(via1 < via0 ? 1U : 0U) << next_state;
 	}
 	return surv;
 }
@@ -144,33 +155,33 @@ static unsigned int decode_steps(const uint8_t *coded, size_t n_coded, size_t st
 				 enum flrc_fec_rate rate, uint64_t *scratch, uint8_t *info,
 				 bool open)
 {
-	uint16_t m0[K_STATES], m1[K_STATES];
-	uint16_t *cur = m0, *nxt = m1, *tmp;
+	uint16_t metrics_a[K_STATES], metrics_b[K_STATES];
+	uint16_t *cur = metrics_a, *nxt = metrics_b, *swap;
 	unsigned int state = 0, metric;
 
-	for (unsigned int s = 0; s < K_STATES; s++) {
-		cur[s] = s == 0U ? 0U : METRIC_INF;
+	for (unsigned int idx = 0; idx < K_STATES; idx++) {
+		cur[idx] = idx == 0U ? 0U : METRIC_INF;
 	}
-	for (size_t t = 0; t < steps; t++) {
+	for (size_t step = 0; step < steps; step++) {
 		unsigned int cost[4];
 
-		branch_costs(coded, n_coded, t, rate, cost);
-		scratch[t] = trellis_step(cur, nxt, cost);
-		tmp = cur;
+		branch_costs(coded, n_coded, step, rate, cost);
+		scratch[step] = trellis_step(cur, nxt, cost);
+		swap = cur;
 		cur = nxt;
-		nxt = tmp;
+		nxt = swap;
 	}
-	for (unsigned int s = 0; open && s < K_STATES; s++) {
-		state = cur[s] < cur[state] ? s : state;
+	for (unsigned int idx = 0; open && idx < K_STATES; idx++) {
+		state = cur[idx] < cur[state] ? idx : state;
 	}
 	metric = cur[state];
-	for (size_t t = steps; t-- > 0;) {
-		unsigned int x = (unsigned int)((scratch[t] >> state) & 1U);
+	for (size_t step = steps; step-- > 0;) {
+		unsigned int oldest = (unsigned int)((scratch[step] >> state) & 1U);
 
-		if (t < n_out) {
-			info[t] = (uint8_t)(state >> 5);
+		if (step < n_out) {
+			info[step] = (uint8_t)(state >> 5);
 		}
-		state = ((state & 31U) << 1) | x;
+		state = ((state & 31U) << 1) | oldest;
 	}
 	return metric;
 }

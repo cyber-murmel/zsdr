@@ -284,15 +284,27 @@ def recorded_bits(rec):
 
 
 def test_fec_recordings_match_encoder():
-    # Votes of three SX1280 receptions each (the S3 demod at CR 1 after the sync). All bits equal, with
-    # the radio's quirk modelled in flrc_frame_bits (g1 of the first CRC input flipped when it is 1).
+    # Votes of three SX1280 receptions each (the S3 demod at CR 1 after the sync). All bits equal,
+    # with the radio's quirk modelled in flrc_frame_bits (g1 of the first CRC input flipped when it
+    # is 1).
     # The one 3/4 var frame with that bit set shows no flip: an unexplained exception (one frame).
     for rec in coded_recordings():
         p = bytes.fromhex(rec["payload"])
         model = R.flrc_frame_bits(p, header=rec["hdr"], crc=rec["crc"], cr=rec["cr"])[16 + 21 + 32:]
-        diff = np.flatnonzero(model != recorded_bits(rec))
-        exempt = rec["crc"] and rec["cr"] == "3/4" and rec["hdr"] == "var"
-        assert len(diff) == 0 or (exempt and len(diff) == 1), rec
+        diff = list(np.flatnonzero(model != recorded_bits(rec)))
+        if diff:
+            assert diff == [quirk_position(rec)] and is_known_exemption(rec), rec
+
+
+def quirk_position(rec):
+    """Coded position of g1 of the first CRC input."""
+    n_info = (16 if rec["hdr"] == "var" else 0) + 8 * len(bytes.fromhex(rec["payload"])) + 16
+    return R._coded_pos(2 * (n_info - 16), rec["cr"])
+
+
+def is_known_exemption(rec):
+    """The one recorded frame whose first CRC bit is set but whose g1 is not flipped (3/4, var)."""
+    return rec["payload"] == "4420823cfde6" and rec["cr"] == "3/4" and rec["hdr"] == "var"
 
 
 def test_fec_decode_recordings():

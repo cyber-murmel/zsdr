@@ -276,7 +276,8 @@ GFSK_SX_RATES = {125: "125_300", 250: "250_600", 400: "400_600", 500: "500_600",
 FRAME_LINE = re.compile(r"^FRAME\s+n=(\d+)\s+len=(\d+)\s+crc=(ok|bad|none)\s+rssi_cdb=(-?\d+)"
                         r"\s+cfo_hz=(-?\d+)\s+ppm=(-?\d+)\s+slot=(\d+)\s+serr=(\d+)\s+chk=([0-9a-fA-F]{8})"
                         r"\s+data=([0-9a-fA-F]*)(?:\s+smask=([0-9a-fA-F]+))?$")
-PER_COLUMNS = ["mode", "rate_kbps", "bt", "h", "white", "hdr", "len", "sent", "ok", "crc_bad", "missing",
+S3_CR = {"1/1": "1", "3/4": "3/4", "1/2": "1/2"}  # the SX1280 spelling to the S3 shell
+PER_COLUMNS = ["mode", "rate_kbps", "cr", "bt", "h", "white", "hdr", "len", "sent", "ok", "crc_bad", "missing",
                "per", "rssi_cdb", "cfo_hz", "ppm", "cyc_per_sample", "rt_pct", "gaps", "ring_full",
                "q_drop", "status"]
 
@@ -318,8 +319,8 @@ def count_frames(frames, sent):
 def sx_cfg_line(c, freq_mhz=FREQ_MHZ):
     """`sflrc sx cfg ...` of a configuration dict (mode, rate_kbps, bt, h, white, hdr, len)."""
     if c["mode"] == "flrc":
-        line = "sflrc sx cfg flrc freq=%d rate=%d cr=1/1 pre=16 bt=%s sync=%s hdr=%s crc=1 len=%d" % (
-            freq_mhz, c["rate_kbps"], c["bt"], FLRC_SYNC, c["hdr"], c["len"])
+        line = "sflrc sx cfg flrc freq=%d rate=%d cr=%s pre=16 bt=%s sync=%s hdr=%s crc=1 len=%d" % (
+            freq_mhz, c["rate_kbps"], c.get("cr", "1/1"), c["bt"], FLRC_SYNC, c["hdr"], c["len"])
     else:
         if c["rate_kbps"] not in GFSK_SX_RATES:
             raise ToolError("gfsk rate: one of %s kb/s" % " ".join(map(str, GFSK_SX_RATES)))
@@ -341,6 +342,8 @@ def rx_start_line(c, a):
         line += " len=%d" % c["len"]
     else:
         line += " hdr=var"
+    if c.get("cr", "1/1") != "1/1":
+        line += " cr=%s" % S3_CR[c["cr"]]
     if a.fs:
         line += " fs=%d" % a.fs
     line += " inv=%d" % (1 if a.inv else 0)
@@ -376,7 +379,7 @@ def per_row(c, sent, ok, crc_bad, frames, stats, status="ok"):
     """The result of one configuration."""
     def mean(key):
         return capture.mean([f[key] for f in frames if f["crc"] == "ok"])
-    return {"mode": c["mode"], "rate_kbps": c["rate_kbps"], "bt": c["bt"],
+    return {"mode": c["mode"], "rate_kbps": c["rate_kbps"], "cr": c.get("cr", "1/1"), "bt": c["bt"],
             "h": c["h"] if c["mode"] == "gfsk" else None, "white": int(c["white"]) if c["mode"] == "gfsk" else None,
             "hdr": c["hdr"], "len": c["len"], "sent": sent, "ok": ok, "crc_bad": crc_bad,
             "missing": sent - ok - crc_bad, "per": capture.per(ok, sent), "rssi_cdb": mean("rssi_cdb"),
@@ -470,7 +473,7 @@ def cmd_per(a):
         configs = per_matrix()
     else:
         configs = [{"mode": a.mode, "rate_kbps": a.rate, "bt": a.bt, "h": a.h, "white": a.white,
-                    "hdr": a.hdr, "len": a.len}]
+                    "hdr": a.hdr, "len": a.len, "cr": a.cr}]
     if a.power > SX_MAX_DBM:
         raise ToolError("--power %d: never above %+d dBm" % (a.power, SX_MAX_DBM))
     tx, rx = open_per_boards(a)
@@ -493,6 +496,7 @@ def per_args(p):
     p.add_argument("--bt", default="0.5", choices=("off", "0.5", "1.0"), help="the SX1280's BT")
     p.add_argument("--h", default="0.5", help="gfsk modulation index")
     p.add_argument("--white", action="store_true", help="gfsk whitening")
+    p.add_argument("--cr", default="1/1", choices=tuple(S3_CR), help="FLRC coding rate (1/1 uncoded)")
     p.add_argument("--hdr", default="var", choices=("var", "fixed"))
     p.add_argument("--len", type=int, default=64, help="payload bytes (2 to 255)")
     p.add_argument("--n", type=int, default=100, help="frames per configuration, at most %d" % MAX_N)
@@ -519,8 +523,9 @@ TX_TRANSMITS = re.compile(r"^\s*sflrc\s+tx\s+(send|sendn|dac)\b")
 TXN_LINE = re.compile(r"^TXN\s+sent=(\d+)\s+of\s+(\d+)\s+len=(\d+)\s+late_or_dropped=(\d+)\s+ret=(-?\d+)$")
 SXRXN_LINE = re.compile(r"^SXRXN\s+n=(\d+)\s+ok=(\d+)\s+crc_bad=(\d+)\s+hdr_err=(\d+)\s+wrong=(\d+)\s+dup=(\d+)"
                         r"\s+rssi_dbm=(-?\d+)\s+noise=(\d+)\s+timeout=(\d+)\s+ret=(-?\d+)$")
-TXPER_COLUMNS = ["mode", "rate_kbps", "bt", "h", "white", "hdr", "len", "sent", "ok", "crc_bad", "missing", "per",
-                 "hdr_err", "wrong", "dup", "noise", "late", "rssi_dbm", "status"]
+
+TXPER_COLUMNS = ["mode", "rate_kbps", "cr", "bt", "h", "white", "hdr", "len", "sent", "ok", "crc_bad", "missing",
+                 "per", "hdr_err", "wrong", "dup", "noise", "late", "rssi_dbm", "status"]
 SXRXN_IDLE_MS = 1000  # the SX1280 gives up after this long without a frame
 SXRXN_FIRST_MS = 15000  # ... and before the first one, which waits for the S3's radio and stream to start
 TX_BT_Q8 = {"off": 0, "0.5": 128, "1.0": 256}  # the transmit filter of `sflrc tx show` (bt * 256)
@@ -556,6 +561,8 @@ def tx_cfg_line(c, freq_mhz=FREQ_MHZ):
     else:
         head = "sflrc tx cfg gfsk %d %s %s%s" % (c["rate_kbps"], c["h"], c["bt"], " white" if c["white"] else "")
         sync = GFSK_SYNC
+    if c.get("cr", "1/1") != "1/1":
+        head += " cr=%s" % S3_CR[c["cr"]]
     line = "%s sync=%s hdr=%s crc=%d pre=%d freq=%d" % (head, sync, c["hdr"], TX_CRC[c["mode"]], TX_PRE_BITS,
                                                       freq_mhz)
     return line + (" len=%d" % c["len"] if c["hdr"] == "fixed" else "")
@@ -602,7 +609,7 @@ def txper_row(c, txn, rx, status="ok"):
     """The result of one configuration: txn from parse_txn (None: nothing was sent), rx from parse_sxrxn."""
     sent = txn["sent"] if txn else 0
     rx = rx or {"ok": 0, "crc_bad": 0, "hdr_err": 0, "wrong": 0, "dup": 0, "noise": 0, "rssi_dbm": None}
-    return {"mode": c["mode"], "rate_kbps": c["rate_kbps"], "bt": c["bt"],
+    return {"mode": c["mode"], "rate_kbps": c["rate_kbps"], "cr": c.get("cr", "1/1"), "bt": c["bt"],
             "h": c["h"] if c["mode"] == "gfsk" else None, "white": int(c["white"]) if c["mode"] == "gfsk" else None,
             "hdr": c["hdr"], "len": c["len"], "sent": sent, "ok": rx["ok"], "crc_bad": rx["crc_bad"],
             "missing": max(0, sent - rx["ok"] - rx["crc_bad"]), "per": capture.per(rx["ok"], sent),
@@ -666,7 +673,7 @@ def cmd_txper(a):
         configs = txper_matrix()
     else:
         configs = [{"mode": a.mode, "rate_kbps": a.rate, "bt": a.bt, "h": a.h, "white": a.white,
-                    "hdr": a.hdr, "len": a.len}]
+                    "hdr": a.hdr, "len": a.len, "cr": a.cr}]
     for c in configs:
         if not 3 <= c["len"] <= 255:
             raise ToolError("--len: 3 to 255 bytes")
@@ -690,6 +697,7 @@ def txper_args(p):
     p.add_argument("--bt", default="0.5", choices=("off", "0.5", "1.0"), help="the BT of both sides")
     p.add_argument("--h", default="0.5", choices=("0.5", "1.0"), help="gfsk modulation index")
     p.add_argument("--white", action="store_true", help="gfsk whitening")
+    p.add_argument("--cr", default="1/1", choices=tuple(S3_CR), help="FLRC coding rate (1/1 uncoded)")
     p.add_argument("--hdr", default="var", choices=("var", "fixed"))
     p.add_argument("--len", type=int, default=64, help="payload bytes (3 to 255)")
     p.add_argument("--n", type=int, default=100, help="frames per configuration, at most %d" % MAX_N)

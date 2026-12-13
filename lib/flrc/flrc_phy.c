@@ -824,8 +824,8 @@ FLRC_PLACE(fec_finish) static bool fec_finish(struct flrc_phy *rx, unsigned int 
 	for (unsigned int i = 0; i < n_info && !done; i++) {
 		done = field_bit(rx, info[i]);
 	}
-	if (!done &&
-	    rx->crc_w != 0U) { /* the header read differently the second time: not this frame */
+	if (!done) { /* the header read differently the second time: not this frame */
+		rx->cfail = true;
 		rx->crc_rx = rx->crc_reg ^ 1U;
 	}
 	return true;
@@ -979,7 +979,7 @@ static void drop_frame(struct flrc_phy *rx)
  */
 static bool frame_is_false(const struct flrc_phy *rx)
 {
-	return rx->rec_lost && rx->crc_rx != rx->crc_reg;
+	return rx->cfail || (rx->rec_lost && rx->crc_rx != rx->crc_reg);
 }
 
 /*
@@ -1036,6 +1036,7 @@ FLRC_PLACE(begin_frame) static void begin_frame(struct flrc_phy *rx, const struc
 	rx->cn = 0;
 	rx->clook = 0;
 	rx->ctotal = 0;
+	rx->cfail = false;
 	if (rx->cfg.header) {
 		rx->state = FLRC_PHY_ST_HEADER;
 		rx->hdr_bits = is_flrc(&rx->cfg) ? 16U : 9U;
@@ -1366,11 +1367,18 @@ FLRC_PLACE(hdr_plausible) static bool hdr_plausible(struct flrc_phy *rx, const s
 	unsigned int hb = is_flrc(&rx->cfg) ? 16U : 9U;
 	unsigned int h;
 
-	if (rx->cbit !=
-	    NULL) { /* a coded header needs the frame's start decoded: judged by the CRC alone */
-		return true;
-	}
 	begin_frame(rx, m);
+	if (rx->coded && rx->cbit != NULL) { /* the header's code bits give it through the open decode */
+		for (unsigned int k = 0; k < rx->clook && rx->ctotal == 0U; k++) {
+			(void)rx_bit(rx, raw_bit(rx, off + k));
+		}
+		h = 0;
+		for (unsigned int k = 0; k < hb && rx->ctotal != 0U; k++) {
+			h = (h << 1) | rx->cbit[FEC_BITS_BYTES + k];
+		}
+		rx->state = FLRC_PHY_ST_SEARCH;
+		return h != 0U && h <= FLRC_MAX_LEN;
+	}
 	for (unsigned int k = 0; k < hb; k++) {
 		(void)rx_bit(rx, raw_bit(rx, off + k));
 	}
@@ -1390,6 +1398,9 @@ FLRC_PLACE(judge_cands) static void judge_cands(struct flrc_phy *rx, uint32_t t)
 	struct flrc_phy_cand tmp[FLRC_PHY_CANDS];
 	unsigned int n = 0, need = rx->cfg.header ? (is_flrc(&rx->cfg) ? 16U : 9U) : 1U;
 
+	if (rx->coded && rx->cbit != NULL && rx->cfg.header) { /* the header's code bits plus the look ahead */
+		need = coded_of(rx, FEC_LOOK_STEPS - FLRC_FEC_TAIL);
+	}
 	for (unsigned int i = 0; i < rx->ncand; i++) {
 		uint64_t end = cand_end(rx, &rx->cand[i].m);
 		unsigned int at = n;

@@ -74,6 +74,16 @@ def test_rx_start_lines():
                                          "fs=4 inv=0")
 
 
+def test_coded_lines():
+    class A:
+        rx_bt, fs, inv, rx_opts = "auto", 4, False, None
+    c = dict(CFG, cr="3/4")
+    assert "cr=3/4 pre=16" in fc.sx_cfg_line(c)
+    assert fc.rx_start_line(c, A).endswith("len=64 cr=3/4 fs=4 inv=0")
+    assert " cr=3/4 sync=" in fc.tx_cfg_line(c)
+    assert fc.tx_cfg_line(dict(CFG, cr="1/1")) == fc.tx_cfg_line(CFG)
+
+
 def test_power_guard():
     show = ["sx: ready=1 mode=flrc chip_mode=2 freq_khz=2475000 power_dbm=-18 crc_errors=0 header_errors=0"]
     assert fc.check_power(show, -18) == -18

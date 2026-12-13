@@ -35,7 +35,7 @@
 static struct zsdr_iq16 frame[MAXN];
 static int16_t iq[2U * MAXN];
 static uint8_t txbits[MAXB], txbytes[MAXB / 8U + 1U];
-static uint8_t memory[16384] __aligned(8);
+static uint8_t memory[40960] __aligned(8);
 static struct flrc_phy rx;
 static struct flrc_phy_frame got[4];
 
@@ -179,6 +179,7 @@ struct scen {
 	double h, bt;
 	bool header, whiten;
 	uint8_t crc, len, pre;
+	enum flrc_phy_cr cr; /* FLRC coding rate */
 	double cfo, ppm;  /* carrier offset in Hz, transmit clock offset in ppm */
 	double ebn0_db;   /* above 90: no noise */
 	double amp;       /* signal amplitude, 0: AMP */
@@ -203,6 +204,7 @@ static struct flrc_phy_cfg rx_cfg(const struct scen *s)
 	cfg.h_q12 = s->mode == FLRC_PHY_MODE_GFSK ? (uint16_t)lrint(s->h * 4096.0) : 0U;
 	cfg.header = s->header;
 	cfg.crc = s->crc;
+	cfg.cr = s->cr;
 	cfg.whiten = s->whiten;
 	cfg.length = s->len;
 	cfg.pre_bits = s->pre != 0U ? s->pre : 16U;
@@ -1150,4 +1152,172 @@ ZTEST(flrc_phy, test_flush_restart)
 	}
 	zassert_equal(rx.stats.frames, total, "counters survive the flushes"); /* what each round delivered */
 	zassert_true(rx.stats.frames >= 2U);
+}
+
+/* The bits on air of a coded frame: the uncoded start, then header, payload, CRC and the 6 tail
+ * bits at the coding rate. rx_burst sizes its burst window from this count, so a frame must not
+ * come out at twice its length. */
+ZTEST(flrc_phy, test_coded_air_length)
+{
+	static const uint8_t lens[] = {6, 64, 127};
+	static const uint8_t pay[127];
+	static uint8_t bits[MAXB];
+	struct flrc_phy_cfg cfg;
+
+	flrc_phy_cfg_default(&cfg, FLRC_PHY_MODE_FLRC, 260000U);
+	cfg.crc = 2;
+	for (unsigned int hdr = 0; hdr < 2U; hdr++) {
+		for (size_t i = 0; i < ARRAY_LEN(lens); i++) {
+			const unsigned int start = (cfg.pre_bits ? cfg.pre_bits : 16U) + 21U + 32U;
+			unsigned int info;
+			int plain;
+
+			cfg.header = hdr != 0U;
+			cfg.length = lens[i];
+			cfg.cr = FLRC_PHY_CR_1;
+			plain = flrc_phy_data_bits(&cfg, pay, lens[i], bits, sizeof(bits));
+			zassert_true(plain > 0);
+			info = (unsigned int)plain - start + 6U;
+			cfg.cr = FLRC_PHY_CR_1_2;
+			zassert_equal(flrc_phy_data_bits(&cfg, pay, lens[i], bits, sizeof(bits)),
+				      (int)(start + 2U * info), "1/2 hdr %u len %u", hdr, lens[i]);
+			cfg.cr = FLRC_PHY_CR_3_4;
+			zassert_equal(flrc_phy_data_bits(&cfg, pay, lens[i], bits, sizeof(bits)),
+				      (int)(start + (info * 4U + 2U) / 3U), "3/4 hdr %u len %u", hdr,
+				      lens[i]);
+		}
+	}
+}
+
+/* ------------------------------------------------------------------ coding rates 1/2 and 3/4 */
+
+static const enum flrc_phy_cr coded_rates[] = {FLRC_PHY_CR_3_4, FLRC_PHY_CR_1_2};
+
+/* The recorded coded frames (the model of the radio's air bits) through the coded receiver. */
+ZTEST(flrc_phy, test_coded_recordings)
+{
+	unsigned int coded = 0;
+
+	for (size_t i = 0; i < ARRAY_LEN(frame_vecs); i++) {
+		const struct frame_vec *v = &frame_vecs[i];
+		const struct flrc_phy_cfg cfg = cfg_of_frame(v);
+		struct scen s = {.mode = FLRC_PHY_MODE_FLRC, .rate = 260000U, .fs = 4000000U, .bt = 0.5,
+				 .header = v->header, .crc = v->crc, .len = v->len, .ebn0_db = 99};
+		size_t n;
+
+		if (v->mode != 0 || v->cr == 0) {
+			continue;
+		}
+		coded++;
+		memcpy(txbits, &frame_air[v->air_off], v->nbits);
+		render_bits(&s, (int)v->nbits);
+		zassert_equal(flrc_phy_init(&rx, &cfg, memory, sizeof(memory), NULL, NULL), 0);
+		n = flrc_phy_decode_buffer(&rx, iq, n_samples, 0, got, ARRAY_LEN(got));
+		zassert_equal(n, 1U, "frame %zu: %zu frames (syncs %u)", i, n, rx.stats.syncs);
+		zassert_equal(got[0].len, v->len, "frame %zu: length %u", i, got[0].len);
+		zassert_mem_equal(got[0].payload, &frame_pay[v->pay_off], v->len, "frame %zu", i);
+		zassert_true(got[0].crc_ok, "frame %zu: crc", i);
+	}
+	zassert_true(coded > 0U, "no coded frames among the vectors");
+}
+
+/* Every rate and header type, the shortest and the longest payload, every CRC width. */
+ZTEST(flrc_phy, test_coded_scenarios)
+{
+	static const uint8_t lens[] = {6, 64, 127};
+
+	for (size_t r = 0; r < ARRAY_LEN(coded_rates); r++) {
+		for (unsigned int var = 0; var < 2U; var++) {
+			for (size_t i = 0; i < ARRAY_LEN(lens); i++) {
+				for (uint8_t crc = 1; crc <= 3U; crc++) {
+					struct scen s = {.mode = FLRC_PHY_MODE_FLRC, .rate = 1300000U,
+							 .fs = 4000000U, .bt = 0.5, .header = var != 0U,
+							 .crc = crc, .len = lens[i], .cr = coded_rates[r],
+							 .ebn0_db = 99};
+					const uint8_t *p = test_payload(s.len, crc + var);
+					char what[64];
+
+					snprintf(what, sizeof(what), "cr %d hdr %u len %u crc %u",
+						 (int)s.cr, var, s.len, crc);
+					expect_one(&s, receive(&s, p, 0), p, what);
+				}
+			}
+		}
+	}
+}
+
+/* Noise: weak frames may be lost, none may come out wrong; at 18 dB and more all are received. */
+ZTEST(flrc_phy, test_coded_noise)
+{
+	unsigned int ok_high = 0;
+
+	for (size_t r = 0; r < ARRAY_LEN(coded_rates); r++) {
+		for (unsigned int db = 12; db <= 20U; db += 2U) {
+			for (unsigned int seed = 0; seed < 4U; seed++) {
+				struct scen s = {.mode = FLRC_PHY_MODE_FLRC, .rate = 650000U,
+						 .fs = 4000000U, .bt = 0.5, .header = true, .crc = 2,
+						 .len = 40, .cr = coded_rates[r], .ebn0_db = db};
+				const uint8_t *p = test_payload(s.len, seed);
+				size_t n;
+
+				n = receive(&s, p, 0);
+				for (size_t k = 0; k < n; k++) {
+					zassert_false(got[k].crc_ok && (got[k].len != s.len ||
+						      memcmp(got[k].payload, p, s.len) != 0),
+						      "wrong frame accepted at %u dB", db);
+				}
+				ok_high += db >= 18U && n == 1U && got[0].crc_ok ? 1U : 0U;
+			}
+		}
+	}
+	zassert_equal(ok_high, 16U, "only %u of 16 frames at 18 and 20 dB", ok_high);
+}
+
+/* A header whose length the noise changed must not give a frame that passes its CRC with
+ * another payload, nor stop the receiver from taking the next frame. */
+ZTEST(flrc_phy, test_coded_header_damage)
+{
+	for (size_t r = 0; r < ARRAY_LEN(coded_rates); r++) {
+		for (unsigned int first = 0; first < 6U; first++) {
+			struct scen s = {.mode = FLRC_PHY_MODE_FLRC, .rate = 1300000U, .fs = 4000000U,
+					 .bt = 0.5, .header = true, .crc = 2, .len = 20,
+					 .cr = coded_rates[r], .ebn0_db = 99};
+			const uint8_t *p = test_payload(s.len, first);
+			struct flrc_phy_cfg cfg = rx_cfg(&s);
+			const unsigned int start = 16U + 21U + 32U;
+			size_t n;
+			int nb = scen_bits(&s, p, txbits, sizeof(txbits));
+
+			/* a burst of errors across the coded header (up to 8 bits of it) */
+			for (unsigned int k = 0; k < 8U; k++) {
+				txbits[start + first + k] ^= 1U;
+			}
+			render_bits(&s, nb);
+			zassert_equal(flrc_phy_init(&rx, &cfg, memory, sizeof(memory), NULL, NULL), 0);
+			n = flrc_phy_decode_buffer(&rx, iq, n_samples, 0, got, ARRAY_LEN(got));
+			zassert_true(n <= 1U, "%zu frames", n);
+			zassert_false(n == 1U && got[0].crc_ok &&
+				      (got[0].len != s.len || memcmp(got[0].payload, p, s.len) != 0),
+				      "wrong frame accepted");
+		}
+	}
+}
+
+/* A sync word that goes on with the preamble's alternation leaves several candidates; the header
+ * does not tell them apart at the coded start. */
+ZTEST(flrc_phy, test_coded_candidates)
+{
+	for (size_t r = 0; r < ARRAY_LEN(coded_rates); r++) {
+		for (unsigned int pre = 8; pre <= 32U; pre += 8U) {
+			struct scen s = {.mode = FLRC_PHY_MODE_FLRC, .rate = 520000U, .fs = 4000000U,
+					 .bt = 0.5, .header = true, .crc = 2, .len = 20,
+					 .cr = coded_rates[r], .ebn0_db = 17, .slen = 4,
+					 .sw = {0xAA, 0xAA, 0xAA, 0xAA}, .pre = (uint8_t)pre};
+			const uint8_t *p = test_payload(s.len, 130U + pre);
+			char what[48];
+
+			snprintf(what, sizeof(what), "aaaa cr %d pre %u", (int)s.cr, pre);
+			expect_one(&s, receive(&s, p, 0), p, what);
+		}
+	}
 }

@@ -45,9 +45,6 @@
 #define AGC_BITS_DEFAULT   16U /* flrc_phy_cfg.pre_bits 0 */
 #define PREROLL_BLOCKS 3U
 #define MAX_LAG_SAMPLES (ZSDR_STAGE_WORDS / 4U) /* the trailing reader should not be lapped */
-#define FLRC_PRE_BITS  21U
-#define FLRC_SYNC_BITS 32U
-#define CODE_TAIL_BITS 6U /* the convolutional code's termination, FLRC CR 3/4 and 1/2 */
 #define MIN_PAYLOAD_FLRC 6U
 #define MAX_PAYLOAD_FLRC 127U
 #define MAX_PAYLOAD_GFSK 255U
@@ -175,24 +172,6 @@ static int count_air_bits(const struct flrc_phy_cfg *cfg, uint8_t pre_bits, uint
 	return flrc_phy_data_bits(&probe, zero_payload, len, probe_bits, BITS_CAP);
 }
 
-/* Bits on air of a frame: the uncoded start (AGC preamble, FLRC preamble, sync word) plus the
- * rest and the code's tail at the coding rate (FLRC CR 3/4 sends 4 bits for 3, CR 1/2 two for
- * one, rounded up). */
-static int count_air_bits_coded(const struct flrc_phy_cfg *cfg, uint8_t pre_bits, uint8_t len)
-{
-	const int data_bits = count_air_bits(cfg, pre_bits, len);
-	const uint32_t start_bits = pre_bits + FLRC_PRE_BITS +
-				    (cfg->sync[0].len == 4U ? FLRC_SYNC_BITS : 0U);
-	uint32_t coded;
-
-	if (data_bits <= 0 || cfg->mode != FLRC_PHY_MODE_FLRC || cfg->cr == FLRC_PHY_CR_1) {
-		return data_bits;
-	}
-	coded = (uint32_t)data_bits - start_bits + CODE_TAIL_BITS;
-	coded = cfg->cr == FLRC_PHY_CR_3_4 ? (coded * 4U + 2U) / 3U : coded * 2U;
-	return (int)(start_bits + coded);
-}
-
 /* The AGC preamble the receiver is set for. */
 static uint8_t agc_bits(const struct flrc_phy_cfg *cfg)
 {
@@ -208,8 +187,8 @@ static void derive_window(struct sdrdsp_class_cfg *cls, const struct flrc_phy_cf
 	const uint8_t len_min = cfg->header ? (flrc ? MIN_PAYLOAD_FLRC : 1U) : cfg->length;
 	const uint8_t len_max = cfg->header ? (flrc ? MAX_PAYLOAD_FLRC : MAX_PAYLOAD_GFSK) :
 					      cfg->length;
-	const int bits_min = count_air_bits_coded(cfg, agc_bits(cfg), len_min);
-	const int bits_max = count_air_bits_coded(cfg, agc_bits(cfg), len_max);
+	const int bits_min = count_air_bits(cfg, agc_bits(cfg), len_min);
+	const int bits_max = count_air_bits(cfg, agc_bits(cfg), len_max);
 
 	bs.class_window = bits_min > 0 && bits_max > 0;
 	cls->min_samples = 0;
