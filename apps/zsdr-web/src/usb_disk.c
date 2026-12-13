@@ -255,7 +255,10 @@ static int cmd_www(const struct shell *sh, size_t argc, char **argv)
 #define MAX_DEPTH       4
 
 static uint8_t mkfs_work[MKFS_WORK_BYTES] ZSDR_PSRAM_NOINIT_ATTR __aligned(4);
-static uint8_t copy_buf[COPY_BYTES] __aligned(4);
+/* PSRAM like mkfs_work: only the shell's cp uses it, and the room in the internal RAM is needed. No DMA sees it (the
+ * MSC class copies into its own transfer buffer). A read of the flash disk into PSRAM bounces through a k_malloc() of
+ * the HAL (esp_flash_read), so cp from /FLASH needs a little of the system heap. */
+static uint8_t copy_buf[COPY_BYTES] ZSDR_PSRAM_NOINIT_ATTR __aligned(4);
 
 static int format_stick(const struct shell *sh)
 {
