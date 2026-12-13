@@ -495,7 +495,9 @@ void Bridge::attachWindow(QObject *window)
     // canvas and may never emit this; then a reload measures again (see DisplayRate).
     connect(quick_window, &QWindow::screenChanged, this, [this] {
         m_display_rate.reset();
+        m_probe_gate.clear();
         hook().set("qt_display_hz", 0);
+        zsdr_probe_display_now();
     });
 }
 
