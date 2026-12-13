@@ -6,8 +6,12 @@
 const APPS_PATH = "/apps";
 export const LIST_PATH = "/";
 const POST_HEADERS = { "X-Zsdr-Request": "1", "Content-Type": "application/json" };   // a foreign site cannot send it
-const GET_LIMIT_MS = 3000;    // a request the board does not answer by then is given up: it may restart meanwhile
-const POST_LIMIT_MS = 8000;
+// The board's HTTP server answers one request at a time: while a client downloads the 7.4 MB zsdr_qt.wasm.gz it answers
+// nothing else, for 6.3 to 7.2 s (measured on the S31 CoreBoard, GET /apps waited 6.3 s). A request the board does not
+// answer within about twice that is given up: it may restart meanwhile.
+const GET_LIMIT_MS = 15000;
+const POST_LIMIT_MS = 15000;
+const START_POSTS = 3;        // a start request that timed out may or may not have been accepted: look, then ask again
 const POLL_MS = 500;
 const PROBE_RETRY_MS = 1000;
 const BUSY_RETRIES = 3;       // a bare 409: another client holds the request a moment
@@ -88,11 +92,35 @@ async function poll_app(name, log) {
 // Starts the app when it does not run, waits until it runs. When the other app is in use, the person is asked first
 // (as the list does): a "no" ends the start, force is never set without a yes.
 export async function start_app(name, log) {
-  const apps = await read_apps();
-  const app = apps.find((entry) => entry.name === name);
-  if (!app) throw new Error(`the board has no app ${name}`);
-  if (app.state !== "running" && app.state !== "starting") await request_start(name, apps, log);
+  for (let posts = 0; posts < START_POSTS; posts++) {
+    const apps = await read_apps_patiently(log);
+    const app = apps.find((entry) => entry.name === name);
+    if (!app) throw new Error(`the board has no app ${name}`);
+    if (app.state === "running" || app.state === "starting") break;
+    try {
+      await request_start(name, apps, log);
+      break;
+    } catch (error) {
+      if (!is_timeout(error)) throw error;
+      log?.(`apps: no answer to the start of ${name}, looking at what the board did`);
+    }
+  }
   await wait_until_running(name, log);
+}
+
+const is_timeout = (error) => error?.name === "TimeoutError";
+
+// The state of the apps; a request the board did not answer in time (it was busy) is asked again until the start limit.
+async function read_apps_patiently(log) {
+  const give_up_at_ms = performance.now() + START_LIMIT_MS;
+  for (;;) {
+    try {
+      return await read_apps();
+    } catch (error) {
+      if (!is_timeout(error) || performance.now() >= give_up_at_ms) throw error;
+      log?.("apps: no answer in time, asking again");
+    }
+  }
 }
 
 async function request_start(name, apps, log) {

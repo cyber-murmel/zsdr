@@ -2057,6 +2057,60 @@ def test_a_bookmark_to_the_page_starts_the_stopped_app(dist, open_page):
         assert errors == []
 
 
+# The board's one HTTP server answers nothing else while a file streams: the wasm.gz of 7.4 MB takes 6 to 7 s (measured on
+# the S31 CoreBoard), the old 3 s limit of GET /apps ended every start. The mock streams the wasm for SLOW_WASM_S.
+SLOW_WASM = ("--slow-file", "zsdr_qt.wasm", "--slow-s", "5")
+OLD_GET_LIMIT_S = 3
+
+
+def test_a_bookmark_starts_the_stopped_app_before_the_wasm_download_blocks_the_board(dist, browser):
+    with mock_board(dist, "--multiapp", *SLOW_WASM) as base_url:
+        page = browser.new_page(viewport=VIEWPORT)
+        try:
+            errors = []
+            record_console_errors(page, errors)
+            wasm_requests = []
+            page.on("request", lambda request: wasm_requests.append(request.url) if request.url.endswith("/zsdr_qt.wasm") else None)
+            started = time.monotonic()
+            page.goto(base_url + PAGE_PATH)
+            page.wait_for_function(f"window.zsdr && window.zsdr.qt_rows >= {ROWS_WANTED}", timeout=LOAD_TIMEOUT_MS)
+            assert len(wasm_requests) == 1
+            lines = page.locator("#loading-log").text_content()
+            assert 0 <= lines.index("starting zsdr_web") < lines.index("download started")   # the app first
+            assert page.locator("#loading-back").is_hidden()
+            assert time.monotonic() - started > OLD_GET_LIMIT_S   # the download did block the board
+            assert errors == []
+        finally:
+            page.close()
+
+
+def test_a_download_of_another_client_that_blocks_the_board_does_not_end_the_start(dist, open_page):
+    with mock_board(dist, "--multiapp", *SLOW_WASM) as base_url:
+        other = threading.Thread(target=lambda: urllib.request.urlopen(base_url + PAGE_PATH + "zsdr_qt.wasm", timeout=30).read())
+        other.start()
+        time.sleep(0.5)   # the download is under way
+        page, errors = open_page_rows(open_page, base_url + PAGE_PATH)
+        other.join()
+        assert app_state(base_url, "zsdr_web")["state"] == "running"
+        assert page.locator("#loading-back").is_hidden()
+        assert errors == []
+
+
+def test_a_refused_start_asks_for_no_wasm(dist, browser):
+    with mock_board(dist, "--multiapp", "--fail-start", *SLOW_WASM) as base_url:
+        page = browser.new_page(viewport=VIEWPORT)
+        try:
+            requested = []
+            page.on("request", lambda request: requested.append(request.url) if "zsdr_qt.wasm" in request.url else None)
+            page.goto(base_url + PAGE_PATH)
+            page.wait_for_selector("#loading-back:visible", timeout=LOAD_TIMEOUT_MS)
+            page.wait_for_timeout(APP_LIST_SETTLE_MS)
+            assert "out of memory" in page.locator("#status-message").text_content()
+            assert requested == []
+        finally:
+            page.close()
+
+
 def test_the_page_asks_before_it_takes_the_board_from_another_app_and_goes_on_with_a_yes(dist, open_page):
     questions = []
     with mock_board(dist, "--multiapp", "--running", "vrt_49_2", "--in-use-by", OTHER_USER) as base_url:

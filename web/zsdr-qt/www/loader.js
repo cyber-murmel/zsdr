@@ -92,6 +92,8 @@ function show_start_error(error) {
 // Aborts the download of the wasm when the start fails for another reason: the failure is final, no step or line of
 // the download may follow it. The aborted download rejects its promise, which download_qt()'s caller has handled.
 const download_abort = new AbortController();
+let finish_download_of_qt;
+const download_finished = new Promise((resolve) => { finish_download_of_qt = resolve; });
 
 // Whether the board has a list of apps (apps/multiapp): then the page can start its app, stop it, and a failed load
 // leads back to the list. The standalone firmware has none.
@@ -330,6 +332,7 @@ async function download_qt() {
       log(`download finished, ${megabytes(received_bytes)} MB in ${seconds_since(started_ms)} s`);
     }
     show_step("Compiling");
+    finish_download_of_qt();
   };
   const counter = new TransformStream({
     transform(chunk, controller) {
@@ -405,16 +408,25 @@ async function start() {
   rx_worker.onmessage = handle_worker_message;   // only errors
   dsp_worker.onerror = (event) => report_worker_error(`worker: ${event.message}`);
   rx_worker.onerror = (event) => report_worker_error(`rx worker: ${event.message}`);
-  const qt_loaded = load_qt().catch(show_load_failure);
+  // The board starts its app first: while the wasm streams (6 to 7 s) its HTTP server answers nothing else, and a
+  // failed start must not cost the download. /info is asked just before the download: it waits for it, and a board
+  // that answers it badly shows that in the status while Qt loads. The workers connect when both are through.
   try {
-    if (await has_app_list) await start_app(APP_NAME, log);   // the download goes on meanwhile
+    if (await has_app_list) {
+      show_step("Starting the board app");
+      await start_app(APP_NAME, log);
+    }
   } catch (error) {
     show_load_failure(error);
     return;
   }
-  const info = await fetch_info_until_answered();
+  const info_answered = fetch_info_until_answered();
+  const qt_loaded = load_qt().catch(show_load_failure);
+  const info = await info_answered;
   hook.info = info;
   log(`board ${info.board}, firmware ${info.fw}, protocol ${info.proto}`);
+  // A failed load settles qt_loaded first; the workers start as before.
+  await Promise.race([download_finished, qt_loaded]);
   start_workers(info);
   window.addEventListener("hashchange", () => call_qt("zsdr_on_hash_changed"));
   await qt_loaded;

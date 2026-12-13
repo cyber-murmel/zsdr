@@ -12,7 +12,9 @@ mock_server.py on a port of its own, passing the bytes through.
 Faults for the page tests: --running APP starts the board with that app running, --in-use-by WHO makes it in use by
 a client of that address (a run or stop without force then answers 409 with the user), --drive-busy makes every run
 and stop answer 409 "busy" even with force (a command of the app is not finished), --fail-start lets a start end
-stopped with an error, --start-ms and --stop-ms are the times the changes take."""
+stopped with an error, --start-ms and --stop-ms are the times the changes take, --slow-file NAME --slow-s SECONDS makes
+the file NAME of the page stream for that long, and while it streams the board answers no other request (the one
+HTTP server of the board serves one request at a time: a 7.4 MB wasm takes 6 to 7 s and GET /apps waits for it)."""
 import asyncio
 import json
 import mimetypes
@@ -25,6 +27,7 @@ APPS = [("vrt_49_2", "VITA 49.2 radio over UDP, 20 or 40 MS/s", "/vrt_49_2/"),
         ("zsdr_web", "Browser SDR: VITA 49.2 over a WebSocket to the page", "/zsdr-web/")]
 PAGE_APP = "zsdr_web"
 HEAD_BYTES_MAX = 1 << 16
+SLOW_PIECES = 20
 UNKNOWN_CLIENT = "10.0.0.7"
 START_ERROR = "out of memory"
 BUSY_TEXT = "busy: a command of the running app is not finished"
@@ -42,6 +45,7 @@ class AppBoard:
                 self.in_use_by[a.running] = a.in_use_by
         self.clients = {}            # writer of a live /zsdr-web/iq pipe -> the address of the client
         self.tasks = set()
+        self.one_request_at_a_time = asyncio.Lock()   # the board's HTTP server: nothing else is answered meanwhile
 
     # ---- state ----
 
@@ -168,15 +172,33 @@ class AppBoard:
             body = await reader.readexactly(int(headers.get("content-length", 0)))
             path = target.split("?")[0]
             if headers.get("upgrade", "").lower() == "websocket" and path == "/zsdr-web/iq":
+                async with self.one_request_at_a_time:   # only the upgrade; the stream afterwards is not a request
+                    pass
                 await self.pipe_websocket(head, headers, reader, writer)
                 return
-            status, content, extra = self.answer(method, path, headers, body)
-            writer.write(response_bytes(status, content, extra))
-            await writer.drain()
+            async with self.one_request_at_a_time:
+                status, content, extra = self.answer(method, path, headers, body)
+                data = response_bytes(status, content, extra)
+                if self.is_slow(path):
+                    await self.write_slowly(writer, data)
+                else:
+                    writer.write(data)
+                    await writer.drain()
         except (asyncio.IncompleteReadError, asyncio.LimitOverrunError, ConnectionError, ValueError):
             pass
         finally:
             writer.close()
+
+    def is_slow(self, path):
+        return bool(self.a.slow_file) and path == "/zsdr-web/" + self.a.slow_file
+
+    async def write_slowly(self, writer, data):
+        """The data over --slow-s seconds, in SLOW_PIECES pieces."""
+        size = -(-len(data) // SLOW_PIECES)
+        for start in range(0, len(data), size):
+            writer.write(data[start:start + size])
+            await writer.drain()
+            await asyncio.sleep(self.a.slow_s / SLOW_PIECES)
 
     def answer(self, method, path, headers, body):
         if method == "POST" and path in ("/apps/run", "/apps/stop"):

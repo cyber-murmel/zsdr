@@ -7,7 +7,7 @@ synthetic complex tone in noise as VRT 49.2 packets, paced in real time (needs `
                 [--pkt-bytes 1360] [--pkts-per-msg 3] [--restart-ms 0] [--loss-percent 0] [--freeze-after-s S]
                 [--clock-ppm P] [--refuse-tune] [--bad-every N]
                 [--multiapp [--running APP] [--in-use-by WHO] [--drive-busy] [--fail-start]
-                 [--start-ms N] [--stop-ms N]]
+                 [--start-ms N] [--stop-ms N] [--slow-file NAME [--slow-s S]]]
 
 Control (text JSON): tune, rate, gain, start, stop. Each setting change bumps the settings epoch, answers
 {"op":"ack","epoch":N} and sends a context packet carrying it. A context also goes out at connect and
@@ -328,6 +328,8 @@ def parser():
     p.add_argument("--in-use-by", help="multiapp: the running app is in use by a client of this address")
     p.add_argument("--drive-busy", action="store_true", help="multiapp: run and stop answer 409 busy, force or not")
     p.add_argument("--fail-start", action="store_true", help="multiapp: a start ends stopped, with an error")
+    p.add_argument("--slow-file", help="multiapp: this file of the page streams for --slow-s seconds, no other request is answered meanwhile")
+    p.add_argument("--slow-s", type=float, default=4.0, help="multiapp: the time the --slow-file takes")
     p.add_argument("--start-ms", type=int, default=300, help="multiapp: a start takes this long")
     p.add_argument("--stop-ms", type=int, default=100, help="multiapp: a stop takes this long")
     return p
