@@ -814,9 +814,23 @@ static bool counting_payload(const uint8_t *data, size_t len, uint16_t *seq)
 
 /* What `sx rxn` counted. */
 struct rxn_count {
-	uint32_t ok, crc_bad, hdr_err, wrong, dup;
+	uint32_t ok, crc_bad, hdr_err, wrong, dup, noise;
 	int32_t rssi_sum;
 };
+
+/*
+ * A frame with a bad CRC is a damaged real frame when at most a quarter of the bits of bytes 2.. differ
+ * from the counting payload; otherwise the SX1280 false-synced on noise (about half the bits wrong).
+ */
+static bool damaged_counting_frame(const uint8_t *data, size_t len)
+{
+	size_t bits = 0;
+
+	for (size_t idx = 2; idx < len; idx++) {
+		bits += __builtin_popcount((uint8_t)(data[idx] ^ (uint8_t)idx));
+	}
+	return len > 2U && bits * 4U <= (len - 2U) * 8U;
+}
 
 /* One received frame into the count; the bitmap holds the sequence numbers seen. */
 static void rxn_account(struct rxn_count *cnt, uint8_t *seen, long count, size_t len, size_t want,
@@ -825,7 +839,11 @@ static void rxn_account(struct rxn_count *cnt, uint8_t *seen, long count, size_t
 	uint16_t seq = 0;
 
 	if (info->crc_error) {
-		cnt->crc_bad++;
+		if (damaged_counting_frame(frame, len)) {
+			cnt->crc_bad++;
+		} else {
+			cnt->noise++;
+		}
 	} else if (info->sync_error || info->length_error || info->truncated || len != want ||
 		   !counting_payload(frame, len, &seq) || seq >= count) {
 		cnt->wrong++;
@@ -843,7 +861,7 @@ static void rxn_account(struct rxn_count *cnt, uint8_t *seen, long count, size_t
  * with a good CRC and the counting payload of a sequence number below n (once), bad CRC, header
  * errors, anything else. Ends when sequence n-1 came, when n frames with our sync and length
  * (ok + crc_bad) came, or when nothing came for idle_ms (first_ms before the first frame, default
- * idle_ms: the transmitter needs a moment to start). Noise (hdr_err, wrong, dup) is counted and
+ * idle_ms: the transmitter needs a moment to start). Noise (hdr_err, wrong, dup, noise: crc errors far from the payload) is counted and
  * reported but does not end it.
  */
 static int cmd_sx_rxn(const struct shell *sh, size_t argc, char **argv)
@@ -866,7 +884,8 @@ static int cmd_sx_rxn(const struct shell *sh, size_t argc, char **argv)
 	while (cnt.ok + cnt.crc_bad < (uint32_t)count &&
 	       (seen[(count - 1) / 8] & BIT((count - 1) % 8)) == 0U) {
 		struct sx128x_rx_info info = {0};
-		const bool first = cnt.ok + cnt.crc_bad + cnt.hdr_err + cnt.wrong + cnt.dup == 0U;
+		const bool first = cnt.ok + cnt.crc_bad + cnt.hdr_err + cnt.wrong + cnt.dup +
+				    cnt.noise == 0U;
 
 		len = sx128x_mode_rx(lora, frame, sizeof(frame), (uint32_t)(first ? first_wait : idle),
 				     &info);
@@ -883,9 +902,9 @@ static int cmd_sx_rxn(const struct shell *sh, size_t argc, char **argv)
 		}
 	}
 	shell_print(sh, "SXRXN n=%ld ok=%u crc_bad=%u hdr_err=%u wrong=%u dup=%u rssi_dbm=%d "
-			"timeout=%u ret=%d", count, U(cnt.ok), U(cnt.crc_bad), U(cnt.hdr_err),
+			"noise=%u timeout=%u ret=%d", count, U(cnt.ok), U(cnt.crc_bad), U(cnt.hdr_err),
 		    U(cnt.wrong), U(cnt.dup), cnt.ok > 0U ? (int)(cnt.rssi_sum / (int32_t)cnt.ok) : 0,
-		    timed_out, len < 0 && !timed_out && len != -EIO ? len : 0);
+		    U(cnt.noise), timed_out, len < 0 && !timed_out && len != -EIO ? len : 0);
 	return 0;
 }
 

@@ -518,9 +518,9 @@ def per_args(p):
 TX_TRANSMITS = re.compile(r"^\s*sflrc\s+tx\s+(send|sendn|dac)\b")
 TXN_LINE = re.compile(r"^TXN\s+sent=(\d+)\s+of\s+(\d+)\s+len=(\d+)\s+late_or_dropped=(\d+)\s+ret=(-?\d+)$")
 SXRXN_LINE = re.compile(r"^SXRXN\s+n=(\d+)\s+ok=(\d+)\s+crc_bad=(\d+)\s+hdr_err=(\d+)\s+wrong=(\d+)\s+dup=(\d+)"
-                        r"\s+rssi_dbm=(-?\d+)\s+timeout=(\d+)\s+ret=(-?\d+)$")
+                        r"\s+rssi_dbm=(-?\d+)\s+noise=(\d+)\s+timeout=(\d+)\s+ret=(-?\d+)$")
 TXPER_COLUMNS = ["mode", "rate_kbps", "bt", "h", "white", "hdr", "len", "sent", "ok", "crc_bad", "missing", "per",
-                 "hdr_err", "wrong", "dup", "late", "rssi_dbm", "status"]
+                 "hdr_err", "wrong", "dup", "noise", "late", "rssi_dbm", "status"]
 SXRXN_IDLE_MS = 1000  # the SX1280 gives up after this long without a frame
 SXRXN_FIRST_MS = 15000  # ... and before the first one, which waits for the S3's radio and stream to start
 TX_BT_Q8 = {"off": 0, "0.5": 128, "1.0": 256}  # the transmit filter of `sflrc tx show` (bt * 256)
@@ -540,7 +540,7 @@ def parse_txn(lines):
 
 def parse_sxrxn(lines):
     """The `SXRXN` line of `sflrc sx rxn` as a dict, None when absent."""
-    keys = ("n", "ok", "crc_bad", "hdr_err", "wrong", "dup", "rssi_dbm", "timeout", "ret")
+    keys = ("n", "ok", "crc_bad", "hdr_err", "wrong", "dup", "rssi_dbm", "noise", "timeout", "ret")
     for ln in lines:
         m = SXRXN_LINE.match(ln)
         if m:
@@ -584,7 +584,8 @@ def txper_matrix():
 
 def txper_status(txn, rx):
     """"ok", or what went wrong with a run, joined by "+": a transmit or receive error, no frame at all, TX
-    underruns (late), the receiver giving up on idle before every sent frame was counted (frames lost)."""
+    underruns (late), nothing of the TX arrived before the receiver gave up (timeout). Lost frames are not a
+    status: the receiver idles out after the last frame, the missing and per columns show them."""
     problems = []
     if txn["ret"] != 0 or rx["ret"] != 0:
         problems.append("tx ret=%d sx ret=%d" % (txn["ret"], rx["ret"]))
@@ -592,7 +593,7 @@ def txper_status(txn, rx):
         problems.append("no frames")
     if txn["late"] != 0:
         problems.append("late")
-    if rx["timeout"] == 1 and rx["ok"] + rx["crc_bad"] < txn["sent"]:
+    if rx["timeout"] == 1 and rx["ok"] + rx["crc_bad"] == 0:
         problems.append("timeout")
     return "+".join(problems) or "ok"
 
@@ -600,25 +601,25 @@ def txper_status(txn, rx):
 def txper_row(c, txn, rx, status="ok"):
     """The result of one configuration: txn from parse_txn (None: nothing was sent), rx from parse_sxrxn."""
     sent = txn["sent"] if txn else 0
-    rx = rx or {"ok": 0, "crc_bad": 0, "hdr_err": 0, "wrong": 0, "dup": 0, "rssi_dbm": None}
+    rx = rx or {"ok": 0, "crc_bad": 0, "hdr_err": 0, "wrong": 0, "dup": 0, "noise": 0, "rssi_dbm": None}
     return {"mode": c["mode"], "rate_kbps": c["rate_kbps"], "bt": c["bt"],
             "h": c["h"] if c["mode"] == "gfsk" else None, "white": int(c["white"]) if c["mode"] == "gfsk" else None,
             "hdr": c["hdr"], "len": c["len"], "sent": sent, "ok": rx["ok"], "crc_bad": rx["crc_bad"],
             "missing": max(0, sent - rx["ok"] - rx["crc_bad"]), "per": capture.per(rx["ok"], sent),
-            "hdr_err": rx["hdr_err"], "wrong": rx["wrong"], "dup": rx["dup"],
+            "hdr_err": rx["hdr_err"], "wrong": rx["wrong"], "dup": rx["dup"], "noise": rx["noise"],
             "late": txn["late"] if txn else 0, "rssi_dbm": rx["rssi_dbm"] if rx["ok"] else None,
             "status": status}
 
 
 def format_txper_row(r, header=False):
     if header:
-        return "%-4s %6s %4s %4s %5s %5s %4s %5s %5s %7s %6s %4s %7s %s" % (
-            "mode", "kb/s", "bt", "h", "white", "hdr", "len", "sent", "ok", "CRCbad", "PER", "late", "rssi_dBm",
+        return "%-4s %6s %4s %4s %5s %5s %4s %5s %5s %7s %5s %6s %4s %7s %s" % (
+            "mode", "kb/s", "bt", "h", "white", "hdr", "len", "sent", "ok", "CRCbad", "noise", "PER", "late", "rssi_dBm",
             "status")
-    return "%-4s %6d %4s %4s %5s %5s %4d %5d %5d %7d %5.1f%% %4d %7s %s" % (
+    return "%-4s %6d %4s %4s %5s %5s %4d %5d %5d %7d %5d %5.1f%% %4d %7s %s" % (
         r["mode"], r["rate_kbps"], r["bt"], r["h"] if r["h"] is not None else "-",
         r["white"] if r["white"] is not None else "-", r["hdr"], r["len"], r["sent"], r["ok"], r["crc_bad"],
-        100.0 * r["per"], r["late"], "-" if r["rssi_dbm"] is None else r["rssi_dbm"], r["status"])
+        r["noise"], 100.0 * r["per"], r["late"], "-" if r["rssi_dbm"] is None else r["rssi_dbm"], r["status"])
 
 
 def txper_one(tx, sx, a, c, log=print):

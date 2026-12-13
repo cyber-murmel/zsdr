@@ -120,7 +120,7 @@ def test_parser_has_per():
 # ---- txper: the S3 transmits, the SX1280 counts ----
 
 TXN = "TXN sent=100 of 100 len=64 late_or_dropped=0 ret=0"
-SXRXN = "SXRXN n=100 ok=97 crc_bad=2 hdr_err=1 wrong=0 dup=0 rssi_dbm=-61 timeout=0 ret=0"
+SXRXN = "SXRXN n=100 ok=97 crc_bad=2 hdr_err=1 wrong=0 dup=0 rssi_dbm=-61 noise=36 timeout=0 ret=0"
 TCFG = {"mode": "flrc", "rate_kbps": 650, "bt": "0.5", "h": None, "white": False, "hdr": "var", "len": 64}
 TGFSK = {"mode": "gfsk", "rate_kbps": 250, "bt": "0.5", "h": "1.0", "white": True, "hdr": "fixed", "len": 20}
 
@@ -130,6 +130,7 @@ def test_parse_txn_and_sxrxn():
     assert fc.parse_txn(["TXN broken"]) is None
     r = fc.parse_sxrxn([SXRXN])
     assert (r["ok"], r["crc_bad"], r["hdr_err"], r["rssi_dbm"], r["timeout"]) == (97, 2, 1, -61, 0)
+    assert r["noise"] == 36
     assert fc.parse_sxrxn(["SXRXN n=1"]) is None
 
 
@@ -236,7 +237,7 @@ def test_txper_status_flags_timeouts_late_and_silence():
     txn = {"sent": 100, "count": 100, "len": 64, "late": 0, "ret": 0}
     rxn = fc.parse_sxrxn([SXRXN])
     assert fc.txper_status(txn, dict(rxn, ok=98, timeout=0)) == "ok"
-    assert fc.txper_status(txn, dict(rxn, timeout=1)) == "timeout"
+    assert fc.txper_status(txn, dict(rxn, timeout=1)) == "ok"  # idled out after the last frame
     assert fc.txper_status(txn, dict(rxn, ok=100, crc_bad=0, timeout=1)) == "ok"
     assert fc.txper_status(dict(txn, late=3), dict(rxn, timeout=0)) == "late"
     silent = dict(rxn, ok=0, crc_bad=0, hdr_err=0, wrong=0, dup=0, timeout=1)
@@ -245,3 +246,12 @@ def test_txper_status_flags_timeouts_late_and_silence():
     assert fc.txper_status(dict(txn, ret=-5), dict(rxn, timeout=0)).startswith("tx ret=-5")
     row = fc.txper_row(TCFG, dict(txn, late=3), rxn, "late")
     assert row["late"] == 3 and " 3 " in fc.format_txper_row(row)
+
+
+def test_txper_status_timeout_only_when_nothing_arrived():
+    txn = {"sent": 100, "count": 100, "len": 64, "late": 0, "ret": 0}
+    rxn = fc.parse_sxrxn([SXRXN])
+    assert fc.txper_status(txn, dict(rxn, ok=3, crc_bad=0, timeout=1)) == "ok"
+    assert fc.txper_status(txn, dict(rxn, ok=0, crc_bad=1, timeout=1)) == "ok"
+    assert fc.txper_status(txn, dict(rxn, ok=0, crc_bad=0, noise=40, timeout=1)) == "timeout"
+    assert fc.txper_status(txn, dict(rxn, ok=0, crc_bad=0, timeout=0)) == "ok"
