@@ -22,6 +22,7 @@ import time
 import pytest
 
 from conftest import REPO
+from host_load_probe import HOST_PROBE_INIT, skip_unless_host_idle
 import zsdr_web_margins as wm
 from zsdr_web_dist import build_dist
 
@@ -40,6 +41,7 @@ MAX_OVER_MEAN_DB = 15         # a burst of under half a frame inside a row of ab
 BURST_HALF_WIDTH_BINS = 30
 QUIET_BINS = slice(700, 900)  # away from the tone and the burst
 WINDOW_S = 10
+STREAM_CLOCK_SAMPLES_TOLERANCE = 2   # the stream time is a float of picoseconds; a sample is 400 ns
 
 
 @pytest.fixture(scope="module", params=APPS)
@@ -93,6 +95,7 @@ def page(mock_url, playwright_driver, app):
     except Exception as error:   # no browser installed
         pytest.skip(f"no chromium: {str(error)[:100]}")
     page = browser.new_page(viewport=VIEWPORTS[app])
+    page.add_init_script(HOST_PROBE_INIT)   # tells a slow host from a slow page, for the pacing test
     page.app = app
     page.errors = []
     page.on("pageerror", lambda error: page.errors.append(str(error)))
@@ -232,20 +235,41 @@ def test_per_thread_load_is_reported_and_sane_at_mock_rate(page):
     wait_for_status_field(page, r"DSP \d+ % late [\d.]+/\d+ ms")
 
 
-def test_every_sample_lands_in_a_frame_and_the_stream_is_clean(page):
-    before = stats(page)
+def stats_at_wall_time(page):
+    """The stats and Date.now() read in one evaluate, so the two belong to the same instant."""
+    return page.evaluate("({ stats: JSON.parse(JSON.stringify(window.zsdr.stats)), wall_ms: Date.now() })")
+
+
+def test_the_page_applied_the_requested_rate(page):
+    assert stats(page)["rate_hz"] == RATE_SPS
+
+
+def test_no_sample_is_lost_against_the_stream_clock_and_the_stream_is_clean(page):
+    """The mock stamps every packet with samples sent / rate, so the samples counted per stream second must equal the
+    rate: a shortfall is a sample lost between the mock and the page. It says nothing about pacing."""
+    first = stats_at_wall_time(page)["stats"]
     time.sleep(WINDOW_S)
-    after = stats(page)
-    # Count against the stream's own clock, not the wall time of two evaluate calls: after a stall of the host the
-    # backlog lands inside the window, and the two snapshots are not taken at the instants the test slept between.
-    stream_s = after["stream_time_s"] - before["stream_time_s"]
-    assert stream_s > WINDOW_S / 2, (before, after)
-    measured = {"msps": (after["samples"] - before["samples"]) / stream_s / 1e6, "lost": after["loss"],
-                "gaps": after["gaps"]}
-    fails = wm.check_stream(measured, RATE_SPS, 0, wm.MOCK)
-    assert not fails, (fails, before, after)
-    assert after["parse_errors"] == 0 and after["frames_dropped"] == 0, after
-    assert_books_balance(after)
+    last = stats_at_wall_time(page)["stats"]
+    stream_s = last["stream_time_s"] - first["stream_time_s"]
+    assert stream_s > WINDOW_S / 2, (first, last)
+    missing = RATE_SPS * stream_s - (last["samples"] - first["samples"])
+    assert abs(missing) <= STREAM_CLOCK_SAMPLES_TOLERANCE, (missing, first, last)
+    assert last["loss"] == 0 and last["gaps"] == 0, last
+    assert last["parse_errors"] == 0 and last["frames_dropped"] == 0, last
+    assert_books_balance(last)
+
+
+def test_the_stream_is_paced_at_the_wall_clock(page):
+    """Stream seconds per wall second between two snapshots. A loaded host delivers late or in a burst, so a miss
+    fails on an idle host and skips on a loaded one (the host-load probe says which)."""
+    first = stats_at_wall_time(page)
+    time.sleep(WINDOW_S)
+    last = stats_at_wall_time(page)
+    stream_s = last["stats"]["stream_time_s"] - first["stats"]["stream_time_s"]
+    wall_s = (last["wall_ms"] - first["wall_ms"]) / 1000
+    pace = stream_s / wall_s
+    if abs(pace - 1) > wm.MOCK.rate_rel:
+        skip_unless_host_idle(page, round(wall_s * 1000), f"{stream_s:.3f} stream s in {wall_s:.3f} wall s")
 
 
 def test_tune_and_rate_round_trip_with_the_epoch(page):
