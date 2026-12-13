@@ -48,9 +48,34 @@ config ZDSP_CAP_CORDIC
 
 config ZDSP_CAP_GDMA_M2M
 	bool
-	default y if SOC_SERIES_ESP32S3
+	default y if (SOC_SERIES_ESP32S3 || SOC_SERIES_ESP32P4 || SOC_SERIES_ESP32S31) && DT_HAS_ESPRESSIF_ESP32_GDMA_ENABLED
 	help
-	  Memory to memory copies through a GDMA channel.
+	  Memory to memory copies through a GDMA channel of Zephyr's DMA driver are possible: the chip has
+	  the controller and the app enabled its devicetree node (&dma { status = "okay"; }), which builds
+	  the driver. The module dmacopy takes a channel only when the app also sets ZDSP_DMACOPY_GDMA.
+
+config ZDSP_CAP_GDMA_M2M_BREAK_EVEN
+	int
+	default 53248 if SOC_SERIES_ESP32P4
+	default 8192
+	depends on ZDSP_CAP_GDMA_M2M
+	help
+	  The size in bytes from which a GDMA copy costs the CPU less than memcpy (start and wait against
+	  the copy, measured by tests/bench/zdsp_kern): about 5.5 KiB on the S3 and the S31, 52 KiB on the P4
+	  (its driver writes the source back and invalidates the destination in the data cache).
+	  Rounded up to a margin for the interrupt. By time a GDMA copy never beats memcpy on these chips
+	  (0.25 to 0.95 bytes a cycle against 1.6): the gain is the CPU's free time while it runs.
+
+config ZDSP_CAP_GDMA_M2M_ALIGN
+	int
+	default 64 if SOC_SERIES_ESP32P4 || SOC_SERIES_ESP32S31
+	default 1
+	depends on ZDSP_CAP_GDMA_M2M
+	help
+	  The alignment in bytes of source, destination and size that a GDMA copy needs: the AXI controller's
+	  dma-buf-addr-alignment (64 on the P4, 32 on the S31) or the L1 data cache line if larger. The S31's
+	  line is 64 bytes (hal cache_ll.h cache_ll_l1_dcache_get_line_size) though DCACHE_LINE_SIZE says 32.
+	  The S3's internal RAM is not cached.
 
 config ZDSP_CAP_RECIP_DIV
 	bool

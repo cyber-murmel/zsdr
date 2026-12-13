@@ -96,6 +96,58 @@ config ZDSP_COPY_FORCE_C
 	help
 	  Use the C model in place of the chip's kernel, to compare the two on a board.
 
+config ZDSP_DMACOPY
+	bool
+	select ZDSP
+	help
+	  Memory to memory copy that the CPU need not wait for (include/zdsp/dmacopy.h): memcpy, and a GDMA
+	  channel of Zephyr's DMA driver where the app opts in (ZDSP_DMACOPY_GDMA).
+
+config ZDSP_DMACOPY_GDMA
+	bool "DSP library: DMA copy on a GDMA channel"
+	depends on ZDSP_DMACOPY && ZDSP_CAP_GDMA_M2M && !ZSDR_DIAG && !ZSDR_DIAG16
+	select DMA
+	help
+	  Takes one channel pair of the GDMA controller for the module, for good. Off, the module is memcpy
+	  and an app that enables the controller for a peripheral loses nothing. Not with the library's own
+	  users of the controller: the diagnostic captures (ZSDR_DIAG, ZSDR_DIAG16, which resets the
+	  controller when a capture starts) own it for a run. zsdr_dma (ZSDR_DMA) drives it by registers and
+	  needs Zephyr's driver off, which the select of DMA here and the controller's enabled node rule out.
+
+config ZDSP_DMACOPY_FORCE_C
+	bool "DSP library: DMA copy as memcpy"
+	depends on ZDSP_DMACOPY_GDMA
+	help
+	  Use memcpy in place of the DMA channel, to compare the two on a board.
+
+config ZDSP_DMACOPY_MIN_BYTES
+	int "DSP library: smallest copy that takes the DMA channel (bytes)"
+	depends on ZDSP_DMACOPY_GDMA && !ZDSP_DMACOPY_FORCE_C
+	default ZDSP_CAP_GDMA_M2M_BREAK_EVEN
+	help
+	  Below this size the start call copies with memcpy: the channel's setup costs more than the
+	  copy (the break-even, measured by tests/bench/zdsp_kern). 0 sends every copy to the channel.
+
+config ZDSP_DMACOPY_PAIR
+	int "DSP library: GDMA channel pair of the DMA copy"
+	depends on ZDSP_DMACOPY_GDMA && !ZDSP_DMACOPY_FORCE_C
+	default 0
+	range 0 4
+	help
+	  The channel pair (receive and transmit channel of the same number, 2 * pair and 2 * pair + 1)
+	  that the module owns: no peripheral may use it. Check the dmas of the devicetree nodes of the
+	  controller (doc/dev/_chips/ has the stock ones per chip): the default 0 clashes with none. A pair
+	  past the controller's channels (dma-channels of its node) fails the build.
+
+config ZDSP_DMACOPY_BUSY_MS
+	int "DSP library: wait of a DMA copy for the channel (ms)"
+	depends on ZDSP_DMACOPY_GDMA && !ZDSP_DMACOPY_FORCE_C
+	default 100
+	help
+	  How long zdsp_dmacopy_start() waits for another copy to end before it returns -EBUSY. The
+	  longest copy (64 KiB) ends within 2 ms, so a longer wait means a stalled channel, which
+	  zdsp_dmacopy_abort() frees.
+
 config ZDSP_POW
 	bool
 	select ZDSP

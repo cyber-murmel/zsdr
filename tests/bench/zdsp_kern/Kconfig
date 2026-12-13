@@ -12,6 +12,8 @@ config ZDSP_KERN_MODULES
 	select ZDSP_RS
 	select ZDSP_FE
 	select ZDSP_COPY
+	select ZDSP_DMACOPY
+	select ZDSP_DMACOPY_GDMA if ZDSP_CAP_GDMA_M2M
 	select ZDSP_POW
 	select ZDSP_FFT16
 	select ZDSP_PACK

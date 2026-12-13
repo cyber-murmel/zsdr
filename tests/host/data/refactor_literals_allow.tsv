@@ -773,3 +773,7 @@ dc88fe7e	lib/dsp	"nvec %u: the 8 nvec products overflow the kernels' 40 bit accu
 dc88fe7e	lib/zsdr	#include <zdsp/zdsp.h>	zsdr_pfbq.c runs each PIE kernel step between zdsp_vec_begin() and zdsp_vec_end(), so that a zdsp kernel on its core cannot clobber the vector registers it holds
 dc88fe7e	apps/micropython	"the PIE thread must not move between cores, nor others onto its core"	The channelizer no longer owns the core's vector unit (its kernels run between zdsp_vec_begin() and zdsp_vec_end()), so the reason of the pin-only assert is reworded; a build message
 dc88fe7e	apps/micropython	"the channelizer thread stays on CPU 1 and the others stay off it (pin-only scheduling)"	The reworded reason of the pin-only assert (the thread stays on CPU 1 away from MicroPython, the link and USB); a build message
+dc88fe7e	lib/dsp	#include <zdsp/dmacopy.h>	new module lib/dsp/dmacopy (zdsp/dmacopy.h, the GDMA backend on Zephyr's DMA driver): its own includes, no refactor
+dc88fe7e	lib/dsp	#include <zephyr/device.h>	new module lib/dsp/dmacopy (zdsp/dmacopy.h, the GDMA backend on Zephyr's DMA driver): its own includes, no refactor
+dc88fe7e	lib/dsp	#include <zephyr/drivers/dma.h>	new module lib/dsp/dmacopy (zdsp/dmacopy.h, the GDMA backend on Zephyr's DMA driver): its own includes, no refactor
+dc88fe7e	lib/dsp	#include <esp_memory_utils.h>	new module lib/dsp/dmacopy (zdsp/dmacopy.h, the GDMA backend on Zephyr's DMA driver): its own includes, no refactor

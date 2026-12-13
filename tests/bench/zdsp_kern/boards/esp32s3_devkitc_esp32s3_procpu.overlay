@@ -1,0 +1,6 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+
+/* The GDMA controller, for the memory to memory copy of module dmacopy (lib/dsp/Kconfig.caps ZDSP_CAP_GDMA_M2M). */
+&dma {
+	status = "okay";
+};
