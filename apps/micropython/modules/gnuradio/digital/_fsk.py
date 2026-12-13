@@ -130,7 +130,8 @@ def _clip(v):
 
 def angle(re, im):
     """atan2(im, re) as a binary angle (-32768 .. 32767), integer arithmetic within 32 bits for
-    |re|, |im| below 2^31, error < 0.25 degree; as zsdr_fsk_angle() in C."""
+    |re|, |im| below 2^31, error < 0.25 degree; in C (include/zdsp/atan2.h) it is
+    zdsp_atan2_wrap(zdsp_atan2_bangle()), which normalises with a count of leading zeros: the same result."""
     ax = re if re >= 0 else -re
     ay = im if im >= 0 else -im
     mx, mn = (ax, ay) if ax >= ay else (ay, ax)

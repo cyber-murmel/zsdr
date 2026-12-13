@@ -15,7 +15,7 @@
  * rate fitting the signal, without the noise beside it. The transforms are this file's (radix 4
  * where the size allows, the tables built by symmetry), cheaper than zsdr_fft()'s on the P4.
  *
- * Classify, from the envelope and the phase steps (dec_step(), about the measured centre):
+ * Classify, from the envelope and the phase steps (zdsp_atan2_step(), about the measured centre):
  * - OOK: the smoothed power splits into two levels (Otsu), the lower one near the noise, with a
  *   gap inside the burst;
  * - FSK: the frequency's histogram has two to four peaks about the centre, or no carrier line
@@ -47,6 +47,8 @@
 #include <string.h>
 
 #include <zsdr/zsdr_dsp.h>
+
+#include <zdsp/atan2.h>
 
 #include "dec_util.h"
 #include "decode.h"
@@ -728,9 +730,9 @@ static void steps(const int16_t *iq_pairs, uint32_t sample_count, int32_t centre
 		}
 		step_out[k] =
 			k == 0U ? 0
-				: (int16_t)wrap16(dec_step(iq_pairs[2U * k - 2U],
-							   iq_pairs[2U * k - 1U], iq_pairs[2U * k],
-							   iq_pairs[2U * k + 1U]) -
+				: (int16_t)wrap16(zdsp_atan2_step(iq_pairs[2U * k - 2U],
+								  iq_pairs[2U * k - 1U], iq_pairs[2U * k],
+								  iq_pairs[2U * k + 1U]) -
 						  centre);
 	}
 	if (sample_count > 0U) {

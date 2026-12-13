@@ -19,6 +19,8 @@
 #include <zsdr/zsdr_dsp.h>
 #include <zsdr/ieee154_phy.h>
 
+#include <zdsp/atan2.h>
+
 #include "dec_util.h"
 #include "decode.h"
 
@@ -293,7 +295,7 @@ static int32_t cfo_estimate_half(const struct burst *burst, uint32_t first, cons
 	for (uint32_t k = first + 2U; k < end; k++) {
 		const int16_t *pair = &burst->iq[2U * k];
 
-		meas += dec_step(pair[-2], pair[-1], pair[0], pair[1]);
+		meas += zdsp_atan2_step(pair[-2], pair[-1], pair[0], pair[1]);
 		/* A binary angle: 90 degrees are 16384. */
 		chips += ((k - first) & 1U ? 16384 : -16384) * chip_pm(psdu, len, k - first) *
 			 chip_pm(psdu, len, k - first - 1U);

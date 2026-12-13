@@ -503,10 +503,18 @@ def fsk_clib(tmp_path_factory):
     cc = shutil.which("cc") or shutil.which("gcc")
     if cc is None:
         return None
-    out = tmp_path_factory.mktemp("fsk") / "libzsdr_fsk.so"
+    work = tmp_path_factory.mktemp("fsk")
+    out = work / "libzsdr_fsk.so"
     src = REPO / "apps/micropython/cmod/zsdr_fsk.c"
-    subprocess.run([cc, "-O2", "-Wall", "-Werror", "-shared", "-fPIC", "-o", str(out), str(src),
-                    "-lm"], check=True)
+    # The modem's angle is include/zdsp/atan2.h's inline: the probe is what the test calls it through.
+    probe = work / "angle_probe.c"
+    probe.write_text("#include <zdsp/atan2.h>\n"
+                     "int32_t fsk_angle_probe(int32_t re, int32_t im)\n"
+                     "{\n\treturn zdsp_atan2_wrap(zdsp_atan2_bangle(im, re));\n}\n")
+    # No Zephyr toolchain.h here: ALWAYS_INLINE as it defines it.
+    always_inline = "-DALWAYS_INLINE=inline __attribute__((always_inline))"
+    subprocess.run([cc, "-O2", "-Wall", "-Werror", "-shared", "-fPIC", always_inline, "-I", str(REPO / "include"),
+                    "-o", str(out), str(src), str(probe), "-lm"], check=True)
     lib = ctypes.CDLL(str(out))
     lib.zsdr_fsk_rx_size.restype = ctypes.c_size_t
     lib.zsdr_fsk_rx_size.argtypes = [ctypes.c_uint32, ctypes.c_uint32]
@@ -518,8 +526,8 @@ def fsk_clib(tmp_path_factory):
                                         FSK_EMIT, ctypes.c_void_p]
     lib.zsdr_fsk_rx_state.restype = ctypes.c_uint32
     lib.zsdr_fsk_rx_state.argtypes = [ctypes.c_void_p]
-    lib.zsdr_fsk_angle.argtypes = [ctypes.c_int32, ctypes.c_int32]
-    lib.zsdr_fsk_angle.restype = ctypes.c_int32
+    lib.fsk_angle_probe.argtypes = [ctypes.c_int32, ctypes.c_int32]
+    lib.fsk_angle_probe.restype = ctypes.c_int32
     lib.zsdr_fsk_mod.restype = ctypes.c_size_t
     lib.zsdr_fsk_mod.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.c_uint32,
                                  ctypes.POINTER(ctypes.c_float), ctypes.c_size_t, ctypes.c_float,

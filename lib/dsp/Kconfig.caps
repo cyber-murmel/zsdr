@@ -37,3 +37,20 @@ config ZDSP_CAP_GDMA_M2M
 	default y if SOC_SERIES_ESP32S3
 	help
 	  Memory to memory copies through a GDMA channel.
+
+config ZDSP_CAP_RECIP_DIV
+	bool
+	default y if RISCV
+	help
+	  A quotient from a reciprocal table with one correction beats the core's divide (the
+	  RISC-V P4 and S31: the Bluetooth LE decoder 16.5 against 20.0 ms on a fixed stream; the
+	  Xtensa S3's divide beats the table, 21.1 against 23.3 ms). Selects zdsp_atan2_bangle()'s
+	  quotient; the module atan2 holds the table.
+
+config ZDSP_CAP_CLZ_FLOAT
+	bool
+	default y if RISCV && FPU && !RISCV_ISA_EXT_ZBB
+	help
+	  A core with an FPU and no count-leading-zeros instruction (the P4's and S31's rv32imafc):
+	  __builtin_clz() calls __clzsi2() there, and the exponent of the value as a float is faster
+	  (zdsp_clz32()). With Zbb the instruction is there, the S3 has NSAU.

@@ -8,6 +8,8 @@
 #include <math.h>
 #include <string.h>
 
+#include <zdsp/atan2.h>
+
 #include "zsdr_fsk.h"
 
 #define TURN          65536
@@ -86,41 +88,6 @@ void zsdr_fsk_rx_reset(struct zsdr_fsk_rx *receiver)
 uint32_t zsdr_fsk_rx_state(const struct zsdr_fsk_rx *receiver)
 {
 	return receiver->state;
-}
-
-int32_t zsdr_fsk_angle(int32_t real_part, int32_t imag_part)
-{
-	uint32_t abs_real = real_part >= 0 ? (uint32_t)real_part : -(uint32_t)real_part;
-	uint32_t abs_imag = imag_part >= 0 ? (uint32_t)imag_part : -(uint32_t)imag_part;
-	uint32_t major = abs_real >= abs_imag ? abs_real : abs_imag,
-		 minor = abs_real >= abs_imag ? abs_imag : abs_real;
-	int32_t angle;
-
-	if (major == 0U) {
-		return 0;
-	}
-	/* Down to 15 bits, as the Python loop shifts one bit at a time (no clz on every core). */
-	while (major >= (1U << 19)) {
-		major >>= 4;
-		minor >>= 4;
-	}
-	while (major >= (1U << 15)) {
-		major >>= 1;
-		minor >>= 1;
-	}
-	int32_t ratio = (int32_t)((minor << 15) / major);
-
-	angle = (ratio >> 2) + ((((ratio * (32768 - ratio)) >> 15) * 2847) >> 15);
-	if (abs_imag > abs_real) {
-		angle = 16384 - angle;
-	}
-	if (real_part < 0) {
-		angle = 32768 - angle;
-	}
-	if (imag_part < 0) {
-		angle = -angle;
-	}
-	return (int32_t)(((uint32_t)(angle + 32768) & 0xFFFFU)) - 32768;
 }
 
 static inline int code_bit(const struct zsdr_fsk_rx *receiver, uint32_t i)
@@ -285,8 +252,8 @@ void zsdr_fsk_rx_process(struct zsdr_fsk_rx *receiver, const int16_t *iq_pairs,
 	for (size_t k = 0; k < count_samples; k++) {
 		/* Halved: the products stay within 32 bits. */
 		int32_t i = iq_pairs[2U * k] >> 1, q = iq_pairs[2U * k + 1U] >> 1;
-		int32_t delta_angle =
-			zsdr_fsk_angle(i * prev_i + q * prev_q, q * prev_i - i * prev_q);
+		int32_t delta_angle = zdsp_atan2_wrap(
+			zdsp_atan2_bangle(q * prev_i - i * prev_q, i * prev_i + q * prev_q));
 		uint32_t phase_index = receiver->ph, sample_index = receiver->n;
 
 		prev_i = i;

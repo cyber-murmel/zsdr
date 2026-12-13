@@ -65,6 +65,13 @@ config APP_SCAN_FFT16
 	  The Scan app's 256 point 16 bit FFT (lib/dsp/fft16, cmod/zsdr_scan_pie.c); the other chips take the
 	  int32 FFT.
 
+config APP_MP_ATAN2
+	def_bool y
+	select ZDSP_ATAN2
+	help
+	  The binary angle of the FSK modem (cmod/zsdr_fsk.c) and of the pcap decoders (zsdr_pcap_core.c),
+	  include/zdsp/atan2.h: its reciprocal table on the RISC-V chips.
+
 endmenu # zsdr MicroPython
 
 rsource "../../lib/app_common/Kconfig"

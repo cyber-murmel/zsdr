@@ -71,9 +71,6 @@ void zsdr_fsk_rx_process(struct zsdr_fsk_rx *rx, const int16_t *iq, size_t n, zs
 /* What the receiver does: 0 searching, 1 checking an access code, 2 header, 3 payload. */
 uint32_t zsdr_fsk_rx_state(const struct zsdr_fsk_rx *rx);
 
-/* atan2(im, re) as a binary angle, -32768 .. 32767. */
-int32_t zsdr_fsk_angle(int32_t re, int32_t im);
-
 /*
  * gfsk_mod: @p nbits bits (MSB first in @p bits) as NRZ, filtered by @p taps (@p ntaps) while
  * interpolating by @p sps, frequency modulated (sensitivity radians per sample per unit),

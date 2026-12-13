@@ -13,7 +13,7 @@ config ZDSP
 
 	  The modules have a FORCE_C option each, except two on purpose: core has none, because
 	  zdsp_vec_begin() and zdsp_vec_end() must match the vector backend of any other module in the
-	  build (the C model would leave the vector unit off); gate has none because it is plain C.
+	  build (the C model would leave the vector unit off); gate and atan2 have none because they are plain C.
 	  A FORCE_C beats a REQUIRE of zdsp_add() (a warning, not an error).
 
 config ZDSP_RS
@@ -90,6 +90,14 @@ config ZDSP_PACK_FORCE_C
 	depends on ZDSP_PACK
 	help
 	  Use the C model in place of the chip's kernel, to compare the two on a board.
+
+config ZDSP_ATAN2
+	bool
+	select ZDSP
+	help
+	  The reciprocal table of the binary angle (include/zdsp/atan2.h). The functions are inline;
+	  a build with ZDSP_CAP_RECIP_DIV, whose zdsp_atan2_bangle() takes the table, or a caller of
+	  zdsp_atan2_bangle_recip() must select this. No chip kernel, so no FORCE_C.
 
 config ZDSP_DESIGN
 	bool

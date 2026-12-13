@@ -53,7 +53,8 @@ SOURCES = ("apps/micropython/cmod/zsdr_pcap_core.c", "apps/pcap/src/dec_ble.c",
            "apps/pcap/src/records.c", "apps/pcap/src/pcapng.c", "lib/ieee802154/ieee154_phy.c",
            "lib/bluetooth_le/bluetooth_le.c")
 INCLUDES = ("include", "apps/pcap/src", "lib/bluetooth_le", "apps/micropython/cmod")
-CFLAGS = ("-std=gnu11", "-O2", "-shared", "-fPIC")
+# No Zephyr toolchain.h on the host: ALWAYS_INLINE (include/zdsp/atan2.h) as it defines it.
+CFLAGS = ("-std=gnu11", "-O2", "-shared", "-fPIC", "-DALWAYS_INLINE=inline __attribute__((always_inline))")
 
 # pcap_proto.h
 IF_BLE, IF_WPAN, IF_BURST = 0, 1, 2

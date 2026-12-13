@@ -6,6 +6,7 @@
 
 #include <zsdr/gfsk_rate.h>
 
+#include <zdsp/atan2.h>
 #include <zdsp/pack.h>
 
 #include <errno.h>
@@ -291,34 +292,9 @@ void gfsk_rate_cfo_stop(struct gfsk_rate *rate)
 	rate->cfo_on = 0;
 }
 
-/* atan(x) for |x| <= 1, error below 1e-5 rad (the 5 term odd minimax polynomial). */
-static float atan_unit(float arg)
-{
-	float sqr = arg * arg;
-
-	return arg * (0.99986600f + sqr * (-0.33029950f + sqr * (0.18014100f + sqr * (-0.08513300f +
-		      sqr * 0.02083510f))));
-}
-
-/* atan2(im, re) in radians, once per estimate. */
-static float atan2_rad(float imag, float real)
-{
-	const float half_pi = 1.5707963f;
-	float abs_re = real < 0.0f ? -real : real, abs_im = imag < 0.0f ? -imag : imag, ang;
-
-	if (abs_re == 0.0f && abs_im == 0.0f) {
-		return 0.0f;
-	}
-	ang = abs_im <= abs_re ? atan_unit(abs_im / abs_re) : half_pi - atan_unit(abs_re / abs_im);
-	if (real < 0.0f) {
-		ang = 2.0f * half_pi - ang;
-	}
-	return imag < 0.0f ? -ang : ang;
-}
-
 int32_t gfsk_rate_cfo_est_hz(const struct gfsk_rate *rate)
 {
-	float ang = atan2_rad((float)rate->cfo_im, (float)rate->cfo_re);
+	float ang = zdsp_atan2_rad((float)rate->cfo_im, (float)rate->cfo_re);
 	float freq = ang * (float)gfsk_rate_out_hz(rate) / 6.2831853f;
 
 	return (int32_t)(freq < 0.0f ? freq - 0.5f : freq + 0.5f);

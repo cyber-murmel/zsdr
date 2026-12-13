@@ -15,6 +15,9 @@ include(${ZEPHYR_ZSDR_MODULE_DIR}/lib/app_common/app_clock.cmake)
 target_include_directories(app PRIVATE src ../../include ../../lib/bluetooth_le)
 # This app's placement rules (place.h, zsdr_place.h).
 target_compile_definitions(app PRIVATE ZSDR_PLACE_SCOPE=pcap)
+# The binary angle's reciprocal table (lib/dsp/atan2), compiled with this app's placement scope.
+include(${ZEPHYR_ZSDR_MODULE_DIR}/lib/dsp/zdsp.cmake)
+zdsp_add(app MODULES atan2)
 target_sources(app PRIVATE
   src/main.c
   src/radio.c

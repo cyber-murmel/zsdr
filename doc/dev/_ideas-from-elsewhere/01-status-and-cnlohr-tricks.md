@@ -22,7 +22,7 @@ Source: https://github.com/cnlohr/cnlohr_tricks (README and `archive/CORDIC.md`)
 doing.
 
 Already in the repo, so skipped: binary angles (`apps/pcap/src/refine.c`, `NCO_SCALE`, <!-- term-ok -->
-`zsdr_fsk_angle()`), wrap-safe timestamps (`(int32_t)(now - target)`), shift-only IIRs
+`zdsp_atan2_bangle()`), wrap-safe timestamps (`(int32_t)(now - target)`), shift-only IIRs
 (`dc_track()`, `zsdr_paced.c:88`), squares instead of sqrt (`peak_within()`), Q14 and Q15 fixed
 point, LFSR whitening and the profile-then-assembly ladder (`zsdr_prof`, per-function O3, PIE).
 

@@ -42,6 +42,12 @@ config APP_PCAP_GEN_WORKERS
 	  lowest priority. The second is pinned to the stream thread's
 	  CPU and takes the time the stream leaves there.
 
+config APP_PCAP_ATAN2
+	def_bool y
+	select ZDSP_ATAN2
+	help
+	  The decoders' binary angle (include/zdsp/atan2.h): its reciprocal table on the RISC-V chips.
+
 endmenu
 
 rsource "../../lib/app_common/Kconfig"

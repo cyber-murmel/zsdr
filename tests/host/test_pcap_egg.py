@@ -84,8 +84,8 @@ def core(tmp_path_factory):
     if cc is None:
         pytest.skip("no C compiler")
     out = tmp_path_factory.mktemp("pcap") / "libzsdr_pcap.so"
-    args = [cc, "-std=gnu11", "-O2", "-Wall", "-Wextra", "-Werror", "-shared", "-fPIC", "-o",
-            str(out)]
+    args = [cc, "-std=gnu11", "-O2", "-Wall", "-Wextra", "-Werror", "-shared", "-fPIC",
+            "-DALWAYS_INLINE=inline __attribute__((always_inline))", "-o", str(out)]
     args += ["-I" + str(REPO / i) for i in INCLUDES] + [str(REPO / s) for s in SOURCES] + ["-lm"]
     subprocess.run(args, check=True)
     lib = ctypes.CDLL(str(out))

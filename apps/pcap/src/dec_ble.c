@@ -3,7 +3,7 @@
  *
  * The Bluetooth LE decoder of apps/pcap (decode.h, doc/modem/burst-gating.md "Decoders"): LE 1M and LE 2M
  * packets in a closed burst at 4 or 2 MS/s, the algorithm of apps/chancap/tools/ble_pcap.py. An
- * FM discriminator (dec_step(), a binary angle a sample) summed over a symbol at every sampling
+ * FM discriminator (zdsp_atan2_step(), a binary angle a sample) summed over a symbol at every sampling
  * phase, the access addresses looked for at every position whatever the carrier offset, the
  * bits sliced at the preamble's level, dewhitened and CRC checked with the vendored upstream
  * lib/bluetooth_le/bluetooth_le.c (its directory on the include path, its source
@@ -26,6 +26,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
+
+#include <zdsp/atan2.h>
 
 #include "bluetooth_le.h"
 #include "dec_util.h"
@@ -211,8 +213,8 @@ static unsigned int patterns(const struct dec_ble_cfg *cfg, struct pat *pats_out
 }
 
 /*
- * The phase step from every sample to the next: one dec_step() a sample. Not inlined: inside
- * dec_ble_run() the S3 ran out of registers for dec_angle() (spills in the loop), and the burst's
+ * The phase step from every sample to the next: one zdsp_atan2_step() a sample. Not inlined: inside
+ * dec_ble_run() the S3 ran out of registers for zdsp_atan2_bangle() (spills in the loop), and the burst's
  * length in a local, which a store to angles_out could otherwise change, gives a counted loop.
  */
 static __attribute__((noinline)) void angles(const struct burst *burst, int16_t *angles_out)
@@ -223,7 +225,7 @@ static __attribute__((noinline)) void angles(const struct burst *burst, int16_t 
 	for (uint32_t i = 0; i + 1U < sample_count; i++, iq_pairs += 2) {
 		/* +pi (32768) wraps to -pi: the same angle. */
 		angles_out[i] =
-			(int16_t)dec_step(iq_pairs[0], iq_pairs[1], iq_pairs[2], iq_pairs[3]);
+			(int16_t)zdsp_atan2_step(iq_pairs[0], iq_pairs[1], iq_pairs[2], iq_pairs[3]);
 	}
 	angles_out[sample_count - 1U] = 0;
 }

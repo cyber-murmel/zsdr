@@ -6,6 +6,7 @@
 
 #include <zsdr/gfsk_d2.h>
 #include <zsdr/flrc_prof.h>
+#include <zdsp/atan2.h>
 #include <zdsp/pow.h>
 #include <zdsp/rs.h>
 
@@ -753,30 +754,10 @@ static inline int32_t norm(const struct gfsk_d2 *recv, int32_t value, uint32_t q
 	return (int32_t)(((int64_t)scaled * (int32_t)recv->prec) >> (24U - qbits));
 }
 
-/* Turns (Q16, +-0.5) of the angle of real + j imag, to 0.0015 rad. */
+/* zdsp_atan2_q16() placed with the receiver's per sample code, not inlined into the callers. */
 D2_HOT(atan2_q16) static int32_t atan2_q16(int64_t imag, int64_t real)
 {
-	uint64_t abs_x = (uint64_t)(real < 0 ? -real : real), abs_y = (uint64_t)(imag < 0 ? -imag : imag);
-	bool swap = abs_y > abs_x;
-	uint64_t num = swap ? abs_x : abs_y, den = swap ? abs_y : abs_x;
-	int64_t ratio, poly, turns;
-
-	if (den == 0U) {
-		return 0;
-	}
-	/* The ratio is at most 1: below 2^17 the quotient is one 32 bit division (no libgcc call). */
-	ratio = den < (1ULL << 17) ? (int64_t)(((uint32_t)num << 15) / (uint32_t)den)
-				   : (int64_t)((num << 15) / den);
-	poly = ((25736 * ratio) >> 15) +
-	       ((((ratio * (32768 - ratio)) >> 15) * (8018 + ((2172 * ratio) >> 15))) >> 15);
-	turns = (poly * 20861) >> 16;
-	if (swap) {
-		turns = 16384 - turns;
-	}
-	if (real < 0) {
-		turns = 32768 - turns;
-	}
-	return (int32_t)(imag < 0 ? -turns : turns);
+	return zdsp_atan2_q16(imag, real);
 }
 
 /* The sum of d[n] d[n+1] is exp(j 2 cfo 2 pi / Rb): its angle is twice the offset in turns a symbol. */

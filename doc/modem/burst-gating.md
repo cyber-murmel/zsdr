@@ -122,7 +122,7 @@ The decoder uses the PHY of [IEEE 802.15.4](ieee802154.md) on a channel of the g
 
 #### The angle step
 
-The decoders compute the angle of each sample step with `dec_angle()` of `dec_util.h`, a sample at a time. It normalizes with one count of leading zeros and takes the quotient where it is fastest.
+The decoders compute the angle of each sample step with `zdsp_atan2_bangle()` of `zdsp/atan2.h`, a sample at a time. It normalizes with one count of leading zeros and takes the quotient where it is fastest.
 
 :::{dropdown} Angle step per chip
 - On RISC-V without Zbb the count comes from the float's exponent, because `__builtin_clz()` is a library call there.

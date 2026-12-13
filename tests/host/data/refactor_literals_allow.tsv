@@ -746,3 +746,7 @@ dc88fe7e	lib/zsdr	#include <zdsp/pack.h>	the pack module (lib/dsp/pack) replaces
 dc88fe7e	apps/lora	#include <zdsp/pack.h>	the pack module (lib/dsp/pack) replaces the private saturate, pack and widen copies of the callers
 dc88fe7e	include	#include <zephyr/toolchain.h>	pack.h marks its per sample helpers ALWAYS_INLINE (the PACED_SAMPLE paths need them inlined)
 dc88fe7e	lib/dsp	#include <zephyr/sys/__assert.h>	the pack model asserts the output planes share their alignment under CONFIG_ASSERT
+dc88fe7e	apps/pcap	#include <zdsp/atan2.h>	the atan2 module (lib/dsp/atan2) replaces the private integer and float arctangent copies of the callers
+dc88fe7e	apps/micropython	#include <zdsp/atan2.h>	the atan2 module (lib/dsp/atan2) replaces the private integer and float arctangent copies of the callers
+dc88fe7e	lib/dsp	#include <zdsp/atan2.h>	the atan2 module (lib/dsp/atan2) replaces the private integer and float arctangent copies of the callers
+dc88fe7e	lib/gfsk	#include <zdsp/atan2.h>	the atan2 module (lib/dsp/atan2) replaces the private integer and float arctangent copies of the callers

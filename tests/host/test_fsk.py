@@ -221,7 +221,7 @@ def test_c_angle(clib):
         if rnd.random() < 0.3:
             re >>= rnd.randint(0, 31)
             im >>= rnd.randint(0, 31)
-        assert clib.zsdr_fsk_angle(re, im) == fsk.angle(re, im), (re, im)
+        assert clib.fsk_angle_probe(re, im) == fsk.angle(re, im), (re, im)
 
 
 def test_c_receiver_matches(clib):
