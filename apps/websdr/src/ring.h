@@ -1,0 +1,50 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * The ring sender: the stream's TCP segments go straight to the MAC (design: tmp/websdr/ring_design.md). One VRT
+ * packet of 1360 sample bytes is one WebSocket binary frame is one TCP segment of 1388 bytes, in a slot of a ring in
+ * PSRAM, the checksum partial sum made while the producer copies the samples. A thread builds the headers of the
+ * segments (tcpframe.h), sends them with dwmac_send_frames() and runs the retransmission (ring_tcp.h); the TCP
+ * stack keeps the receive side and the close (tcp_ext_tx.h) and forwards the acknowledgments.
+ */
+
+#ifndef WEBSDR_RING_H_
+#define WEBSDR_RING_H_
+
+#include <errno.h>
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "radio.h"
+
+#ifdef CONFIG_WEBSDR_RING
+/** The connection `ws_sock` (after the WebSocket handshake) takes the ring; 0, or an error: the old path serves it. */
+int ring_attach(int ws_sock);
+
+/** The connection ends: send what is queued (the close reply), hand the connection back or abort it. */
+void ring_detach(void);
+
+/** The stream goes through the ring (the producer side below is used instead of stream.c's own buffers). */
+bool ring_active(void);
+
+/* the producer (the radio thread), as stream_run_start(), stream_node(), stream_run_end() */
+void ring_run_start(const struct radio_state *state, uint64_t boot_index, uint64_t ring_index);
+void ring_node(const uint8_t *payload, uint64_t index, bool (*valid)(void *arg), void *arg);
+void ring_run_end(void);
+
+/** The control path has something to send (a context is due): wake the thread. */
+void ring_kick(void);
+
+#else
+
+static inline int ring_attach(int s) { (void)s; return -ENOTSUP; }
+static inline void ring_detach(void) {}
+static inline bool ring_active(void) { return false; }
+static inline void ring_run_start(const struct radio_state *s, uint64_t b, uint64_t r) { (void)s; (void)b; (void)r; }
+static inline void ring_node(const uint8_t *p, uint64_t i, bool (*v)(void *), void *a) { (void)p; (void)i; (void)v; (void)a; }
+static inline void ring_run_end(void) {}
+static inline void ring_kick(void) {}
+
+#endif
+
+#endif

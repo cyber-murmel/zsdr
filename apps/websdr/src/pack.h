@@ -53,6 +53,14 @@ int ws_pack_add(struct ws_pack *p, uint8_t *msg, size_t *len, const uint8_t *pay
 		uint64_t index);
 
 /**
+ * ws_pack_add() that also returns, in `*sum`, the sum of the packet's big endian 16 bit words (unfolded, not
+ * complemented) computed while the samples are copied (the TCP checksum of the ring sender uses it). `sum` NULL:
+ * ws_pack_add().
+ */
+int ws_pack_add_sum(struct ws_pack *p, uint8_t *msg, size_t *len, const uint8_t *payload, size_t bytes,
+		    uint64_t index, uint64_t *sum);
+
+/**
  * Messages before `msg` were dropped: set the sample loss bit in the trailer of its first packet (a packet of
  * WS_PKT_PAYLOAD bytes), keeping the other indicators. The packet count and the time stamp show the gap too.
  */

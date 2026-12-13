@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+mainmenu "Browser SDR"
+
+config WEBSDR_RING
+	bool "TCP ring sender"
+	default y
+	depends on NET_TCP_EXT_TX && ETH_DWMAC_TX_FAST && ETH_DWMAC_RX_FAST
+	help
+	  Send the stream as one WebSocket frame per TCP segment from a ring of slots through the MAC's fast
+	  path (src/ring.c), the segments' acknowledgments coming from the stack's hook. Without it, or when
+	  the peer's MSS is below 1388, the stream goes through websocket_send_msg() (src/stream.c).
+
+source "Kconfig.zephyr"

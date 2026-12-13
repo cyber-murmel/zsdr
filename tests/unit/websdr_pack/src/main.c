@@ -203,6 +203,28 @@ ZTEST(websdr_pack, test_tcp_segment_packet_of_1360_bytes)
 	zassert_equal(vrt_trailer_word(false, false, true) & TF_TRAILER_LOSS, TF_TRAILER_LOSS);
 }
 
+/* the fused copy and sum equals the sum of the packet (aligned and unaligned samples) */
+ZTEST(websdr_pack, test_add_sum_matches_cs_sum)
+{
+	enum { PAY = 1360, PKT = VRT_DATA_HDR_BYTES + PAY + VRT_TRAILER_BYTES };
+	static uint8_t seg[4 + PKT + 8] __aligned(8);
+	static uint8_t src[PAY + 4] __aligned(8);
+
+	for (unsigned int off = 0; off < 2; off++) {
+		struct ws_pack p;
+		uint64_t sum = 0;
+		size_t len = 0;
+
+		for (unsigned int i = 0; i < sizeof(src); i++) {
+			src[i] = (uint8_t)(i * 37U + off + 0xf0U);
+		}
+		ws_pack_init(&p, STREAM_ID);
+		ws_pack_run(&p, RATE, 100, false);
+		zassert_equal(ws_pack_add_sum(&p, seg + 4 + off * 2, &len, src + off * 2, PAY, 100, &sum), 0);
+		zassert_equal(cs_fold(sum) % 0xffffU, cs_fold(cs_sum(seg + 4 + off * 2, PKT)) % 0xffffU);
+	}
+}
+
 ZTEST(websdr_pack, test_run_index_space_with_offset)
 {
 	/* as stream.c does: the run starts at the boot-relative index, the nodes' ring index gets the offset added */

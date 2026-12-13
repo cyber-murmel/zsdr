@@ -26,6 +26,7 @@
 #include "ctl.h"
 #include "pack.h"
 #include "radio.h"
+#include "ring.h"
 #include "stream.h"
 #include "vrt_cmd.h"
 
@@ -33,8 +34,8 @@ LOG_MODULE_REGISTER(stream, LOG_LEVEL_INF);
 
 #define NBUF          24U
 #define STREAM_ID     1U
-#define CTX_WORDS     80U
-#define CTX_PERIOD_MS 1000
+#define CTX_WORDS     STREAM_CTX_WORDS
+#define CTX_PERIOD_MS STREAM_CTX_PERIOD_MS
 #define SEND_MS       5000
 #define POLL_MS       20
 #define RECV_MS       200
@@ -75,9 +76,9 @@ static uint32_t slow, slow_max;
 static atomic_t busy;
 static bool conn_started;
 static atomic_t stop_req;
-static atomic_t ctx_req;
+atomic_t stream_ctx_req;
 static int sock = -1;
-static K_MUTEX_DEFINE(tx_lock);
+K_MUTEX_DEFINE(stream_tx_lock);
 
 static K_THREAD_STACK_DEFINE(send_stack, SEND_STACK);
 static struct k_thread send_thread;
@@ -129,6 +130,11 @@ void stream_run_start(const struct radio_state *state, uint64_t boot_index, uint
 	if (atomic_get(&busy) == 0) {
 		return;
 	}
+	if (ring_active()) {
+		ring_run_start(state, boot_index, ring_index);
+		atomic_set(&in_run, 1);
+		return;
+	}
 	if (!pack_ready) {
 		ws_pack_init(&pack, STREAM_ID);
 		pack_ready = true;
@@ -150,6 +156,10 @@ void stream_node(const uint8_t *payload, uint64_t index, bool (*valid)(void *arg
 	int ret;
 
 	if (atomic_get(&busy) == 0 || atomic_get(&in_run) == 0) {
+		return;
+	}
+	if (ring_active()) {
+		ring_node(payload, index, valid, arg);
 		return;
 	}
 	for (;;) {
@@ -187,6 +197,9 @@ void stream_node(const uint8_t *payload, uint64_t index, bool (*valid)(void *arg
 
 void stream_run_end(void)
 {
+	if (ring_active()) {
+		ring_run_end();
+	}
 	flush();
 	atomic_set(&in_run, 0);
 }
@@ -195,9 +208,9 @@ static int send_msg(const void *data, size_t len, enum websocket_opcode op)
 {
 	int ret;
 
-	k_mutex_lock(&tx_lock, K_FOREVER);
+	k_mutex_lock(&stream_tx_lock, K_FOREVER);
 	ret = websocket_send_msg(sock, data, len, op, false, true, SEND_MS);
-	k_mutex_unlock(&tx_lock);
+	k_mutex_unlock(&stream_tx_lock);
 	return ret;
 }
 
@@ -206,20 +219,30 @@ static void recycle(uint8_t idx)
 	(void)k_msgq_put(&free_q, &idx, K_NO_WAIT);
 }
 
-static int send_context(const struct radio_state *st, bool changed, uint8_t *count)
+int stream_context(const struct radio_state *st, bool changed, uint8_t *count, uint32_t *words, size_t nwords)
 {
-	static uint32_t words[CTX_WORDS];
 	struct vrt_clock clk;
 	int n;
 
 	vrt_clock_seek(&clk, st->rate_hz, radio_boot_index(st->rate_hz));
-	n = vrt_cmd_context(words, CTX_WORDS, STREAM_ID, st->rate_hz, st->freq_hz, st->gain, (uint8_t)st->gen,
+	n = vrt_cmd_context(words, nwords, STREAM_ID, st->rate_hz, st->freq_hz, st->gain, (uint8_t)st->gen,
 			    clk.sec, vrt_clock_ps(&clk), changed, *count & 0xfU);
 	if (n < 0) {
 		LOG_ERR("context: %d", n);
 		return n;
 	}
 	*count = (*count + 1U) & 0xfU;
+	return n;
+}
+
+static int send_context(const struct radio_state *st, bool changed, uint8_t *count)
+{
+	static uint32_t words[CTX_WORDS];
+	int n = stream_context(st, changed, count, words, CTX_WORDS);
+
+	if (n < 0) {
+		return n;
+	}
 	return send_msg(words, (size_t)n * 4U, WEBSOCKET_OPCODE_DATA_BINARY);
 }
 
@@ -244,20 +267,20 @@ static void sender_entry(void *p1, void *p2, void *p3)
 		int ret;
 
 		/* one snapshot for the check and the context: data of settings that are gone is not sent */
-		k_mutex_lock(&tx_lock, K_FOREVER); /* the settings and the context under one lock, see control() */
+		k_mutex_lock(&stream_tx_lock, K_FOREVER); /* the settings and the context under one lock, see control() */
 		radio_get(&st);
 		if (have && meta[idx].gen != st.gen) {
-			k_mutex_unlock(&tx_lock);
+			k_mutex_unlock(&stream_tx_lock);
 			last_seq = meta[idx].seq;
 			have_seq = true;
 			recycle(idx);
 			continue;
 		}
 		changed = !ctx_valid || (uint8_t)st.gen != last_epoch;
-		if (changed || atomic_cas(&ctx_req, 1, 0) || now - last_ctx >= CTX_PERIOD_MS) {
+		if (changed || atomic_cas(&stream_ctx_req, 1, 0) || now - last_ctx >= CTX_PERIOD_MS) {
 			ret = send_context(&st, changed, &count);
 			if (ret < 0) {
-				k_mutex_unlock(&tx_lock);
+				k_mutex_unlock(&stream_tx_lock);
 				if (have) {
 					recycle(idx);
 				}
@@ -267,7 +290,7 @@ static void sender_entry(void *p1, void *p2, void *p3)
 			last_epoch = (uint8_t)st.gen;
 			last_ctx = now;
 		}
-		k_mutex_unlock(&tx_lock);
+		k_mutex_unlock(&stream_tx_lock);
 		if (have) {
 			int64_t t0 = k_uptime_get();
 
@@ -311,11 +334,11 @@ static void control(const char *text, size_t len)
 		return;
 	}
 	/*
-	 * The ack must reach the client before a context of the new settings: tx_lock (recursive) is held from the
+	 * The ack must reach the client before a context of the new settings: stream_tx_lock (recursive) is held from the
 	 * change to the end of the ack, so the sender, which sends under it, cannot overtake. No deadlock: the sender
 	 * never waits for this thread while holding it, and a send under it is bounded by SEND_MS.
 	 */
-	k_mutex_lock(&tx_lock, K_FOREVER);
+	k_mutex_lock(&stream_tx_lock, K_FOREVER);
 	switch (req.op) {
 	case CTL_TUNE:
 		gen = radio_set_freq(req.hz);
@@ -334,9 +357,10 @@ static void control(const char *text, size_t len)
 		break;
 	}
 	reply(ctl_ack(out, sizeof(out), (uint8_t)gen), out);
-	k_mutex_unlock(&tx_lock);
+	k_mutex_unlock(&stream_tx_lock);
 	/* the context follows the ack */
-	atomic_set(&ctx_req, 1);
+	atomic_set(&stream_ctx_req, 1);
+	ring_kick();
 }
 
 static void conn_entry(void *p1, void *p2, void *p3)
@@ -345,18 +369,25 @@ static void conn_entry(void *p1, void *p2, void *p3)
 	int waited = 0;
 	bool discard = false;
 	bool sender_gone = false;
+	bool ringed = false;
 	uint8_t idx;
 
 	ARG_UNUSED(p2);
 	ARG_UNUSED(p3);
 	sock = s;
 	atomic_set(&stop_req, 0);
-	atomic_set(&ctx_req, 1);
-	/* the previous sender was joined before busy was cleared, so the thread struct is free */
-	(void)k_thread_create(&send_thread, send_stack, K_THREAD_STACK_SIZEOF(send_stack), sender_entry, NULL, NULL, NULL,
-			K_PRIO_PREEMPT(4), 0, K_NO_WAIT);
-	k_thread_name_set(&send_thread, "ws_send");
-	LOG_INF("client connected");
+	atomic_set(&stream_ctx_req, 1);
+	if (ring_attach(s) == 0) {
+		sender_gone = true; /* the ring's thread sends */
+		ringed = true;
+		LOG_INF("client connected, ring sender");
+	} else {
+		/* the previous sender was joined before busy was cleared, so the thread struct is free */
+		(void)k_thread_create(&send_thread, send_stack, K_THREAD_STACK_SIZEOF(send_stack), sender_entry, NULL, NULL,
+				NULL, K_PRIO_PREEMPT(4), 0, K_NO_WAIT);
+		k_thread_name_set(&send_thread, "ws_send");
+		LOG_INF("client connected");
+	}
 	while (atomic_get(&stop_req) == 0) {
 		uint32_t type = 0U;
 		uint64_t remaining = 0U;
@@ -398,6 +429,9 @@ static void conn_entry(void *p1, void *p2, void *p3)
 	while (atomic_get(&in_run) != 0 && waited < 2000) {
 		k_msleep(10);
 		waited += 10;
+	}
+	if (ringed) {
+		ring_detach();
 	}
 	while (k_msgq_get(&ready_q, &idx, K_NO_WAIT) == 0) {
 		recycle(idx);

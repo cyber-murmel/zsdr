@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * From the ring to the WebSocket: the radio thread's sink packs the nodes into VRT packets in messages of eight
+ * From the ring to the WebSocket: the radio thread's sink packs the nodes into VRT packets in messages of four
  * (pack.h) in a pool of buffers, a sender thread writes them to the client's socket with a context packet when the
  * settings changed and once a second.
  */
@@ -10,7 +10,10 @@
 #define WEBSDR_STREAM_H_
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
+
+#include <zephyr/sys/atomic.h>
 
 #include "radio.h"
 
@@ -25,6 +28,18 @@ void stream_node(const uint8_t *payload, uint64_t index, bool (*valid)(void *arg
 
 /** The run ended: the partial message goes out. */
 void stream_run_end(void);
+
+/* the context packet and the lock that orders it behind the control path's replies, for the ring sender (ring.c) */
+#define STREAM_CTX_WORDS 80U
+#define STREAM_CTX_PERIOD_MS 1000
+
+struct k_mutex;
+extern struct k_mutex stream_tx_lock;
+/** Set by the control path after a change: a context is due. */
+extern atomic_t stream_ctx_req;
+
+/** The context packet for `st` into `words`: their number, or an error. */
+int stream_context(const struct radio_state *st, bool changed, uint8_t *count, uint32_t *words, size_t nwords);
 
 /* the connection's side */
 

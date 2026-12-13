@@ -26,6 +26,12 @@ zephyr_linker_sources(SECTIONS sections-rom.ld)
 zephyr_linker_section(NAME http_resource_desc_websdr_service KVMA RAM_REGION GROUP RODATA_REGION)
 zephyr_linker_sources(RAM_SECTIONS net_psram_s31.ld)
 
+# the ring sender (src/ring.c): the pure modules and the glue, the WebSocket library's private header for the socket's context
+if(CONFIG_WEBSDR_RING)
+  target_sources(app PRIVATE src/ring.c src/ring_tcp.c src/tcpframe.c)
+  target_include_directories(app PRIVATE ${ZEPHYR_BASE}/subsys/net/lib/websocket)
+endif()
+
 # MCUmgr's arm gate (src/netsvc.c, lib/app_common/net/mcumgr.conf appended by sysbuild.cmake)
 if(CONFIG_MCUMGR)
   target_sources(app PRIVATE src/netsvc.c)
