@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Soak test of zsdr-web against a real board: static files, page loads, reloads, control churn, several tabs,
-abrupt client death and a long run per rate. Skipped unless ZSDR_BOARD_URL names the board (http://host/).
+abrupt client death and a long run per rate. Skipped unless ZSDR_WEB_URL names the board (http://host/).
 Each test records a compact summary in the results JSON (ZSDR_SOAK_RESULTS, default the system temp dir); the
 hard assertions are about stability (no error, no hang, recovery), loss numbers are data.
 
 Environment (seconds unless noted; every duration and count is multiplied by ZSDR_SOAK, default 1):
-  ZSDR_BOARD_URL      http://<board>/ (the page and /info, /iq come from there)
+  ZSDR_WEB_URL      http://<board>/ (the page and /info, /iq come from there)
   ZSDR_SOAK           multiplier for the repeat counts and the long-run duration
   ZSDR_FILE_ROUNDS    rounds of the static file checks (3)       ZSDR_COLD_LOADS    cold loads (3)
   ZSDR_RELOADS        reloads while streaming (5)                ZSDR_CHURN_STEPS   control changes (12)
@@ -16,7 +16,7 @@ Environment (seconds unless noted; every duration and count is multiplied by ZSD
 
 Working command (NixOS, from the repository root; the dist is built when clang and wasm-ld are present):
   PW=$(nix-build '<nixpkgs>' -A playwright-driver.browsers --no-out-link)
-  PLAYWRIGHT_BROWSERS_PATH=$PW PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS=true ZSDR_BOARD_URL=http://BOARD/ \\
+  PLAYWRIGHT_BROWSERS_PATH=$PW PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS=true ZSDR_WEB_URL=http://BOARD/ \\
     nix-shell -p 'python3.withPackages(p:[p.playwright p.pytest p.aiohttp p.websockets])' --run \\
     'python3 -m pytest -q tests/host/test_zsdr_web_board.py'
 The headless browser renders with software GL, so at high rates the host is a bottleneck of its own: every
@@ -51,10 +51,10 @@ from playwright.sync_api import sync_playwright  # noqa: E402
 sys.path.insert(0, str(REPO / "apps/zsdr-web/tools"))
 import install_www  # noqa: E402
 
-BOARD_URL = os.environ.get("ZSDR_BOARD_URL", "")
+BOARD_URL = os.environ.get("ZSDR_WEB_URL", "")
 PAGE_URL = os.environ.get("ZSDR_PAGE_URL", BOARD_URL)
 # ^ where the page is loaded from (apps/zsdr-web/tools/board_proxy.py)
-pytestmark = [pytest.mark.skipif(not BOARD_URL, reason="no board: set ZSDR_BOARD_URL=http://<board>/"),
+pytestmark = [pytest.mark.skipif(not BOARD_URL, reason="no board: set ZSDR_WEB_URL=http://<board>/"),
               pytest.mark.usefixtures("dist_built")]
 
 GL_ARGS = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"]
