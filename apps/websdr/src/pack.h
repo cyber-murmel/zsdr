@@ -35,8 +35,8 @@ struct ws_pack {
 };
 
 /**
- * Copy `length_bytes` (any length) from `src` to `dst` (no overlap) and return the sum of the copy as cs_sum() does: big
- * endian 16 bit words, an odd last byte as the high half of a word, not complemented. The sum of the whole words is
+ * Copy `length_bytes` (any length) from `src` to `dst` (no overlap) and return the sum of the copy as cs_sum() does:
+ * big endian 16 bit words, an odd last byte as the high half of a word, not complemented. The sum of the whole words is
  * folded to 16 bits, so the result is equal to cs_sum() after cs_fold() only. A source or destination that is not word
  * aligned takes memcpy() and a second pass.
  */
@@ -101,9 +101,9 @@ int ws_pack_add(struct ws_pack *pack, uint8_t *msg, size_t *msg_bytes, const uin
 		size_t payload_bytes, uint64_t index);
 
 /**
- * ws_pack_add() that also returns, in `*sum`, the sum of the packet's big endian 16 bit words (the payload's part folded
- * to 16 bits, the header and trailer words added whole; not complemented) computed while the samples are copied (the
- * TCP checksum of the ring sender uses it). `sum` NULL: ws_pack_add().
+ * ws_pack_add() that also returns, in `*sum`, the sum of the packet's big endian 16 bit words (the payload's part
+ * folded to 16 bits, the header and trailer words added whole; not complemented) computed while the samples are copied
+ * (the TCP checksum of the ring sender uses it). `sum` NULL: ws_pack_add().
  */
 int ws_pack_add_sum(struct ws_pack *pack, uint8_t *msg, size_t *msg_bytes, const uint8_t *payload,
 		    size_t payload_bytes, uint64_t index, uint64_t *sum);

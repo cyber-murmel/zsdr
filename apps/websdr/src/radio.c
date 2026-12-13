@@ -203,7 +203,8 @@ static void ring_sink(void *user, uint8_t *node, uint64_t index_bytes)
 	stream_node(node + ZSDR_DIAG16_HOLE, node_index_bytes >> 1, node_valid, &node_index_bytes);
 }
 
-BUILD_ASSERT(!IS_ENABLED(CONFIG_WEBSDR_PIE) || ZSDR_DIAG16_HOLE % 16U == 0U, "the PIE copy needs 16 byte aligned nodes");
+BUILD_ASSERT(!IS_ENABLED(CONFIG_WEBSDR_PIE) || ZSDR_DIAG16_HOLE % 16U == 0U,
+	     "the PIE copy needs 16 byte aligned nodes");
 
 static void radio_entry(void *p1, void *p2, void *p3)
 {

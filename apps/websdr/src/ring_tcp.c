@@ -290,8 +290,9 @@ void rs_spill_commit(struct rs_pool *pool, const struct rs_spill *job)
 	target->prod_seq = from->prod_seq;
 	target->tx_pending = 0;
 	target->state = RS_SENT;
-	/* the sender now names `target`: `from` is done for as soon as the last frame that reads it completes (the hold of
-	 * rs_spill_pick() and a retransmission queued meanwhile), the state of an acknowledged slot says just that */
+	/* the sender now names `target`: `from` is done for as soon as the last frame that reads it completes (the hold
+	 * of rs_spill_pick() and a retransmission queued meanwhile), the state of an acknowledged slot says just that
+	 * */
 	from->state = RS_ACKED;
 	pool->spilled++;
 	rs_tx_done(pool, job->from);

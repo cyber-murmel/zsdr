@@ -84,7 +84,8 @@ size_t tf_stamp(const struct tf_tmpl *tmpl, uint8_t *out, uint32_t seq, uint32_t
 
 /**
  * Set the sample loss indicator in the trailer (last 4 bytes) of the VRT packet that ends the TCP payload
- * `payload` of `payload_bytes` bytes, and fix `*sum` by RFC 1624. Returns false if it was set already or `payload_bytes` is odd (the sum could not be fixed by words).
+ * `payload` of `payload_bytes` bytes, and fix `*sum` by RFC 1624. Returns false if it was set already or
+ * `payload_bytes` is odd (the sum could not be fixed by words).
  */
 bool tf_mark_loss(uint8_t *payload, uint16_t payload_bytes, uint64_t *sum);
 

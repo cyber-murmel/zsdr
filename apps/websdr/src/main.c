@@ -61,7 +61,9 @@ static int iq_setup(int ws_socket, struct http_request_ctx *request_ctx, void *u
 	return stream_accept(ws_socket);
 }
 
-/* clients served at once (the WebSocket is one); a further connection waits in the backlog, idle ones leave after 4 s */
+/*
+ * clients served at once (the WebSocket is one); a further connection waits in the backlog, idle ones leave after 4 s
+ */
 #define HTTP_CLIENTS 6
 
 static struct http_resource_detail_websocket iq_detail = {

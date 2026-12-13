@@ -34,7 +34,8 @@ static inline enum usb_act usb_next_act(bool ready, bool mounted, bool stale, bo
 enum usb_pick {
 	USB_PICK_FLASH, /* the page comes from the flash volume */
 	USB_PICK_STICK, /* the page comes from the stick */
-	USB_PICK_NONE,  /* no page anywhere: the flash volume is not mounted and the stick has none (root stays flash) */
+	/* no page anywhere: the flash volume is not mounted and the stick has none (root stays flash) */
+	USB_PICK_NONE,
 };
 
 /**

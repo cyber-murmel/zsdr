@@ -5,9 +5,9 @@
  * packets each (pack.c); the sender thread writes the ready ones to the client, ahead of them a context packet when the
  * settings changed and once a second; the connection thread reads the client's control messages. One client at a time.
  *
- * The buffers are PSRAM (plain static arrays: NBUF messages of 16 KB), the queues of their indices internal. Messages of an older
- * generation of the settings are dropped, not sent. When no buffer is free the node is dropped unpacked and the next
- * packet carries the loss bit.
+ * The buffers are PSRAM (plain static arrays: NBUF messages of 16 KB), the queues of their indices internal. Messages
+ * of an older generation of the settings are dropped, not sent. When no buffer is free the node is dropped unpacked and
+ * the next packet carries the loss bit.
  */
 
 #include <errno.h>
@@ -265,7 +265,8 @@ struct sender_state {
 };
 
 /* the caller holds stream_tx_lock: the context goes out when the settings changed, was asked for or is a period old */
-static ALWAYS_INLINE int send_context_if_due(struct sender_state *sender, const struct radio_state *state, int64_t now_ms)
+static ALWAYS_INLINE int send_context_if_due(struct sender_state *sender,
+					     const struct radio_state *state, int64_t now_ms)
 {
 	bool changed = !sender->ctx_valid || (uint8_t)state->gen != sender->last_epoch;
 	int ret;
@@ -320,7 +321,8 @@ static void sender_entry(void *p1, void *p2, void *p3)
 		int ret;
 
 		/* one snapshot for the check and the context: data of settings that are gone is not sent */
-		k_mutex_lock(&stream_tx_lock, K_FOREVER); /* the settings and the context under one lock, see control() */
+		/* the settings and the context under one lock, see control() */
+		k_mutex_lock(&stream_tx_lock, K_FOREVER);
 		radio_get(&state);
 		if (have && meta[idx].gen != state.gen) {
 			k_mutex_unlock(&stream_tx_lock);
@@ -364,9 +366,9 @@ static void control(const char *text, size_t len)
 		return;
 	}
 	/*
-	 * The ack must reach the client before a context of the new settings: stream_tx_lock (recursive) is held from the
-	 * change to the end of the ack, so the sender, which sends under it, cannot overtake. No deadlock: the sender
-	 * never waits for this thread while holding it, and a send under it is bounded by SEND_MS.
+	 * The ack must reach the client before a context of the new settings: stream_tx_lock (recursive) is held from
+	 * the change to the end of the ack, so the sender, which sends under it, cannot overtake. No deadlock: the
+	 * sender never waits for this thread while holding it, and a send under it is bounded by SEND_MS.
 	 */
 	k_mutex_lock(&stream_tx_lock, K_FOREVER);
 	switch (req.op) {
@@ -395,24 +397,25 @@ static void control(const char *text, size_t len)
 
 static void send_close_replaced(int ws_fd, int timeout_ms)
 {
-	static const uint8_t payload[] = {CLOSE_REPLACED >> 8, CLOSE_REPLACED & 0xff, 'r', 'e', 'p', 'l', 'a', 'c', 'e', 'd'};
+	static const uint8_t payload[] = {CLOSE_REPLACED >> 8, CLOSE_REPLACED & 0xff,
+		'r', 'e', 'p', 'l', 'a', 'c', 'e', 'd'};
 
 	/*
-	 * websocket_send_msg() polls (and so honours timeout_ms) only after an EAGAIN: a blocking socket whose peer has a
-	 * zero window would hold the send for seconds (seen: 9 s), so the send is made non-blocking first.
+	 * websocket_send_msg() polls (and so honours timeout_ms) only after an EAGAIN: a blocking socket whose peer has
+	 * a zero window would hold the send for seconds (seen: 9 s), so the send is made non-blocking first.
 	 */
 	(void)zsock_fcntl(ws_fd, ZVFS_F_SETFL, zsock_fcntl(ws_fd, ZVFS_F_GETFL) | ZVFS_O_NONBLOCK);
 	(void)websocket_send_msg(ws_fd, payload, sizeof(payload), WEBSOCKET_OPCODE_CLOSE, false, true, timeout_ms);
 }
 
 /*
- * Closes a websocket and its TCP socket in bounded time. websocket_unregister() closes the ws fd, and that sends a close
- * frame with SYS_FOREVER_MS (websocket.c:507 -> websocket_internal_disconnect :489); sendmsg_all (:623-641) polls
+ * Closes a websocket and its TCP socket in bounded time. websocket_unregister() closes the ws fd, and that sends a
+ * close frame with SYS_FOREVER_MS (websocket.c:507 -> websocket_internal_disconnect :489); sendmsg_all (:623-641) polls
  * POLLOUT forever on EAGAIN, so a peer that stopped reading (zero window) would hold this thread for good. A
  * zsock_shutdown(SHUT_WR) does not make that send fail: Zephyr answers ENOTSUP (sockets_inet.c:320-345). The send goes
- * to ctx->real_sock (websocket.c:712): with it set to -1 the send fails at once with EBADF, and the real socket is closed
- * here instead of by websocket_unregister() (:1310-1334, which does nothing once real_sock is -1). The 4001 close frame
- * the peer is owed was sent before, with a timeout.
+ * to ctx->real_sock (websocket.c:712): with it set to -1 the send fails at once with EBADF, and the real socket is
+ * closed here instead of by websocket_unregister() (:1310-1334, which does nothing once real_sock is -1). The 4001
+ * close frame the peer is owed was sent before, with a timeout.
  */
 static void ws_close(int ws_fd)
 {
@@ -493,7 +496,8 @@ static bool serve_client(int ws_fd)
 		LOG_INF("client connected, ring sender");
 	} else {
 		/* the previous sender was joined before the slot was released, so the thread struct is free */
-		(void)k_thread_create(&send_thread, send_stack, K_THREAD_STACK_SIZEOF(send_stack), sender_entry, NULL, NULL,
+		(void)k_thread_create(&send_thread, send_stack, K_THREAD_STACK_SIZEOF(send_stack),
+				sender_entry, NULL, NULL,
 				NULL, K_PRIO_PREEMPT(4), 0, K_NO_WAIT);
 		k_thread_name_set(&send_thread, "ws_send");
 		LOG_INF("client connected");

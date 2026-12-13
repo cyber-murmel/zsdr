@@ -1,8 +1,9 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * The ring sender's glue (ring.h): the slots in PSRAM, the producer (radio thread), the thread that builds and sends the
- * segments and the hook of the TCP stack (tcp_ext_tx.h). The state machine is ring_tcp.c's, the headers tcpframe.c's.
+ * The ring sender's glue (ring.h): the slots in PSRAM, the producer (radio thread), the thread that builds and sends
+ * the segments and the hook of the TCP stack (tcp_ext_tx.h). The state machine is ring_tcp.c's, the headers
+ * tcpframe.c's.
  *
  * Locks: the stack calls the ops with its connection lock held, and the ops take `lock` (a spinlock), never the
  * reverse. The thread calls net_tcp_ext_*() without `lock`. The transmit reference of a slot (rs_tx_begin()) is
@@ -530,8 +531,8 @@ static void build_frame(struct dwmac_tx_frame *frame, const struct rt_tx *plan, 
 			sys_cache_data_invd_range((void *)first, ROUND_UP(end, 64U) - first);
 			if (tf_mark_loss(seg_of(slot), paylen, &meta->sum)) {
 				/* the loss bit was set in the cache just now: write the trailer back here, the driver's
-				 * second write back is skipped (b2_flushed), and this frame may be dropped and sent again
-				 * without passing the driver's flush
+				 * second write back is skipped (b2_flushed), and this frame may be dropped and sent
+				 * again without passing the driver's flush
 				 */
 				uintptr_t dirty;
 				size_t dirty_bytes;
@@ -543,7 +544,8 @@ static void build_frame(struct dwmac_tx_frame *frame, const struct rt_tx *plan, 
 		sum = meta->sum;
 		flags |= TF_PSH;
 	}
-	(void)tf_stamp(&tmpl, header, plan->seq, (uint32_t)atomic_get(&ext.rcv_nxt), (uint16_t)MIN(win, 65535U), flags, paylen,
+	(void)tf_stamp(&tmpl, header, plan->seq, (uint32_t)atomic_get(&ext.rcv_nxt), (uint16_t)MIN(win, 65535U),
+		       flags, paylen,
 		       sum, ip_id++);
 	frame->b1 = header;
 	frame->l1 = tmpl.len;
@@ -746,7 +748,9 @@ static ALWAYS_INLINE uint32_t close_round(unsigned int frame_count, bool *idle)
 	if (ctl_unblocked) {
 		ctl_blocked = false;
 	}
-	/* the slots of the ACKs that came since the last rt_poll(): back to the pool also when no frame could be built */
+	/*
+	 * the slots of the ACKs that came since the last rt_poll(): back to the pool also when no frame could be built
+	 */
 	rt_reap(&rt);
 	*idle = rt.cnt == 0U && rt.done == 0U && pool.ctl_n == 0U && frame_count == 0U && atomic_get(&outstanding) == 0;
 	clk_cyc = k_cycle_get_32();
@@ -797,7 +801,10 @@ static void ring_entry(void *p1, void *p2, void *p3)
 			break;
 		}
 		if (!did) {
-			/* at least 1 ms: wait is 0 while something is due that this round could not send (no descriptor or header) */
+			/*
+			 * at least 1 ms: wait is 0 while something is due that this round could not send (no descriptor
+			 * or header)
+			 */
 			const uint32_t sleep_ms = frame_count != 0U ? 1U : MIN(wait_ms, POLL_MS);
 
 			(void)k_sem_take(&wake, K_MSEC(MAX(sleep_ms, 1U)));
@@ -950,7 +957,8 @@ static void start_sender_thread(void)
 {
 	atomic_set(&is_active, 1);
 	thread_started = true;
-	k_thread_create(&thread, stack, K_THREAD_STACK_SIZEOF(stack), ring_entry, NULL, NULL, NULL, K_PRIO_PREEMPT(PRIO), 0,
+	k_thread_create(&thread, stack, K_THREAD_STACK_SIZEOF(stack), ring_entry, NULL, NULL, NULL,
+			K_PRIO_PREEMPT(PRIO), 0,
 			K_FOREVER);
 	k_thread_name_set(&thread, "ws_ring");
 	(void)k_thread_cpu_pin(&thread, 0);
@@ -978,7 +986,8 @@ int ring_attach(int ws_sock)
 	is_v6 = info.remote.ss_family == NET_AF_INET6;
 	endpoints = read_endpoints(&info, is_v6);
 	lladdr = net_if_get_link_addr(info.iface);
-	if (info.mss < MSS_MIN || lladdr == NULL || lladdr->len != 6U || !peer_find(endpoints.dst_ip, is_v6, peer_mac) ||
+	if (info.mss < MSS_MIN || lladdr == NULL || lladdr->len != 6U ||
+	    !peer_find(endpoints.dst_ip, is_v6, peer_mac) ||
 	    net_if_get_device(info.iface) != eth) {
 		LOG_INF("no ring sender: mss %u, peer mac %s", info.mss, lladdr == NULL ? "?" : "unknown");
 		/* nothing was sent: hand the connection back as it was */
@@ -992,18 +1001,20 @@ int ring_attach(int ws_sock)
 	dropped_frames = 0U; /* the drop rate stays: `ring drop` is set before a client connects */
 	arm_sender(&info, &endpoints, is_v6);
 	start_sender_thread();
-	LOG_INF("ring sender: mss %u, peer window %u, sack %d, %s", info.mss, info.peer_win, info.sack_perm, is_v6 ? "IPv6" : "IPv4");
+	LOG_INF("ring sender: mss %u, peer window %u, sack %d, %s", info.mss, info.peer_win, info.sack_perm,
+		is_v6 ? "IPv6" : "IPv4");
 	return 0;
 }
 
 static void print_stats(void)
 {
-	LOG_INF("ring: frames %u new %u retx %u (fast %u sack %u rto %u partial %u) probe %u acks %u dup %u old %u high %u "
+	LOG_INF(
+		"ring: frames %u new %u retx %u (fast %u sack %u rto %u partial %u) probe %u acks %u dup %u old %u high %u "
 		"rtos %u | slots stale %u dropped_oldest %u losses %u | spill %u cancelled %u | node drops %u stale %u | desc waits %u short %u ctl full %u ctx %u",
-		st.frames, rt.st.tx_new, rt.st.tx_retx, rt.st.retx_fast, rt.st.retx_sack, rt.st.retx_rto, rt.st.retx_partial,
-		rt.st.tx_probe, rt.st.acks, rt.st.dupacks, rt.st.old_acks, rt.st.high_acks, rt.st.rtos, pool.stale,
-		pool.dropped_oldest, pool.losses, pool.spilled, pool.spill_cancelled, st.node_drops, st.node_stale, st.desc_waits, st.short_sends, st.ctl_full,
-		st.ctxs);
+		st.frames, rt.st.tx_new, rt.st.tx_retx, rt.st.retx_fast, rt.st.retx_sack, rt.st.retx_rto,
+		rt.st.retx_partial, rt.st.tx_probe, rt.st.acks, rt.st.dupacks, rt.st.old_acks, rt.st.high_acks,
+		rt.st.rtos, pool.stale, pool.dropped_oldest, pool.losses, pool.spilled, pool.spill_cancelled,
+		st.node_drops, st.node_stale, st.desc_waits, st.short_sends, st.ctl_full, st.ctxs);
 }
 
 void ring_detach(void)
@@ -1048,7 +1059,10 @@ void ring_detach(void)
 		k_spin_unlock(&lock, key);
 	}
 	if (!by_stack) {
-		/* una == nxt: the stack goes on at snd_nxt (the FIN of the close); else the peer is not keeping up: reset */
+		/*
+		 * una == nxt: the stack goes on at snd_nxt (the FIN of the close); else the peer is not keeping up:
+		 * reset
+		 */
 		if (net_tcp_ext_detach(conn, wnd) != 0) {
 			(void)net_tcp_ext_abort(conn, -ECONNABORTED);
 		}
@@ -1085,8 +1099,8 @@ void ring_run_end(void)
 	run_ready = false;
 }
 
-/* The cells of acknowledged segments go back to the pool here too, not only in the ring thread's close_round(): at
- * 40 MS/s the radio core otherwise drops a node, or copies a cell to PSRAM, while freed cells wait for the other core. */
+/* The cells of acknowledged segments go back to the pool here too, not only in the ring thread's close_round(): at 40
+ * MS/s the radio core otherwise drops a node, or copies a cell to PSRAM, while freed cells wait for the other core. */
 static void reap_acked_cells(void)
 {
 	k_spinlock_key_t key = k_spin_lock(&lock);
@@ -1151,7 +1165,10 @@ void ring_node(const uint8_t *payload, uint64_t index, bool (*valid)(void *arg),
 	}
 	key = k_spin_lock(&lock);
 	if (pool.free_n[RS_DATA] < PER_NODE) {
-		/* the link is slower than the radio: the node is dropped before it is packed (the next packet carries the loss bit) */
+		/*
+		 * the link is slower than the radio: the node is dropped before it is packed (the next packet carries
+		 * the loss bit)
+		 */
 		k_spin_unlock(&lock, key);
 		st.node_drops++;
 		ws_pack_loss(&pack);
@@ -1171,7 +1188,8 @@ void ring_node(const uint8_t *payload, uint64_t index, bool (*valid)(void *arg),
 		uint64_t psum = 0U;
 
 		memcpy(seg, wsh, sizeof(wsh));
-		if (ws_pack_add_sum(&pack, seg, &len, payload + k * PKT_SAMPLE, PKT_SAMPLE, index + run_offset + k * step,
+		if (ws_pack_add_sum(&pack, seg, &len, payload + k * PKT_SAMPLE, PKT_SAMPLE,
+				    index + run_offset + k * step,
 				    &psum) != 0) {
 			pack = save;
 			ws_pack_loss(&pack);
@@ -1220,11 +1238,14 @@ static void print_isr(const struct shell *sh)
 	k_spin_unlock(&lock, key);
 	avg = isr_copy.cyc_n != 0U ? (uint32_t)(isr_copy.cyc_sum / isr_copy.cyc_n) : 0U;
 
-	shell_print(sh, "isr ack %s%s: claimed %u, rejected tuple %u flags %u seq %u csum %u state %u", isr_on ? "on" : "off",
-		    IS_ENABLED(CONFIG_WEBSDR_RING_ISR_ACK) ? "" : " (not built)", isr_copy.claimed, isr_copy.rej_tuple, isr_copy.rej_flags,
+	shell_print(sh, "isr ack %s%s: claimed %u, rejected tuple %u flags %u seq %u csum %u state %u",
+		    isr_on ? "on" : "off",
+		    IS_ENABLED(CONFIG_WEBSDR_RING_ISR_ACK) ? "" : " (not built)",
+		    isr_copy.claimed, isr_copy.rej_tuple, isr_copy.rej_flags,
 		    isr_copy.rej_seq, isr_copy.rej_csum, isr_copy.rej_state);
 	shell_print(sh, "isr ack time per timed ACK (1 in %u): max %u cycles (%u ns), avg %u cycles (%u ns), %u Hz",
-		    ISR_TIME_EVERY, isr_copy.cyc_max, (uint32_t)((uint64_t)isr_copy.cyc_max * 1000000000ULL / cycles_per_sec), avg,
+		    ISR_TIME_EVERY, isr_copy.cyc_max,
+		    (uint32_t)((uint64_t)isr_copy.cyc_max * 1000000000ULL / cycles_per_sec), avg,
 		    (uint32_t)((uint64_t)avg * 1000000000ULL / cycles_per_sec), cycles_per_sec);
 }
 
@@ -1249,7 +1270,8 @@ static int cmd_ring(const struct shell *sh, size_t argc, char **argv)
 		return 0;
 	}
 	shell_print(sh, "ring %s, free cells %u, free spill slots %u, inflight %u B, headers free %u, MAC frames %d",
-		    ring_active() ? "on" : "off", (unsigned int)pool.free_n[RS_DATA], (unsigned int)pool.free_n[RS_SPILL],
+		    ring_active() ? "on" : "off", (unsigned int)pool.free_n[RS_DATA],
+		    (unsigned int)pool.free_n[RS_SPILL],
 		    (unsigned int)rt_inflight_bytes(&rt), hdr_n, (int)atomic_get(&outstanding));
 	shell_print(sh, "pie %s, %u packets copied with it", ws_pack_pie_active() ? "on (self-check passed)" : "off",
 		    ws_pack_pie_packets());

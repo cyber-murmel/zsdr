@@ -86,7 +86,8 @@ struct rs_pool {
 	uint16_t rd_head, rd_n, rd[RS_MAX_SLOTS];   /* FIFO of ready data slots */
 	uint16_t ctl_head, ctl_n, ctl[RS_MAX_SLOTS]; /* FIFO of ready control slots */
 	uint32_t gen;      /* the generation the producer's slots must have */
-	bool node_open;    /* a segment with `more` went out, the node's last has not: nothing else may be sent between */
+	/* a segment with `more` went out, the node's last has not: nothing else may be sent between */
+	bool node_open;
 	bool have_prod;    /* last_prod is valid */
 	uint32_t last_prod; /* prod_seq of the last data slot handed out */
 	/* counters */
@@ -239,7 +240,8 @@ struct rt {
 	uint32_t wl1, wl2;
 	uint32_t rcv_nxt;
 	uint16_t head, cnt; /* in flight: seg[head .. head + cnt) */
-	uint16_t done;      /* acknowledged, not released to the pool yet: the `done` segments before head (rt_reap()) */
+	/* acknowledged, not released to the pool yet: the `done` segments before head (rt_reap()) */
+	uint16_t done;
 	uint16_t rcv_wnd;
 	uint32_t dupacks;
 	uint32_t recover;

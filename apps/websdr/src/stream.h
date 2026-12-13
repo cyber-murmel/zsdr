@@ -23,7 +23,9 @@
  * and `ring_index` of the ring; the nodes' indices of stream_node() are the ring's. */
 void stream_run_start(const struct radio_state *state, uint64_t boot_index, uint64_t ring_index);
 
-/** One node of the ring: `payload` (ZSDR_DIAG16_PAYLOAD bytes), `index` its first sample, `valid` asks after the copy. */
+/**
+ * One node of the ring: `payload` (ZSDR_DIAG16_PAYLOAD bytes), `index` its first sample, `valid` asks after the copy.
+ */
 void stream_node(const uint8_t *payload, uint64_t index, bool (*valid)(void *arg), void *arg);
 
 /** The run ended: the partial message goes out. */

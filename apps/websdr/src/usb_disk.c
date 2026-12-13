@@ -450,8 +450,11 @@ static int cmd_ls(const struct shell *sh, size_t argc, char **argv)
 }
 
 SHELL_STATIC_SUBCMD_SET_CREATE(websdr_cmds, SHELL_CMD(www, NULL, "the directory the page is served from", cmd_www),
-			       SHELL_CMD_ARG(mkfs, NULL, "yes | flash yes: format the USB disk (FAT32) or the flash volume (erases it)", cmd_mkfs, 1, 2),
-			       SHELL_CMD_ARG(cp, NULL, "[src [dst]]: copy a tree, default /FLASH:/www to /USB:/www", cmd_cp, 1, 2),
+			       SHELL_CMD_ARG(mkfs, NULL,
+					"yes | flash yes: format the USB disk (FAT32) or the flash volume (erases it)",
+					cmd_mkfs, 1, 2),
+			       SHELL_CMD_ARG(cp, NULL, "[src [dst]]: copy a tree, default /FLASH:/www to /USB:/www",
+					cmd_cp, 1, 2),
 			       SHELL_CMD_ARG(ls, NULL, "[path]: list a directory with sizes", cmd_ls, 1, 1),
 			       SHELL_SUBCMD_SET_END);
 SHELL_CMD_REGISTER(websdr, &websdr_cmds, "browser SDR", NULL);

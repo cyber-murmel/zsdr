@@ -12,9 +12,9 @@
 #include "pack.h"
 
 /*
- * The 32 bit words summed with their carries counted: the sum of the words, whole, is `sum` + `carries` * 2^32. A 64 bit
- * accumulator on this 32 bit core costs the carry in extra instructions on every word; this is one add, one compare and
- * one add.
+ * The 32 bit words summed with their carries counted: the sum of the words, whole, is `sum` + `carries` * 2^32. A 64
+ * bit accumulator on this 32 bit core costs the carry in extra instructions on every word; this is one add, one compare
+ * and one add.
  */
 static ALWAYS_INLINE void add_word(uint32_t *sum, uint32_t *carries, uint32_t word)
 {
@@ -193,7 +193,10 @@ static bool check_one(const uint8_t *src, uint8_t *dst, size_t length_bytes)
 	       clipped == ws_pack_clipped(src, length_bytes, 1U);
 }
 
-/* patterns: 0xff, an LCG (clips), the LCG without 0x7f and 0x80 (never clips); then a lone 0x7f and 0x80 at every position */
+/*
+ * patterns: 0xff, an LCG (clips), the LCG without 0x7f and 0x80 (never clips); then a lone 0x7f and 0x80 at every
+ * position
+ */
 static bool self_check(void)
 {
 	static const size_t lens[] = {16, 32, 48, 96};
