@@ -106,6 +106,10 @@ static uint64_t floor_block_power(const struct sdrdsp_gate *gate)
 
 uint32_t sdrdsp_gate_floor(const struct sdrdsp_gate *gate)
 {
+	/* A gate that start_path has not configured yet has no block size. */
+	if (gate->cfg.block_samples == 0U) {
+		return 0;
+	}
 	return (uint32_t)(floor_block_power(gate) / gate->cfg.block_samples);
 }
 

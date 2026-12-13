@@ -559,3 +559,11 @@ ZTEST(flrc_gate, test_servo_on_a_stream_with_interference)
 		     "still %u rejects", run.verdicts[SDRDSP_CLASS_SHORT] - shorts_before);
 	zassert_true(run.servo.open_mdb <= cfg.max_mdb);
 }
+
+ZTEST(flrc_gate, test_floor_of_an_unconfigured_gate_is_zero)
+{
+	struct sdrdsp_gate gate;
+
+	memset(&gate, 0, sizeof(gate));
+	zassert_equal(sdrdsp_gate_floor(&gate), 0U);
+}
