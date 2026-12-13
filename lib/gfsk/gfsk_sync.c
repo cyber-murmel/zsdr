@@ -23,21 +23,6 @@
 #define POP6(n) POP4(n), POP4((n) + 1), POP4((n) + 1), POP4((n) + 2)
 static const uint8_t pop8[256] = {POP6(0), POP6(1), POP6(1), POP6(2)};
 
-/* Bits that differ in the low 16 bits of @p diff (the early reject of the gate). */
-static inline unsigned int pop16(uint64_t diff)
-{
-	return (unsigned int)pop8[diff & 0xFFU] + pop8[(diff >> 8) & 0xFFU];
-}
-
-/* Bits that differ in bits 16 to 63 of @p diff. */
-static inline unsigned int pop_high(uint64_t diff)
-{
-	uint32_t low = (uint32_t)(diff >> 16), high = (uint32_t)(diff >> 32);
-
-	return (unsigned int)pop8[low & 0xFFU] + pop8[(low >> 8) & 0xFFU] + pop8[high & 0xFFU] +
-	       pop8[(high >> 8) & 0xFFU] + pop8[(high >> 16) & 0xFFU] + pop8[(high >> 24) & 0xFFU];
-}
-
 void gfsk_sync_reset(struct gfsk_sync *sync)
 {
 	sync->reg = 0;
@@ -69,6 +54,8 @@ int gfsk_sync_set(struct gfsk_sync *sync, unsigned int index, uint64_t pattern, 
 		return -EINVAL;
 	}
 	sync->slot[index].pattern = len == 64U ? pattern : pattern & ((1ULL << len) - 1U);
+	sync->slot[index].aligned = sync->slot[index].pattern << (GFSK_SYNC_BITS_MAX - len);
+	sync->slot[index].mask = ~0ULL << (GFSK_SYNC_BITS_MAX - len);
 	sync->slot[index].len = (uint8_t)len;
 	sync->slot[index].max_err = (uint8_t)max_err;
 	sync->slot[index].used = 1;
@@ -139,23 +126,32 @@ SYNC_HOT(finish_run) static void finish_run(struct gfsk_sync *sync, struct gfsk_
 	slot->run = 0;
 }
 
-/* The slot's candidate at this symbol, or false: the gate (low 16 bits first, then the rest). */
+/*
+ * The slot's candidate at this symbol, or false: the gate. The slot's pattern and mask sit at the
+ * window's place in the register, so there is no variable 64 bit shift. The newest 16 bits (in every
+ * window) are counted first, the rest only when those are within the tolerance.
+ */
 SYNC_HOT(slot_gate) static bool slot_gate(const struct gfsk_sync *sync, const struct gfsk_sync_slot *slot,
 		      unsigned int *errs)
 {
 	uint64_t diff;
+	uint32_t high, low;
+	unsigned int count;
 
 	if (!slot->used || sync->count < slot->len) {
 		return false;
 	}
-	/* The window's oldest bit is at bit 64 - len. */
-	diff = (sync->reg >> (GFSK_SYNC_BITS_MAX - slot->len)) ^ slot->pattern;
-	*errs = pop16(diff);
-	if (*errs > slot->max_err) {
+	diff = (sync->reg ^ slot->aligned) & slot->mask;
+	high = (uint32_t)(diff >> 32);
+	low = (uint32_t)diff;
+	count = (unsigned int)pop8[high >> 24] + pop8[(high >> 16) & 0xFFU];
+	if (count > slot->max_err) {
 		return false;
 	}
-	*errs += pop_high(diff);
-	return *errs <= slot->max_err;
+	count += (unsigned int)pop8[(high >> 8) & 0xFFU] + pop8[high & 0xFFU] + pop8[low >> 24] +
+	     pop8[(low >> 16) & 0xFFU] + pop8[(low >> 8) & 0xFFU] + pop8[low & 0xFFU];
+	*errs = count;
+	return count <= slot->max_err;
 }
 
 SYNC_HOT(gfsk_sync_push_soft) unsigned int gfsk_sync_push_soft(struct gfsk_sync *sync, uint8_t bit, int16_t soft, uint32_t stamp)

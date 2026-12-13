@@ -63,6 +63,8 @@ struct gfsk_sync_match {
 
 struct gfsk_sync_slot {
 	uint64_t pattern; /* bit i is the i-th bit sent (bit 0 first) */
+	uint64_t aligned; /* pattern at the window's place in the register (bits 64 - len and up) */
+	uint64_t mask;    /* the window's bits in the register */
 	uint8_t len;      /* bits, 8 to 64 */
 	uint8_t max_err;  /* tolerated bit errors */
 	uint8_t used;
