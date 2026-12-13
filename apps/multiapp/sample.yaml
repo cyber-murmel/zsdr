@@ -21,7 +21,7 @@ tests:
     integration_platforms:
       - xiao_esp32s3/esp32s3/procpu
   # The web build (README, "The web build"): HTTP server, vrt_49_2 and zsdr-web as extensions, a USB stick as its drive.
-  # The CoreBoard's release front runner (nix/release.py). Its desk scenario is a later one (.web.hil).
+  # The CoreBoard's release front runner (nix/release.py). Its desk scenario is sample.zsdr.multiapp.web.hil (below).
   sample.zsdr.multiapp.web:
     platform_allow:
       - esp32s31_function_coreboard/esp32s31/hpcore
@@ -92,3 +92,19 @@ tests:
     integration_platforms:
       - esp32s31_function_coreboard/esp32s31/hpcore
     timeout: 600
+  # The web build on the desk (pytest/test_multiapp_web.py): 50 switches, a switch during a stream, vanished clients,
+  # a start during a disk command, the streams and their loss limits. Needs ZSDR_HIL_HOST and ZSDR_HIL_CONSOLE (the
+  # module's docstring); the board is flashed as for sample.zsdr.multiapp.web.
+  sample.zsdr.multiapp.web.hil:
+    platform_allow:
+      - esp32s31_function_coreboard/esp32s31/hpcore
+    harness: pytest
+    harness_config:
+      pytest_dut_scope: module
+      pytest_root:
+        - pytest/test_multiapp_web.py
+    extra_args:
+      - SB_CONFIG_MULTIAPP_WEB=y
+    integration_platforms:
+      - esp32s31_function_coreboard/esp32s31/hpcore
+    timeout: 1800

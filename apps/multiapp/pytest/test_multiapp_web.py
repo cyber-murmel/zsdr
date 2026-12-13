@@ -1,0 +1,259 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Desk scenario of the web build of multiapp on the ESP32-S31-Function-CoreBoard-1 (sample.zsdr.multiapp.web.hil).
+
+The board runs the web image (SB_CONFIG_MULTIAPP_WEB=y), is on the LAN, and its UART0 shell is on this PC. Settings:
+
+  ZSDR_HIL_HOST      the board's address (required: without it the module is skipped)
+  ZSDR_HIL_CONSOLE   the UART's device (for the tests that read uptime, heaps, threads and boot messages)
+  ZSDR_HIL_STREAM_S  seconds of each stream run, default 30 (a soak: 300)
+  ZSDR_VRT_UDP       a built vrt_udp (default: compiled from apps/vrt_49_2/tools/vrt_udp.c)
+
+    ZSDR_HIL_HOST=192.168.178.151 ZSDR_HIL_CONSOLE=/dev/ttyUSB0 python3 -m pytest apps/multiapp/pytest/test_multiapp_web.py
+
+The limits: no loss at 20 MS/s and below, at most 0.5 % at 40 MS/s (doc/apps/multiapp/web-build.md). A run that
+misses its limit fails; the numbers of every run go to the report (-rP)."""
+import os
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).parent))
+import web_hil as hil  # noqa: E402
+
+HOST = os.environ.get("ZSDR_HIL_HOST")
+STREAM_S = int(os.environ.get("ZSDR_HIL_STREAM_S", "30"))
+SWITCHES = 50
+BACKGROUND_STREAM_S = 600
+BACKGROUND_RATE_SPS = 8_000_000
+CLIENT_START_LIMIT_S = 20.0
+
+pytestmark = pytest.mark.skipif(HOST is None, reason="ZSDR_HIL_HOST (the board's address) is not set")
+
+
+@pytest.fixture(scope="module")
+def board():
+    return hil.Board(HOST)
+
+
+@pytest.fixture(scope="module")
+def console():
+    path = os.environ.get("ZSDR_HIL_CONSOLE")
+    if not path:
+        pytest.fail("ZSDR_HIL_CONSOLE (the UART's device) is not set")
+    shell = hil.Console(path)
+    yield shell
+    shell.close()
+
+
+@pytest.fixture(scope="module")
+def vrt_udp(tmp_path_factory):
+    prebuilt = os.environ.get("ZSDR_VRT_UDP")
+    if prebuilt:
+        return Path(prebuilt)
+    return hil.build_vrt_udp(tmp_path_factory.mktemp("vrt_udp") / "vrt_udp")
+
+
+@pytest.fixture
+def clients(tmp_path):
+    """Starts stream clients; every one is gone after the test, also when it failed."""
+    started = []
+
+    def start(argv):
+        client = hil.Client(argv, tmp_path / f"client{len(started)}.log")
+        started.append(client)
+        return client
+
+    yield start
+    for client in started:
+        client.finish()
+
+
+@pytest.fixture
+def idle_board(board):
+    """No app runs when a test starts."""
+    assert board.stop_all(), f"the board does not stop its apps: {board.apps()}, last stop reply {board.last_stop_reply}"
+    return board
+
+
+def start_stream(board, clients, vrt_udp, app, rate_sps=BACKGROUND_RATE_SPS, seconds=BACKGROUND_STREAM_S):
+    """Open `app` and connect a client that streams from it; returns the client once the app is in use."""
+    assert board.switch(app) is not None, f"{app} does not start"
+    if app == hil.APP_VRT:
+        client = clients(hil.vrt_client_argv(vrt_udp, HOST, rate_sps, seconds))
+    else:
+        client = clients(hil.web_client_argv(HOST, rate_sps, seconds))
+    taken = board.wait_for(lambda apps: apps[app]["in_use"], CLIENT_START_LIMIT_S)
+    assert taken is not None, f"{app} is not in use {CLIENT_START_LIMIT_S} s after its client started: {client.output()}"
+    return client
+
+
+# ---- 1. Fifty switches ----
+
+def test_fifty_switches_keep_the_board_and_its_memory(idle_board, console):
+    board = idle_board
+    for app in (hil.APP_VRT, hil.APP_WEB, hil.APP_VRT):  # warm-up: first loads fill caches and pools
+        assert board.switch(app) is not None, f"warm-up switch to {app} failed"
+    before = console.snapshot()
+    mark = console.mark()
+    failed = []
+    for index in range(SWITCHES):
+        app = hil.APP_WEB if index % 2 == 0 else hil.APP_VRT
+        if board.switch(app) is None:
+            failed.append((index, app, board.apps()))
+    after = console.snapshot()
+    shell_text = console.text_since(mark)
+    assert not failed, failed
+    assert not hil.saw_boot(shell_text), "the board rebooted during the switches"
+    assert after.uptime_ms > before.uptime_ms, f"uptime {before.uptime_ms} -> {after.uptime_ms} ms: a reset"
+    assert hil.heap_losses(before, after) == {}, f"heap: {before.heap_free} -> {after.heap_free}"
+    assert after.threads == before.threads, f"threads: {before.threads} -> {after.threads}"
+    assert hil.error_log_lines(shell_text) == []
+
+
+# ---- 2. A switch during a running stream ----
+
+@pytest.mark.parametrize("running", [hil.APP_VRT, hil.APP_WEB])
+def test_a_switch_during_a_stream_needs_force(idle_board, clients, vrt_udp, running):
+    board = idle_board
+    client = start_stream(board, clients, vrt_udp, running)
+    user = board.apps()[running]["user"]
+    assert user, "the app in use names no user"
+    other = hil.OTHER_APP[running]
+
+    status, body = board.run(other, force=False)
+    assert status == 409 and user in body, (status, body)
+    assert board.apps()[running]["state"] == "running" and client.alive(), "the refused switch disturbed the stream"
+
+    status, body = board.run(other, force=True)
+    assert status in (200, 202), (status, body)
+    assert board.wait_for(lambda apps: hil.only_runs(apps, other), hil.SWITCH_LIMIT_S) is not None, board.apps()
+
+
+# ---- 3. A client that disappears ----
+
+@pytest.mark.parametrize("app,limit_s", [(hil.APP_VRT, hil.VRT_CLIENT_GONE_LIMIT_S),
+                                         (hil.APP_WEB, hil.WEB_CLIENT_GONE_LIMIT_S)])
+def test_an_app_is_free_again_after_its_client_is_killed(idle_board, clients, vrt_udp, app, limit_s):
+    board = idle_board
+    client = start_stream(board, clients, vrt_udp, app)
+    client.vanish()
+    freed_s = board.wait_for(lambda apps: not apps[app]["in_use"], limit_s + 5)
+    print(f"{app}: free {freed_s} s after the client was killed (limit {limit_s} s)")
+    assert freed_s is not None and freed_s <= limit_s, f"{app} still in use {limit_s} s after its client died"
+    assert board.switch(hil.OTHER_APP[app], force=False) is not None, "a switch without force fails after the client left"
+
+
+def test_zsdr_web_is_free_again_after_its_client_stops_reading(idle_board, clients, vrt_udp):
+    board = idle_board
+    client = start_stream(board, clients, vrt_udp, hil.APP_WEB, rate_sps=10_000_000)
+    time.sleep(3)
+    client.freeze()
+    freed_s = board.wait_for(lambda apps: not apps[hil.APP_WEB]["in_use"], hil.WEB_CLIENT_STALLED_LIMIT_S + 10)
+    print(f"zsdr_web: free {freed_s} s after the client stopped reading (limit {hil.WEB_CLIENT_STALLED_LIMIT_S} s)")
+    assert freed_s is not None and freed_s <= hil.WEB_CLIENT_STALLED_LIMIT_S
+    assert board.switch(hil.APP_VRT, force=False) is not None
+
+
+# ---- 4. A start during a disk command ----
+
+DISK_COPY_SOURCE = "/USB:/www/zsdr-web"
+DISK_COPY_TARGET = "/USB:/www/hilcopy"
+COPY_LIMIT_S = 120
+
+
+def listing_sizes(console, path):
+    """{name: size} of `zsdr_web ls <path>`."""
+    sizes = {}
+    for line in console.command(f"zsdr_web ls {path}").splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[0].isdigit():
+            sizes[parts[1]] = int(parts[0])
+    return sizes
+
+
+@pytest.fixture
+def stick_copy(console):
+    """A copy of the stick's page that a disk command writes. Afterwards the command is waited out (a stop is refused
+    while it runs) and the copy removed."""
+    mark = console.mark()
+    console.command(f"zsdr_web rm {DISK_COPY_TARGET}")
+    yield
+    if "zsdr_web cp" in console.text_since(mark):
+        console.wait_for(r"copied \d+ bytes", mark, COPY_LIMIT_S)
+    console.command(f"zsdr_web rm {DISK_COPY_TARGET}", limit_s=30)
+
+
+@pytest.mark.parametrize("running", [hil.APP_VRT, None])
+def test_a_start_during_a_disk_command_is_refused_with_its_text(idle_board, console, stick_copy, running):
+    board = idle_board
+    if running:
+        assert board.switch(running) is not None
+    wanted = hil.APP_WEB if running == hil.APP_VRT else hil.APP_VRT
+    source_sizes = listing_sizes(console, DISK_COPY_SOURCE)
+    assert source_sizes, f"no page in {DISK_COPY_SOURCE}: is the stick in?"
+    mark = console.mark()
+    console.send(f"zsdr_web cp {DISK_COPY_SOURCE} {DISK_COPY_TARGET}")
+    time.sleep(1.0)
+    assert "copied" not in console.text_since(mark), "the copy ended before the start was requested"
+
+    status, body = board.run(wanted, force=True)
+    refused_text = body if status == 409 else None
+    if status in (200, 202):
+        board.wait_for(lambda apps: bool(apps[wanted]["error"]) or apps[wanted]["state"] == "running", 20)
+        refused_text = board.apps()[wanted]["error"]
+    # The request is refused at once (409) while the disk command holds the gate, with an app running or not (the
+    # text then names "the running app" although none runs); a start that was queued before the command is refused by
+    # the disk gate with the app's error text instead.
+    expected_texts = (hil.RUNNING_APP_BUSY_TEXT, hil.DISK_GATE_TEXT)
+    assert refused_text and any(text in refused_text for text in expected_texts), (status, body, board.apps())
+    assert board.apps()[wanted]["state"] != "running"
+
+    finished = console.wait_for(r"copied \d+ bytes: 0", mark, COPY_LIMIT_S)
+    assert finished is not None, console.text_since(mark)
+    assert not hil.saw_boot(console.text_since(mark)), "the board rebooted during the copy"
+    assert listing_sizes(console, DISK_COPY_TARGET) == source_sizes, "the copy differs from its source"
+    if running:
+        assert board.apps()[running]["state"] == "running", "the refused start disturbed the running app"
+    assert board.switch(wanted) is not None, "the start works after the disk command"
+
+
+def test_zsdr_web_is_starting_before_it_is_running_in_a_switch(idle_board):
+    """The state shows "starting" from the moment the start is queued. Only a switch keeps it visible: the stop of
+    the other app comes first (about 90 ms); an app started on an idle board is running within one poll, and a switch
+    to vrt_49_2 as well (measured, no `starting` seen)."""
+    board = idle_board
+    assert board.switch(hil.APP_VRT) is not None
+    poller = hil.StatePoller(board, hil.APP_WEB)
+    poller.start()
+    status, body = board.run(hil.APP_WEB, force=True)
+    assert status in (200, 202), (status, body)
+    assert board.wait_for(lambda apps: hil.only_runs(apps, hil.APP_WEB), hil.SWITCH_LIMIT_S) is not None
+    seen = poller.finish()
+    print(f"states seen {seen}")
+    assert hil.state_order_is_starting_then_running(seen), seen
+
+
+# ---- 5. The streams ----
+
+@pytest.mark.parametrize("rate_sps", [4_000_000, 10_000_000, 20_000_000])
+def test_zsdr_web_stream_is_lossless(idle_board, clients, rate_sps):
+    assert idle_board.switch(hil.APP_WEB) is not None
+    client = clients(hil.web_client_argv(HOST, rate_sps, STREAM_S))
+    client.process.wait(timeout=STREAM_S + 60)
+    summary = hil.parse_probe_summary(client.output())
+    assert summary is not None, client.output()
+    print(f"zsdr_web {rate_sps / 1e6:.0f} MS/s {STREAM_S} s: {summary}")
+    assert hil.web_stream_verdict(rate_sps, summary) == "", (hil.web_stream_verdict(rate_sps, summary), client.output())
+
+
+@pytest.mark.parametrize("rate_sps", [8_000_000, 20_000_000, 40_000_000])
+def test_vrt_stream_stays_within_its_loss_limit(idle_board, clients, vrt_udp, rate_sps):
+    assert idle_board.switch(hil.APP_VRT) is not None
+    client = clients(hil.vrt_client_argv(vrt_udp, HOST, rate_sps, STREAM_S))
+    client.process.wait(timeout=STREAM_S + 60)
+    summary = hil.parse_vrt_udp_summary(client.output())
+    assert summary is not None, client.output()
+    print(f"vrt_49_2 {rate_sps / 1e6:.0f} MS/s {STREAM_S} s: {summary} lost {hil.lost_fraction(summary) * 100:.5f} %")
+    assert hil.vrt_loss_verdict(rate_sps, summary) == "", client.output()
