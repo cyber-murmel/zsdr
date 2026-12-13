@@ -26,8 +26,10 @@ repos:
 
       # docs.yml "Generated pages"
       - id: docs-generated
-        name: figures and page links up to date
-        entry: sh -c 'python3 doc/figures.py --check && python3 doc/nav.py --check'
+        name: page links up to date
+        # The figures check is test_doc_figures.py::test_figures_are_up_to_date, run by docs-lint
+        # (its files pattern covers this one's).
+        entry: python3 doc/nav.py --check
         language: system
         files: ^(doc/|README\.rst$|(apps|samples|tests/bench)/[^/]+/README\.rst$)
         pass_filenames: false
@@ -47,7 +49,7 @@ repos:
         files: ^doc/registers/
         pass_filenames: false
 
-      # build.yml "Host tools": tests/host (pytest) under coverage, about 2.5 minutes (the C tests of vrt_49_2 add about 4 s)
+      # build.yml "Host tools": tests/host (pytest) under coverage, in parallel with pytest-xdist, about 1 minute (the C tests of vrt_49_2 add about 4 s)
       - id: host-tests
         name: host tests of the Python tools (pytest)
         entry: scripts/run-host-tests.sh

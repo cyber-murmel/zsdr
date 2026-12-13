@@ -545,3 +545,22 @@ def dist_built():
     `pytestmark = pytest.mark.usefixtures("dist_built")`, so a stale dist can never be served."""
     from zsdr_web_dist import build_dist
     return build_dist()
+
+
+# Under pytest-xdist (--dist loadgroup, scripts/run-host-tests.sh) a module runs on one worker, as with
+# loadfile, except the tests that build in the shared web/zsdr-core and web/zsdr-qt directories (make
+# there is not safe to run twice at once): they all share one worker. Those are the modules that import
+# build_dist (zsdr_web_dist.py), the users of the dist_built fixture and test_zsdr_core.
+WEB_BUILD_GROUP = "web-build"
+
+
+def pytest_collection_modifyitems(config, items):
+    if not config.pluginmanager.hasplugin("xdist"):
+        return
+    for item in items:
+        if item.get_closest_marker("xdist_group"):
+            continue
+        builds_web = (hasattr(item.module, "build_dist") or "dist_built" in item.fixturenames
+                      or item.module.__name__ == "test_zsdr_core")
+        group = WEB_BUILD_GROUP if builds_web else item.module.__name__
+        item.add_marker(pytest.mark.xdist_group(group))

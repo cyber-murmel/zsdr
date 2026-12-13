@@ -120,6 +120,9 @@ let
       protobuf
       # The MCH2022 badge's console bridge for twister (tests/integration/zsdr_fpga/mch2022_pty.py).
       pyusb
+      # scripts/run-host-tests.sh runs tests/host in parallel (-n auto) under coverage.
+      pytest-xdist
+      pytest-cov
     ];
   };
 

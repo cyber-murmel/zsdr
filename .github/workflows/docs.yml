@@ -8,10 +8,20 @@
 
 name: Documentation
 
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
+
+# A newer run of a branch or pull request replaces the older one; a deploy that has started is not
+# cancelled (pages deploys of main queue behind each other instead).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   build:
@@ -56,11 +66,10 @@ jobs:
           python3 doc/registers/svd2md.py --check
           python3 doc/registers/svdmerge.py --out _svd
 
-      # The figures (doc/figures.py runs every figure script) and the pages' Previous/Up/Next links are generated.
+      # The pages' Previous/Up/Next links are generated. The figures are checked by
+      # test_doc_figures.py in the next step.
       - name: Generated pages
-        run: |
-          python3 doc/figures.py --check
-          python3 doc/nav.py --check
+        run: python3 doc/nav.py --check
 
       # Size limits and vocabulary (doc/glossary.md) of the sources; both fail the job.
       - name: Documentation limits and terms

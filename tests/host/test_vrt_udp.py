@@ -73,28 +73,40 @@ def unbound_port():
 
 
 def wait_bound(port, proc):
-    """The fake has bound its port (it imports numpy first): binding it ourselves fails."""
+    """The fake has bound its port (it imports numpy first): binding it ourselves fails. False when it ended first."""
     end = time.monotonic() + 20
     while time.monotonic() < end:
-        assert proc.poll() is None, "the fake board ended"
+        if proc.poll() is not None:
+            return False
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
             try:
                 s.bind(("127.0.0.1", port))
             except OSError:
-                return
+                return True
         time.sleep(0.05)
     raise AssertionError("the fake board did not bind")
 
 
+def start_fake(*args):
+    """(port, process) of fake_vrt.py serve on a free loopback port. The port is free only until the fake binds it, and
+    parallel test workers take ports too, so a fake that ends before it is bound (or just after) starts again on another port."""
+    for _ in range(5):
+        port = unbound_port()
+        board = subprocess.Popen([sys.executable, str(FAKE), "serve", "--port", str(port), *map(str, args)],
+                                 stderr=subprocess.DEVNULL)
+        if wait_bound(port, board):
+            time.sleep(0.2)                                  # a worker may have taken the port between probe and bind
+            if board.poll() is None:
+                return port, board
+        board.wait()
+    raise AssertionError("the fake board ended before it bound a port, five times")
+
+
 def receive(run_main, tmp_path, rate, packets, *, drop="", raw=False, pps=2000, seconds=1.5, extra=()):
     """vrt_udp.py against fake_vrt.py serve on the loopback: its exit status, the file and the stderr text."""
-    port = unbound_port()
     out = tmp_path / "out.cs8"
-    board = subprocess.Popen([sys.executable, str(FAKE), "serve", "--port", str(port), "--rate", str(rate), "--tone", str(TONE),
-                              "--packets", str(packets), "--pps", str(pps), "--drop", drop, *extra],
-                             stderr=subprocess.DEVNULL)
+    port, board = start_fake("--rate", rate, "--tone", TONE, "--packets", packets, "--pps", pps, "--drop", drop, *extra)
     try:
-        wait_bound(port, board)
         rc = run_main(udp, "127.0.0.1", "-p", port, "-t", seconds, "-o", out, *(["--raw"] if raw else []))
     finally:
         board.kill()
@@ -168,11 +180,8 @@ def test_the_fake_builds_the_probe_and_its_acknowledges_as_libvrt_does():
 def test_the_fake_answers_the_80_msps_probe_of_a_host_that_is_not_the_subscriber(extra, want):
     """Before any subscription: a board with the mode answers a validation acknowledge with no errors, one without it names the
     rate and the format as out of range, the board before the probe does not answer; nothing is applied."""
-    port = unbound_port()
-    board = subprocess.Popen([sys.executable, str(FAKE), "serve", "--port", str(port), "--packets", "10", *extra],
-                             stderr=subprocess.DEVNULL)
+    port, board = start_fake("--packets", 10, *extra)
     try:
-        wait_bound(port, board)
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
             s.settimeout(0.4)
             got = []
@@ -216,11 +225,7 @@ def test_the_fake_builds_the_query_acknowledge_as_libvrt_does():
 
 
 def serve_for_budgets():
-    port = unbound_port()
-    board = subprocess.Popen([sys.executable, str(FAKE), "serve", "--port", str(port), "--packets", "10"],
-                             stderr=subprocess.DEVNULL)
-    wait_bound(port, board)
-    return port, board
+    return start_fake("--packets", 10)
 
 
 def burst(sock, port, pkts):

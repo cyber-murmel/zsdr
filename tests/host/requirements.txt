@@ -8,4 +8,7 @@ cryptography==46.0.7
 numpy==2.3.4
 pyelftools==0.32
 pytest==8.4.2
+# parallel runs and their coverage (scripts/run-host-tests.sh falls back to one process without them)
+pytest-cov==6.2.1
+pytest-xdist==3.8.0
 pyyaml==6.0.3

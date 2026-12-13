@@ -121,7 +121,10 @@ and, where GNU Radio is installed, by the tool's own flowgraph. It checks:
 ```
 zsdr/scripts/run-host-tests.sh              # all, then the coverage report
 zsdr/scripts/run-host-tests.sh -k mkfat     # some (pytest arguments)
+zsdr/scripts/run-host-tests.sh -k mkfat -p no:xdist -s --pdb   # -s and --pdb need one process
 ```
+
+- The script runs pytest-xdist, so `-s` and `--pdb` need `-p no:xdist` (or `-n 0`).
 
 - pytest runs under coverage.py, in under a minute (most of it the Data link simulation).
 - The nix shell has both; elsewhere `tests/host/requirements.txt` pins them, with PyYAML,

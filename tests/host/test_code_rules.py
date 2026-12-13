@@ -16,6 +16,7 @@ any path, to measure a module before it is added to CONVERTED."""
 
 import re
 import sys
+from functools import cache
 from pathlib import Path
 
 from csource import (blank_literals, matching, directive_words, functions_ex, lex, line_of, source_variants, strip_comments)
@@ -389,6 +390,12 @@ def scan(entries, names=False):
     return sorted(found, key=lambda item: (item[1], item[3], item[0], item[2]))
 
 
+@cache
+def converted_findings():
+    """The findings of CONVERTED, scanned once for all tests of the session (a scan reads every converted file)."""
+    return tuple(scan(CONVERTED))
+
+
 def message(item):
     rule, path, symbol, line, detail = item
     return f"{path}:{line}: {symbol}: {rule}: {detail}"
@@ -408,13 +415,13 @@ def load_allowlist():
 
 
 def test_converted_modules_follow_the_rules():
-    found = unallowed(scan(CONVERTED), load_allowlist())
+    found = unallowed(converted_findings(), load_allowlist())
     assert not found, "code rule violations (doc/dev/code-style.md, tests/host/data/code_rules_allow.tsv):\n" + "\n".join(found)
 
 
 def test_allowlist_entries_are_in_use():
     allowed = load_allowlist()
-    items = scan(CONVERTED)
+    items = converted_findings()
     used = {(rule, path, symbol) for rule, path, symbol, _, _ in items}
     stale = sorted(set(allowed) - used)
     assert not stale, "allowlist entries that match no finding, delete them:\n" + "\n".join("\t".join(e) for e in stale)
