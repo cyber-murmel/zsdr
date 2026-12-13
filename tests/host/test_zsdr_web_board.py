@@ -18,8 +18,9 @@ Environment (seconds unless noted; every duration and count is multiplied by ZSD
 Working command (NixOS, from the repository root; the dist is built when clang and wasm-ld are present):
   PW=$(nix-build '<nixpkgs>' -A playwright-driver.browsers --no-out-link)
   PLAYWRIGHT_BROWSERS_PATH=$PW PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS=true ZSDR_WEB_URL=http://BOARD/ \\
-    nix-shell -p 'python3.withPackages(p:[p.playwright p.pytest p.aiohttp p.websockets])' --run \\
-    'python3 -m pytest -q tests/host/test_zsdr_web_board.py'
+    nix-shell web/zsdr-qt/shell.nix --run \\
+    'python3 -m pytest -q -rs tests/host/test_zsdr_web_board.py'
+(web/zsdr-qt/shell.nix has qt-cmake for the dist, Chromium and the Python modules; outside it every page test skips.)
 The headless browser renders with software GL, so at high rates the host is a bottleneck of its own: every
 long run records the host CPU load and the page's DSP load, to tell browser loss from board loss."""
 
@@ -48,6 +49,7 @@ pytest.importorskip("playwright")
 pytest.importorskip("websockets")
 from playwright.sync_api import Error as PlaywrightError  # noqa: E402
 from playwright.sync_api import sync_playwright  # noqa: E402
+from websockets.exceptions import WebSocketException  # noqa: E402
 
 sys.path.insert(0, str(REPO / "apps/zsdr-web/tools"))
 import install_www  # noqa: E402
@@ -59,6 +61,9 @@ from test_zsdr_web_stability import select_fft, select_gain  # noqa: E402
 
 BOARD_URL = os.environ.get("ZSDR_WEB_URL", "")
 APP = "zsdr-qt"
+# Rows the bridge has taken: the loader counts them before it hands them to Qt (and counts those it queues or
+# drops), so only the bridge's own counter shows that Qt got them.
+ROWS_EXPRESSION = "window.zsdr.qt_rows"
 VIEWPORT = VIEWPORTS[APP]
 pytestmark = [pytest.mark.skipif(not BOARD_URL, reason="no board: set ZSDR_WEB_URL=http://<board>/"),
               pytest.mark.usefixtures("dist_built")]
@@ -284,14 +289,9 @@ class Tab:
         return self.page.evaluate(
             "window.zsdr && window.zsdr.stats ? JSON.parse(JSON.stringify(window.zsdr.stats)) : null")
 
-    def rows_expression(self):
-        """Rows the bridge has taken: the loader counts them before it hands them to Qt (and counts those it
-        queues or drops), so only the bridge's own counter shows that Qt got them."""
-        return "window.zsdr.qt_rows"
-
     def rows(self):
         try:
-            return self.page.evaluate(f"window.zsdr ? {self.rows_expression()} : -1")
+            return self.page.evaluate(f"window.zsdr ? {ROWS_EXPRESSION} : -1")
         except PlaywrightError:  # a refused load can still be navigating to its error page
             return -1
 
@@ -318,7 +318,7 @@ class Tab:
         keys = ("packets", "samples", "gaps", "loss", "parse_errors", "frames_analysed", "frames_dropped",
                 "rows_lost", "epoch", "rate_hz", "contexts", "failed")
         data = {k: s.get(k) for k in keys}
-        data.update(self.page.evaluate(f"""window.zsdr ? ({{rows: {self.rows_expression()}, busy: window.zsdr.busy,
+        data.update(self.page.evaluate(f"""window.zsdr ? ({{rows: {ROWS_EXPRESSION}, busy: window.zsdr.busy,
             msps: window.zsdr.msps, dropped: window.zsdr.batches_dropped, oversize: window.zsdr.batches_oversize}})
             : ({{page: 'no window.zsdr'}})"""))
         if "rows" in data:
@@ -454,7 +454,7 @@ class Churn:
 
     def counters(self):
         s = self.tab.stats() or {}
-        extra = self.tab.page.evaluate(f"({{rows: {self.tab.rows_expression()}, busy: window.zsdr.busy, "
+        extra = self.tab.page.evaluate(f"({{rows: {ROWS_EXPRESSION}, busy: window.zsdr.busy, "
                                        "batches_dropped: window.zsdr.batches_dropped})")
         return {**{k: s.get(k) for k in STATS_KEYS}, **extra}
 
@@ -701,12 +701,11 @@ def test_long_run_at_rate(playwright_session, msps, page_url):
     probe = probe_rate(rate_sps)
     time.sleep(2)   # the board closes the probe's connection before the next client
     browser = CdpBrowser(playwright_session.chromium.executable_path, GL_ARGS)
-    context = browser.new_context(VIEWPORT)
-    run_tab = Tab(context, page_url)
     windows = []
-    first_rows_s = start = end = None
+    first_rows_s = start = end = run_tab = None
     started_s = time.time()
     try:
+        run_tab = Tab(browser.new_context(VIEWPORT), page_url)
         run_tab.open(f"#rate={rate_sps}&fft=1024&rps=60&window=1&running=1")
         first_rows_s = run_tab.wait_first_rows()
         start = run_tab.stream_snapshot()
@@ -715,9 +714,10 @@ def test_long_run_at_rate(playwright_session, msps, page_url):
             windows = sample_stream(run_tab, RATE_SECS)
         elapsed_s = time.time() - started_s
         end = run_tab.stream_snapshot()
-    except (OSError, RuntimeError, TimeoutError) as error:   # the page died or hangs
+    except (OSError, RuntimeError, TimeoutError, WebSocketException) as error:   # the page died, or hangs
         record(result_name, {"probe_no_browser": probe, "first_rows_s": first_rows_s, "windows": windows,
-                             "start": start, "page_error": str(error)[:300], "problems": run_tab.problems[:10]})
+                             "start": start, "page_error": str(error)[:300],
+                             "problems": run_tab.problems[:10] if run_tab else []})
         pytest.fail(f"browser died or hangs after {time.time() - started_s:.0f} s: {str(error)[:150]}")
     finally:
         browser.close()
