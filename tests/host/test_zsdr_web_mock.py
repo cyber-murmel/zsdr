@@ -29,7 +29,7 @@ BURST_THRESHOLD = 32          # |sample minus tone| over this is a burst (amplit
 
 @pytest.fixture(scope="module")
 def www():
-    return build_dist()
+    return build_dist("zsdr-web")
 
 
 @pytest.fixture(scope="module")
