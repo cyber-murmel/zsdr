@@ -150,7 +150,7 @@ void stream_run_start(const struct radio_state *state, uint64_t boot_index, uint
 	flush();
 	/* the same settings again (the ring restarted): samples went missing */
 	run_offset = boot_index - ring_index;
-	ws_pack_run(&pack, state->rate_hz, boot_index, have_last_run && last_run_gen == state->gen);
+	ws_pack_run(&pack, state->rate_sps, boot_index, have_last_run && last_run_gen == state->gen);
 	last_run_gen = state->gen;
 	have_last_run = true;
 	cur_gen = state->gen;
@@ -232,8 +232,8 @@ int stream_context(const struct radio_state *st, bool changed, uint8_t *count, u
 	struct vrt_clock clk;
 	int n;
 
-	vrt_clock_seek(&clk, st->rate_hz, radio_boot_index(st->rate_hz));
-	n = vrt_cmd_context(words, nwords, STREAM_ID, st->rate_hz, st->freq_hz, st->gain, (uint8_t)st->gen,
+	vrt_clock_seek(&clk, st->rate_sps, radio_boot_index(st->rate_sps));
+	n = vrt_cmd_context(words, nwords, STREAM_ID, st->rate_sps, st->freq_hz, st->gain, (uint8_t)st->gen,
 			    clk.sec, vrt_clock_ps(&clk), changed, *count & 0xfU);
 	if (n < 0) {
 		LOG_ERR("context: %d", n);

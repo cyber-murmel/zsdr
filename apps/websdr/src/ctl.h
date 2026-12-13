@@ -48,6 +48,6 @@ int ctl_ack(char *buf, size_t size, uint8_t epoch);
 int ctl_err(char *buf, size_t size, const char *msg);
 
 /** The body of GET /info. Returns the length written, or -ENOSPC. */
-int ctl_info(char *buf, size_t size, const char *board, const char *fw, int gain_max);
+int ctl_info(char *buf, size_t size, const char *board, const char *firmware, int gain_max);
 
 #endif

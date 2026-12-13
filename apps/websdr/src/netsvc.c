@@ -33,9 +33,9 @@ static uint32_t now_s(void)
 
 static bool armed(void)
 {
-	uint32_t until = (uint32_t)atomic_get(&armed_until);
+	uint32_t until_s = (uint32_t)atomic_get(&armed_until);
 
-	return until != 0U && (int32_t)(until - now_s()) > 0;
+	return until_s != 0U && (int32_t)(until_s - now_s()) > 0;
 }
 
 static enum mgmt_cb_return deny(int32_t *result_code)
@@ -143,12 +143,12 @@ static int cmd_disarm(const struct shell *sh, size_t argc, char **argv)
 
 static int cmd_status(const struct shell *sh, size_t argc, char **argv)
 {
-	uint32_t until = (uint32_t)atomic_get(&armed_until);
+	uint32_t until_s = (uint32_t)atomic_get(&armed_until);
 
 	ARG_UNUSED(argc);
 	ARG_UNUSED(argv);
 	if (armed()) {
-		shell_print(sh, "armed, %u s left", (unsigned int)(until - now_s()));
+		shell_print(sh, "armed, %u s left", (unsigned int)(until_s - now_s()));
 	} else {
 		shell_print(sh, "disarmed");
 	}

@@ -15,7 +15,7 @@
 struct radio_state {
 	/** the tuned centre in Hz (the LO's residual included once the radio tuned), else the asked one */
 	uint64_t freq_hz;
-	uint32_t rate_hz;
+	uint32_t rate_sps;
 	/** gain index, or ZSDR_RX_GAIN_AUTO */
 	int gain;
 	bool on;
@@ -40,6 +40,6 @@ uint32_t radio_set_gain(int gain);
 uint32_t radio_set_on(bool on);
 
 /** Samples since boot at `rate` (the time base of the stream). */
-uint64_t radio_boot_index(uint32_t rate);
+uint64_t radio_boot_index(uint32_t rate_sps);
 
 #endif

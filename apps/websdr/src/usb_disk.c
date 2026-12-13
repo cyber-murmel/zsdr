@@ -82,7 +82,6 @@ static bool dir_exists(const char *path)
 	return fs_stat(path, &ent) == 0 && ent.type == FS_DIR_ENTRY_DIR;
 }
 
-/* the page comes from the stick when it is mounted and has a www directory, else from the flash */
 static void select_root(void)
 {
 	set_root(usb_mounted && dir_exists(USB_ROOT) ? USB_ROOT : FLASH_ROOT);
@@ -210,45 +209,45 @@ static int cmd_mkfs(const struct shell *sh, size_t argc, char **argv)
 	return (res == FR_OK && ret == 0) ? 0 : -EIO;
 }
 
-static int copy_file(const struct shell *sh, const char *src, const char *dst, size_t *total)
+static int copy_file(const struct shell *sh, const char *src, const char *dst, size_t *total_bytes)
 {
 	struct fs_file_t input_file;
-	struct fs_file_t out;
-	size_t bytes = 0;
+	struct fs_file_t output_file;
+	size_t copied_bytes = 0;
 	int ret;
 	ssize_t read_bytes;
 
 	fs_file_t_init(&input_file);
-	fs_file_t_init(&out);
+	fs_file_t_init(&output_file);
 	ret = fs_open(&input_file, src, FS_O_READ);
 	if (ret != 0) {
 		shell_error(sh, "open %s: %d", src, ret);
 		return ret;
 	}
-	ret = fs_open(&out, dst, FS_O_CREATE | FS_O_WRITE | FS_O_TRUNC);
+	ret = fs_open(&output_file, dst, FS_O_CREATE | FS_O_WRITE | FS_O_TRUNC);
 	if (ret != 0) {
 		shell_error(sh, "create %s: %d", dst, ret);
 		(void)fs_close(&input_file);
 		return ret;
 	}
 	while ((read_bytes = fs_read(&input_file, copy_buf, sizeof(copy_buf))) > 0) {
-		ssize_t written_bytes = fs_write(&out, copy_buf, (size_t)read_bytes);
+		ssize_t written_bytes = fs_write(&output_file, copy_buf, (size_t)read_bytes);
 
 		if (written_bytes != read_bytes) {
 			shell_error(sh, "write %s: %d", dst, (int)written_bytes);
 			ret = written_bytes < 0 ? (int)written_bytes : -ENOSPC;
 			break;
 		}
-		bytes += (size_t)read_bytes;
+		copied_bytes += (size_t)read_bytes;
 	}
 	if (read_bytes < 0) {
 		shell_error(sh, "read %s: %d", src, (int)read_bytes);
 		ret = (int)read_bytes;
 	}
 	(void)fs_close(&input_file);
-	(void)fs_close(&out);
-	shell_print(sh, "%s -> %s  %u bytes", src, dst, (unsigned int)bytes);
-	*total += bytes;
+	(void)fs_close(&output_file);
+	shell_print(sh, "%s -> %s  %u bytes", src, dst, (unsigned int)copied_bytes);
+	*total_bytes += copied_bytes;
 	return ret;
 }
 

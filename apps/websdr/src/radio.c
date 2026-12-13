@@ -38,7 +38,7 @@ static struct k_spinlock lock;
 
 static struct radio_state want = {
 	.freq_hz = 2437000000ULL,
-	.rate_hz = 1250000U,
+	.rate_sps = 1250000U,
 	.gain = 0,
 	.on = false,
 	.gen = 1U,
@@ -50,16 +50,16 @@ static int gain_max;
 /* the generation the running ring serves */
 static uint32_t run_gen;
 static bool run_first;
-static uint32_t run_rate;
+static uint32_t run_rate_sps;
 static struct radio_state run_state;
 
-uint64_t radio_boot_index(uint32_t rate)
+uint64_t radio_boot_index(uint32_t rate_sps)
 {
 	uint64_t cycles = k_cycle_get_64();
 	uint32_t cycles_per_sec = sys_clock_hw_cycles_per_sec();
 
-	/* seconds since boot, exactly, from the cycle counter, then the rate takes over */
-	return (cycles / cycles_per_sec) * rate + (cycles % cycles_per_sec) * rate / cycles_per_sec;
+	/* split into whole seconds and the remainder so the product stays within 64 bits for any uptime */
+	return (cycles / cycles_per_sec) * rate_sps + (cycles % cycles_per_sec) * rate_sps / cycles_per_sec;
 }
 
 int radio_gain_max(void)
@@ -105,7 +105,7 @@ static void set_freq(const void *value)
 
 static void set_rate(const void *value)
 {
-	want.rate_hz = *(const uint32_t *)value;
+	want.rate_sps = *(const uint32_t *)value;
 }
 
 static void set_gain(const void *value)
@@ -139,16 +139,16 @@ uint32_t radio_set_on(bool enabled)
 }
 
 /* Tune, gain and bandwidth for the settings; 0 or the tune's -errno. */
-static int apply(const struct radio_state *state, uint64_t *centre)
+static int apply(const struct radio_state *state, uint64_t *centre_hz)
 {
 	static uint64_t tuned_hz;
-	static uint64_t tuned_for;
+	static uint64_t tuned_for_hz;
 	static bool tuned_valid;
 	static int gain_set = -2;
-	static uint32_t bw_for;
+	static uint32_t bw_for_sps;
 	int ret = 0;
 
-	if (!tuned_valid || state->freq_hz != tuned_for) {
+	if (!tuned_valid || state->freq_hz != tuned_for_hz) {
 		uint32_t mhz = (uint32_t)((state->freq_hz + 500000U) / 1000000U);
 		int32_t rest = (int32_t)((int64_t)state->freq_hz - (int64_t)mhz * 1000000);
 		int32_t khz = (rest + (rest < 0 ? -500 : 500)) / 1000;
@@ -159,7 +159,7 @@ static int apply(const struct radio_state *state, uint64_t *centre)
 			tuned_valid = false;
 			return ret;
 		}
-		tuned_for = state->freq_hz;
+		tuned_for_hz = state->freq_hz;
 		tuned_hz = (uint64_t)((int64_t)mhz * 1000000 + (int64_t)khz * 1000);
 		tuned_valid = true;
 	}
@@ -167,14 +167,14 @@ static int apply(const struct radio_state *state, uint64_t *centre)
 		(void)zsdr_rx_set_gain(state->gain);
 		gain_set = state->gain;
 	}
-	if (state->rate_hz != bw_for) {
+	if (state->rate_sps != bw_for_sps) {
 		uint32_t min_mhz, max_mhz;
 
 		zsdr_rx_bandwidth_range(&min_mhz, &max_mhz);
-		(void)zsdr_rx_set_bandwidth(CLAMP(MAX(state->rate_hz / 1000000U, BW_MIN_MHZ), min_mhz, max_mhz));
-		bw_for = state->rate_hz;
+		(void)zsdr_rx_set_bandwidth(CLAMP(MAX(state->rate_sps / 1000000U, BW_MIN_MHZ), min_mhz, max_mhz));
+		bw_for_sps = state->rate_sps;
 	}
-	*centre = (uint64_t)((int64_t)tuned_hz + zsdr_get_lo_residual_hz());
+	*centre_hz = (uint64_t)((int64_t)tuned_hz + zsdr_get_lo_residual_hz());
 	return 0;
 }
 
@@ -183,9 +183,9 @@ static bool node_valid(void *arg)
 	return zsdr_diag16_node_valid(*(uint64_t *)arg);
 }
 
-static void ring_sink(void *user, uint8_t *node, uint64_t index)
+static void ring_sink(void *user, uint8_t *node, uint64_t index_bytes)
 {
-	uint64_t node_index;
+	uint64_t node_index_bytes;
 
 	ARG_UNUSED(user);
 	/* zsdr_diag16_run() clears a stop requested just before it starts: this ends that run. */
@@ -193,18 +193,18 @@ static void ring_sink(void *user, uint8_t *node, uint64_t index)
 		zsdr_diag16_stop();
 		return;
 	}
-	/* index counts bytes, two to a sample (8+8 bit) */
+	/* index_bytes counts bytes, two to a sample (8+8 bit) */
 	if (run_first) {
 		run_first = false;
-		stream_run_start(&run_state, radio_boot_index(run_rate), index >> 1);
+		stream_run_start(&run_state, radio_boot_index(run_rate_sps), index_bytes >> 1);
 	}
-	node_index = index;
-	stream_node(node + ZSDR_DIAG16_HOLE, node_index >> 1, node_valid, &node_index);
+	node_index_bytes = index_bytes;
+	stream_node(node + ZSDR_DIAG16_HOLE, node_index_bytes >> 1, node_valid, &node_index_bytes);
 }
 
 static void radio_entry(void *p1, void *p2, void *p3)
 {
-	uint32_t backoff = POLL_MS;
+	uint32_t backoff_ms = POLL_MS;
 
 	ARG_UNUSED(p1);
 	ARG_UNUSED(p2);
@@ -213,7 +213,7 @@ static void radio_entry(void *p1, void *p2, void *p3)
 		struct radio_state state;
 		struct zsdr_diag16_cfg cfg = {0};
 		struct zsdr_diag16_stats stats = {0};
-		uint64_t centre;
+		uint64_t centre_hz;
 		int ret;
 
 		k_sem_reset(&kick);
@@ -222,28 +222,28 @@ static void radio_entry(void *p1, void *p2, void *p3)
 			(void)k_sem_take(&kick, K_MSEC(POLL_MS));
 			continue;
 		}
-		ret = apply(&state, &centre);
+		ret = apply(&state, &centre_hz);
 		if (ret != 0) {
 			/* it cannot tune: try again, ever less often, until a request changes it */
-			(void)k_sem_take(&kick, K_MSEC(backoff));
-			backoff = MIN(backoff * 2U, 2000U);
+			(void)k_sem_take(&kick, K_MSEC(backoff_ms));
+			backoff_ms = MIN(backoff_ms * 2U, 2000U);
 			continue;
 		}
-		backoff = POLL_MS;
+		backoff_ms = POLL_MS;
 		if (radio_gen() != state.gen) {
 			continue;
 		}
 		k_spinlock_key_t key = k_spin_lock(&lock);
 
-		have.freq_hz = centre;
+		have.freq_hz = centre_hz;
 		have_valid = (want.gen == state.gen);
 		k_spin_unlock(&lock, key);
-		state.freq_hz = centre;
+		state.freq_hz = centre_hz;
 		run_state = state;
 		run_gen = state.gen;
-		run_rate = state.rate_hz;
+		run_rate_sps = state.rate_sps;
 		run_first = true;
-		cfg.rate_hz = state.rate_hz;
+		cfg.rate_hz = state.rate_sps;
 		cfg.wake_nodes = WAKE_NODES;
 		/* Only a fixed gain has the one setting of the DC DACs to find. */
 		cfg.dc_correct = state.gain != ZSDR_RX_GAIN_AUTO;
@@ -253,7 +253,7 @@ static void radio_entry(void *p1, void *p2, void *p3)
 		ret = zsdr_diag16_run(&cfg, &stats);
 		stream_run_end();
 		if (ret != 0) {
-			LOG_WRN("ring: %u S/s refused (%d)", state.rate_hz, ret);
+			LOG_WRN("ring: %u S/s refused (%d)", state.rate_sps, ret);
 			/* no clean phase, no data: not a busy loop of attempts */
 			(void)k_sem_take(&kick, K_MSEC(50));
 		}

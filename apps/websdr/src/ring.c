@@ -953,7 +953,7 @@ void ring_run_start(const struct radio_state *state, uint64_t boot_index, uint64
 		pack_init = true;
 	}
 	run_offset = boot_index - ring_index;
-	ws_pack_run(&pack, state->rate_hz, boot_index, have_last_run && last_run_gen == state->gen);
+	ws_pack_run(&pack, state->rate_sps, boot_index, have_last_run && last_run_gen == state->gen);
 	last_run_gen = state->gen;
 	have_last_run = true;
 	cur_gen = state->gen;
