@@ -9,9 +9,13 @@
 #include <QSGGeometryNode>
 
 #include <algorithm>
+#include <cmath>
+#include <cstdint>
 
 namespace {
 
+// A strip keeps one smallest and largest pair per this many pixels (the strips of every bin cost the GPU much).
+constexpr double PIXELS_PER_COLUMN = 2;
 constexpr float NO_SIGNAL_DB = -200;
 // Max-hold falls this many dB per second, whatever the row rate.
 constexpr double HOLD_DECAY_DB_PER_S = 8;
@@ -54,17 +58,51 @@ struct Panel
     double db_min, db_max;
 };
 
+QSGGeometry::Point2D to_vertex(double x_fraction, float db, const Panel &panel)
+{
+    QSGGeometry::Point2D vertex;
+    const double y = (db - panel.db_min) / (panel.db_max - panel.db_min);
+    vertex.set(float(x_fraction * panel.width), float((1 - y) * panel.height));
+    return vertex;
+}
+
+// One vertex per bin while the visible bins are no more than the vertices of the columns.
+void fill_bins(QSGGeometry::Point2D *vertices, const std::vector<float> &db, int first, int last, const Panel &panel)
+{
+    const int bins = int(db.size());
+    const double view_span = panel.view_end - panel.view_start;
+    for (int bin = first; bin < last; bin++)
+        *vertices++ = to_vertex(((bin + 0.5) / bins - panel.view_start) / view_span, db[bin], panel);
+}
+
+// Above that, per column the smallest and the largest bin in bin order: peaks stay, the strip stays short.
+void fill_columns(QSGGeometry::Point2D *vertices, const std::vector<float> &db, int first, int last, int columns,
+                  const Panel &panel)
+{
+    const int bins = int(db.size());
+    const double view_span = panel.view_end - panel.view_start;
+    for (int column = 0; column < columns; column++) {
+        const int from = first + int(int64_t(last - first) * column / columns);
+        const int to = first + int(int64_t(last - first) * (column + 1) / columns);
+        const auto [low, high] = std::minmax_element(db.begin() + from, db.begin() + to);
+        const double x = ((from + to) / 2.0 / bins - panel.view_start) / view_span;
+        const bool low_first = low < high;
+        *vertices++ = to_vertex(x, low_first ? *low : *high, panel);
+        *vertices++ = to_vertex(x, low_first ? *high : *low, panel);
+    }
+}
+
 void fill_trace(LineNode &node, const std::vector<float> &db, const Panel &panel)
 {
     const int bins = int(db.size());
-    QSGGeometry::Point2D *vertices = node.allocate(bins);
-    const double view_span = panel.view_end - panel.view_start;
-    const double db_span = panel.db_max - panel.db_min;
-    for (int bin = 0; bin < bins; bin++) {
-        const double x = ((bin + 0.5) / bins - panel.view_start) / view_span;
-        const double y = (db[bin] - panel.db_min) / db_span;
-        vertices[bin].set(float(x * panel.width), float((1 - y) * panel.height));
+    const int first = std::clamp(int(std::floor(panel.view_start * bins)) - 1, 0, bins);
+    const int last = std::clamp(int(std::ceil(panel.view_end * bins)) + 1, first, bins);
+    const int columns = std::max(1, int(panel.width / PIXELS_PER_COLUMN));
+    if (last - first <= 2 * columns) {
+        fill_bins(node.allocate(last - first), db, first, last, panel);
+        return;
     }
+    fill_columns(node.allocate(2 * columns), db, first, last, columns, panel);
 }
 
 void fill_grid(LineNode &node, const QList<double> &grid_x, const QList<double> &grid_y, const Panel &panel)

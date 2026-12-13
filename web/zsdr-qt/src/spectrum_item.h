@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The spectrum panel: grid and three line strips (mean, max of the last row, decaying max-hold) as scene graph
-// nodes. Every bin is a vertex, so a one bin burst is a visible spike at any zoom (as spectrum.js).
+// nodes. Every bin is a vertex up to one per pixel, above that each pixel pair of columns keeps its
+// smallest and largest bin: a one bin burst stays a visible spike at any zoom (as spectrum.js).
 #pragma once
 
 #include <QList>
