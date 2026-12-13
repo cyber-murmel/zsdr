@@ -94,8 +94,8 @@ enum sx128x_flrc_preamble {
 /**
  * FLRC CRC field, packetParam6, as the raw code. The datasheet contradicts itself on the length:
  * Table 13-39 (p114) lists off and 1, 2 and 3 bytes for 0x00, 0x10, 0x20 and 0x30, while the text
- * on p114, section 7.3.2 and Fig 7-6/7-7 say the CRC field has 2, 3 or 4 bytes. So the codes carry
- * no byte count here. Phase 4 measures the length on air.
+ * on p114, section 7.3.2 and Fig 7-6/7-7 say the CRC field has 2, 3 or 4 bytes. Measured on air
+ * (time on air at 650 kb/s, 2026-12-10): codes 1, 2 and 3 add 2, 3 and 4 bytes, as the text says.
  */
 enum sx128x_flrc_crc {
 	SX128X_FLRC_CRC_OFF = 0x00,

@@ -369,7 +369,7 @@ static int flrc_key(const struct shell *sh, const char *key, const char *val)
 		cfg->sync_tolerance_set = true;
 		cfg->sync_tolerance = (uint8_t)num;
 	} else if (strcmp(key, "crc") == 0) {
-		/* The raw code of the CRC field: 0 off, 1 to 3 (bytes: Phase 4 measures). */
+		/* The raw code of the CRC field: 0 off, 1 to 3 for 2 to 4 bytes (measured on air). */
 		if (parse_num(sh, key, val, 0, 3, &num) != 0) {
 			return -EINVAL;
 		}
