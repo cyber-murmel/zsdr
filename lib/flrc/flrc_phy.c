@@ -519,7 +519,7 @@ static void d2_cfg(const struct flrc_phy_cfg *cfg, struct gfsk_d2_cfg *dc)
 	dc->bit_rate_hz = cfg->rate_hz;
 	dc->if_hz = cfg->if_hz;
 	dc->cfo_hz = cfg->cfo_prior_hz;
-	dc->flags = GFSK_D2_ACQ_MIXED | GFSK_D2_IDLE_GATE; /* FLRC's preamble does not alternate, and a short one ends in the window */
+	dc->flags = GFSK_D2_ACQ_MIXED | GFSK_D2_IDLE_GATE | GFSK_D2_ACQ_RETIME; /* FLRC's preamble does not alternate, and a short one ends in the window */
 	dc->bt_q8 = cfg->bt_q8;
 	dc->h_q12 = cfg->h_q12;
 	dc->dc_shift = cfg->dc_shift != 0U ? cfg->dc_shift : (cfg->if_hz == 0 ? DEFAULT_DC_SHIFT : 0U);

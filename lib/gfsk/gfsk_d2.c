@@ -64,9 +64,10 @@ void flrc_prof_reset(void)
  * lead, the first half formed phase steps) and the timing loop still pulling in. Summed, they put a
  * bias of -0.015 Rb into the estimate at zero offset (0.4 dB at 13 dB Eb/N0). */
 #define ACQ_SKIP     3U
-/* The clock estimate is the mean of the loop's frequency term over the symbols since the acquisition, then a
- * running average over this many. (Averaging by a fixed 2^-8 from zero read only a third of the offset on a
- * 1000 symbol frame.) */
+/* GFSK_D2_ACQ_RETIME: the symbol after which the two timings are compared, and the ratio of their phase
+ * movements that moves the instants. */
+#define ACQ_RETIME_AT    3U
+#define ACQ_RETIME_RATIO 4
 #define CLK_AVG_LEN  256
 /* The frequency term is limited to 3 * 2^-11 of the symbol step, 1465 ppm (2^-9, 1953 ppm, cost the BER guard a few errors). At 2^-11 (488 ppm) the integrator
  * saturated on a transmitter clock further off than that, and the proportional term carried the rest. */
@@ -337,6 +338,9 @@ D2_PLACE(acquire_state) static void acquire_state(struct gfsk_d2 *recv)
 	recv->sum_i = recv->sum_q = recv->all_i = recv->all_q = 0;
 	recv->ndiff = recv->npair = 0;
 	recv->have_dp = 0;
+	recv->rt_edge = recv->rt_mid = 0;
+	recv->retimed = 0;
+	recv->jump = 0;
 	recv->pseed = 1;
 	recv->quiet = 0;
 }
@@ -845,6 +849,45 @@ D2_HOT(timing_loop) static int64_t timing_loop(struct gfsk_d2 *recv, int32_t err
 	return -(int64_t)gain_p * norm_err;
 }
 
+/* The squared distance of two d (the movement of their phase when their magnitudes are alike). */
+static inline int64_t dist2(int32_t ai, int32_t aq, int32_t bi, int32_t bq)
+{
+	return (int64_t)(ai - bi) * (ai - bi) + (int64_t)(aq - bq) * (aq - bq);
+}
+
+/*
+ * GFSK_D2_ACQ_RETIME. The d of the instants (edges) of the loop and of the half way instants (mids) are
+ * both followed for the first symbols: with the instants on the symbol boundaries an alternating preamble
+ * moves the phase of d by 2 theta from one to the next, with the mids it does not (they are on the
+ * symbol centres), and the other way round when the loop hangs half a symbol off. Where the mids move
+ * much more, the instants jump by half a symbol, and the sums of the acquisition start again.
+ */
+static void retime_watch(struct gfsk_d2 *recv, int32_t diff_i, int32_t diff_q)
+{
+	int32_t mid_i = recv->ym_i * recv->rt_ym_i + recv->ym_q * recv->rt_ym_q; /* d of the mids */
+	int32_t mid_q = recv->ym_q * recv->rt_ym_i - recv->ym_i * recv->rt_ym_q;
+
+	if (recv->cnt >= 2U) {
+		recv->rt_edge += dist2(diff_i, diff_q, recv->rt_de_i, recv->rt_de_q);
+		recv->rt_mid += dist2(mid_i, mid_q, recv->rt_dm_i, recv->rt_dm_q);
+	}
+	recv->rt_de_i = diff_i;
+	recv->rt_de_q = diff_q;
+	recv->rt_dm_i = mid_i;
+	recv->rt_dm_q = mid_q;
+	recv->rt_ym_i = recv->ym_i;
+	recv->rt_ym_q = recv->ym_q;
+	if (recv->cnt != ACQ_RETIME_AT || recv->rt_mid <= ACQ_RETIME_RATIO * recv->rt_edge) {
+		return;
+	}
+	recv->jump = (int64_t)(recv->step >> 1);
+	recv->retimed = 1U;
+	recv->cnt = 0;
+	recv->have_dp = 0;
+	recv->sum_i = recv->sum_q = recv->all_i = recv->all_q = 0;
+	recv->ndiff = recv->npair = 0;
+}
+
 /* The acquisition: the wide timing loop runs and the products of the alternating preamble are summed
  * together (their angle does not depend on where the symbol is sampled). */
 D2_HOT(acquisition_step) static void acquisition_step(struct gfsk_d2 *recv, int32_t diff_i, int32_t diff_q)
@@ -856,6 +899,13 @@ D2_HOT(acquisition_step) static void acquisition_step(struct gfsk_d2 *recv, int3
 	 * or the offset hides them) two of them can mislead the sum: the window is extended up to twice its length,
 	 * or until the framer has found the sync word (gfsk_d2_hold(), held) or fitted the offset itself (locked): the
 	 * extension must not run on into the frame, where it would reset the clock estimate and the loop gains. */
+	if ((recv->cfg.flags & GFSK_D2_ACQ_RETIME) != 0U && recv->retimed == 0U &&
+	    recv->cnt <= ACQ_RETIME_AT) {
+		retime_watch(recv, diff_i, diff_q);
+		if (recv->jump != 0) {
+			return;
+		}
+	}
 	if (++recv->cnt >= recv->cfg.acq_syms &&
 	    ((recv->cfg.flags & GFSK_D2_ACQ_MIXED) == 0U || recv->ndiff >= 3U ||
 	     recv->locked != 0U || recv->held != 0U ||
@@ -959,6 +1009,8 @@ D2_HOT(symbol_step) static int64_t symbol_step(struct gfsk_d2 *recv, struct gfsk
 		FLRC_PROF_BEGIN(t_acq);
 		acquisition_step(recv, diff_i, diff_q);
 		FLRC_PROF_END(t_acq, FLRC_PROF_ACQ);
+		corr += recv->jump;
+		recv->jump = 0;
 	} else {
 		recv->cnt = recv->cnt < 255U ? recv->cnt + 1U : 255U;
 	}

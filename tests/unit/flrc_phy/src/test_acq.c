@@ -1,0 +1,166 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * The acquisition at the start of a burst (lib/gfsk/gfsk_d2.c): FLRC 650 kb/s at 2 MS/s with a short
+ * preamble (16 bits, and the SX1280's minimum of 8) and a carrier offset near what the sync word
+ * tolerance bears. The early symbols are decided while the timing loop and the offset estimate settle;
+ * GFSK_D2_ACQ_RETIME decides them again once the acquisition has ended. The rate of frames that reach the
+ * sync word is counted over a set of seeds, without and with the flag.
+ */
+
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+#include <zephyr/ztest.h>
+
+#include <test_rng.h>
+
+#include <zsdr/flrc_phy.h>
+#include <zsdr/gfsk_d2.h>
+#include <zsdr/gfsk_modx.h>
+
+#define RATE   650000U
+#define FS     2000000U
+#define LEAD   60U /* symbols of noise before the burst */
+#define TAIL   30U
+#define MAXN   40000U
+#define MAXB   1200U
+#define AMP    3000.0
+#define NSEEDS 60U
+#define LEN    20U
+
+static struct zsdr_iq16 aq_frame[MAXN];
+static int16_t aq_iq[2U * MAXN];
+static uint8_t aq_bits[MAXB], aq_bytes[MAXB / 8U + 1U];
+static uint8_t aq_mem[16384] __aligned(8);
+static struct flrc_phy aq_rx;
+static unsigned int aq_ok;
+static bool aq_dbg;
+static int32_t aq_cf;
+static size_t aq_ct;
+static char aq_sb[200];
+static size_t aq_nb;
+
+ZTEST_SUITE(flrc_acq, NULL, NULL, NULL, NULL, NULL);
+
+static void aq_cb(const struct flrc_phy_frame *f, void *user)
+{
+	ARG_UNUSED(user);
+	aq_ok += f->crc_ok ? 1U : 0U;
+}
+
+static struct flrc_phy_cfg aq_cfg(uint8_t pre)
+{
+	struct flrc_phy_cfg cfg;
+
+	flrc_phy_cfg_default(&cfg, FLRC_PHY_MODE_FLRC, RATE);
+	cfg.fs_hz = FS;
+	cfg.crc = 2;
+	cfg.length = LEN;
+	cfg.pre_bits = pre;
+	cfg.ring_samples = 1024;
+	return cfg;
+}
+
+/* One burst of a random payload at @p cfo_hz and @p ebn0_db; returns whether the receiver took its sync word. */
+static bool aq_run(uint8_t pre, double cfo_hz, double ebn0_db, uint64_t seed, bool redecide)
+{
+	struct flrc_phy_cfg cfg = aq_cfg(pre);
+	uint8_t payload[LEN];
+	struct gfsk_modx_cfg mc = {.bit_rate_hz = RATE, .sample_rate_hz = FS, .h = 0.5f, .bt = 0.5f,
+				   .if_hz = (int32_t)lrint(cfo_hz), .amp = (int16_t)AMP};
+	struct gfsk_modx mod;
+	double sigma = sqrt(AMP * AMP * FS / (2.0 * pow(10.0, ebn0_db / 10.0) * RATE));
+	size_t nfr, n, lead = LEAD * FS / RATE;
+	int nb;
+
+	test_rng_seed(seed);
+	for (unsigned int i = 0; i < LEN; i++) {
+		payload[i] = (uint8_t)(test_rng_gauss() * 64.0);
+	}
+	nb = flrc_phy_air_bits(&cfg, payload, LEN, aq_bits, sizeof(aq_bits));
+	zassert_true(nb > 0, "air bits %d", nb);
+	mc.nbits = (uint32_t)nb;
+	memset(aq_bytes, 0, sizeof(aq_bytes));
+	for (int k = 0; k < nb; k++) {
+		aq_bytes[k / 8] |= (uint8_t)(aq_bits[k] << (7 - k % 8));
+	}
+	zassert_true(gfsk_modx_init(&mod, &mc, aq_bytes, ((size_t)nb + 7U) / 8U) > 0);
+	nfr = gfsk_modx_render(&mod, aq_frame, MAXN);
+	n = lead + nfr + TAIL * FS / RATE;
+	zassert_true(n <= MAXN, "buffer %zu", n);
+	for (size_t m = 0; m < n; m++) {
+		double vi = sigma * test_rng_gauss(), vq = sigma * test_rng_gauss();
+
+		if (m >= lead && m - lead < nfr) {
+			vi += aq_frame[m - lead].i;
+			vq += aq_frame[m - lead].q;
+		}
+		aq_iq[2U * m] = (int16_t)lrint(vi);
+		aq_iq[2U * m + 1U] = (int16_t)lrint(vq);
+	}
+	zassert_equal(flrc_phy_init(&aq_rx, &cfg, aq_mem, sizeof(aq_mem), aq_cb, NULL), 0);
+	if (!redecide) {
+		aq_rx.d2.cfg.flags &= ~GFSK_D2_ACQ_RETIME;
+	}
+	aq_ok = 0;
+	for (size_t off = 0; off < n; off += 64U) {
+		flrc_phy_feed(&aq_rx, &aq_iq[2U * off], MIN(64U, n - off));
+		if (aq_dbg) {
+			for (uint32_t q = 0; q < aq_rx.blk_ns && aq_rx.d2.state != GFSK_D2_IDLE; q++) {
+				if (aq_nb < sizeof(aq_sb) - 2U) {
+					if ((aq_rx.sym[q].flags & GFSK_D2_SYM_RETUNE) != 0U) { aq_cf = aq_rx.d2.cfo_now; aq_ct = aq_rx.nin; }
+					aq_sb[aq_nb++] = (char)('0' + aq_rx.sym[q].bit + 2 * ((aq_rx.sym[q].flags & GFSK_D2_SYM_RETUNE) != 0U));
+				}
+			}
+		}
+	}
+	flrc_phy_flush(&aq_rx);
+	return aq_rx.stats.syncs != 0U;
+}
+
+/* Frames that reached their sync word out of NSEEDS bursts at offsets spread over +-@p cfo_max_hz. */
+static unsigned int aq_hits(uint8_t pre, double cfo_max_hz, double ebn0_db, bool redecide)
+{
+	unsigned int hits = 0;
+
+	for (unsigned int k = 0; k < NSEEDS; k++) {
+		double frac = ((double)k / (NSEEDS - 1U)) * 2.0 - 1.0;
+
+		hits += aq_run(pre, frac * cfo_max_hz, ebn0_db, 0xacc0ULL + k, redecide) ? 1U : 0U;
+	}
+	return hits;
+}
+
+/*
+ * The loop can hang half a symbol off the preamble (no pair of d differs) and takes about 17 symbols
+ * to leave: with 16 preamble bits the sync word is decided on bad timing. Before the half symbol
+ * move 75 to 85 percent of the frames reached the sync word.
+ */
+ZTEST(flrc_acq, test_retime_pre16)
+{
+	static const double cfo[] = {20000, 60000, 100000, 140000};
+
+	for (size_t i = 0; i < ARRAY_SIZE(cfo); i++) {
+		unsigned int before = aq_hits(16, cfo[i], 18.0, false), after = aq_hits(16, cfo[i], 18.0, true);
+
+		printk("ACQ pre 16 cfo +-%.0f: before %u after %u of %u\n", cfo[i], before, after, NSEEDS);
+		zassert_true(after >= NSEEDS - 3U, "cfo %.0f: %u of %u", cfo[i], after, NSEEDS);
+		zassert_true(after >= before + 3U, "cfo %.0f: %u before, %u after", cfo[i], before, after);
+	}
+}
+
+/* The shortest preamble (8 bits) is gone by the time the half symbol move could act: it must not lose
+ * frames to it at a usable signal to noise ratio (the misses there have another cause). */
+ZTEST(flrc_acq, test_retime_pre8)
+{
+	static const double cfo[] = {20000, 60000};
+
+	for (size_t i = 0; i < ARRAY_SIZE(cfo); i++) {
+		unsigned int before = aq_hits(8, cfo[i], 18.0, false), after = aq_hits(8, cfo[i], 18.0, true);
+
+		printk("ACQ pre 8 cfo +-%.0f: before %u after %u of %u\n", cfo[i], before, after, NSEEDS);
+		zassert_true(after + 3U >= before, "cfo %.0f: %u before, %u after", cfo[i], before, after);
+	}
+}

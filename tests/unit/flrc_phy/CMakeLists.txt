@@ -30,7 +30,7 @@ foreach(sub flrc gfsk)
   endif()
 endforeach()
 
-target_sources(app PRIVATE src/main.c src/test_states.c ${FLRC_LIB}/flrc_phy.c ${GFSK_D2_SRC} ${GFSK_LIB}/gfsk_d2.c
+target_sources(app PRIVATE src/main.c src/test_states.c src/test_acq.c ${FLRC_LIB}/flrc_phy.c ${GFSK_D2_SRC} ${GFSK_LIB}/gfsk_d2.c
   ${GFSK_LIB}/gfsk_sync.c ${GFSK_LIB}/gfsk_modx.c)
 target_include_directories(app PRIVATE
   ${CMAKE_CURRENT_LIST_DIR}/../../../include ${CMAKE_CURRENT_LIST_DIR}/../../../lib/app_common/include

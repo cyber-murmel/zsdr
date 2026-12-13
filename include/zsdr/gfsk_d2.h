@@ -135,6 +135,13 @@ enum gfsk_d2_det {
  * without its symbol events (the trigger sees the noise floor unchanged). Not bit-exact with the
  * per symbol path: a burst loses at most the symbols of the slice before the one that raises the power. */
 #define GFSK_D2_IDLE_GATE 0x04U
+/* The timing loop of the acquisition can hang half a symbol off the preamble: the detector then measures
+ * from the middle of one symbol to the middle of the next, an alternating preamble cancels and every d looks
+ * like the bare carrier, with no pair of differing symbols. The loop's error is zero there too, so it takes
+ * a dozen symbols to leave (the sync word of a short preamble is gone by then). With this flag the
+ * acquisition moves the instants by half a symbol once when ACQ_RETIME_PAIRS pairs have shown no difference,
+ * and starts its sums again. A preamble of equal bits would be moved for nothing, harmlessly. */
+#define GFSK_D2_ACQ_RETIME 0x08U
 
 struct gfsk_d2_cfg {
 	uint32_t in_rate_hz;  /* input sample rate, Hz: 2 to about 21 samples per symbol */
@@ -197,6 +204,10 @@ struct gfsk_d2 {
 	uint32_t nsym;        /* symbols emitted */
 	uint8_t fresh;        /* GFSK_D2_SYM_FIRST for the next symbol emitted */
 	uint8_t retune;       /* GFSK_D2_SYM_RETUNE for the next symbol emitted */
+	int32_t rt_ym_i, rt_ym_q, rt_de_i, rt_de_q, rt_dm_i, rt_dm_q; /* the last mid, edge d and mid d (ACQ_RETIME) */
+	int64_t rt_edge, rt_mid; /* the sums of the phase movements of the edge and the mid d */
+	uint8_t retimed;      /* the instants have been moved by ACQ_RETIME in this burst */
+	int64_t jump;         /* the half symbol move of ACQ_RETIME, Q32 samples, applied with the next step's correction */
 	uint8_t held;         /* gfsk_d2_hold(): a sync candidate is in, the acquisition's extension ends at its window */
 	uint8_t locked;       /* gfsk_d2_refine_cfo() applied an estimate: the acquisition's must not replace it */
 	uint32_t nsym0;       /* ... before this burst's acquisition began */
