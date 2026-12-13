@@ -23,6 +23,7 @@
 #include <zsdr/zsdr_place.h>
 
 #include "usb_disk.h"
+#include "usb_root.h"
 
 LOG_MODULE_REGISTER(usb_disk, LOG_LEVEL_INF);
 
@@ -50,12 +51,18 @@ static struct fs_mount_t usb_mnt = {
 };
 /*
  * The page's root is always one of two constant strings; switching is one pointer store (no copy over a buffer the
- * HTTP server is reading). The server reads *root_slot (its resource's fs_path) at each request. It has no hook that
- * tells when its files are closed, so a request in flight on the stick when it is unmounted fails: accepted.
+ * HTTP server is reading). The server reads *root_slot (its resource's fs_path) once per request, so one file is
+ * never half from each volume, but a page of several requests can be when the root changes between them. The root
+ * therefore moves to the stick only when it holds the page's index, and back to the flash at once when it goes. The
+ * server has no hook that tells when its files are closed, so a request in flight on the stick when it is unmounted
+ * fails (it is cut short, the server thread goes on): accepted.
  */
 static const char *root = FLASH_ROOT;
 static const char **root_slot;
+/* Follow the file system layer's list of mounts: set when fs_mount() worked, cleared only when fs_unmount() worked. */
 static bool usb_mounted;
+/* an unmount failed: the volume is unusable (the stick is gone) but still listed, and the next mount would be -EBUSY */
+static bool usb_stale;
 
 /* the poll thread and the shell's mkfs both change the mount */
 static K_MUTEX_DEFINE(disk_lock);
@@ -83,37 +90,83 @@ static bool dir_exists(const char *path)
 	return fs_stat(path, &ent) == 0 && ent.type == FS_DIR_ENTRY_DIR;
 }
 
-static void select_root(void)
+static bool file_exists(const char *path)
 {
-	set_root(usb_mounted && dir_exists(USB_ROOT) ? USB_ROOT : FLASH_ROOT);
+	struct fs_dirent ent;
+
+	return fs_stat(path, &ent) == 0 && ent.type == FS_DIR_ENTRY_FILE;
 }
 
+/* the page's entry point, plain or compressed (the server looks for both) */
+static bool stick_has_page(void)
+{
+	return file_exists(USB_ROOT "/index.html") || file_exists(USB_ROOT "/index.html.gz");
+}
+
+/* The root changes only here, in one store: the stick when it is mounted with a page on it, else the flash. */
+static void select_root(bool ready)
+{
+	bool has_index = ready && usb_mounted && !usb_stale && stick_has_page();
+	bool use_usb = usb_serves_page(ready, usb_mounted, usb_stale, has_index);
+	const char *want = use_usb ? USB_ROOT : FLASH_ROOT;
+
+	if (want != root) {
+		LOG_INF("the page is served from %s", want);
+	}
+	set_root(want);
+}
+
+/* The flash page first, then the volume out; the state follows the result, a failure is retried at the next poll. */
+static int unmount_stick(void)
+{
+	int ret;
+
+	set_root(FLASH_ROOT);
+	ret = fs_unmount(&usb_mnt);
+	if (ret != 0) {
+		LOG_ERR("unmount %s: %d (retried)", usb_mnt.mnt_point, ret);
+		usb_stale = true;
+		return ret;
+	}
+	usb_mounted = false;
+	usb_stale = false;
+	return 0;
+}
+
+static int mount_stick(void)
+{
+	int ret = fs_mount(&usb_mnt);
+
+	if (ret != 0) {
+		LOG_ERR("mount %s: %d", usb_mnt.mnt_point, ret);
+		return ret;
+	}
+	usb_mounted = true;
+	return 0;
+}
+
+/* Returns true when a mount or unmount failed, so that the thread waits longer before it tries again. */
 static bool poll_disk(void)
 {
 	bool ready = disk_access_status(CONFIG_USBH_MSC_DISK_NAME) == DISK_STATUS_OK;
 	bool failed = false;
 
 	k_mutex_lock(&disk_lock, K_FOREVER);
-	if (ready && !usb_mounted) {
-		int ret = fs_mount(&usb_mnt);
-
-		if (ret != 0) {
-			LOG_ERR("mount %s: %d", usb_mnt.mnt_point, ret);
-			failed = true;
-		} else {
-			usb_mounted = true;
-			select_root();
-			LOG_INF("stick mounted, the page is served from %s", root);
+	switch (usb_next_act(ready, usb_mounted, usb_stale)) {
+	case USB_ACT_UNMOUNT:
+		failed = unmount_stick() != 0;
+		if (!failed) {
+			LOG_INF("stick removed");
 		}
-	} else if (!ready && usb_mounted) {
-		set_root(FLASH_ROOT);
-		(void)fs_unmount(&usb_mnt);
-		usb_mounted = false;
-		LOG_INF("stick removed, the page is served from %s", root);
-	} else if (usb_mounted) {
-		/* a www directory made or removed (websdr cp) */
-		select_root();
+		break;
+	case USB_ACT_MOUNT:
+		failed = mount_stick() != 0;
+		break;
+	case USB_ACT_REFRESH:
+	case USB_ACT_NONE:
+		break;
 	}
+	select_root(ready);
 	k_mutex_unlock(&disk_lock);
 	return failed;
 }
@@ -188,19 +241,6 @@ static int cmd_www(const struct shell *sh, size_t argc, char **argv)
 static uint8_t mkfs_work[MKFS_WORK_BYTES] ZSDR_PSRAM_NOINIT_ATTR __aligned(4);
 static uint8_t copy_buf[COPY_BYTES] __aligned(4);
 
-static void unmount_stick_for_format(const struct shell *sh)
-{
-	int ret;
-
-	if (!usb_mounted) {
-		return;
-	}
-	set_root(FLASH_ROOT);
-	ret = fs_unmount(&usb_mnt);
-	usb_mounted = false;
-	shell_print(sh, "unmount: %d", ret);
-}
-
 static int format_stick(const struct shell *sh)
 {
 	MKFS_PARM opt = {.fmt = FM_FAT32 | FM_SFD, .n_fat = 1, .align = 0, .n_root = 0, .au_size = 32768};
@@ -212,15 +252,20 @@ static int format_stick(const struct shell *sh)
 		return -ENODEV;
 	}
 	k_mutex_lock(&disk_lock, K_FOREVER);
-	unmount_stick_for_format(sh);
+	if (usb_mounted) {
+		ret = unmount_stick();
+		shell_print(sh, "unmount: %d", ret);
+		if (ret != 0) {
+			select_root(true);
+			k_mutex_unlock(&disk_lock);
+			return ret;
+		}
+	}
 	shell_print(sh, "formatting FAT32, 32 KB clusters (takes a while)...");
 	res = f_mkfs(CONFIG_USBH_MSC_DISK_NAME ":", &opt, mkfs_work, sizeof(mkfs_work));
 	shell_print(sh, "f_mkfs: FRESULT %d", (int)res);
-	ret = fs_mount(&usb_mnt);
-	if (ret == 0) {
-		usb_mounted = true;
-		select_root();
-	}
+	ret = mount_stick();
+	select_root(true);
 	shell_print(sh, "mount %s: %d, the page is served from %s", usb_mnt.mnt_point, ret, root);
 	k_mutex_unlock(&disk_lock);
 	return (res == FR_OK && ret == 0) ? 0 : -EIO;
@@ -243,7 +288,7 @@ static int format_flash(const struct shell *sh)
 	shell_print(sh, "f_mkfs: FRESULT %d", (int)res);
 	ret = res == FR_OK ? mount_flash() : -EIO;
 	shell_print(sh, "mount %s and create %s: %d", flash_mnt.mnt_point, FLASH_ROOT, ret);
-	select_root();
+	select_root(disk_access_status(CONFIG_USBH_MSC_DISK_NAME) == DISK_STATUS_OK);
 	k_mutex_unlock(&disk_lock);
 	return ret;
 }
@@ -358,7 +403,7 @@ static int cmd_cp(const struct shell *sh, size_t argc, char **argv)
 	k_mutex_lock(&disk_lock, K_FOREVER);
 	ret = copy_tree(sh, src, dst, &total, 0);
 	shell_print(sh, "copied %u bytes: %d", (unsigned int)total, ret);
-	select_root();
+	select_root(disk_access_status(CONFIG_USBH_MSC_DISK_NAME) == DISK_STATUS_OK);
 	k_mutex_unlock(&disk_lock);
 	shell_print(sh, "the page is served from %s", root);
 	return ret;
