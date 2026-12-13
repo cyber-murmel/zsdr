@@ -233,30 +233,48 @@ BUSY_MAIN_SCRIPT = """() => {
 
 def test_a_busy_main_thread_shows_in_its_lateness(page):
     page.evaluate(BUSY_MAIN_SCRIPT)   # 8 ms of work queued every 4 ms: a saturated loop
-    page.wait_for_function("window.zsdr.load.main.late_mean_ms >= 2", polling=50, timeout=5000)
+    page.wait_for_function("window.zsdr.load.main.late_mean_ms >= 3", polling=50, timeout=5000)
 
 
 VULKAN_FLAG = "--enable-features=Vulkan"
 ORIGIN_FLAG = "--unsafely-treat-insecure-origin-as-secure="
 GPU_ARGS = ["--enable-features=Vulkan", "--use-angle=vulkan", "--enable-gpu", "--ignore-gpu-blocklist"]
 INSECURE_HOST = "zsdr.test"   # mapped to the loopback mock below: a name that is not a secure origin
+HANGING_WEBGPU = "Object.defineProperty(navigator, 'gpu', {value: {requestAdapter: () => new Promise(() => {})}})"
+NO_WEBGL2 = "const get = HTMLCanvasElement.prototype.getContext; " \
+            "HTMLCanvasElement.prototype.getContext = function (kind, ...rest) { " \
+            "return kind === 'webgl2' ? null : get.call(this, kind, ...rest); };"
+
+
+@pytest.fixture(scope="module")
+def gpu_mock_url(playwright_driver):
+    """A mock of its own: the newest client evicts the others (close code 4001), so these tests must not share the
+    mock of the module's page."""
+    proc = subprocess.Popen([sys.executable, str(REPO / "apps/websdr/tools/mock_server.py"), "--port", "0",
+                             "--rate", str(RATE_SPS)], stdout=subprocess.PIPE, text=True)
+    port = re.search(r":(\d+)/", proc.stdout.readline()).group(1)
+    yield f"http://127.0.0.1:{port}/"
+    proc.terminate()
+    proc.wait(5)
 
 
 @pytest.fixture
-def open_gpu_page(mock_url, playwright_driver):
+def open_gpu_page(gpu_mock_url, playwright_driver):
     """A page of its own browser with the given launch args; `host` swaps the mock's loopback host for a name."""
     browsers = []
 
-    def open_with(args, host=None):
+    def open_with(args, host=None, init_script=None, ready="window.zsdr && window.zsdr.gpu"):
         try:
             browser = playwright_driver.chromium.launch(args=args)
         except Exception as error:   # no browser installed
             pytest.skip(f"no chromium: {str(error)[:100]}")
         browsers.append(browser)
         page = browser.new_page()
-        url = mock_url if host is None else mock_url.replace("127.0.0.1", host)
+        if init_script:
+            page.add_init_script(init_script)
+        url = gpu_mock_url if host is None else gpu_mock_url.replace("127.0.0.1", host)
         page.goto(f"{url}#rate={RATE_SPS}&fft={FFT_SIZE}&rps=60&window=1&running=1")
-        page.wait_for_function("window.zsdr && window.zsdr.gpu", timeout=15000)
+        page.wait_for_function(ready, timeout=15000)
         return page
 
     yield open_with
@@ -273,17 +291,16 @@ def test_gpu_hint_software_webgl_shows_the_vulkan_flag_and_no_origin_flag(open_g
     page = open_gpu_page(GL_ARGS)
     gpu = page.evaluate("window.zsdr.gpu")
     assert gpu["webgl_software"] and gpu["secure_context"], gpu   # 127.0.0.1 is a secure origin
-    command = hint_command(page)
-    assert VULKAN_FLAG in command and ORIGIN_FLAG not in command, command
-    assert "chrome://gpu" in page.locator("#gpu-hint").inner_text()
-    assert "costs samples" in page.locator("#gpu-hint").inner_text()
+    assert hint_command(page) == f"chromium {VULKAN_FLAG}"
+    text = page.locator("#gpu-hint").inner_text()
+    assert "chrome://gpu" in text and "costs samples" in text and "Quit all Chromium windows" in text
 
 
-def test_gpu_hint_a_plain_http_origin_adds_the_origin_flag(open_gpu_page):
+def test_gpu_hint_a_plain_http_origin_adds_the_quoted_origin_flag(open_gpu_page):
     page = open_gpu_page([*GL_ARGS, f"--host-resolver-rules=MAP {INSECURE_HOST} 127.0.0.1"], host=INSECURE_HOST)
     assert not page.evaluate("window.zsdr.gpu.secure_context")
     origin = page.evaluate("location.origin")
-    assert hint_command(page) == f"chromium {VULKAN_FLAG} {ORIGIN_FLAG}{origin}"
+    assert hint_command(page) == f"chromium {VULKAN_FLAG} '{ORIGIN_FLAG}{origin}'"
 
 
 def test_gpu_hint_dismissed_stays_away_after_a_reload(open_gpu_page):
@@ -295,9 +312,23 @@ def test_gpu_hint_dismissed_stays_away_after_a_reload(open_gpu_page):
     assert page.locator("#gpu-hint").count() == 0
 
 
-def test_gpu_hint_absent_for_a_gpu_renderer(open_gpu_page):
-    page = open_gpu_page(GPU_ARGS)
+def test_gpu_hint_absent_for_a_gpu_renderer_even_without_webgpu(open_gpu_page):
+    page = open_gpu_page(GPU_ARGS, init_script="delete Navigator.prototype.gpu;")   # WebGPU missing, WebGL on the GPU
     if page.evaluate("window.zsdr.gpu.webgl_software"):
         pytest.skip("no GPU on this host: the renderer is still software")
-    command = hint_command(page)
-    assert command is None or VULKAN_FLAG not in command, command
+    assert page.locator("#gpu-hint").count() == 0
+    page.wait_for_function("window.zsdr.gpu.webgpu === false", timeout=5000)   # reported, not shown
+
+
+def test_gpu_hint_does_not_wait_for_a_hanging_webgpu_adapter(open_gpu_page):
+    page = open_gpu_page(GL_ARGS, init_script=HANGING_WEBGPU)
+    assert hint_command(page) is not None
+    assert page.evaluate("window.zsdr.gpu.webgpu") is None   # not answered yet
+    page.wait_for_function("window.zsdr.gpu.webgpu === false", timeout=6000)   # the 2 s timeout
+
+
+def test_gpu_hint_missing_webgl2_is_said_with_the_command_line(open_gpu_page):
+    page = open_gpu_page(GL_ARGS, init_script=NO_WEBGL2, ready="document.getElementById('status-message')")
+    page.wait_for_function("document.getElementById('status-message').textContent.includes('WebGL2')", timeout=10000)
+    text = page.locator("#status-message").inner_text()
+    assert f"chromium {VULKAN_FLAG}" in text and "chrome://gpu" in text, text

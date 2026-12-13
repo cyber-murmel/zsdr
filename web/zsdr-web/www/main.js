@@ -10,7 +10,7 @@ import { ViewAxis } from "./axis.js";
 import { BandOverlay } from "./bands.js";
 import { bin_at_fraction } from "./bins.js";
 import { LoopLoad, FrameMeter } from "./loop_load.js";
-import { run_gpu_check } from "./gpu_check.js";
+import { run_gpu_check, describe_missing_webgl2 } from "./gpu_check.js";
 
 const INFO_RETRY_FIRST_MS = 1000;
 const INFO_RETRY_MAX_MS = 8000;
@@ -21,12 +21,13 @@ const $ = (id) => document.getElementById(id);
 
 // What a browser test can look at; nothing in the page reads it.
 const hook = { ready: false, stats: null, info: null, bins: 0, batches: 0, rows: 0, last_max: null,
-  last_mean: null, row_listeners: [], batches_dropped: 0, busy: 0, rx_busy: 0, rx_messages: 0, rx_batches: 0, messages_handled: 0, messages_refused: 0,
-  rx_discarded_messages: 0, rx_discarded_bytes: 0, rx_outstanding_bytes: 0,
-  rx_peak_outstanding_bytes: 0,
-  // Event loop saturation per thread (see loop_load.js): timer lateness and, for main, frame interval and draw time.
-  // {webgl_renderer, webgl_software, secure_context, webgpu}, set once the check after the start has run.
+  last_mean: null, row_listeners: [], batches_dropped: 0, batches_oversize: 0, busy: 0, rx_busy: 0, rx_messages: 0,
+  rx_batches: 0, messages_handled: 0, messages_refused: 0, rx_discarded_messages: 0, rx_discarded_bytes: 0,
+  rx_outstanding_bytes: 0, rx_peak_outstanding_bytes: 0,
+  // {webgl_renderer (null: unknown), webgl_software, secure_context, webgpu (null until answered)}, set once the
+  // check after the start has run.
   gpu: null,
+  // Event loop saturation per thread (see loop_load.js): timer lateness and, for main, frame interval and draw time.
   load: { net: null, dsp: null, main: null }, msps: 0,
   // Test only: the worker busy-waits this long for every batch of messages it analyses (not for one it drops).
   set_analysis_delay_ms: (delay_ms) => worker.postMessage({ cmd: "delay", delay_ms }),
@@ -243,7 +244,12 @@ async function fetch_info_until_answered() {
 
 async function start() {
   main_loop.start();
-  build_views();
+  try {
+    build_views();
+  } catch (error) {
+    status_bar.show_message(`Cannot start: ${error.message}. ${describe_missing_webgl2(location.origin)}`);
+    return;
+  }
   build_controls();
   worker.onmessage = handle_worker_message;
   rx_worker.onmessage = handle_worker_message;   // only errors

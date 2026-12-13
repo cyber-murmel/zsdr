@@ -166,7 +166,6 @@ function handle_rx_message({ data: message }) {
       try {
         handle_binary(message.buffer, message.lengths);
       } finally {   // a throw must not leak the batch's bytes from the rx worker's count
-        stall_ms = 0;
         rx_port.postMessage({ type: "handled", bytes: message.buffer.byteLength });   // also when it was refused
       }
       break;
