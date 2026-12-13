@@ -5,6 +5,7 @@
  * pattern lengths, the tolerance, the false hit rate, three slots, adjacent hits, soft values.
  */
 
+#include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -42,12 +43,18 @@ static unsigned int run_stream(size_t n, struct gfsk_sync_match *out, unsigned i
 	for (size_t k = 0; k < n; k++) {
 		struct gfsk_sym sym = {.t = (uint32_t)(4U * k), .bit = stream[k]};
 
-		if (gfsk_sync_push(&sy, &sym, &m) && found < cap) {
-			out[found++] = m;
+		bool more = gfsk_sync_push(&sy, &sym, &m);
+
+		for (; more; more = gfsk_sync_take(&sy, &m)) {
+			if (found < cap) {
+				out[found++] = m;
+			}
 		}
 	}
-	if (gfsk_sync_flush(&sy, &m) && found < cap) {
-		out[found++] = m;
+	for (bool more = gfsk_sync_flush(&sy, &m); more; more = gfsk_sync_take(&sy, &m)) {
+		if (found < cap) {
+			out[found++] = m;
+		}
 	}
 	return found;
 }
@@ -226,10 +233,12 @@ ZTEST(gfsk_sync, test_adjacent_hits)
 	struct gfsk_sync_match m, last = {0};
 	unsigned int n = 0;
 
-	/* 16 ones; the stream is 20 zeros, 17 ones (idx 20 to 36), zeros: starts 18 to 23 hit. */
+	/* 16 ones; the stream is 20 zeros, 17 ones (idx 20 to 36) with a sure zero at 28, zeros: the starts
+	 * 19 to 22 hit (2, 1, 1, 2 errors), and of the two with one error the one without the weak edge
+	 * symbol at 20 has the larger share of agreeing weight. */
 	zassert_equal(gfsk_sync_set(&sy, 0, 0xffffULL, 16, 2), 0);
 	for (unsigned int k = 0; k < 60U; k++) {
-		uint8_t bit = k >= 20U && k <= 36U;
+		uint8_t bit = k >= 20U && k <= 36U && k != 28U;
 		/* Symbol 20 is weak: the window from 21 correlates better than the one from 20. */
 		int16_t soft = bit != 0U ? (k == 20U ? 10 : 100) : -100;
 
@@ -239,7 +248,7 @@ ZTEST(gfsk_sync, test_adjacent_hits)
 		}
 	}
 	zassert_equal(n, 1U, "%u matches", n);
-	zassert_equal(last.errors, 0U);
+	zassert_equal(last.errors, 1U);
 	zassert_equal(last.bit_pos, 21ULL);
 	zassert_equal(last.t_end, 36U);
 }
@@ -266,4 +275,57 @@ ZTEST(gfsk_sync, test_msb_pattern_and_limits)
 	zassert_not_equal(gfsk_sync_set(&sy, 0, pat, 7, 0), 0);
 	zassert_not_equal(gfsk_sync_set(&sy, 0, pat, 65, 0), 0);
 	zassert_not_equal(gfsk_sync_set(&sy, 0, pat, 24, 13), 0);
+}
+
+/* Runs are kept per slot: a hit of another slot right after one's neither ends nor extends it. */
+ZTEST(gfsk_sync, test_runs_are_per_slot)
+{
+	struct gfsk_sync_match m[4];
+	unsigned int n;
+
+	/* Slot 0: eight 1s. Slot 1: seven 1s and a 0 (bit 0 first). */
+	zassert_equal(gfsk_sync_set(&sy, 0, 0xFFULL, 8, 0), 0);
+	zassert_equal(gfsk_sync_set(&sy, 1, 0x7FULL, 8, 0), 0);
+	memset(stream, 0, sizeof(stream));
+	memset(stream + 10, 1, 8);
+	n = run_stream(40, m, 4);
+	zassert_equal(n, 2U, "%u matches", n);
+	zassert_equal(m[0].slot, 0);
+	zassert_equal(m[1].slot, 1);
+	zassert_equal(m[0].bit_pos, 10U);
+	zassert_equal(m[1].bit_pos, 11U);
+}
+
+/* A run longer than GFSK_SYNC_RUN is reported once, at its cap, not again for its rest. */
+ZTEST(gfsk_sync, test_long_run_reports_once)
+{
+	struct gfsk_sync_match m[4];
+	unsigned int n;
+
+	zassert_equal(gfsk_sync_set(&sy, 0, 0xFFULL, 8, 0), 0);
+	memset(stream, 1, 400);
+	memset(stream + 400, 0, 100);
+	n = run_stream(500, m, 4);
+	zassert_equal(n, 1U, "%u matches", n);
+	zassert_equal(m[0].errors, 0);
+	/* Again after a gap, it reports afresh. */
+	memset(stream + 450, 1, 20);
+	gfsk_sync_reset(&sy);
+	n = run_stream(500, m, 4);
+	zassert_equal(n, 2U, "%u matches", n);
+}
+
+/* Two slots finishing at the same symbol both come out, the second by take(). */
+ZTEST(gfsk_sync, test_simultaneous_finish)
+{
+	struct gfsk_sync_match m[4];
+	unsigned int n;
+
+	zassert_equal(gfsk_sync_set(&sy, 0, 0xA5A5ULL, 16, 2), 0);
+	zassert_equal(gfsk_sync_set(&sy, 2, 0xA5A5ULL, 16, 0), 0);
+	memset(stream, 0, sizeof(stream));
+	put_pattern(30, 0xA5A5ULL, 16);
+	n = run_stream(80, m, 4);
+	zassert_equal(n, 2U, "%u matches", n);
+	zassert_not_equal(m[0].slot, m[1].slot);
 }
