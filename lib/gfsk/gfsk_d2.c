@@ -40,6 +40,7 @@ void flrc_prof_reset(void)
 #define D2_PIE_BEGIN(key)
 #define D2_PIE_END(key)
 #endif
+#define DC_COMMON_SHIFT    14U /* the shift the FLRC phy sets: its single pole runs with a constant */
 #define DC_INT32_MAX_SHIFT 14U /* the single pole's accumulator fits 32 bits up to here */
 #define EV_MID       0U
 #define EV_EDGE      1U
@@ -137,25 +138,56 @@ static inline int32_t seed_remove(const struct gfsk_fe *front, int32_t *sum, int
 	return value - est;
 }
 
-/* The single pole alone (no mixer, the seed done): int32 accumulators, as acc stays below 2^(15 + shift). */
-static inline void dc_run_plain(struct gfsk_fe *front, const int16_t *in_i, const int16_t *in_q, size_t count,
-				int16_t *out_i, int16_t *out_q)
+/*
+ * The single pole alone (no mixer, the seed done): int32 accumulators, as acc stays below 2^(15 + shift).
+ * Always inlined into the two callers below, so that the shift of the common setting is a constant (an
+ * immediate shift, no SAR load a sample), and two samples go through per pass (one pointer step).
+ */
+static inline __attribute__((always_inline)) void dc_run_plain_n(struct gfsk_fe *front, const int16_t *in_i,
+								const int16_t *in_q, size_t count,
+								int16_t *out_i, int16_t *out_q,
+								const uint32_t dc_sh)
 {
-	const uint32_t dc_sh = front->dc_shift;
 	const int32_t half = (int32_t)(1U << (dc_sh - 1U));
 	int32_t acc_i = (int32_t)front->dc_i, acc_q = (int32_t)front->dc_q;
 
-	for (size_t idx = 0; idx < count; idx++) {
-		int32_t diff_i = in_i[idx] - ((acc_i + half) >> dc_sh);
-		int32_t diff_q = in_q[idx] - ((acc_q + half) >> dc_sh);
+	for (; count >= 2U; count -= 2U, in_i += 2, in_q += 2, out_i += 2, out_q += 2) {
+		int32_t diff_i = in_i[0] - ((acc_i + half) >> dc_sh);
+		int32_t diff_q = in_q[0] - ((acc_q + half) >> dc_sh);
+		int32_t diff_i2, diff_q2;
 
 		acc_i += diff_i;
 		acc_q += diff_q;
-		out_i[idx] = (int16_t)sdr_sat16(diff_i);
-		out_q[idx] = (int16_t)sdr_sat16(diff_q);
+		diff_i2 = in_i[1] - ((acc_i + half) >> dc_sh);
+		diff_q2 = in_q[1] - ((acc_q + half) >> dc_sh);
+		acc_i += diff_i2;
+		acc_q += diff_q2;
+		out_i[0] = (int16_t)sdr_sat16(diff_i);
+		out_q[0] = (int16_t)sdr_sat16(diff_q);
+		out_i[1] = (int16_t)sdr_sat16(diff_i2);
+		out_q[1] = (int16_t)sdr_sat16(diff_q2);
+	}
+	if (count != 0U) {
+		int32_t diff_i = in_i[0] - ((acc_i + half) >> dc_sh);
+		int32_t diff_q = in_q[0] - ((acc_q + half) >> dc_sh);
+
+		acc_i += diff_i;
+		acc_q += diff_q;
+		out_i[0] = (int16_t)sdr_sat16(diff_i);
+		out_q[0] = (int16_t)sdr_sat16(diff_q);
 	}
 	front->dc_i = acc_i;
 	front->dc_q = acc_q;
+}
+
+static inline void dc_run_plain(struct gfsk_fe *front, const int16_t *in_i, const int16_t *in_q, size_t count,
+				int16_t *out_i, int16_t *out_q)
+{
+	if (front->dc_shift == DC_COMMON_SHIFT) {
+		dc_run_plain_n(front, in_i, in_q, count, out_i, out_q, DC_COMMON_SHIFT);
+	} else {
+		dc_run_plain_n(front, in_i, in_q, count, out_i, out_q, front->dc_shift);
+	}
 }
 
 D2_HOT(gfsk_fe_run) void gfsk_fe_run(struct gfsk_fe *front, const int16_t *in_i, const int16_t *in_q, size_t count,
