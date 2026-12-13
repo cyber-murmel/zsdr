@@ -1,72 +1,72 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "slot.h"
 
-void slot_init(struct slot *s)
+void slot_init(struct slot *slot)
 {
-	s->state = SLOT_IDLE;
-	s->pending_sock = SLOT_NO_SOCKET;
-	s->evict = false;
+	slot->state = SLOT_IDLE;
+	slot->pending_sock = SLOT_NO_SOCKET;
+	slot->evict = false;
 }
 
-enum slot_action slot_offer(struct slot *s, int sock, int *displaced_sock)
+enum slot_action slot_offer(struct slot *slot, int sock, int *displaced_sock)
 {
-	k_spinlock_key_t key = k_spin_lock(&s->lock);
+	k_spinlock_key_t key = k_spin_lock(&slot->lock);
 	enum slot_action action;
 
 	*displaced_sock = SLOT_NO_SOCKET;
-	if (s->state == SLOT_HUNG) {
+	if (slot->state == SLOT_HUNG) {
 		action = SLOT_REFUSED;
-	} else if (s->state == SLOT_IDLE) {
-		s->state = SLOT_LIVE;
-		s->evict = false;
+	} else if (slot->state == SLOT_IDLE) {
+		slot->state = SLOT_LIVE;
+		slot->evict = false;
 		action = SLOT_START;
 	} else {
-		*displaced_sock = s->pending_sock;
-		s->pending_sock = sock;
-		s->evict = true;
+		*displaced_sock = slot->pending_sock;
+		slot->pending_sock = sock;
+		slot->evict = true;
 		action = SLOT_PENDED;
 	}
-	k_spin_unlock(&s->lock, key);
+	k_spin_unlock(&slot->lock, key);
 	return action;
 }
 
-bool slot_evicted(struct slot *s)
+bool slot_evicted(struct slot *slot)
 {
-	k_spinlock_key_t key = k_spin_lock(&s->lock);
-	bool evict = s->evict;
+	k_spinlock_key_t key = k_spin_lock(&slot->lock);
+	bool evict = slot->evict;
 
-	k_spin_unlock(&s->lock, key);
+	k_spin_unlock(&slot->lock, key);
 	return evict;
 }
 
-bool slot_next(struct slot *s, int *sock)
+bool slot_next(struct slot *slot, int *sock)
 {
-	k_spinlock_key_t key = k_spin_lock(&s->lock);
-	bool taken = s->pending_sock != SLOT_NO_SOCKET;
+	k_spinlock_key_t key = k_spin_lock(&slot->lock);
+	bool taken = slot->pending_sock != SLOT_NO_SOCKET;
 
-	s->evict = false;
+	slot->evict = false;
 	if (taken) {
-		*sock = s->pending_sock;
-		s->pending_sock = SLOT_NO_SOCKET;
+		*sock = slot->pending_sock;
+		slot->pending_sock = SLOT_NO_SOCKET;
 	} else {
-		s->state = SLOT_IDLE;
+		slot->state = SLOT_IDLE;
 	}
-	k_spin_unlock(&s->lock, key);
+	k_spin_unlock(&slot->lock, key);
 	return taken;
 }
 
-int slot_hang(struct slot *s)
+int slot_hang(struct slot *slot)
 {
-	k_spinlock_key_t key = k_spin_lock(&s->lock);
-	int pending_sock = s->pending_sock;
+	k_spinlock_key_t key = k_spin_lock(&slot->lock);
+	int pending_sock = slot->pending_sock;
 
-	s->state = SLOT_HUNG;
-	s->pending_sock = SLOT_NO_SOCKET;
-	k_spin_unlock(&s->lock, key);
+	slot->state = SLOT_HUNG;
+	slot->pending_sock = SLOT_NO_SOCKET;
+	k_spin_unlock(&slot->lock, key);
 	return pending_sock;
 }
 
-bool slot_is_busy(struct slot *s)
+bool slot_is_busy(struct slot *slot)
 {
-	return s->state != SLOT_IDLE;
+	return slot->state != SLOT_IDLE;
 }

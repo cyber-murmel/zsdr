@@ -33,23 +33,23 @@ struct slot {
 	bool evict;
 };
 
-void slot_init(struct slot *s);
+void slot_init(struct slot *slot);
 
 /*
  * A new client. *displaced_sock gets the pending socket this one replaced (the caller closes it) or SLOT_NO_SOCKET.
  */
-enum slot_action slot_offer(struct slot *s, int sock, int *displaced_sock);
+enum slot_action slot_offer(struct slot *slot, int sock, int *displaced_sock);
 
 /* the live client has been asked to leave (set by slot_offer, cleared when the next client starts) */
-bool slot_evicted(struct slot *s);
+bool slot_evicted(struct slot *slot);
 
 /* the teardown is complete: true and *sock set when a pending client takes over, else the slot is idle */
-bool slot_next(struct slot *s, int *sock);
+bool slot_next(struct slot *slot, int *sock);
 
 /* the teardown does not end: returns the pending socket to close, or SLOT_NO_SOCKET */
-int slot_hang(struct slot *s);
+int slot_hang(struct slot *slot);
 
 /* a client is held or being torn down (the sink drops nodes when not) */
-bool slot_is_busy(struct slot *s);
+bool slot_is_busy(struct slot *slot);
 
 #endif
