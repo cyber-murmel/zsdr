@@ -7,7 +7,7 @@
  * chains. Unlike the C5's, the nodes are ring elements with a hole for a header.
  *
  * cfg.wide4 (80 MS/s, a byte a sample) is the same ring with the pads routed twice, through the GPIO
- * synchronisers, and a start-up test of the synchroniser's clock edge in place of the phase search
+ * synchronizers, and a start-up test of the synchronizer's clock edge in place of the phase search
  * (the wide4 section below).
  */
 
@@ -700,10 +700,10 @@ static void pad_prepare(uint32_t pad)
  * 80 MS/s, 4+4 bit (cfg.wide4). A byte is one bus sample, I[lsb+3:lsb] in its high nibble and
  * Q[lsb+3:lsb] in the low one. The bus is too fast for PARLIO's 16 data lines to take 8 bits a sample
  * at 80 MHz, and 40 MHz is its limit: each of the 8 bits is on two pads, set A (the first 8 of the
- * pins) through the GPIO input synchroniser's first stage, set B (the last 8) through its first and
+ * pins) through the GPIO input synchronizer's first stage, set B (the last 8) through its first and
  * second, on the same IO MUX clock edge, so that B is one bus period older than A. PARLIO takes both
  * at 40 MHz, B on its data lines 0 to 7 (the first byte of a word in memory), A on 8 to 15: the
- * stream in time order. The synchroniser's clock is PLL_F80M. After each boot one of its edges is
+ * stream in time order. The synchronizer's clock is PLL_F80M. After each boot one of its edges is
  * clean and the other is not (spike/rx80 on the s31-rx80 branch: 17 boots, 944 starts of 944), so a
  * start looks for it (w4_find()).
  */
@@ -764,7 +764,7 @@ static inline uint8_t *w4_memory(void)
 #endif
 
 static struct {
-	/* The pads' synchroniser settings before the run, and the IO MUX clock, back at its end. */
+	/* The pads' synchronizer settings before the run, and the IO MUX clock, back at its end. */
 	uint8_t sync[ZSDR_DIAG16_PINS][2];
 	uint32_t iomux;
 	bool routed;
@@ -801,10 +801,10 @@ static unsigned int w4_bit_signal(unsigned int j, unsigned int lsb)
 }
 
 /*
- * The pads, their synchronisers and the IO MUX clock as a window or the run needs them. Routed already (the
+ * The pads, their synchronizers and the IO MUX clock as a window or the run needs them. Routed already (the
  * last window of the edge the start took, which left them as they were: the run is that, not another go at
  * enabling the clock and the stages), what the pads had before it is kept, and the clock and the
- * synchronisers are left running; only the lines the pads carry (the window) are connected again.
+ * synchronizers are left running; only the lines the pads carry (the window) are connected again.
  */
 static void w4_pads_route(const int8_t *pins, unsigned int lsb, unsigned int edge)
 {
@@ -839,7 +839,7 @@ static void w4_pads_route(const int8_t *pins, unsigned int lsb, unsigned int edg
 	w4.routed = true;
 }
 
-/* The synchronisers and the IO MUX clock as the run found them. */
+/* The synchronizers and the IO MUX clock as the run found them. */
 static void w4_restore(const int8_t *pins)
 {
 	if (!w4.routed) {
@@ -985,7 +985,7 @@ static void dma_stop(void)
 
 #if defined(CONFIG_ZSDR_DIAG16_WIDE4)
 /*
- * The start-up test of the synchroniser's clock edge. A window: the pads as the run will have them
+ * The start-up test of the synchronizer's clock edge. A window: the pads as the run will have them
  * (the window at W4_LSB_TEST, where all 8 bits toggle on the ADC's noise), PARLIO and the DMA into a
  * chain of W4_NODES nodes that ends on a 16 byte descriptor of its own (so nothing already written is
  * overwritten), and a burst of the dump engine, the other path from the same modem word with no pads
@@ -1097,7 +1097,7 @@ static void w4_compare(const uint8_t *win, size_t win_len, const uint8_t *ref, s
 
 /*
  * One test of an edge. 0, or a burst's error (the window says nothing then). It leaves the pads, the
- * synchronisers and the clocks routed (w4_find() releases them, unless it keeps them for the run).
+ * synchronizers and the clocks routed (w4_find() releases them, unless it keeps them for the run).
  */
 static int w4_window(const int8_t *pins, unsigned int edge, bool falling, struct w4_win *window)
 {
@@ -1123,7 +1123,7 @@ static int w4_window(const int8_t *pins, unsigned int edge, bool falling, struct
 	PERIPH_RCC_ATOMIC() {
 		parlio_ll_rx_enable_clock(&PARL_IO, true);
 	}
-	/* The pads and the synchronisers have been running a while when the stream starts. */
+	/* The pads and the synchronizers have been running a while when the stream starts. */
 	k_busy_wait(W4_PRE_US);
 	w4_started = 0U;
 	ret = zsdr_s31_diag_burst(W4_LEAD + W4_REF, w4_go, NULL, &t_trigger);
@@ -1301,7 +1301,7 @@ static int w4_lsb_select(const int8_t *pins, int lsb, unsigned int margin,
  * tell what each edge showed). The edge the next start tries first is remembered by the start (wide4_check_start()), once
  * the level and the check of the run went through.
  *
- * Each window releases the pads, the synchronisers and the clocks as its test is over, but the one that
+ * Each window releases the pads, the synchronizers and the clocks as its test is over, but the one that
  * makes the edge: the run is that window's configuration, not another go at enabling the clock and
  * the stages (w4_pads_route() finds them routed). The edge is a property of that setting.
  *
@@ -1603,7 +1603,7 @@ static int wide4_find_edge(struct diag16_run *run)
 	ret = w4_find(run->pins, cfg->falling_edge, cfg->lsb, cfg->lsb_margin, &run->stats.mode,
 		      cfg->force_edge);
 	if (ret != 0) {
-		LOG_ERR("diag16: no clean synchroniser edge (%d)", ret);
+		LOG_ERR("diag16: no clean synchronizer edge (%d)", ret);
 		return ret;
 	}
 	LOG_INF("diag16: 80 MS/s, sync edge %u%s, lsb %u", run->stats.mode.sync_edge,

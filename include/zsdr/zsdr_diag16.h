@@ -27,9 +27,9 @@
  * 80 MS/s (cfg.wide4, CONFIG_ZSDR_DIAG16_WIDE4): all of the bus at 80 MHz does not fit 8+8 bits
  * into PARLIO, so a byte is one sample, I[lsb+3:lsb] in its high nibble and Q[lsb+3:lsb] in the low
  * one (the window of 4 of the 10 bits, lsb 2 to 6). Each of the 8 bits is on two pads, one through
- * the GPIO input synchroniser's first stage, one through its first and second: PARLIO reads both at
+ * the GPIO input synchronizer's first stage, one through its first and second: PARLIO reads both at
  * 40 MHz, the older sample in the low byte of its word, so memory holds the stream in time order,
- * 80 MB/s. The synchroniser has two clock edges, and after each boot one of them is clean and the
+ * 80 MB/s. The synchronizer has two clock edges, and after each boot one of them is clean and the
  * other is not: a start tries both with a burst of the dump engine, and keeps the clean one (the
  * pads' drive strength stays at 0: stronger lines couple into the receiver). Every start tests
  * again, the edge that was clean last first (3 windows, 27 ms from the call to the first node on the CoreBoard, when it
@@ -80,7 +80,7 @@ extern "C" {
 #define ZSDR_DIAG16_LSB_MIN 2
 #define ZSDR_DIAG16_LSB_MAX 6
 
-/** zsdr_diag16_mode.sync_edge: the GPIO synchroniser's clock edge the start found clean. */
+/** zsdr_diag16_mode.sync_edge: the GPIO synchronizer's clock edge the start found clean. */
 #define ZSDR_DIAG16_SYNC_NEG 1U
 #define ZSDR_DIAG16_SYNC_POS 2U
 
@@ -117,11 +117,11 @@ struct zsdr_diag16_cfg {
 	/**
 	 * 80 MS/s, one byte per sample (rate_hz ZSDR_DIAG16_WIDE4_RATE_HZ, and only then): needs
 	 * CONFIG_ZSDR_DIAG16_WIDE4 (-ENOTSUP without it), and no dc_correct (-EINVAL). Looks for
-	 * the clean synchroniser edge first (falling_edge is PARLIO's, it does not change that).
+	 * the clean synchronizer edge first (falling_edge is PARLIO's, it does not change that).
 	 */
 	bool wide4;
 	/**
-	 * A test hook (wide4): 0, find the synchroniser's clean edge as always. ZSDR_DIAG16_SYNC_NEG or _POS: use
+	 * A test hook (wide4): 0, find the synchronizer's clean edge as always. ZSDR_DIAG16_SYNC_NEG or _POS: use
 	 * that edge, without the windows, to see what a wrong one does to a run (the start's own check of the run
 	 * refuses it with -EIO where there is a capture bank; the run goes on where there is none). The edge is not
 	 * remembered for the next start. Anything else, or without wide4, is -EINVAL.
@@ -280,7 +280,7 @@ struct zsdr_diag16_stats {
  *         before zsdr_init(), -EBUSY when already running, -ETIMEDOUT if the ring got no data or stopped
  *         getting it (with cfg.wide4 also: a burst of the start's check of the run did not come), -EOVERFLOW
  *         when the interrupt could not keep up (stats->overrun), -EIO for no clean sampling phase and
- *         cfg.phase_required, or with cfg.wide4 for no clean synchroniser edge (stats->mode.burst_err
+ *         cfg.phase_required, or with cfg.wide4 for no clean synchronizer edge (stats->mode.burst_err
  *         has what a failed burst said; one that fails the level look after the edge gives its error), or for
  *         a run whose bytes the start's check found not to be the engine's (stats->mode.verify_bad; where there is
  *         a capture bank; the check compares up to 3 times, fewer when the timing spoilt tries:
@@ -415,7 +415,7 @@ int zsdr_diag16_ring_verify(void *scratch, size_t size, int (*hold)(bool on, voi
 			       struct zsdr_diag16_verify *result);
 
 /**
- * @brief The synchroniser edge the next 80 MS/s start tries first.
+ * @brief The synchronizer edge the next 80 MS/s start tries first.
  *
  * A start remembers the edge that was clean (and passed its check); an application that has found the edge wrong by a
  * check of its own (zsdr_diag16_ring_verify() on a start that the library could not check) says the other one here

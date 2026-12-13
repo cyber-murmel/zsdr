@@ -299,7 +299,7 @@ ZTEST(zsdr_diag16_api, test_half_duplex_survives_a_transmit_run)
 
 #if defined(CONFIG_ZSDR_DIAG16_WIDE4)
 /*
- * 80 MS/s, a byte a sample (cfg.wide4). The start tests both synchroniser edges against dump engine bursts
+ * 80 MS/s, a byte a sample (cfg.wide4). The start tests both synchronizer edges against dump engine bursts
  * and keeps the clean one; this checks what it reports, the run (80 MB/s, no gap, no overflow, no DMA
  * error), and the run itself against a burst of the engine taken while it goes (zsdr_diag16_ring_burst(),
  * which in the half duplex layout takes it in TCM group 1, at the start of the receive mode's data, between
@@ -842,7 +842,7 @@ ZTEST(zsdr_diag16_api, test_80_msps_edge_across_a_transmit_run)
 }
 #endif
 
-/* 8+8 after 80 MS/s: the synchronisers and the IO MUX clock are back as they were. */
+/* 8+8 after 80 MS/s: the synchronizers and the IO MUX clock are back as they were. */
 ZTEST(zsdr_diag16_api, test_8_8_after_wide4)
 {
 	struct zsdr_diag16_stats s = {0};
@@ -864,7 +864,7 @@ static const int8_t def_pins[ZSDR_DIAG16_PINS] = {
 #endif
 
 /*
- * What a start may touch of the pads and the clock and must give back: the synchroniser stages of every pad
+ * What a start may touch of the pads and the clock and must give back: the synchronizer stages of every pad
  * and the IO MUX clock's register.
  */
 struct pads_snap {
@@ -887,9 +887,9 @@ static void pads_snap_same(const int8_t *pins, const struct pads_snap *was, cons
 
 	pads_snap_take(pins, &now);
 	for (unsigned int k = 0; k < ZSDR_DIAG16_PINS; k++) {
-		zassert_equal(now.sync[k][0], was->sync[k][0], "%s: pad %d's first synchroniser stage changed", what,
+		zassert_equal(now.sync[k][0], was->sync[k][0], "%s: pad %d's first synchronizer stage changed", what,
 			      pins[k]);
-		zassert_equal(now.sync[k][1], was->sync[k][1], "%s: pad %d's second synchroniser stage changed", what,
+		zassert_equal(now.sync[k][1], was->sync[k][1], "%s: pad %d's second synchronizer stage changed", what,
 			      pins[k]);
 	}
 	zassert_equal(now.iomux, was->iomux, "%s: the IO MUX clock register changed (0x%x, was 0x%x)", what, now.iomux,
@@ -1124,7 +1124,7 @@ ZTEST(zsdr_diag16_api, test_80_msps_forced_edge)
 #if !defined(CONFIG_ZSDR_S31_HDX)
 /*
  * A start whose run is wrong is refused, and nothing of it is left: the wrong edge forced (a swap of two pins
- * injects nothing, and a pad twice is refused outright). The pads' synchroniser stages and the IO MUX clock are as
+ * injects nothing, and a pad twice is refused outright). The pads' synchronizer stages and the IO MUX clock are as
  * before, the mode is none, and the starts after it, 8+8 and 80 MS/s, work. Its bookkeeping: the forced start has no
  * windows, so no window is dirty or lost; the sums over both edges are the windows' (the start's windows test,
  * w4_find(), is covered by the start with the bursts failing, the last test).
@@ -1424,7 +1424,7 @@ ZTEST(zsdr_diag16_api, test_zz_start_refused_when_the_bursts_fail)
 	zassert_equal(s.mode.edge_lost[1], 8U);
 	zassert_equal(s.mode.windows_dirty, s.mode.edge_dirty[0] + s.mode.edge_dirty[1]);
 	zassert_equal(s.mode.sync_edge, 0U);
-	/* the windows released the pads, the synchronisers and the clock */
+	/* the windows released the pads, the synchronizers and the clock */
 	pads_snap_same(def_pins, &was, "after the start with the bursts failing");
 	/* 8+8 takes no burst */
 	check_rate(20000000U);

@@ -9,7 +9,7 @@
  * Bit rate = source clock / (mclk divider * bck_div). The mclk divider is fixed at 2 (the
  * smallest the hal programs). The data comes from a GDMA ring of one pattern word.
  *
- * PCNT: 16-bit units on the 80 MHz APB clock, inputs synchronised to it; the TRM wants a pulse of
+ * PCNT: 16-bit units on the 80 MHz APB clock, inputs synchronized to it; the TRM wants a pulse of
  * at least one APB cycle, so about 40 MHz of rising edges at best. Counts above the high limit
  * wrap to 0 with an event, which the gate loop polls (no interrupt is routed).
  */

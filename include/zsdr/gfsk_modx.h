@@ -73,7 +73,7 @@ struct gfsk_modx {
 	uint64_t total;
 	uint64_t done;
 	/* Symbol clock: r / Fs of a symbol past symbol sym; fq its fraction (Q32) between the
-	 * resynchronisations at the symbol boundaries.
+	 * resynchronizations at the symbol boundaries.
 	 */
 	uint64_t fq;
 	uint64_t fq_step;

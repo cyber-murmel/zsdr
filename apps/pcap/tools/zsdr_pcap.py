@@ -102,7 +102,7 @@ PCAPNG_BT_EPB = 0x00000006
 PCAPNG_BYTE_ORDER_MAGIC = 0x1A2B3C4D
 # Bytes of the smallest block of each type (no options, no data).
 BLOCK_MIN = {PCAPNG_BT_SHB: 28, PCAPNG_BT_IDB: 20, PCAPNG_BT_ISB: 24, PCAPNG_BT_EPB: 32}
-# Longest block taken: the badge's output ring. While resynchronising: a candidate this long at
+# Longest block taken: the badge's output ring. While resynchronizing: a candidate this long at
 # most, so that a false one cannot hold the stream up for long.
 BLOCK_MAX = 65536
 SCAN_MAX = 4096
@@ -390,7 +390,7 @@ class Blocks:
     Reads need not line up with the blocks: a block's tail carries over to the next read.
     Nothing goes out before a section header block: the bytes before the first one (a read
     that starts within a block, the tail of an earlier capture) are skipped. A block whose
-    lengths do not hold (a gap in the stream) is dropped, and the stream resynchronises at the
+    lengths do not hold (a gap in the stream) is dropped, and the stream resynchronizes at the
     next block that checks out: a section header (a restarted capture sends a fresh one), or,
     within the section, a packet or statistics block of one of its interfaces, whole as the
     badge writes them (an EPB's captured length its original length; the interface blocks only

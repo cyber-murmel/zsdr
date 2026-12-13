@@ -3,7 +3,7 @@
 
 The extcap's interface, DLT and configuration output on a fake pyusb (CI has neither a badge
 nor pyusb: the tool imports without it), the vendor requests of a capture against a fake device
-that serves a canned pcapng stream, the copy loop's resynchronisation and its stop paths
+that serves a canned pcapng stream, the copy loop's resynchronization and its stop paths
 (SIGTERM, the reader gone). A real stream comes from the firmware's pcapng writer and records
 (apps/pcap/src/pcapng.c and records.c, built with the host compiler): a reader written here
 from the pcapng specification parses it and, where tshark is installed, tshark reads it (the
@@ -808,11 +808,11 @@ def test_blocks_of_other_kinds():
     swapped = block(0x0A0D0D0A, struct.pack(">IHHq", 0x1A2B3C4D, 1, 0, -1))
     b, out = feed(swapped + head, [1 << 20])
     assert out == head and b.skipped == len(swapped)
-    # A long block is taken in step, not while resynchronising.
+    # A long block is taken in step, not while resynchronizing.
     big = epb(0, TS, bytes(ep.SCAN_MAX))
     b, out = feed(head + big + epb(3, TS, b"xyz!") + big + pkts[0], [1 << 20])
     assert out == head + big + pkts[0] and b.resyncs == 1
-    # While resynchronising, only the blocks the badge writes within a section.
+    # While resynchronizing, only the blocks the badge writes within a section.
     b = ep.Blocks()
     b.feed(head + epb(3, TS, b"xyz!"))
     assert not b.synced

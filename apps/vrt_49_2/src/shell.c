@@ -168,7 +168,7 @@ static int cmd_edge(const struct shell *sh, size_t argc, char **argv)
 		return -EINVAL;
 	}
 	radio_force_edge((unsigned int)edge);
-	shell_print(sh, edge == 0UL ? "the 80 MS/s starts look for the clean synchroniser edge again" :
+	shell_print(sh, edge == 0UL ? "the 80 MS/s starts look for the clean synchronizer edge again" :
 		    "the 80 MS/s starts take the %s edge without the test (a diagnosis: a wrong edge spoils the samples, but the check "
 		    "of the run against the engine, where it is built in, ends such a start and drops the forced edge); a ring "
 		    "at 80 MS/s starts again now", edge == 1UL ? "falling" : "rising");
@@ -247,7 +247,7 @@ SHELL_STATIC_SUBCMD_SET_CREATE(vrt_cmds,
 	SHELL_CMD_ARG(rx, NULL, "start | stop: the receive mode may exist", g_cmd_rx, 2, 0),
 #if defined(CONFIG_APP_VRT_RX80)
 	SHELL_CMD_ARG(refuse, NULL, "N: refuse the next N starts at 80 MS/s (test of the retry and the failure report)", g_cmd_refuse, 2, 0),
-	SHELL_CMD_ARG(edge, NULL, "0|1|2: DIAGNOSIS ONLY: 80 MS/s takes the synchroniser edge 1 falling or 2 rising without the test "
+	SHELL_CMD_ARG(edge, NULL, "0|1|2: DIAGNOSIS ONLY: 80 MS/s takes the synchronizer edge 1 falling or 2 rising without the test "
 			"(0: looks for the clean one); a wrong edge spoils the samples", g_cmd_edge, 2, 0),
 	SHELL_CMD_ARG(lsb, NULL, "auto|2..6: the window of the 80 MS/s items, bits [lsb+3:lsb] of the 10 (auto: fixed for the AGC, the level's "
 			"estimate + 1 for a fixed gain); a ring at 80 MS/s starts again", g_cmd_lsb, 2, 0),

@@ -691,7 +691,7 @@ class Demod:
             return float("inf")
         return max((pk / noise - 1.0) / self.N, 1e-9)
 
-    # -- detection and synchronisation ----------------------------------------------------------
+    # -- detection and synchronization ----------------------------------------------------------
 
     def _detect(self, x, pos):
         """Find a run of `runs` windows (hop one symbol) with the same upchirp peak bin. Returns

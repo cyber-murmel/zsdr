@@ -427,7 +427,7 @@ struct zsdr_block_hdr {
 /*
  * A plausible block header at p (the magic alone could occur in sample data): no flag outside
  * accept, and no more samples than the payload holds at the item width. For a host that
- * resynchronises on the receive stream.
+ * resynchronizes on the receive stream.
  */
 static inline bool zsdr_block_hdr_ok(const void *p, uint16_t accept)
 {
