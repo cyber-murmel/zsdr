@@ -2,6 +2,7 @@
 #include "spectrum_item.h"
 
 #include "bridge.h"
+#include "trace_columns.h"
 
 #include <QColor>
 #include <QSGFlatColorMaterial>
@@ -10,7 +11,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstdint>
 
 namespace {
 
@@ -81,15 +81,8 @@ void fill_columns(QSGGeometry::Point2D *vertices, const std::vector<float> &db, 
 {
     const int bins = int(db.size());
     const double view_span = panel.view_end - panel.view_start;
-    for (int column = 0; column < columns; column++) {
-        const int from = first + int(int64_t(last - first) * column / columns);
-        const int to = first + int(int64_t(last - first) * (column + 1) / columns);
-        const auto [low, high] = std::minmax_element(db.begin() + from, db.begin() + to);
-        const double x = ((from + to) / 2.0 / bins - panel.view_start) / view_span;
-        const bool low_first = low < high;
-        *vertices++ = to_vertex(x, low_first ? *low : *high, panel);
-        *vertices++ = to_vertex(x, low_first ? *high : *low, panel);
-    }
+    for (const TracePoint &point : splitIntoColumns(db, first, last, columns))
+        *vertices++ = to_vertex((point.bin_position / bins - panel.view_start) / view_span, point.db, panel);
 }
 
 void fill_trace(LineNode &node, const std::vector<float> &db, const Panel &panel)
@@ -143,6 +136,13 @@ SpectrumItem::SpectrumItem(QQuickItem *parent) : QQuickItem(parent)
     setFlag(ItemHasContents);
     setClip(true);   // the traces start at -200 dB and are drawn outside the item
     connect(this, &SpectrumItem::displayChanged, this, &QQuickItem::update);
+}
+
+// A resize changes the pixel columns: the strips are made again also while paused.
+void SpectrumItem::geometryChange(const QRectF &new_geometry, const QRectF &old_geometry)
+{
+    QQuickItem::geometryChange(new_geometry, old_geometry);
+    update();
 }
 
 void SpectrumItem::componentComplete()

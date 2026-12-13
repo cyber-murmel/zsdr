@@ -34,6 +34,7 @@ signals:
 
 protected:
     void componentComplete() override;
+    void geometryChange(const QRectF &new_geometry, const QRectF &old_geometry) override;
     QSGNode *updatePaintNode(QSGNode *old, UpdatePaintNodeData *) override;
 
 private:

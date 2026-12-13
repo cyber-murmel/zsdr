@@ -5,6 +5,7 @@
 #include <QtTest>
 
 #include <cmath>
+#include <limits>
 
 class TstFrequencyAxis : public QObject
 {
@@ -22,6 +23,8 @@ private slots:
     void spectrumReadoutWithoutTraceHasNoTracePart();
     void waterfallReadoutShowsTheAgeOfTheRow();
     void viewMapsPlotFractionsToDataFractions();
+    void aViewOfNaNOrInfinityIsRefused();
+    void theViewCannotBeSetAroundTheClamp();
     void zoomAtKeepsTheFrequencyUnderTheCursorAndChangesTheTicks();
     void dragViewMovesTheTicksAndTheLimitsHold();
     void setViewClampsAndIgnoresNonNumbers();
@@ -117,12 +120,29 @@ void TstFrequencyAxis::waterfallReadoutShowsTheAgeOfTheRow()
 void TstFrequencyAxis::viewMapsPlotFractionsToDataFractions()
 {
     FrequencyAxis axis;
-    axis.setProperty("viewStart", 0.25);
-    axis.setProperty("viewEnd", 0.75);
+    axis.setView(0.25, 0.75);
     QCOMPARE(axis.dataFraction(0.5), 0.5);
     QCOMPARE(axis.dataFraction(0.0), 0.25);
     QCOMPARE(axis.dataFraction(1.0), 0.75);
     QCOMPARE(axis.hzAt(0.0), axis.lowHz());
+}
+
+void TstFrequencyAxis::aViewOfNaNOrInfinityIsRefused()
+{
+    FrequencyAxis axis;
+    axis.setView(0.25, 0.75);
+    axis.zoomAt(std::nan(""), true);
+    axis.dragView(std::nan(""), 0.1);
+    axis.dragView(0.25, std::numeric_limits<double>::infinity());
+    QCOMPARE(axis.viewStart(), 0.25);
+    QCOMPARE(axis.viewEnd(), 0.75);
+}
+
+void TstFrequencyAxis::theViewCannotBeSetAroundTheClamp()
+{
+    FrequencyAxis axis;
+    QVERIFY(!axis.setProperty("viewStart", 0.4));   // read only: setView() keeps the span and the range
+    QCOMPARE(axis.viewStart(), 0.0);
 }
 
 void TstFrequencyAxis::zoomAtKeepsTheFrequencyUnderTheCursorAndChangesTheTicks()

@@ -1057,10 +1057,10 @@ def plot_x(fraction):
     return PLOT_LEFT_PX + fraction * PLOT_WIDTH_PX
 
 
-def wheel_at(page, x_px, y_px, delta_y):
+def wheel_steps(page, x_px, y_px, delta_y, steps):
     hover(page, x_px, y_px)
-    page.mouse.wheel(0, delta_y)
-    page.wait_for_timeout(300)
+    for _ in range(steps):
+        page.mouse.wheel(0, delta_y)
 
 
 @pytest.mark.parametrize("stage_top_px", [SPECTRUM_TOP_PX + 50, WATERFALL_TOP_PX + 30], ids=["spectrum", "waterfall"])
@@ -1074,7 +1074,7 @@ def test_wheel_zooms_about_the_cursor_and_the_ticks_follow(mock_url, open_page, 
     page.wait_for_function("window.zsdr.qt_view !== '0,1'", timeout=5000)
     start, end = qt_view(page)
     assert abs((end - start) - 1 / ZOOM_STEP) < VIEW_TOLERANCE
-    assert abs((start + fraction * (end - start)) - fraction) < VIEW_TOLERANCE, "the data under the cursor stay"
+    assert abs((start + fraction * (end - start)) - fraction) < ANCHOR_TOLERANCE, "the data under the cursor stay"
     assert page.evaluate("window.zsdr.qt_x_ticks") != ticks
     page.mouse.wheel(0, 100)    # down: zoom out, back to the whole display
     wait_for_view(page, 0, 1)
@@ -1082,15 +1082,45 @@ def test_wheel_zooms_about_the_cursor_and_the_ticks_follow(mock_url, open_page, 
     assert errors == []
 
 
-def test_zoom_in_stops_at_the_smallest_span_and_out_at_the_whole_display(mock_url, open_page):
+def test_wheel_stops_at_the_smallest_span_and_at_the_whole_display(mock_url, open_page):
     page, errors = open_running(open_page, mock_url)
-    for _ in range(40):
-        page.evaluate("window.zsdr.set_view(0.3, 0.3)")   # the hook clamps as the wheel does
-    page.wait_for_function("window.zsdr.qt_view !== '0,1'", timeout=5000)
-    start, end = qt_view(page)
-    assert abs((end - start) - MIN_SPAN) < VIEW_TOLERANCE
-    page.evaluate("window.zsdr.set_view(-3, 5)")
+    wheel_steps(page, plot_x(0.3), SPECTRUM_TOP_PX + 50, -100, 40)
+    page.wait_for_function(f"(() => {{ const v = window.zsdr.qt_view.split(',').map(Number);"
+                           f" return Math.abs(v[1] - v[0] - {MIN_SPAN}) < {VIEW_TOLERANCE}; }})()", timeout=10000)
+    wheel_steps(page, plot_x(0.3), SPECTRUM_TOP_PX + 50, 100, 40)
     wait_for_view(page, 0, 1)
+    page.evaluate("window.zsdr.set_view(-3, 5)")   # the hook clamps as the wheel does
+    wait_for_view(page, 0, 1)
+    assert errors == []
+
+
+def test_wheel_at_the_right_edge_of_the_plot_keeps_the_right_edge(mock_url, open_page):
+    page, errors = open_running(open_page, mock_url)
+    page.evaluate("window.zsdr.set_view(0.5, 1)")
+    wait_for_view(page, 0.5, 1)
+    wheel_steps(page, plot_x(1.0) - 1, SPECTRUM_TOP_PX + 50, -100, 1)
+    page.wait_for_function("window.zsdr.qt_view !== '0.5,1'", timeout=5000)
+    start, end = qt_view(page)
+    assert start > 0.5 and abs(end - 1) < ANCHOR_TOLERANCE, (start, end)
+    assert errors == []
+
+
+@pytest.mark.parametrize("peak_of", ["waterfall", "spectrum"])
+def test_the_plots_follow_the_view(mock_url, open_page, peak_of):
+    """Zoomed to 0.5..0.75 the tone at 0.6 of all bins sits at 0.4 of the plot, in the spectrum and the waterfall."""
+    page, errors = open_running(open_page, mock_url)
+    view_start, view_end = 0.5, 0.75
+    page.evaluate(f"window.zsdr.set_view({view_start}, {view_end})")
+    wait_for_view(page, view_start, view_end)
+    freeze(page)
+    png = screenshot(page)
+    expected = ((TONE_BIN + 0.5) / FFT_SIZE - view_start) / (view_end - view_start) * PLOT_WIDTH_PX
+    if peak_of == "waterfall":
+        found = waterfall_peak_x(png, WATERFALL_TOP_PX, NEW_ROWS_PX)
+    else:
+        tops = spectrum_trace_tops(png)
+        found = tops.index(min(tops))
+    assert abs(found - expected) <= TONE_COLUMN_TOLERANCE_PX * 2, (found, expected)   # the zoom widens the column
     assert errors == []
 
 
@@ -1106,7 +1136,7 @@ def test_drag_pans_the_view_and_the_ticks(mock_url, open_page):
     page.mouse.move(box["x"] + plot_x(0.6) - DRAG_PX / 2, y_px, steps=5)
     page.mouse.move(box["x"] + plot_x(0.6) - DRAG_PX, y_px, steps=5)
     page.mouse.up()
-    page.wait_for_timeout(300)
+    page.wait_for_function("window.zsdr.qt_view !== '0.25,0.5'", timeout=5000)
     start, end = qt_view(page)
     assert abs((end - start) - 0.25) < VIEW_TOLERANCE, "panning keeps the span"
     expected = 0.25 + DRAG_PX / PLOT_WIDTH_PX * 0.25   # dragging left shows what lies to the right
@@ -1119,6 +1149,36 @@ def test_drag_pans_the_view_and_the_ticks(mock_url, open_page):
     page.mouse.move(box["x"] + plot_x(0.95), y_px, steps=10)   # 0.9 of the plot: past the left edge, clamped
     page.mouse.up()
     page.wait_for_function("window.zsdr.qt_view === '0,0.25'", timeout=5000)
+    assert errors == []
+
+
+def test_a_press_below_the_drag_threshold_does_not_pan(mock_url, open_page):
+    page, errors = open_running(open_page, mock_url)
+    page.evaluate("window.zsdr.set_view(0.25, 0.5)")
+    wait_for_view(page, 0.25, 0.5)
+    box = page.locator("canvas").first.bounding_box()
+    y_px = box["y"] + SPECTRUM_TOP_PX + 50
+    page.mouse.move(box["x"] + plot_x(0.6), y_px)
+    page.mouse.down()
+    page.mouse.move(box["x"] + plot_x(0.6) - CLICK_PX, y_px)
+    page.mouse.up()
+    page.wait_for_timeout(PAN_SETTLE_MS)   # nothing to wait for: the absence of a pan
+    assert qt_view(page) == (0.25, 0.5)
+    assert errors == []
+
+
+def test_a_right_button_drag_pans_too(mock_url, open_page):
+    page, errors = open_running(open_page, mock_url)
+    page.evaluate("window.zsdr.set_view(0.25, 0.5)")
+    wait_for_view(page, 0.25, 0.5)
+    box = page.locator("canvas").first.bounding_box()
+    y_px = box["y"] + SPECTRUM_TOP_PX + 50
+    page.mouse.move(box["x"] + plot_x(0.6), y_px)
+    page.mouse.down(button="right")
+    page.mouse.move(box["x"] + plot_x(0.6) - DRAG_PX, y_px, steps=10)
+    page.mouse.up(button="right")
+    page.wait_for_function("window.zsdr.qt_view !== '0.25,0.5'", timeout=5000)
+    assert qt_view(page)[0] > 0.25 + PAN_MOVED_MIN
     assert errors == []
 
 

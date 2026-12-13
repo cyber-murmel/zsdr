@@ -20,8 +20,8 @@ class FrequencyAxis : public QObject
     Q_PROPERTY(double centerHz MEMBER m_center_hz NOTIFY changed)
     Q_PROPERTY(double rateHz MEMBER m_rate_hz NOTIFY changed)
     Q_PROPERTY(int bins MEMBER m_bins NOTIFY changed)
-    Q_PROPERTY(double viewStart MEMBER m_view_start NOTIFY changed)
-    Q_PROPERTY(double viewEnd MEMBER m_view_end NOTIFY changed)
+    Q_PROPERTY(double viewStart READ viewStart NOTIFY changed)
+    Q_PROPERTY(double viewEnd READ viewEnd NOTIFY changed)
     Q_PROPERTY(double dbMin MEMBER m_db_min NOTIFY changed)
     Q_PROPERTY(double dbMax MEMBER m_db_max NOTIFY changed)
     // Ticks as {fraction, text}: fraction from the left (x) or from the bottom (y) of the plot.

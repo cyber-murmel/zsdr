@@ -123,7 +123,7 @@ double FrequencyAxis::dataFraction(double fraction) const
 
 void FrequencyAxis::applyView(const ViewSpan &view)
 {
-    if (view == ViewSpan{m_view_start, m_view_end})
+    if (!std::isfinite(view.start) || !std::isfinite(view.end) || view == ViewSpan{m_view_start, m_view_end})
         return;
     m_view_start = view.start;
     m_view_end = view.end;
