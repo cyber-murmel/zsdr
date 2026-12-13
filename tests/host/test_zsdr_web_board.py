@@ -41,12 +41,11 @@ from urllib.parse import urlparse
 
 import pytest
 
-from conftest import REPO
-from zsdr_web_cdp import CdpBrowser
-from zsdr_web_dist import build_dist
-
-pytest.importorskip("playwright")
+pytest.importorskip("playwright")   # before the imports below: zsdr_web_cdp needs websockets at import time
 pytest.importorskip("websockets")
+from conftest import REPO  # noqa: E402
+from zsdr_web_cdp import CdpBrowser  # noqa: E402
+from zsdr_web_dist import build_dist  # noqa: E402
 from playwright.sync_api import Error as PlaywrightError  # noqa: E402
 from playwright.sync_api import sync_playwright  # noqa: E402
 from websockets.exceptions import WebSocketException  # noqa: E402
@@ -676,7 +675,15 @@ def probe_rate(rate_sps):
 def dropped_counters(tab):
     """(frames, messages) the page has dropped so far (status bar: dropped frames, dropped messages)."""
     frames = (tab.stats() or {}).get("frames_dropped") or 0
-    return frames, tab.page.evaluate("window.zsdr.batches_dropped")
+    return frames, page_number(tab, "window.zsdr.batches_dropped")
+
+
+def page_number(tab, expression):
+    """A number the page publishes; a page that lost its window.zsdr hooks fails with a message, not a TypeError."""
+    value = tab.page.evaluate(expression)
+    if not isinstance(value, (int, float)):
+        raise RuntimeError(f"{expression} is {value!r}: the page lost its hooks")
+    return value
 
 
 def sample_stream(tab, seconds):
@@ -688,8 +695,8 @@ def sample_stream(tab, seconds):
         rows_before, drops_before = tab.rows(), dropped_counters(tab)
         time.sleep(min(5, max(0.5, end - time.time())))
         drops = dropped_counters(tab)
-        windows.append({"rows_gained": tab.rows() - rows_before, "busy": tab.page.evaluate("window.zsdr.busy"),
-                        "msps": round(tab.page.evaluate("window.zsdr.msps"), 3),
+        windows.append({"rows_gained": tab.rows() - rows_before, "busy": page_number(tab, "window.zsdr.busy"),
+                        "msps": round(page_number(tab, "window.zsdr.msps"), 3),
                         "dropped_frames": drops[0] - drops_before[0], "dropped_batches": drops[1] - drops_before[1]})
     return windows
 
@@ -714,7 +721,8 @@ def test_long_run_at_rate(playwright_session, msps, page_url):
             windows = sample_stream(run_tab, RATE_SECS)
         elapsed_s = time.time() - started_s
         end = run_tab.stream_snapshot()
-    except (OSError, RuntimeError, TimeoutError, WebSocketException) as error:   # the page died, or hangs
+    except (OSError, RuntimeError, TimeoutError, WebSocketException, KeyError, ValueError) as error:
+        # the page died, hangs, or answers with something that is no CDP result
         record(result_name, {"probe_no_browser": probe, "first_rows_s": first_rows_s, "windows": windows,
                              "start": start, "page_error": str(error)[:300],
                              "problems": run_tab.problems[:10] if run_tab else []})
