@@ -371,11 +371,11 @@ static void control(const char *text, size_t len)
 	ring_kick();
 }
 
-static void send_close_replaced(int s, int timeout_ms)
+static void send_close_replaced(int ws_fd, int timeout_ms)
 {
 	static const uint8_t payload[] = {CLOSE_REPLACED >> 8, CLOSE_REPLACED & 0xff, 'r', 'e', 'p', 'l', 'a', 'c', 'e', 'd'};
 
-	(void)websocket_send_msg(s, payload, sizeof(payload), WEBSOCKET_OPCODE_CLOSE, false, true, timeout_ms);
+	(void)websocket_send_msg(ws_fd, payload, sizeof(payload), WEBSOCKET_OPCODE_CLOSE, false, true, timeout_ms);
 }
 
 /*
@@ -387,47 +387,81 @@ static void send_close_replaced(int s, int timeout_ms)
  * here instead of by websocket_unregister() (:1310-1334, which does nothing once real_sock is -1). The 4001 close frame
  * the peer is owed was sent before, with a timeout.
  */
-static void ws_close(int s)
+static void ws_close(int ws_fd)
 {
-	struct websocket_context *w = zvfs_get_fd_obj(s, NULL, 0);
-	int real;
+	struct websocket_context *context = zvfs_get_fd_obj(ws_fd, NULL, 0);
+	int real_fd;
 
-	if (w == NULL) {
+	if (context == NULL) {
 		return;
 	}
-	real = w->real_sock;
-	w->real_sock = -1;
-	(void)zsock_close(s);
-	if (real >= 0) {
-		(void)zsock_close(real);
+	real_fd = context->real_sock;
+	context->real_sock = -1;
+	(void)zsock_close(ws_fd);
+	if (real_fd >= 0) {
+		(void)zsock_close(real_fd);
 	}
 }
 
 /* a socket that never started, or whose teardown hangs: told why, then closed */
-static void close_socket(int s)
+static void close_socket(int ws_fd)
 {
-	if (s == SLOT_NO_SOCKET) {
+	if (ws_fd == SLOT_NO_SOCKET) {
 		return;
 	}
-	send_close_replaced(s, CLOSE_SEND_MS);
-	ws_close(s);
+	send_close_replaced(ws_fd, CLOSE_SEND_MS);
+	ws_close(ws_fd);
+}
+
+/*
+ * The sender may still be inside websocket_send_msg(): sock goes to -1 under the lock it sends under (bounded wait, the
+ * sender holds it for at most SEND_MS), so no later send reaches a reused fd number.
+ */
+static void close_with_sender_in_flight(int ws_fd)
+{
+	const bool locked = k_mutex_lock(&stream_tx_lock, K_MSEC(SEND_MS + 500)) == 0;
+
+	sock = -1;
+	ws_close(ws_fd);
+	if (locked) {
+		k_mutex_unlock(&stream_tx_lock);
+	}
+}
+
+/* the ring's run ends with the setting: the buffers are the sink's until then */
+static void release_run_buffers(bool ringed)
+{
+	int waited_ms = 0;
+	uint8_t index;
+
+	while (atomic_get(&in_run) != 0 && waited_ms < 2000) {
+		k_msleep(10);
+		waited_ms += 10;
+	}
+	if (ringed) {
+		ring_detach();
+	}
+	while (k_msgq_get(&ready_q, &index, K_NO_WAIT) == 0) {
+		recycle(index);
+	}
+	if (atomic_get(&in_run) == 0) {
+		flush();
+	}
 }
 
 /* returns false when the sender does not end: the socket is closed and the slot must not take another client */
-static bool serve_client(int s)
+static bool serve_client(int ws_fd)
 {
-	int waited = 0;
 	bool discard = false;
 	bool sender_gone = false;
 	bool ringed = false;
-	uint8_t idx;
 
-	sock = s;
+	sock = ws_fd;
 	atomic_set(&stop_req, 0);
 	atomic_set(&stream_ctx_req, 1);
 	/* the pool is reset by an attach: not while the producer is inside a run */
-	if (atomic_get(&in_run) == 0 && ring_attach(s) == 0) {
-		sender_gone = true; /* the ring's thread sends */
+	if (atomic_get(&in_run) == 0 && ring_attach(ws_fd) == 0) {
+		sender_gone = true; /* the ring'ws_fd thread sends */
 		ringed = true;
 		LOG_INF("client connected, ring sender");
 	} else {
@@ -441,12 +475,12 @@ static bool serve_client(int s)
 	while (atomic_get(&stop_req) == 0 && !slot_evicted(&slot)) {
 		uint32_t type = 0U;
 		uint64_t remaining = 0U;
-		int n = websocket_recv_msg(s, ws_recv_buf, CTL_MAX, &type, &remaining, RECV_MS);
+		int received_bytes = websocket_recv_msg(ws_fd, ws_recv_buf, CTL_MAX, &type, &remaining, RECV_MS);
 
-		if (n == -EAGAIN) {
+		if (received_bytes == -EAGAIN) {
 			continue;
 		}
-		if (n < 0 || (type & WEBSOCKET_FLAG_CLOSE) != 0U) {
+		if (received_bytes < 0 || (type & WEBSOCKET_FLAG_CLOSE) != 0U) {
 			break;
 		}
 		if (remaining != 0U) {
@@ -460,49 +494,26 @@ static bool serve_client(int s)
 			discard = false;
 			reply(ctl_err(out, sizeof(out), "message too long"), out);
 		} else if ((type & WEBSOCKET_FLAG_TEXT) != 0U) {
-			control((const char *)ws_recv_buf, (size_t)n);
+			control((const char *)ws_recv_buf, (size_t)received_bytes);
 		}
 	}
 	atomic_set(&stop_req, 1);
 	(void)radio_set_on(false);
-	/* the sender's send is bounded by SEND_MS; wait for it, never leave it running into the next connection */
+	/* the sender'ws_fd send is bounded by SEND_MS; wait for it, never leave it running into the next connection */
 	for (int tries = 0; tries < 5 && !sender_gone; tries++) {
 		sender_gone = k_thread_join(&send_thread, K_SECONDS(SEND_MS / 1000 + 2)) == 0;
 	}
 	if (!sender_gone) {
 		LOG_ERR("sender thread does not end: no new client");
-		/*
-		 * The sender may still be inside websocket_send_msg(): sock goes to -1 under the lock it sends under
-		 * (bounded wait, the sender holds it for at most SEND_MS), so no later send reaches a reused fd number.
-		 */
-		const bool locked = k_mutex_lock(&stream_tx_lock, K_MSEC(SEND_MS + 500)) == 0;
-
-		sock = -1;
-		ws_close(s);
-		if (locked) {
-			k_mutex_unlock(&stream_tx_lock);
-		}
+		close_with_sender_in_flight(ws_fd);
 		return false;
 	}
-	/* the ring's run ends with the setting: the buffers are the sink's until then */
-	while (atomic_get(&in_run) != 0 && waited < 2000) {
-		k_msleep(10);
-		waited += 10;
-	}
-	if (ringed) {
-		ring_detach();
-	}
-	while (k_msgq_get(&ready_q, &idx, K_NO_WAIT) == 0) {
-		recycle(idx);
-	}
-	if (atomic_get(&in_run) == 0) {
-		flush();
-	}
+	release_run_buffers(ringed);
 	/* the ring sender is detached and the sender joined: nothing else writes frames to the socket */
 	if (slot_evicted(&slot)) {
-		send_close_replaced(s, CLOSE_SEND_MS);
+		send_close_replaced(ws_fd, CLOSE_SEND_MS);
 	}
-	ws_close(s);
+	ws_close(ws_fd);
 	sock = -1;
 	LOG_INF("client gone, %u nodes dropped for lack of a buffer, %u dropped after packing, %u sends over 20 ms, longest %u ms", drops, stale, slow, slow_max);
 	return true;
@@ -510,12 +521,12 @@ static bool serve_client(int s)
 
 static void conn_entry(void *p1, void *p2, void *p3)
 {
-	int s = POINTER_TO_INT(p1);
+	int ws_fd = POINTER_TO_INT(p1);
 
 	ARG_UNUSED(p2);
 	ARG_UNUSED(p3);
-	while (serve_client(s)) {
-		if (!slot_next(&slot, &s)) {
+	while (serve_client(ws_fd)) {
+		if (!slot_next(&slot, &ws_fd)) {
 			return;
 		}
 	}
@@ -523,11 +534,11 @@ static void conn_entry(void *p1, void *p2, void *p3)
 	close_socket(slot_hang(&slot));
 }
 
-int stream_accept(int s)
+int stream_accept(int ws_fd)
 {
 	int displaced_sock;
 
-	switch (slot_offer(&slot, s, &displaced_sock)) {
+	switch (slot_offer(&slot, ws_fd, &displaced_sock)) {
 	case SLOT_REFUSED:
 		return -EBUSY;
 	case SLOT_PENDED:
@@ -543,7 +554,7 @@ int stream_accept(int s)
 		return -EBUSY;
 	}
 	conn_started = true;
-	k_thread_create(&conn_thread, conn_stack, K_THREAD_STACK_SIZEOF(conn_stack), conn_entry, INT_TO_POINTER(s),
+	k_thread_create(&conn_thread, conn_stack, K_THREAD_STACK_SIZEOF(conn_stack), conn_entry, INT_TO_POINTER(ws_fd),
 			NULL, NULL, K_PRIO_PREEMPT(5), 0, K_NO_WAIT);
 	k_thread_name_set(&conn_thread, "ws_conn");
 	return 0;
