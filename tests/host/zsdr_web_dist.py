@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Build the dist directory of the Qt page for the tests that serve it (make is a no-op when it is current)."""
 import functools
+import os
 import shutil
 import subprocess
 
@@ -18,8 +19,9 @@ def build_dist():
     refreshed, and stale files are never served); fails when make runs and fails."""
     if not shutil.which("make"):
         pytest.skip(f"make is not on PATH, so web/zsdr-qt/dist cannot be refreshed: {HINT}")
-    if not shutil.which("qt-cmake"):
-        pytest.skip(f"qt-cmake is not on PATH, so web/zsdr-qt/dist cannot be refreshed: {HINT}")
+    qt_cmake = os.environ.get("QT_CMAKE", "qt-cmake")   # the variable of web/zsdr-qt/Makefile
+    if not shutil.which(qt_cmake):
+        pytest.skip(f"{qt_cmake} is not on PATH, so web/zsdr-qt/dist cannot be refreshed: {HINT}")
     web = REPO / "web" / "zsdr-qt"
     result = subprocess.run(["make", "-C", str(web), "all"], capture_output=True, text=True)
     if result.returncode != 0:

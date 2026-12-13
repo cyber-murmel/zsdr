@@ -289,15 +289,18 @@ def test_zsdr_qt_cpp_follows_the_style():
     assert not found, "code style violations in the C++ of zsdr-qt:\n" + "\n".join(found)
 
 
-# The shared core of the page (C, JS, Python): 120 columns and the SPDX header.
+# The shared core of the page (C, JS, Python, Nix, Makefile): 120 columns and the SPDX header (// or #).
 CORE_ROOT = "web/zsdr-core"
-CORE_TEXT_SUFFIXES = (".c", ".h", ".js", ".py")
+CORE_TEXT_SUFFIXES = (".c", ".h", ".js", ".py", ".nix")
+CORE_TEXT_NAMES = ("Makefile",)
+CORE_SKIPPED_DIRS = {"build", "dist"}
 
 
 def core_files():
     root = REPO / CORE_ROOT
-    return sorted(p for p in root.rglob("*") if p.is_file() and p.suffix in CORE_TEXT_SUFFIXES
-                  and not QT_SKIPPED_DIRS & set(p.relative_to(root).parts[:-1]))
+    return sorted(p for p in root.rglob("*")
+                  if p.is_file() and (p.suffix in CORE_TEXT_SUFFIXES or p.name in CORE_TEXT_NAMES)
+                  and not CORE_SKIPPED_DIRS & set(p.relative_to(root).parts[:-1]))
 
 
 def test_zsdr_core_sources_exist():
