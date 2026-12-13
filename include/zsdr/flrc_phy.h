@@ -408,6 +408,9 @@ void flrc_phy_fe_detach(struct flrc_phy *rx);
 /** Samples the ring can still take (the caller works when this is low). */
 int32_t flrc_phy_slack(const struct flrc_phy *rx);
 
+/** True while the detector follows a burst (not idle): the caller sorts its cycle counts by it. */
+bool flrc_phy_in_burst(const struct flrc_phy *rx);
+
 /** End of the stream: the samples the ring holds when it is called go through the receiver (not those
  * a producer puts in meanwhile, which a later work or pump takes), then silence long enough to push the
  * last bits out of the filter, then an unfinished frame is counted as aborted. The silence also lowers the power trigger's noise floor to

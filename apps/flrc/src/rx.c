@@ -137,6 +137,7 @@ static struct {
 	uint32_t gaps, lost, lapped, full, fill_max;
 	uint32_t frames, ok, crc_bad, q_drop, seq, ring_ended;
 	uint64_t work_cyc, drain_cyc;
+	uint64_t burst_cyc, burst_samples; /* feeds that began or ended inside a burst */
 	uint64_t samples;
 	uint32_t work_max;
 	int32_t cfo_hz, rssi_cdb;
@@ -286,8 +287,14 @@ static uint32_t feed(void)
 	rx.first = false;
 	rx.fill_max = MAX(rx.fill_max, zsdr_stage_written() - rx.rd.pos); /* the backlog, samples */
 	t_feed = zsdr_ccount();
+	const bool burst_in = flrc_phy_in_burst(&phy);
+
 	flrc_phy_feed(&phy, (const int16_t *)(const void *)words, got);
 	t_done = zsdr_ccount();
+	if (burst_in || flrc_phy_in_burst(&phy)) {
+		rx.burst_cyc += t_done - t_feed;
+		rx.burst_samples += got;
+	}
 	rx.work_cyc += t_done - t_feed;
 	rx.work_max = MAX(rx.work_max, t_done - t_feed);
 	rx.samples += got;
@@ -607,6 +614,8 @@ static int cmd_stop(const struct shell *sh, size_t argc, char **argv)
  *         ring_late_max= ring_stalls= ring_ended= err=
  *  stats: samples= cyc_per_sample_x100= drain_cyc_per_sample_x100= rt_pct_x10= work_max=
  *         cfo_hz= rssi_cdb=
+ *  stats: idle_cyc_per_sample_x100= burst_cyc_per_sample_x100= burst_samples= (feeds that began or
+ *         ended inside a burst count as burst)
  *  stats: ring_idle_pct_x10= (the ring CPU's spare time in the runs that ended: after rx stop)
  */
 static int cmd_stats(const struct shell *sh, size_t argc, char **argv)
@@ -644,6 +653,10 @@ static int cmd_stats(const struct shell *sh, size_t argc, char **argv)
 			"rt_pct_x10=%u work_max=%u cfo_hz=%d rssi_cdb=%d",
 		    U((uint32_t)samples), U((uint32_t)cps_x100), U((uint32_t)dps_x100),
 		    U((uint32_t)rt_x10), U(rx.work_max), (int)rx.cfo_hz, (int)rx.rssi_cdb);
+	shell_print(sh, "stats: idle_cyc_per_sample_x100=%u burst_cyc_per_sample_x100=%u burst_samples=%u",
+		    U(samples > rx.burst_samples ? (uint32_t)((work - rx.burst_cyc) * 100U / (samples - rx.burst_samples)) : 0U),
+		    U(rx.burst_samples != 0U ? (uint32_t)(rx.burst_cyc * 100U / rx.burst_samples) : 0U),
+		    U((uint32_t)rx.burst_samples));
 	shell_print(sh, "stats: ring_idle_pct_x10=%u",
 		    U(ring_tot.elapsed_us == 0U ? 0U : (uint32_t)(ring_tot.idle_cycles * 10U * 100U /
 			(ring_tot.elapsed_us * (sys_clock_hw_cycles_per_sec() / 1000000U)))));

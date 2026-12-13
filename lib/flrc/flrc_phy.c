@@ -1447,6 +1447,11 @@ int32_t flrc_phy_slack(const struct flrc_phy *rx)
 	return rx->ring->iq == NULL ? 0 : (int32_t)(rx->ring->mask + 1U - flrc_phy_fe_avail(rx));
 }
 
+bool flrc_phy_in_burst(const struct flrc_phy *rx)
+{
+	return rx->d2.state != GFSK_D2_IDLE;
+}
+
 void flrc_phy_flush(struct flrc_phy *rx)
 {
 	static const int16_t zero[2U * FLRC_PHY_BLK];
