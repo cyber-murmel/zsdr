@@ -62,8 +62,8 @@ Build and flash
    west flash                    # first install; later: west dfu -s <usb serial>
 
 The shell is a CDC-ACM port on the USB OTG port (``zsdr LoRa``), with MCUboot and DFU as the
-other S3 apps. Zephyr's own ``lora`` shell is left out: its tx-power
-argument would set the drive.
+other S3 apps. On the XIAO, build with ``--sysbuild``: without MCUboot the DRAM image overruns the ring banks.
+Zephyr's own ``lora`` shell is left out: its tx-power argument would set the drive.
 
 Usage
 *****

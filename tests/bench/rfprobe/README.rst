@@ -61,7 +61,8 @@ Build and flash
    west flash -d build/rfprobe-c6
 
    # ESP32-C5 (Waveshare ESP32-C5-Zero): console on USB-Serial-JTAG, with ZSDR_DIAG and
-   # ZSDR_REPLAY (boards/waveshare_esp32c5_zero_hpcore.conf)
+   # ZSDR_REPLAY (boards/waveshare_esp32c5_zero_hpcore.conf). No --sysbuild: MCUboot's reserved SRAM
+   # leaves the image 17264 bytes short, and sysbuild.cmake refuses it
    west build -d build/rfprobe-c5 -b waveshare_esp32c5_zero/esp32c5/hpcore zsdr/tests/bench/rfprobe
    west flash -d build/rfprobe-c5
 
