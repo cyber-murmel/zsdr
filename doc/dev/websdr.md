@@ -20,7 +20,7 @@ The board runs an HTTP server on port 80. It serves the web page (spectrum, wate
 | `usb_disk.c` | `apps/websdr/src` | USB host MSC volume `/USB:`, the `websdr` shell commands |
 | `netsvc.c` | `apps/websdr/src` | the MCUmgr arm gate for file upload |
 | `web/zsdr-web/` | `web/zsdr-web` | the page (`www/`), the C core compiled to wasm (`core/`, built into `dist/` with `make`) |
-| `tools/` | `apps/websdr` | `install_www.py`, `mock_server.py`, `vrt_build.py` |
+| `tools/` | `apps/websdr` | `install_www.py`, `mock_server.py`, `vrt_build.py`, `board_proxy.py` |
 
 `pack.c` and `ctl.c` are pure C without Zephyr, so the unit tests cover them. The packet code comes from `apps/vrt_49_2` (`vrt_pkt.c`, `vrt_cmd.c`).
 
@@ -64,7 +64,9 @@ pytest -q tests/host/test_websdr_mock.py        # contract: files, /info, epoch,
 scripts/run-unit-tests.sh -s tests/unit/websdr_pack   # pack.c and ctl.c on native_sim
 ```
 
-The browser test (`tests/host/test_zsdr_web_browser.py`) runs zsdr-web in headless Chromium against the mock server. It needs Playwright and clang with wasm-ld to build `dist/`, and is skipped without them. Its header holds the working NixOS command. It checks the tone bin, that a burst shorter than a row shows in the max row, the stream counters (no gaps, no dropped frames), tune and rate with the epoch, and the DSP load in the status bar.
+`board_proxy.py` serves `web/zsdr-web/dist` from the PC and forwards `/info` and the `/iq` WebSocket to a real board, so the page runs against hardware without a stick. It needs `aiohttp`: `nix-shell -p python3Packages.aiohttp --run 'python3 apps/websdr/tools/board_proxy.py <board-ip> [--port 8080]'`.
+
+The browser test (`tests/host/test_zsdr_web_browser.py`) runs zsdr-web in headless Chromium against the mock server. It needs Playwright and clang with wasm-ld to build `dist/`, and is skipped without them. Its header holds the working NixOS command. It checks the tone bin, that a burst shorter than a row shows in the max row, the stream counters (no gaps, no dropped frames, books balanced), tune and rate with the epoch (also inside one measured window), `hashchange`, load shedding with an artificially slow worker, and the DSP load in the status bar.
 
 ## Wire protocol
 
