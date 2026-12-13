@@ -1,27 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Owns the WebSocket to /iq and the wasm core. Every binary message is copied into wasm memory and analysed;
-// finished rows go to the main thread as transferables. Nothing is thinned silently: when the worker is more
-// than LAG_DROP_MS behind the board, a message is parsed but not analysed, and its frames are counted as dropped.
+// Owns the wasm core. The rx worker owns the WebSocket and sends batches of binary messages (several board nodes
+// back to back, which the core parses packet after packet) over a port, with text messages and connection events
+// in between in the board's order. Every batch is copied into wasm memory and analysed; finished rows go to the
+// main thread as transferables. Nothing is thinned silently: when the worker is more than LAG_DROP_MS behind the
+// board, a batch is parsed but not analysed, and its frames are counted as dropped.
 import { LagMeter } from "./lag.js";
 
 const LAG_DROP_MS = 150;
-// The board sends a context every second even when stopped (STREAM_CTX_PERIOD_MS), so three seconds of nothing
-// mean a dead link that the socket does not know about yet (power loss, cable, a rebooted board).
-const SILENCE_MS = 3000;
-const LIVENESS_CHECK_MS = 500;
 const STATS_PERIOD_MS = 500;
-const RETRY_MS = 1000;
-const REPLACED_CODE = 4001;
 const STAT_NAMES = ["packets", "bytes", "samples", "gaps", "loss", "parse_errors", "frames_analysed",
   "frames_dropped", "rows", "rows_lost", "samples_gated", "epoch", "freq_hz", "rate_hz", "gain_db", "failed",
   "contexts", "samples_discarded", "stream_time_s"];
 
 let core = null;
 let settings = { fft_size: 1024, window: 1, rows_per_s: 30 };
-let socket = null;
-let url = null;
-let want_open = false;
-let retry_timer = null;
+let rx = { busy: 0, messages: 0, batches: 0, buffered_bytes: 0, open: false };   // the rx worker's last report
 let busy_ms = 0;
 let last_stats_ms = performance.now();
 let last_samples = 0;
@@ -29,7 +22,6 @@ let messages_dropped = 0;
 let messages_oversize = 0;
 const lag = new LagMeter();    // how far behind the board's stream the last message was handled
 let stall_ms = 0;              // test only, see the "stall" command
-let last_heard_ms = performance.now();
 let analysis_delay_ms = 0;     // test only, see the "delay" command
 
 async function load_core(wasm_url) {
@@ -95,6 +87,7 @@ function post_rows(count) {
     [max.buffer, mean.buffer]);
 }
 
+// A batch is one or more messages, each ending on a packet boundary.
 function handle_binary(buffer) {
   if (buffer.byteLength > core.capacity) {
     messages_oversize++;
@@ -138,52 +131,29 @@ function post_stats(now_ms) {
   const elapsed_ms = now_ms - last_stats_ms;
   postMessage({ type: "stats", stats, messages_dropped, messages_oversize,
     lag_ms: lag.lag_ms, busy: Math.min(1, busy_ms / elapsed_ms), msps: (stats.samples - last_samples) / elapsed_ms / 1e3,
-    buffered_bytes: socket ? socket.bufferedAmount : 0, open: !!socket && socket.readyState === WebSocket.OPEN });
+    rx_busy: rx.busy, rx_messages: rx.messages, rx_batches: rx.batches,
+    buffered_bytes: rx.buffered_bytes, open: rx.open });
   busy_ms = 0;
   last_stats_ms = now_ms;
   last_samples = stats.samples;
 }
 
-function handle_closed(replaced) {
-  socket = null;
-  // 4001: a newer client took the stream. Reconnecting would make two tabs evict each other forever.
-  if (replaced) want_open = false;
-  postMessage({ type: "closed", replaced });
-  if (want_open) retry_timer = setTimeout(connect, RETRY_MS);
-}
-
-// A socket that stays "open" while nothing arrives never calls onclose: give it up here.
-function drop_silent_socket() {
-  const dead = socket;
-  dead.onopen = dead.onmessage = dead.onclose = dead.onerror = null;
-  dead.close();
-  handle_closed(false);
-}
-
-function check_liveness(now_ms) {
-  if (socket && now_ms - last_heard_ms > SILENCE_MS) drop_silent_socket();
-}
-
-function connect() {
-  clearTimeout(retry_timer);
-  if (!want_open) return;
-  last_heard_ms = performance.now();
-  socket = new WebSocket(url);
-  socket.binaryType = "arraybuffer";
-  socket.onopen = () => {
-    core.exports.zsdr_reset_stream();
-    restart_lag_measure();
-    messages_dropped = 0;
-    messages_oversize = 0;
-    last_heard_ms = performance.now();
-    postMessage({ type: "open" });
-  };
-  socket.onmessage = (event) => {
-    last_heard_ms = performance.now();
-    if (typeof event.data === "string") handle_text(event.data);
-    else handle_binary(event.data);
-  };
-  socket.onclose = (event) => handle_closed(event.code === REPLACED_CODE);
+// Events and data from the rx worker, in the order the socket produced them.
+function handle_rx_message({ data: message }) {
+  if (core === null) return;   // the page connects only after "ready"
+  switch (message.type) {
+    case "data": handle_binary(message.buffer); break;
+    case "text": handle_text(message.text); break;
+    case "rx_stats": rx = message; break;
+    case "open":
+      core.exports.zsdr_reset_stream();
+      restart_lag_measure();
+      messages_dropped = 0;
+      messages_oversize = 0;
+      postMessage({ type: "open" });
+      break;
+    case "closed": postMessage({ type: "closed", replaced: message.replaced }); break;
+  }
 }
 
 async function handle_init(command) {
@@ -193,10 +163,9 @@ async function handle_init(command) {
     postMessage({ type: "error", text: `core failed to load: ${error.message}` });
     return;
   }
-  url = command.url;
+  command.port.onmessage = handle_rx_message;
   configure_core(command.settings, command.rate_hz);
   setInterval(() => post_stats(performance.now()), STATS_PERIOD_MS);
-  setInterval(() => check_liveness(performance.now()), LIVENESS_CHECK_MS);
   postMessage({ type: "ready", settings });
 }
 
@@ -214,19 +183,6 @@ async function handle_command(command) {
       break;
     case "stall":
       stall_ms = command.stall_ms;
-      break;
-    case "connect":
-      want_open = true;
-      if (!socket) connect();
-      break;
-    case "close":
-      want_open = false;
-      clearTimeout(retry_timer);
-      if (socket) socket.close();
-      break;
-    case "send":
-      // The page rejects ops while it is not connected; one that races a close is rejected by the "closed" message.
-      if (socket && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(command.message));
       break;
   }
 }

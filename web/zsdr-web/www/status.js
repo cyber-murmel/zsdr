@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The status bar: connection, rate, stream health, DSP load and dropped frames.
+// The status bar: connection, rate, stream health, network and DSP load and dropped frames.
 function make_field(label, id) {
   const field = document.createElement("span");
   field.id = id;
@@ -13,7 +13,7 @@ export class StatusBar {
     this.element = element;
     this.fields = {};
     for (const [key, label] of [["connection", "link"], ["rate", "rx"], ["gaps", "gaps"], ["epoch", "epoch"],
-      ["dsp", "DSP"], ["dropped", "dropped"], ["rows_lost", "rows lost"], ["oversize", "oversize"],
+      ["net", "net"], ["dsp", "DSP"], ["dropped", "dropped"], ["rows_lost", "rows lost"], ["oversize", "oversize"],
       ["context", "radio"]]) {
       this.fields[key] = make_field(label, `status-${key}`);
       element.appendChild(this.fields[key]);
@@ -39,6 +39,7 @@ export class StatusBar {
     this.set_field("rate", `${state.msps.toFixed(3)} MS/s`);
     this.set_field("gaps", `${stats.gaps} (loss ${stats.loss})`);
     this.set_field("epoch", String(stats.epoch));
+    this.set_field("net", `${(state.rx_busy * 100).toFixed(0)} %`);
     this.set_field("dsp", `${(state.busy * 100).toFixed(0)} %`);
     this.set_field("dropped", `${stats.frames_dropped} frames, ${state.messages_dropped} msgs`);
     this.set_field("rows_lost", String(stats.rows_lost));

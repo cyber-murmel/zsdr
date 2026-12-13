@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Concatenate the ES modules of www/ into one file per entry point (www/main.js, www/dsp_worker.js).
+"""Concatenate the ES modules of www/ into one file per entry point (www/main.js, www/dsp_worker.js, www/rx_worker.js).
 
 The board's TCP stack has a handful of free connections, and a browser that loads 16 module files
 opens six at once (cold load, reload, a second tab) and gets connection refused. One file per entry

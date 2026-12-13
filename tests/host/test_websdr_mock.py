@@ -217,6 +217,7 @@ def test_install_www(tmp_path, www):
         if f.suffix in (".html", ".js", ".css", ".wasm"):
             assert gzip.decompress((tmp_path / (f.name + ".gz")).read_bytes()) == f.read_bytes()
     assert tmp_path / "dsp_worker.js.gz" in written
+    assert tmp_path / "rx_worker.js.gz" in written
     assert tmp_path / "zsdr_core.wasm.gz" in written
 
 

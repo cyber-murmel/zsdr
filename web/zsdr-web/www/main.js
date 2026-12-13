@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Wires the worker (socket, wasm core), the two GL views, the axes and the controls together.
+// Wires the workers (rx: socket; dsp: wasm core), the two GL views, the axes and the controls together.
 import { fetch_info } from "./info.js";
 import { BoardControl } from "./control.js";
 import { Controls } from "./controls.js";
@@ -19,8 +19,8 @@ const $ = (id) => document.getElementById(id);
 
 // What a browser test can look at; nothing in the page reads it.
 const hook = { ready: false, stats: null, info: null, bins: 0, batches: 0, rows: 0, last_max: null,
-  last_mean: null, row_listeners: [], messages_dropped: 0, busy: 0, msps: 0,
-  // Test only: the worker busy-waits this long for every message it analyses (not for one it drops).
+  last_mean: null, row_listeners: [], messages_dropped: 0, busy: 0, rx_busy: 0, rx_messages: 0, rx_batches: 0, msps: 0,
+  // Test only: the worker busy-waits this long for every batch of messages it analyses (not for one it drops).
   set_analysis_delay_ms: (delay_ms) => worker.postMessage({ cmd: "delay", delay_ms }),
   // Test only: the worker is busy for this long before it handles the next message, like a stalled browser.
   stall_worker_ms: (stall_ms) => worker.postMessage({ cmd: "stall", stall_ms }), lag_ms: 0 };
@@ -28,7 +28,8 @@ window.zsdr = hook;
 
 const status_bar = new StatusBar($("status"));
 const worker = new Worker("dsp_worker.js", { type: "module" });
-const control = new BoardControl((message) => worker.postMessage({ cmd: "send", message }),
+const rx_worker = new Worker("rx_worker.js", { type: "module" });
+const control = new BoardControl((message) => rx_worker.postMessage({ cmd: "send", message }),
   () => connection === "open");
 let controls = null;
 let waterfall = null;
@@ -109,9 +110,12 @@ function handle_stats(message) {
   hook.messages_dropped = message.messages_dropped;
   hook.messages_oversize = message.messages_oversize;
   hook.busy = message.busy;
+  hook.rx_busy = message.rx_busy;
+  hook.rx_messages = message.rx_messages;
+  hook.rx_batches = message.rx_batches;
   hook.lag_ms = message.lag_ms;
   hook.msps = message.msps;
-  status_bar.update({ stats, connection, msps: message.msps, busy: message.busy,
+  status_bar.update({ stats, connection, msps: message.msps, busy: message.busy, rx_busy: message.rx_busy,
     messages_dropped: message.messages_dropped, messages_oversize: message.messages_oversize });
   if (stats.contexts === 0 || stats.epoch === last_epoch) return;
   last_epoch = stats.epoch;
@@ -126,7 +130,7 @@ function handle_worker_message({ data: message }) {
     case "ready":
       hook.ready = true;
       apply_display_views(message.settings);
-      worker.postMessage({ cmd: "connect" });
+      rx_worker.postMessage({ cmd: "connect" });
       break;
     case "configured": apply_display_views(message.settings); break;
     case "rows": handle_rows(message); break;
@@ -197,7 +201,7 @@ function build_controls() {
     on_auto_db: auto_db_range,
     on_pause: (paused) => { waterfall.paused = paused; spectrum.paused = paused; },
     on_bands: (group, enabled) => { bands.set_group_enabled(group, enabled); refresh_axes(); },
-    on_reconnect: () => worker.postMessage({ cmd: "connect" }),
+    on_reconnect: () => rx_worker.postMessage({ cmd: "connect" }),
   });
 }
 
@@ -219,7 +223,9 @@ async function start() {
   build_views();
   build_controls();
   worker.onmessage = handle_worker_message;
+  rx_worker.onmessage = handle_worker_message;   // only errors
   worker.onerror = (event) => status_bar.show_message(`worker: ${event.message}`);
+  rx_worker.onerror = (event) => status_bar.show_message(`rx worker: ${event.message}`);
   const info = await fetch_info_until_answered();
   status_bar.show_message("");
   hook.info = info;
@@ -232,8 +238,11 @@ async function start() {
   apply_display_views(controls.display_settings());
   refresh_axes();
   const scheme = location.protocol === "https:" ? "wss:" : "ws:";
-  worker.postMessage({ cmd: "init", wasm_url: "zsdr_core.wasm", url: `${scheme}//${location.host}/iq`,
-    settings: controls.display_settings(), rate_hz: controls.rate_hz() });
+  // The socket's data goes from the rx worker to the dsp worker over this channel, not through this thread.
+  const channel = new MessageChannel();
+  rx_worker.postMessage({ cmd: "init", url: `${scheme}//${location.host}/iq`, port: channel.port1 }, [channel.port1]);
+  worker.postMessage({ cmd: "init", wasm_url: "zsdr_core.wasm", port: channel.port2,
+    settings: controls.display_settings(), rate_hz: controls.rate_hz() }, [channel.port2]);
   window.addEventListener("hashchange", () => controls.reload_from_hash());
   requestAnimationFrame(draw_frame);
 }

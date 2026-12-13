@@ -327,3 +327,15 @@ def test_a_refused_tune_does_not_keep_the_stream_from_starting(mock_factory, ope
     page.wait_for_function("window.zsdr.stats.frames_analysed > 0", timeout=15000)
     assert_analysis_advances(page)
     assert not page.errors, page.errors
+
+
+def test_many_small_messages_arrive_as_batches_without_a_gap(mock_factory, open_page):
+    mock = mock_factory("--pkts-per-msg", "1", "--pkt-bytes", "400")   # about 3k messages/s: several per batch
+    page = open_page(mock)
+    wait_for_stream(page)
+    time.sleep(SETTLE_S)
+    s = stats(page)
+    messages, batches = page.evaluate("[window.zsdr.rx_messages, window.zsdr.rx_batches]")
+    assert batches > 0 and messages > 1.5 * batches, (messages, batches)
+    assert s["gaps"] == 0 and s["loss"] == 0 and s["parse_errors"] == 0 and s["frames_dropped"] == 0, s
+    assert not page.errors, page.errors

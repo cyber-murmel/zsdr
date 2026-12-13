@@ -186,7 +186,7 @@ def test_status_bar_shows_oversize_and_rows_lost(page):
 
 def test_a_slow_worker_sheds_frames_and_the_stream_keeps_flowing(page):
     # last test: the page is module scoped and the delay slows every following analysis
-    page.evaluate("window.zsdr.set_analysis_delay_ms(2)")
+    page.evaluate("window.zsdr.set_analysis_delay_ms(10)")   # per batch of about 2 ms of stream
     before = stats(page)
     time.sleep(4)
     after = stats(page)
