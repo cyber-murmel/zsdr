@@ -61,6 +61,7 @@ static struct flrc_phy_cfg cfg_of_frame(const struct frame_vec *v)
 	cfg.whiten = v->whiten;
 	cfg.pre_bits = v->pre;
 	cfg.length = v->len;
+	cfg.cr = (enum flrc_phy_cr)v->cr;
 	return cfg;
 }
 
@@ -125,9 +126,11 @@ ZTEST(flrc_phy, test_cfg_check)
 	flrc_phy_cfg_default(&cfg, FLRC_PHY_MODE_FLRC, 1300000U);
 	zassert_equal(flrc_phy_cfg_check(&cfg), 0);
 	cfg.cr = FLRC_PHY_CR_3_4;
-	zassert_equal(flrc_phy_cfg_check(&cfg), -ENOTSUP);
+	zassert_equal(flrc_phy_cfg_check(&cfg), 0);
 	cfg.cr = FLRC_PHY_CR_1_2;
-	zassert_equal(flrc_phy_cfg_check(&cfg), -ENOTSUP);
+	zassert_equal(flrc_phy_cfg_check(&cfg), 0);
+	cfg.cr = (enum flrc_phy_cr)3;
+	zassert_equal(flrc_phy_cfg_check(&cfg), -EINVAL);
 	cfg.cr = FLRC_PHY_CR_1;
 	cfg.crc = 4;
 	zassert_equal(flrc_phy_cfg_check(&cfg), -EINVAL);

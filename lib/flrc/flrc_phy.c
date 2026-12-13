@@ -6,6 +6,7 @@
  * machine (header, payload, CRC, whitening, MSK precoding) and the per frame report.
  */
 
+#include <zsdr/flrc_fec.h>
 #include <zsdr/flrc_phy.h>
 #include <zsdr/flrc_prof.h>
 
@@ -143,8 +144,8 @@ int flrc_phy_cfg_check(const struct flrc_phy_cfg *cfg)
 	if (cfg->mode > FLRC_PHY_MODE_GFSK) {
 		return -EINVAL;
 	}
-	if (is_flrc(cfg) && cfg->cr != FLRC_PHY_CR_1) {
-		return cfg->cr <= FLRC_PHY_CR_1_2 ? -ENOTSUP : -EINVAL;
+	if (is_flrc(cfg) && cfg->cr > FLRC_PHY_CR_1_2) {
+		return -EINVAL;
 	}
 	if (cfg->rate_hz < GFSK_D2_RATE_MIN || cfg->rate_hz > GFSK_D2_RATE_MAX || cfg->fs_hz < 2U * cfg->rate_hz ||
 	    cfg->fs_hz > 21U * cfg->rate_hz) {
@@ -233,6 +234,34 @@ static void put_bits(struct bitbuf *b, uint32_t value, unsigned int count)
 	}
 }
 
+/*
+ * Code the frame body bits[start .. end) (header, payload, CRC) in place, as the SX1280 does.
+ * Measured: when the CRC is on and its first bit is 1, the first coded bit (g1) of that input is
+ * inverted, as if the newest input did not reach g1 (the radio sends it cleanly, see
+ * doc/apps/flrc-internals.md). Seen with the CRC 16, never checked for the longer CRCs.
+ */
+static int code_body(const struct flrc_phy_cfg *cfg, uint8_t *bits, size_t cap, size_t start,
+		     size_t end, unsigned int crc_width)
+{
+	enum flrc_fec_rate rate = cfg->cr == FLRC_PHY_CR_3_4 ? FLRC_FEC_3_4 : FLRC_FEC_1_2;
+	size_t n_info = end - start;
+	size_t crc_at = n_info - crc_width;
+	uint8_t crc_msb = crc_width != 0U ? bits[start + crc_at] : 0U;
+	size_t n = flrc_fec_encode(bits + start, n_info, cap - start, rate);
+
+	if (n == 0U) {
+		return -E2BIG;
+	}
+	if (crc_msb != 0U) {
+		long pos = flrc_fec_pos(2U * crc_at, rate);
+
+		if (pos >= 0) {
+			bits[start + (size_t)pos] ^= 1U;
+		}
+	}
+	return (int)(start + n);
+}
+
 int flrc_phy_data_bits(const struct flrc_phy_cfg *cfg, const uint8_t *payload, size_t len,
 		       uint8_t *bits, size_t cap)
 {
@@ -308,6 +337,9 @@ int flrc_phy_data_bits(const struct flrc_phy_cfg *cfg, const uint8_t *payload, s
 	}
 	if (out.full) {
 		return -E2BIG;
+	}
+	if (is_flrc(cfg) && cfg->cr != FLRC_PHY_CR_1) {
+		return code_body(cfg, bits, cap, body_start, out.n, width);
 	}
 	if (cfg->whiten && !is_flrc(cfg)) {
 		for (size_t k = body_start; k < out.n; k++) {
@@ -586,6 +618,9 @@ int flrc_phy_mem_split(const struct flrc_phy_cfg *cfg, size_t *hot, size_t *ring
 {
 	if (flrc_phy_cfg_check(cfg) != 0) {
 		return -EINVAL;
+	}
+	if (is_flrc(cfg) && cfg->cr != FLRC_PHY_CR_1) {
+		return -ENOTSUP; /* the receiver decodes the coding rates 1/2 and 3/4 not yet */
 	}
 	*hot = sym_bytes() + ALIGN_PAD;
 	*ring = (size_t)ring_cap_of(cfg) * 2U * sizeof(int16_t) + ALIGN_PAD;

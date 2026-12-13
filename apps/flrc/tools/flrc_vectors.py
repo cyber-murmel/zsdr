@@ -26,6 +26,13 @@ FLRC_FRAMES = [
     dict(pre=8, sync="8c432e8c", header="var", crc=2, payload="000102030405060708090a0b0c0d0e0f1011"),
     dict(pre=32, sync="0f0f0f0f", header="fixed", crc=3, payload="003502030405"),
     dict(pre=16, sync="12345678", header="var", crc=3, payload=bytes(range(100)).hex()),
+    # coded: 1/2 and 3/4, with and without the radio's CRC quirk (first CRC bit 1), fixed and var, no CRC
+    dict(pre=16, sync="8c432e8c", header="fixed", crc=0, cr="1/2", payload="005b02030405"),
+    dict(pre=16, sync="8c432e8c", header="fixed", crc=1, cr="1/2", payload="00f002030405"),
+    dict(pre=16, sync="8c432e8c", header="var", crc=1, cr="3/4", payload="00f102030405"),
+    dict(pre=16, sync="8c432e8c", header="fixed", crc=1, cr="3/4", payload="00f202030405"),
+    dict(pre=8, sync="8c432e8c", header="var", crc=2, cr="3/4", payload=bytes(range(7, 60)).hex()),
+    dict(pre=24, sync="8c432e8c", header="fixed", crc=3, cr="1/2", payload=bytes(range(127)).hex()),
 ]
 GFSK_FRAMES = [
     dict(pre=16, sync="2dd42dd4", header="fixed", crc=0, whiten=False, payload="00c702030405"),
@@ -82,7 +89,7 @@ def vectors_header():
     for alt, inv in ((1, 0), (0, 0), (0, 1), (1, 1)):
         out.append(arr("prec_f_%d%d" % (alt, inv), list(R.msk_precode(d, alt, inv))))
     # whole frames
-    out.append("struct frame_vec {\n\tuint8_t mode, pre, sync_len, sync[5], header, crc, whiten, len;\n"
+    out.append("struct frame_vec {\n\tuint8_t mode, pre, sync_len, sync[5], header, crc, whiten, len, cr;\n"
                "\tuint16_t pay_off, nbits, bits_off, air_off;\n};\n\n")
     pay, bits, air, rows = [], [], [], []
     for mode, frames in ((0, FLRC_FRAMES), (1, GFSK_FRAMES)):
@@ -90,15 +97,16 @@ def vectors_header():
             p = bytes.fromhex(fr["payload"])
             sy = bytes.fromhex(fr["sync"])
             if mode == 0:
-                db = R.flrc_frame_bits(p, fr["pre"], int.from_bytes(sy, "big"), fr["header"], fr["crc"])
+                db = R.flrc_frame_bits(p, fr["pre"], int.from_bytes(sy, "big"), fr["header"], fr["crc"],
+                                       fr.get("cr", "1"))
                 ab = R.msk_precode(db)
             else:
                 db = R.gfsk_frame_bits(p, fr["pre"], sy, fr["header"], fr["crc"], fr["whiten"])
                 ab = db
-            rows.append("\t{%d, %d, %d, {%s}, %d, %d, %d, %d, %d, %d, %d, %d},\n" % (
+            rows.append("\t{%d, %d, %d, {%s}, %d, %d, %d, %d, %d, %d, %d, %d, %d},\n" % (
                 mode, fr["pre"], len(sy), ", ".join("0x%02x" % b for b in sy.ljust(5, b"\0")),
                 fr["header"] == "var", fr["crc"], fr.get("whiten", False), len(p),
-                len(pay), len(db), len(bits), len(air)))
+                {"1": 0, "3/4": 1, "1/2": 2}[fr.get("cr", "1")], len(pay), len(db), len(bits), len(air)))
             pay += list(p)
             bits += list(db)
             air += list(ab)

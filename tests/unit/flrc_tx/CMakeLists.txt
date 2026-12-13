@@ -15,7 +15,7 @@ set(GFSK_LIB ${CMAKE_CURRENT_LIST_DIR}/../../../lib/gfsk)
 set(FLRC_LIB ${CMAKE_CURRENT_LIST_DIR}/../../../lib/flrc)
 set(GFSK_D2_SRC ${GFSK_LIB}/gfsk_demod.c ${GFSK_LIB}/gfsk_rate.c)
 
-target_sources(app PRIVATE src/main.c ${FLRC_LIB}/flrc_tx.c ${FLRC_LIB}/flrc_phy.c ${GFSK_D2_SRC}
+target_sources(app PRIVATE src/main.c ${FLRC_LIB}/flrc_tx.c ${FLRC_LIB}/flrc_phy.c ${FLRC_LIB}/flrc_fec.c ${GFSK_D2_SRC}
   ${GFSK_LIB}/gfsk_d2.c ${GFSK_LIB}/gfsk_sync.c ${GFSK_LIB}/gfsk_modx.c)
 target_include_directories(app PRIVATE
   ${CMAKE_CURRENT_LIST_DIR}/../../../include ${CMAKE_CURRENT_LIST_DIR}/../../../lib/app_common/include

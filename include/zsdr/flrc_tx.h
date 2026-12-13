@@ -27,8 +27,9 @@
 extern "C" {
 #endif
 
-/** Most bits of a frame: GFSK, 32 preamble, 5 sync bytes, 9 header, 255 payload, 2 CRC bytes. */
-#define FLRC_TX_MAX_BITS 2144U
+/** Most bits of a frame: FLRC at coding rate 1/2, 32 AGC bits, 21 preamble, 32 sync, then 2 (16 header,
+ * 127 payload bytes, 4 CRC bytes, 6 tail) bits (the GFSK frame of 255 bytes has 2144). */
+#define FLRC_TX_MAX_BITS 2240U
 
 /** Transmit BT in Q8 (the modulator's Gaussian filter, not the receiver's bt_q8). */
 #define FLRC_TX_BT_OFF 0U
@@ -68,8 +69,7 @@ struct flrc_tx {
 /**
  * Encode a frame and plan its samples.
  * @return the number of samples of the frame, or a negative errno (-EINVAL for a configuration
- *         or payload length the framers or the modulator refuse, -ENOTSUP for FLRC coding rates
- *         1/2 and 3/4, -E2BIG)
+ *         or payload length the framers or the modulator refuse, -E2BIG)
  */
 int flrc_tx_init(struct flrc_tx *tx, const struct flrc_tx_cfg *cfg, const uint8_t *payload, size_t len);
 

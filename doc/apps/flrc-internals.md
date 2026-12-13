@@ -58,7 +58,7 @@ Measured at 260 kb/s and -18 dBm: the SX1280 sent all-zero, single-bit and rando
 - The code is the constraint length 7 convolutional code with g1 = 133 and g2 = 171 octal (output order g1, g2). A single set bit shows as ten set coded bits within a span of 14. No scrambling and no interleaver: the all-zero payload gives all-zero coded bits (apart from a header and CRC).
 - Six zero tail bits follow the last data bit (CRC or payload): the coded length is 2 (n + 6) bits at 1/2, checked by the last payload bit, whose full 14 bit span ends at coded bit 2 (n + 6) - 1.
 - Coding rate 3/4 punctures the 1/2 output of every three input bits (g1 g2 g1 g2 g1 g2) with the keep pattern 1 1 1 0 0 1: g2 of the second and g1 of the third input are dropped. The tail is coded and punctured the same way, so 4 (n + 6) / 3 bits (rounded up) are sent.
-- With a CRC, the hard bit of the first coded pair of the CRC reads 0 where the model has 1 (when the CRC MSB is 1) in every frame except 3/4 with a variable header. It is one isolated hard bit error that a Viterbi decoder absorbs. Whether the SX1280 sends it or the S3 hard demodulator misreads it is open: a transmitter test with the SX1280 receiving settles it.
+- With a CRC and a first CRC bit of 1, the first coded bit (g1) of the first CRC input is inverted against the pure code, as if the newest input did not reach g1. Frames at both rates, fixed and variable header, 6, 7 and 12 bytes show it. The radio really sends it: an I/Q capture of two such frames at 260 kb/s (coding rate 1/2) has a clean full-swing discriminator magnitude around that bit (56 and 60 kHz against a median of 53 kHz and neighbours from 41 to 66 kHz), so it is no demodulator artifact. The encoders (`flrc_frame_bits`, `flrc_phy_data_bits`) reproduce it before the puncturing, and a Viterbi decoder absorbs it as one isolated bit error. The one recorded 3/4 variable header frame with that bit set shows no flip; the puncture phase of the first CRC input (t0 mod 3 = 1, g1 kept) does not explain it, so it stays an unexplained single observation.
 
 ### MSK precoding
 
@@ -123,7 +123,7 @@ Measured on air with `flrc_cap.py txper` (the S3 sends at -18 dBm gain step 0, t
 
 ## Open items
 
-- Coding rates 1/2 and 3/4: the first hard bit of the CRC (see below) and CRC24/CRC32 with coding are not explained or measured; frames at other lengths than 6, 7 and 12 bytes are not recorded.
+- Coding rates 1/2 and 3/4: the missing flip in the one 3/4 variable header frame, and CRC24/CRC32 with coding, are not explained or measured; frames at other lengths than 6, 7 and 12 bytes are not recorded.
 - CRC coverage with the sync word off: the reference covers header and payload only, unmeasured.
 - The programmable CRC polynomial and seed (registers 09C6 to 09C9) and what they do to the CRC in each mode.
 - Whether the GFSK whitening seed depends on anything (it is the fixed value above in every capture so far).

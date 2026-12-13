@@ -13,8 +13,9 @@
  * payload MSB first and a CRC of 2, 3 or 4 bytes (polynomials 0x755B, 0x5D6DCB, 0xF4ACFB13, init
  * all ones, MSB first, over sync word, header and payload). The bits go through the MSK
  * precoding (f_k = d_k ^ d_(k-1) ^ ((k + 1) & 1)), so the receiver searches the sync word in the
- * precoded stream and undoes the precoding after it. Coding rates 1/2 and 3/4 (convolutional code)
- * are not measured: flrc_phy_mem_size() returns 0 and flrc_phy_init() -ENOTSUP for them.
+ * precoded stream and undoes the precoding after it. Coding rates 1/2 and 3/4 send header, payload and
+ * CRC through the convolutional code of flrc_fec.h (transmit side: flrc_phy_data_bits()); the
+ * receiver does not decode them yet: flrc_phy_mem_size() returns 0 and flrc_phy_init() -ENOTSUP.
  *
  * GFSK: preamble 0101..., a sync word of 1 to 5 bytes (up to 3 slots), an optional 9 bit header (8
  * bit length and a zero bit), the payload MSB first, a CRC of 1 or 2 bytes (0x07, 0x1021, init all
@@ -60,7 +61,7 @@ enum flrc_phy_mode {
 	FLRC_PHY_MODE_GFSK = 1,
 };
 
-/** FLRC coding rate: only 1 is implemented. */
+/** FLRC coding rate: 1/2 and 3/4 are transmit only so far. */
 enum flrc_phy_cr {
 	FLRC_PHY_CR_1 = 0,
 	FLRC_PHY_CR_3_4 = 1,
@@ -304,8 +305,7 @@ unsigned int flrc_phy_whiten_next(uint8_t *state);
  * phase (the measured one is 1), @p inv inverts the data first (0). The inverse needs the same. */
 void flrc_phy_msk_precode(const uint8_t *d, size_t n, uint8_t *f, unsigned int alt, unsigned int inv);
 
-/** Check @p cfg and set @p cfg's defaults aside: 0 or a negative errno (-ENOTSUP for FLRC coding
- * rates 1/2 and 3/4, -EINVAL for the rest). */
+/** Check @p cfg and set @p cfg's defaults aside: 0 or a negative errno (-EINVAL). */
 int flrc_phy_cfg_check(const struct flrc_phy_cfg *cfg);
 
 /** A configuration with the usual sync word (FLRC 8c432e8c, GFSK 2dd42dd4), 4 MS/s, tolerance 3, a

@@ -141,6 +141,14 @@ def fec_encode(info, cr="1/2", tail: bool = True) -> np.ndarray:
     return np.array([x for i, x in enumerate(out) if mask[i % len(mask)]], np.uint8)
 
 
+def _coded_pos(m: int, cr) -> int:
+    """Index in the coded bits of mother code bit m (g1 of input m // 2 for even m), -1 when punctured."""
+    mask = FEC_PUNCT[str(cr)]
+    if not mask[m % len(mask)]:
+        return -1
+    return sum(mask) * (m // len(mask)) + sum(mask[: m % len(mask)])
+
+
 def fec_decode(coded, n_info: int, cr="1/2") -> np.ndarray:
     """Hard decision Viterbi decoder for fec_encode (n_info data bits plus the tail); punctured
     positions count as erasures. Returns the n_info data bits."""
@@ -208,7 +216,14 @@ def flrc_frame_bits(payload: bytes, agc_pre: int = 16, sync: Optional[int] = FLR
         w, p = FLRC_CRC[crc]
         info.append(int_bits(crc_bytes(covered, w, p), w))
     info = np.concatenate(info)
-    parts.append(fec_encode(info, cr) if str(cr) in FEC_PUNCT else info)
+    if str(cr) not in FEC_PUNCT:
+        parts.append(info)
+    else:
+        coded = fec_encode(info, cr)
+        t0 = len(info) - FLRC_CRC[crc][0] if crc else None
+        if crc and info[t0] and _coded_pos(2 * t0, cr) >= 0:
+            coded[_coded_pos(2 * t0, cr)] ^= 1    # the radio's quirk, see flrc-internals.md
+        parts.append(coded)
     return np.concatenate(parts)
 
 

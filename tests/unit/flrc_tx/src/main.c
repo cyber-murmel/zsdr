@@ -79,8 +79,8 @@ ZTEST(flrc_tx, test_refuses)
 	c.out_hz = c.phy.rate_hz; /* below twice the bit rate */
 	zassert_equal(flrc_tx_init(&tx, &c, &tx_pay[v->pay_off], v->len), -EINVAL);
 	c = cfg_of(v);
-	c.phy.cr = FLRC_PHY_CR_3_4;
-	zassert_equal(flrc_tx_init(&tx, &c, &tx_pay[v->pay_off], v->len), -ENOTSUP);
+	c.phy.cr = (enum flrc_phy_cr)3;
+	zassert_equal(flrc_tx_init(&tx, &c, &tx_pay[v->pay_off], v->len), -EINVAL);
 	c = cfg_of(v);
 	c.bt_q8 = 64; /* BT 0.25 */
 	zassert_equal(flrc_tx_init(&tx, &c, &tx_pay[v->pay_off], v->len), -EINVAL);

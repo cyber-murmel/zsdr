@@ -284,14 +284,15 @@ def recorded_bits(rec):
 
 
 def test_fec_recordings_match_encoder():
-    # Votes of three SX1280 receptions each (the S3 demod at CR 1 after the sync). Only without a
-    # CRC are all bits equal; with a CRC the hard bit of the first CRC coded pair reads 0 where the
-    # model has 1 (CRC MSB set; cause open, a Viterbi decoder absorbs it).
+    # Votes of three SX1280 receptions each (the S3 demod at CR 1 after the sync). All bits equal, with
+    # the radio's quirk modelled in flrc_frame_bits (g1 of the first CRC input flipped when it is 1).
+    # The one 3/4 var frame with that bit set shows no flip: an unexplained exception (one frame).
     for rec in coded_recordings():
         p = bytes.fromhex(rec["payload"])
         model = R.flrc_frame_bits(p, header=rec["hdr"], crc=rec["crc"], cr=rec["cr"])[16 + 21 + 32:]
         diff = np.flatnonzero(model != recorded_bits(rec))
-        assert len(diff) == 0 if not rec["crc"] else len(diff) <= 1, rec
+        exempt = rec["crc"] and rec["cr"] == "3/4" and rec["hdr"] == "var"
+        assert len(diff) == 0 or (exempt and len(diff) == 1), rec
 
 
 def test_fec_decode_recordings():
