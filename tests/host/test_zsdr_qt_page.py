@@ -557,6 +557,22 @@ def test_a_lost_webgl_context_is_rebuilt(mock_url, open_page):
     assert not errors, errors
 
 
+def test_a_context_epoch_seen_while_closed_is_forgotten_at_the_next_open(dist, open_page):
+    """The worker keeps posting the stats of the old connection while the socket is closed. A board that comes
+    back with the same epoch number must still get its context shown: the axis follows it, the hold restarts."""
+    with mock_board(dist) as url:
+        page, _ = open_page(url)
+        wait_for_stream(page)
+    page.wait_for_function("window.zsdr.qt_status_fields.split('|')[0].includes('closed')", timeout=10000)
+    stale = page.evaluate("window.zsdr.stats")   # what the worker goes on posting: the old connection's context
+    assert stale["contexts"] > 0
+    page.evaluate("window.zsdr.qt_worker_message({ type: 'open' })")
+    fresh = {**stale, "freq_hz": stale["freq_hz"] + 40e6}   # the same epoch number, another frequency
+    page.evaluate("(stats) => window.zsdr.qt_worker_message({ type: 'stats', stats })", fresh)
+    shown_mhz = fresh["freq_hz"] / 1e6
+    page.wait_for_function(f"window.zsdr.qt_x_ticks.startsWith('{int(shown_mhz) - 1}.')", timeout=10000)   # the axis
+
+
 def test_fft_size_change_still_draws_the_tone(mock_url, open_page):
     page, errors = open_page(mock_url)
     wait_for_stream(page)

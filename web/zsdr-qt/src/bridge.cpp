@@ -606,6 +606,9 @@ void Bridge::onOpen()
     setStatus("");   // as main.js: an open socket clears the message of the last error
     m_board.setOpen(true);
     resetPerfWarning();
+    // The worker keeps posting the stats of the old connection while the socket is closed: only an open forgets
+    // their epoch, the new connection's first context is shown even when it carries the same number.
+    m_last_epoch = -1;
     emit opened();
     m_controls.connectionOpened();
 }
@@ -614,7 +617,6 @@ void Bridge::onClosed(bool replaced)
 {
     m_board.setOpen(false);
     resetPerfWarning();
-    m_last_epoch = -1;
     setConnection(replaced ? "replaced by another client" : "closed, retrying");
     m_controls.connectionClosed(replaced);
     emit closed(replaced);

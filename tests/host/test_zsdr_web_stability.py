@@ -319,7 +319,6 @@ def check_the_qt_page_restarts_on_a_restored_context(page):
     page.wait_for_function("window.zsdr && window.zsdr.qt_drawn_rows > 50", timeout=LOAD_TIMEOUT_MS)
     assert not page.evaluate(f"({QT_GL})().isContextLost()")
     assert page.evaluate("window.zsdr.rows") > 0
-    page.wait_for_timeout(300)   # a frame after the last row
     assert_the_waterfall_shows_the_tone(page)
 
 

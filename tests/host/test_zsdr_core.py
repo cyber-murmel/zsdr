@@ -296,6 +296,8 @@ def test_a_new_connection_reports_no_context_until_its_own_arrives(lib):
     assert core.stat("contexts") == 1
     lib.zsdr_reset_stream()
     assert core.stat("contexts") == 0                 # a stale reading must not look like a fresh context
+    assert core.stat("epoch") == 1                    # what the radio last said stays: the next context repeats it
+    assert core.stat("freq_hz") == FREQ_HZ
     core.send(core.context(epoch=1, rate=256_000))
     assert core.stat("contexts") == 1
 
