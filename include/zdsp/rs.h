@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * Resampler (module rs): the input resampler's multiply-accumulate on planar I and Q, the tap table, and
- * the run of outputs from the mirrored history. Kernel: lib/dsp/rs/rs_s3pie.S (S3 vector unit), C model: rs.c.
+ * the run of outputs from the mirrored history. Kernels: lib/dsp/rs/rs_s3pie.S (S3) and rs_p4pie.S (P4 vector unit), C model: rs.c.
  */
 
 #ifndef ZDSP_RS_H_
@@ -46,7 +46,12 @@ static inline void zdsp_rs_taps_init(int16_t *taps, double samples_per_chip, uin
 	}
 }
 
-/* One output: oi, oq = the 8 nvec taps h on the planes xi, xq (the taps zero padded to a vector, h 16 byte aligned). */
+/*
+ * One output: oi, oq = the 8 nvec taps h on the planes xi, xq (the taps zero padded to a vector, h 16 byte
+ * aligned). nvec 0 to ZDSP_RS_NVEC_MAX (0 gives 0): the kernels sum in a 40 bit accumulator (S3 ACCX, P4
+ * XACC), which holds 8 nvec products of 2^30 up to nvec 63. This holds for zdsp_rs_run's nvec too.
+ */
+#define ZDSP_RS_NVEC_MAX 63U
 void zdsp_rs_vec(const int16_t *xi, const int16_t *xq, const int16_t *h, uint32_t nvec, int16_t *oi,
 		 int16_t *oq);
 /* The input history's size in samples (the planes are mirrored: 2 ZDSP_RS_HBUF each; zdsp_rs_run

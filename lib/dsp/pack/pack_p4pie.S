@@ -19,20 +19,11 @@
 	.global	zdsp_pack_planes_shr6
 	.type	zdsp_pack_planes_shr6, @function
 
-/* a0 di, a1 dq, a2 i, a3 q, a4 n; a5 blocks, t3 constants pointer, t4 SAR, t0 .. t2 tail */
-zdsp_pack_planes_shr6:
-	srli	a5, a4, 4
-	beqz	a5, .Ltail
-	addi	sp, sp, -16
-	li	t4, 0x007f0001
-	sw	t4, 0(sp)
-	mv	t3, sp
-	esp.vldbc.16.ip	q6, t3, 2		/* 1 in every lane */
-	esp.vldbc.16.ip	q7, t3, 0		/* 127 */
-	addi	sp, sp, 16
-	li	t4, 6
-	esp.movx.w.sar	t4
-	esp.lp.setup	0, a5, .Lbody_end
+/*
+ * One block of 16 samples with the loop end label before its last instruction. A hardware loop of count 1
+ * is never used (it makes the next loop run once, see doc/dev/_chips/02-p4.md): one block runs straight.
+ */
+	.macro	PACK_BODY end
 	esp.vld.128.ip	q0, a2, 16
 	esp.vld.128.ip	q1, a2, 16
 	esp.vld.128.ip	q2, a3, 16
@@ -48,8 +39,31 @@ zdsp_pack_planes_shr6:
 	esp.vunzip.8	q0, q1			/* q0: the low bytes of the 16 lanes */
 	esp.vunzip.8	q2, q3
 	esp.vst.128.ip	q0, a0, 16
-.Lbody_end:
+\end:
 	esp.vst.128.ip	q2, a1, 16
+	.endm
+
+/* a0 di, a1 dq, a2 i, a3 q, a4 n; a5 blocks, t3 constants pointer, t4 SAR, t0 .. t2 tail */
+zdsp_pack_planes_shr6:
+	srli	a5, a4, 4
+	beqz	a5, .Ltail
+	addi	sp, sp, -16
+	li	t4, 0x007f0001
+	sw	t4, 0(sp)
+	mv	t3, sp
+	esp.vldbc.16.ip	q6, t3, 2		/* 1 in every lane */
+	esp.vldbc.16.ip	q7, t3, 0		/* 127 */
+	addi	sp, sp, 16
+	li	t4, 6
+	esp.movx.w.sar	t4
+	addi	t0, a5, -1
+	beqz	t0, .Lpack_one
+	.balign	4				/* loop layout, doc/dev/_chips/02-p4.md */
+	esp.lp.setup	0, a5, .Lbody_end
+	PACK_BODY	.Lbody_end
+	j	.Ltail
+.Lpack_one:
+	PACK_BODY	.Lpack_one_end
 .Ltail:
 	andi	t0, a4, 15
 	beqz	t0, .Ldone

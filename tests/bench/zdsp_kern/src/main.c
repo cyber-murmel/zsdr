@@ -268,7 +268,7 @@ ZTEST(zdsp_kern, test_rs_vec)
 {
 	struct cost cost = {0};
 
-	for (uint32_t vectors = 1; vectors <= 3; vectors++) {
+	for (uint32_t vectors = 0; vectors <= 3; vectors++) {
 		for (int offset = 0; offset < 8; offset++) {
 			uint32_t start;
 			unsigned int key;
@@ -283,8 +283,10 @@ ZTEST(zdsp_kern, test_rs_vec)
 			zdsp_rs_vec_c(plane_i + offset, plane_q + offset, taps, vectors, out_i[1], out_q[1]);
 			cost.model_cycles += zsdr_cycles() - start;
 			cost.samples += 8U * vectors;
-			zassert_equal(out_i[0][0], out_i[1][0], "rs_vec I, %u vectors, offset %d", vectors, offset);
-			zassert_equal(out_q[0][0], out_q[1][0], "rs_vec Q, %u vectors, offset %d", vectors, offset);
+			zassert_equal(out_i[0][0], out_i[1][0], "rs_vec I %d, model %d, %u vectors, offset %d", out_i[0][0],
+				      out_i[1][0], vectors, offset);
+			zassert_equal(out_q[0][0], out_q[1][0], "rs_vec Q %d, model %d, %u vectors, offset %d", out_q[0][0],
+				      out_q[1][0], vectors, offset);
 		}
 	}
 	report("rs_vec", &cost);
@@ -301,38 +303,111 @@ static struct zdsp_rs_job rs_job_random(uint32_t vectors, int repetition, int16_
 				    vectors, oi, oq, 0};
 }
 
+/* A job on the kernel (out_i[0], out_q[0]) and on the model (out_i[1], out_q[1]): the same results. */
+static void rs_run_check(struct zdsp_rs_job kernel_job, struct cost *cost, const char *what)
+{
+	struct zdsp_rs_job model_job = kernel_job;
+	uint32_t start;
+	unsigned int key;
+
+	model_job.oi = out_i[1];
+	model_job.oq = out_q[1];
+	key = zdsp_vec_begin();
+	start = zsdr_cycles();
+	zdsp_rs_run(&kernel_job);
+	cost->kernel_cycles += zsdr_cycles() - start;
+	zdsp_vec_end(key);
+	start = zsdr_cycles();
+	zdsp_rs_run_c(&model_job);
+	cost->model_cycles += zsdr_cycles() - start;
+	cost->samples += kernel_job.n;
+	zassert_equal(kernel_job.n, model_job.n, "rs_run %s count", what);
+	zassert_equal(kernel_job.pos, model_job.pos, "rs_run %s position", what);
+	zassert_equal(differences(out_i[0], out_i[1], model_job.n), 0, "rs_run %s I", what);
+	zassert_equal(differences(out_q[0], out_q[1], model_job.n), 0, "rs_run %s Q", what);
+}
+
 ZTEST(zdsp_kern, test_rs_run)
 {
-	static const uint8_t vector_counts[] = {1, 2, 3, 4, 5, 6, 7, 8, 16};
+	static const uint8_t vector_counts[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 16};
 	struct cost cost = {0};
 
 	for (unsigned int index = 0; index < ARRAY_SIZE(vector_counts); index++) {
 		for (int repetition = 0; repetition < 4; repetition++) {
-			struct zdsp_rs_job kernel_job, model_job;
-			uint32_t start;
-			unsigned int key;
-
 			fill(taps, 129 * 8 * vector_counts[index], 16383, true);
-			kernel_job = rs_job_random(vector_counts[index], repetition, out_i[0], out_q[0]);
-			model_job = kernel_job;
-			model_job.oi = out_i[1];
-			model_job.oq = out_q[1];
-			key = zdsp_vec_begin();
-			start = zsdr_cycles();
-			zdsp_rs_run(&kernel_job);
-			cost.kernel_cycles += zsdr_cycles() - start;
-			zdsp_vec_end(key);
-			start = zsdr_cycles();
-			zdsp_rs_run_c(&model_job);
-			cost.model_cycles += zsdr_cycles() - start;
-			cost.samples += kernel_job.n;
-			zassert_equal(kernel_job.n, model_job.n, "rs_run count");
-			zassert_equal(kernel_job.pos, model_job.pos, "rs_run position");
-			zassert_equal(differences(out_i[0], out_i[1], model_job.n), 0, "rs_run I");
-			zassert_equal(differences(out_q[0], out_q[1], model_job.n), 0, "rs_run Q");
+			rs_run_check(rs_job_random(vector_counts[index], repetition, out_i[0], out_q[0]), &cost,
+				     "random");
 		}
 	}
 	report("rs_run", &cost);
+}
+
+/* Full scale taps and history (the sums saturate both ways), no output (nmax 0, pmax before pos), one, and a
+ * position that wraps past 2^32. */
+ZTEST(zdsp_kern, test_rs_run_edges)
+{
+	static const uint8_t vector_counts[] = {0, 1, 2, 3, 4, 5, 8, 16};
+	struct cost cost = {0};
+
+	fill(plane_i, PLANE_SAMPLES, 32767, true);
+	fill(plane_q, PLANE_SAMPLES, 32767, true);
+	for (unsigned int index = 0; index < ARRAY_SIZE(vector_counts); index++) {
+		struct zdsp_rs_job job;
+
+		fill(taps, 129 * 8 * vector_counts[index], 32767, true);
+		job = rs_job_random(vector_counts[index], 0, out_i[0], out_q[0]);
+		rs_run_check(job, &cost, "full scale");
+		job.nmax = 0;
+		rs_run_check(job, &cost, "nmax 0");
+		job.nmax = 1;
+		rs_run_check(job, &cost, "nmax 1");
+		job.nmax = 37;
+		job.pmax = job.pos - 1U;
+		rs_run_check(job, &cost, "pmax before pos");
+		job.pos = (1023U << 22) | 0x2ABCDEU;
+		job.pmax = job.pos + (70U << 22);
+		rs_run_check(job, &cost, "position wrap");
+	}
+	report("rs_run_edges", &cost);
+}
+
+/* One output on planes and taps of one extreme value each: the sum is +-2^37 at most, the result saturates. */
+ZTEST(zdsp_kern, test_rs_vec_extremes)
+{
+	static const uint8_t vector_counts[] = {0, 1, 2, 3, 4, 5, 8, 16, ZDSP_RS_NVEC_MAX};
+	static const int16_t extremes[] = {INT16_MIN, INT16_MAX};
+	struct cost cost = {0};
+
+	for (unsigned int index = 0; index < ARRAY_SIZE(vector_counts); index++) {
+		for (unsigned int data = 0; data < 2; data++) {
+			for (unsigned int tap = 0; tap < 2; tap++) {
+				const uint32_t vectors = vector_counts[index];
+				const int offset = (int)(data + 2U * tap) * 3;
+				uint32_t start;
+				unsigned int key;
+
+				for (uint32_t sample = 0; sample < 8U * vectors + 8U; sample++) {
+					plane_i[offset + sample] = extremes[data];
+					plane_q[offset + sample] = extremes[1U - data];
+				}
+				for (uint32_t sample = 0; sample < 8U * vectors; sample++) {
+					taps[sample] = extremes[tap];
+				}
+				key = zdsp_vec_begin();
+				start = zsdr_cycles();
+				zdsp_rs_vec(plane_i + offset, plane_q + offset, taps, vectors, out_i[0], out_q[0]);
+				cost.kernel_cycles += zsdr_cycles() - start;
+				zdsp_vec_end(key);
+				start = zsdr_cycles();
+				zdsp_rs_vec_c(plane_i + offset, plane_q + offset, taps, vectors, out_i[1], out_q[1]);
+				cost.model_cycles += zsdr_cycles() - start;
+				cost.samples += 8U * vectors;
+				zassert_equal(out_i[0][0], out_i[1][0], "rs_vec I, %u vectors, %d %d", vectors, data, tap);
+				zassert_equal(out_q[0][0], out_q[1][0], "rs_vec Q, %u vectors, %d %d", vectors, data, tap);
+			}
+		}
+	}
+	report("rs_vec_extremes", &cost);
 }
 
 static void fe_prepare(int gain, int limit, uint32_t phase_step)
@@ -363,48 +438,90 @@ static struct zdsp_fe_job fe_job(uint32_t blocks, uint32_t flags, uint32_t mirro
 				    8U * phase_step, cos_tab, fe_coef, mirror};
 }
 
+/* The job on the kernel (hist[0]) and on the model (hist[1]), the constants set: the same histories. */
+static void fe_run_check(uint32_t blocks, uint32_t flags, uint32_t mirror, struct cost *cost, const char *what)
+{
+	struct zdsp_fe_job kernel_job = fe_job(blocks, flags, mirror, hist[0]);
+	struct zdsp_fe_job model_job = fe_job(blocks, flags, mirror, hist[1]);
+	uint32_t start;
+	unsigned int key;
+
+	key = zdsp_vec_begin();
+	start = zsdr_cycles();
+	zdsp_fe_run(&kernel_job);
+	cost->kernel_cycles += zsdr_cycles() - start;
+	zdsp_vec_end(key);
+	start = zsdr_cycles();
+	zdsp_fe_run_c(&model_job);
+	cost->model_cycles += zsdr_cycles() - start;
+	cost->samples += 8U * blocks;
+	zassert_equal(differences(hist[0], hist[1], HIST_SAMPLES), 0, "fe_run %s, %u blocks, flags %u, mirror %u",
+		      what, blocks, flags, mirror);
+}
+
 ZTEST(zdsp_kern, test_fe_run)
 {
 	static const int gains[] = {128, 256, 3000, 7680};
-	static const uint32_t mirrors[] = {512U, 0U, 200U};
+	static const uint32_t mirrors[] = {512U, 0U, 200U, 8U, 24U};
 	struct cost cost = {0};
 
 	for (int gain_index = 0; gain_index < 4; gain_index++) {
-		for (int flag_set = 0; flag_set < 12; flag_set++) {
+		for (int flag_set = 0; flag_set < 20; flag_set++) {
 			const int gain = gains[gain_index];
 			const uint32_t blocks = (flag_set & 3) == 0 ? 8U : 40U;
-			struct zdsp_fe_job kernel_job, model_job;
-			uint32_t start;
-			unsigned int key;
 
 			fe_prepare(gain, MIN(32767, 32767 * 256 / gain), 0x00ab1234U);
-			kernel_job = fe_job(blocks, (uint32_t)(flag_set & 3), mirrors[flag_set >> 2], hist[0]);
-			model_job = fe_job(blocks, (uint32_t)(flag_set & 3), mirrors[flag_set >> 2], hist[1]);
-			key = zdsp_vec_begin();
-			start = zsdr_cycles();
-			zdsp_fe_run(&kernel_job);
-			cost.kernel_cycles += zsdr_cycles() - start;
-			zdsp_vec_end(key);
-			start = zsdr_cycles();
-			zdsp_fe_run_c(&model_job);
-			cost.model_cycles += zsdr_cycles() - start;
-			cost.samples += 8U * blocks;
-			zassert_equal(differences(hist[0], hist[1], HIST_SAMPLES), 0,
-				      "fe_run gain %d flags %d", gain, flag_set);
+			fe_run_check(blocks, (uint32_t)(flag_set & 3), mirrors[flag_set >> 2], &cost, "gain");
 		}
 	}
 	report("fe_run", &cost);
 }
 
-static void hb_case(uint32_t blocks, uint32_t groups, int offset, struct cost *cost)
+/* The extremes in every stage, at the gain 1 whose product cannot overflow: the DC subtraction saturates
+ * (the DC at the opposite extreme), the phasors are -32768 (its product with -32768 is 32768, the model
+ * wraps it where the vector multiply saturates), the inverted Q saturates, and no block, one block. */
+ZTEST(zdsp_kern, test_fe_run_extremes)
+{
+	static const uint32_t block_counts[] = {0, 1, 3, 8};
+	struct cost cost = {0};
+
+	for (unsigned int pattern = 0; pattern < 4; pattern++) {
+		for (unsigned int flag_set = 0; flag_set < 4; flag_set++) {
+			for (unsigned int index = 0; index < ARRAY_SIZE(block_counts); index++) {
+				const bool negative = pattern != 1U;
+
+				fe_prepare(256, 32767, 0x00ab1234U);
+				for (int k = 0; k < 8; k++) {
+					fe_coef[8 + k] = INT16_MIN;
+					fe_coef[16 + k] = pattern == 3U ? 150 : (negative ? INT16_MAX : INT16_MIN);
+					fe_coef[24 + k] = pattern == 3U ? -90 : (negative ? INT16_MAX : INT16_MIN);
+					fe_coef[40 + k] = pattern == 2U ? INT16_MAX : INT16_MIN;
+					fe_coef[48 + k] = INT16_MIN;
+				}
+				for (int i = 0; i < TAB_SAMPLES; i++) {
+					cos_tab[i] = pattern == 2U ? INT16_MAX : INT16_MIN;
+				}
+				if (pattern == 3U) {
+					fill(fe_iq + 2, 2 * 8 * 40, 32767, true);
+				} else {
+					for (int i = 0; i < 2 * 8 * 40; i++) {
+						fe_iq[2 + i] = negative ? INT16_MIN : INT16_MAX;
+					}
+				}
+				fe_run_check(block_counts[index], flag_set, 512U, &cost, "extremes");
+			}
+		}
+	}
+	report("fe_run_extremes", &cost);
+}
+
+/* The kernel and the model on hb_input and the scratch arrays hb_even[0], hb_odd[0] (the model's get a copy). */
+static void hb_run_check(uint32_t blocks, uint32_t groups, int offset, struct cost *cost)
 {
 	struct zdsp_fe_hb_job jobs[2];
 	uint32_t start;
 	unsigned int key;
 
-	fill(hb_input, HB_INPUT_SAMPLES, ((blocks + groups) & 1U) ? 32767 : 4095, true);
-	fill(hb_even[0], HB_STATE_SAMPLES, ((blocks + groups) & 2U) ? 32767 : 4095, true);
-	fill(hb_odd[0], HB_STATE_SAMPLES, ((blocks + groups) & 2U) ? 32767 : 4095, true);
 	memcpy(hb_even[1], hb_even[0], sizeof(hb_even[0]));
 	memcpy(hb_odd[1], hb_odd[0], sizeof(hb_odd[0]));
 	memset(hb_out, 0x5a, sizeof(hb_out));
@@ -422,9 +539,18 @@ static void hb_case(uint32_t blocks, uint32_t groups, int offset, struct cost *c
 	zdsp_fe_hb_c(&jobs[1]);
 	cost->model_cycles += zsdr_cycles() - start;
 	cost->samples += 8U * blocks;
-	zassert_equal(differences(hb_even[0], hb_even[1], HB_STATE_SAMPLES), 0, "fe_hb even");
+	zassert_equal(differences(hb_even[0], hb_even[1], HB_STATE_SAMPLES), 0, "fe_hb even, %u blocks, %u groups, offset %u", blocks,
+		      groups, offset);
 	zassert_equal(differences(hb_odd[0], hb_odd[1], HB_STATE_SAMPLES), 0, "fe_hb odd");
 	zassert_equal(differences(hb_out[0], hb_out[1], HB_OUT_SAMPLES), 0, "fe_hb out");
+}
+
+static void hb_case(uint32_t blocks, uint32_t groups, int offset, struct cost *cost)
+{
+	fill(hb_input, HB_INPUT_SAMPLES, ((blocks + groups) & 1U) ? 32767 : 4095, true);
+	fill(hb_even[0], HB_STATE_SAMPLES, ((blocks + groups) & 2U) ? 32767 : 4095, true);
+	fill(hb_odd[0], HB_STATE_SAMPLES, ((blocks + groups) & 2U) ? 32767 : 4095, true);
+	hb_run_check(blocks, groups, offset, cost);
 }
 
 ZTEST(zdsp_kern, test_fe_hb)
@@ -439,6 +565,34 @@ ZTEST(zdsp_kern, test_fe_hb)
 		}
 	}
 	report("fe_hb", &cost);
+}
+
+/* The samples that make every tap's product of output 0 as large as it can be (the sign of the tap, at the
+ * extreme: the sum is 51862 times 2^15 and saturates, both ways), the first group's later outputs random
+ * extremes; the scratch arrays are the whole window, so no input blocks. */
+ZTEST(zdsp_kern, test_fe_hb_saturation)
+{
+	struct cost cost = {0};
+
+	for (unsigned int sign_set = 0; sign_set < 2; sign_set++) {
+		for (uint32_t groups = 1; groups <= 3; groups++) {
+			fill(hb_even[0], HB_STATE_SAMPLES, 32767, true);
+			fill(hb_odd[0], HB_STATE_SAMPLES, 32767, true);
+			for (uint32_t k = 0; k < 12U; k++) {
+				for (uint32_t part = 0; part < 2U; part++) {
+					const bool positive = (hb_taps[k] > 0) == (sign_set == 0U);
+
+					hb_even[0][2U * (k + 1U) + part] = positive ? INT16_MAX : INT16_MIN;
+				}
+			}
+			for (uint32_t part = 0; part < 2U; part++) {
+				hb_odd[0][4U + part] = sign_set == 0U ? INT16_MAX : INT16_MIN;
+			}
+			hb_run_check(0, groups, 0, &cost);
+			zassert_equal(hb_out[0][8], sign_set == 0U ? INT16_MAX : INT16_MIN, "output 0 does not saturate");
+		}
+	}
+	report("fe_hb_saturation", &cost);
 }
 
 ZTEST(zdsp_kern, test_copy_mirror)
@@ -565,27 +719,112 @@ ZTEST(zdsp_kern, test_fs4_rotate_planes)
 	report("fs4_rotate_planes", &cost);
 }
 
+/* The kernel's sum and the model's on spectrum[0 .. 2 bins), asserted equal. */
+static void pow_check(uint32_t bins, struct cost *cost, const char *what)
+{
+	uint32_t start, kernel_sum, model_sum;
+	unsigned int key;
+
+	key = zdsp_vec_begin();
+	start = zsdr_cycles();
+	kernel_sum = zdsp_pow_sum(spectrum, bins);
+	cost->kernel_cycles += zsdr_cycles() - start;
+	zdsp_vec_end(key);
+	start = zsdr_cycles();
+	model_sum = zdsp_pow_sum_c(spectrum, bins);
+	cost->model_cycles += zsdr_cycles() - start;
+	cost->samples += bins;
+	zassert_equal(kernel_sum, model_sum, "pow_sum %s, %u bins: %u, model %u", what, bins, kernel_sum,
+		      model_sum);
+}
+
 ZTEST(zdsp_kern, test_pow_sum)
 {
 	struct cost cost = {0};
 
 	for (uint32_t bins = 64; bins <= POW_BINS_MAX; bins *= 4) {
-		uint32_t start, kernel_sum, model_sum;
-		unsigned int key;
-
 		fill(spectrum, 2 * bins, 2047, false);
-		key = zdsp_vec_begin();
-		start = zsdr_cycles();
-		kernel_sum = zdsp_pow_sum(spectrum, bins);
-		cost.kernel_cycles += zsdr_cycles() - start;
-		zdsp_vec_end(key);
-		start = zsdr_cycles();
-		model_sum = zdsp_pow_sum_c(spectrum, bins);
-		cost.model_cycles += zsdr_cycles() - start;
-		cost.samples += bins;
-		zassert_equal(kernel_sum, model_sum, "pow_sum, %u bins", bins);
+		pow_check(bins, &cost, "small");
 	}
 	report("pow_sum", &cost);
+}
+
+/* The int16 value at the start of the exact sum's terms, see pow_exact_case(). */
+static const int16_t pow_exact_terms[4] = {32767, 362, 32767, 5};
+
+/* Four values whose squares sum to 2^31 - 1 (32767^2 twice, 362^2, 5^2) in zeros: at the start of the spectrum
+ * (place 0), at its end (1) or spread by 266 values, a different chunk of the P4 kernel each (2); then the
+ * last one a little less (the sum stays exact), and one more value 1 (the sum saturates). */
+static void pow_exact_case(uint32_t bins, uint32_t place, struct cost *cost)
+{
+	static const uint32_t spread[3] = {8, 8, 266};
+	const uint32_t values = 2U * bins;
+
+	memset(spectrum, 0, sizeof(spectrum[0]) * values);
+	for (uint32_t term = 0; term < 4; term++) {
+		const uint32_t at = place == 1U ? values - 4U + term : (term * spread[place]) % values;
+
+		spectrum[at] = pow_exact_terms[term];
+	}
+	pow_check(bins, cost, "2^31 - 1");
+	spectrum[place == 1U ? values - 1U : (3U * spread[place]) % values] = 4;
+	pow_check(bins, cost, "just below 2^31 - 1");
+	spectrum[place == 1U ? values - 1U : (3U * spread[place]) % values] = 5;
+	spectrum[1] = 1;
+	pow_check(bins, cost, "2^31");
+}
+
+/* Counts of vectors around the loop's pair step and the chunk of the P4 kernel (32 vectors, 128 bins), the
+ * minimum and maximum in every lane, and sums at 2^31. The S3's 40 bit accumulator wraps from 2^39 on, so
+ * full scale data stays at 128 bins there (the P4 kernel sums in chunks and saturates for any count). */
+ZTEST(zdsp_kern, test_pow_sum_edges)
+{
+	static const uint32_t bin_counts[] = {0, 4, 8, 12, 16, 20, 124, 128, 132, 136, 144, 148, 152, 260, 272, 276, 516, 1024};
+	const uint32_t full_scale_bins_max = IS_ENABLED(CONFIG_ZDSP_CAP_PIE_V2P1) ? POW_BINS_MAX : 128U;
+	struct cost cost = {0};
+
+	for (uint32_t index = 0; index < ARRAY_SIZE(bin_counts); index++) {
+		const uint32_t bins = bin_counts[index];
+
+		for (uint32_t pattern = 0; pattern < 3 && bins <= full_scale_bins_max; pattern++) {
+			for (uint32_t value = 0; value < 2U * bins; value++) {
+				spectrum[value] = pattern == 0 ? INT16_MIN
+						  : (pattern == 1 ? INT16_MAX : random_value(32767, true));
+			}
+			pow_check(bins, &cost, "full scale");
+		}
+		for (uint32_t place = 0; place < 3 && bins >= 16U; place++) {
+			pow_exact_case(bins, place, &cost);
+		}
+	}
+	report("pow_sum_edges", &cost);
+}
+
+/* Loop counts of one and two vectors in a row, across kernels. A P4 hardware loop of count 1 would make the next
+ * loop that runs do one iteration only (doc/dev/_chips/02-p4.md), a fault that shows in the call after. */
+ZTEST(zdsp_kern, test_loop_counts_back_to_back)
+{
+	static const uint32_t bin_counts[] = {4, 8, 4, 12, 16, 4, 20, 8, 144, 4, 148, 152};
+	static const uint32_t rs_counts[] = {1, 2, 1, 3, 2, 1, 1, 4};
+	struct cost cost = {0};
+
+	for (uint32_t round = 0; round < ARRAY_SIZE(bin_counts); round++) {
+		fill(spectrum, 2 * bin_counts[round], 2047, false);
+		pow_check(bin_counts[round], &cost, "back to back");
+		fill(taps, 129 * 8 * 4, 16383, true);
+		rs_run_check(rs_job_random(rs_counts[round % ARRAY_SIZE(rs_counts)], (int)round, out_i[0], out_q[0]),
+			     &cost, "back to back");
+		memset(hist, 0x5a, sizeof(hist));
+		zdsp_copy_mirror_c(plane_i, plane_q, hist[1], hist[1] + 1024, 1U + round % 3U);
+		{
+			const unsigned int key = zdsp_vec_begin();
+
+			zdsp_copy_mirror(plane_i, plane_q, hist[0], hist[0] + 1024, 1U + round % 3U);
+			zdsp_vec_end(key);
+		}
+		zassert_equal(differences(hist[0], hist[1], HIST_SAMPLES), 0, "copy_mirror back to back, round %u",
+			      round);
+	}
 }
 
 /* The transform of the kernel and of its model on every size the callers use: 8 points (the link app's

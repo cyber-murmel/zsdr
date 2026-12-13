@@ -767,3 +767,4 @@ dc88fe7e	lib/dsp	"the vector unit is another core's: pin the thread to it"	The a
 dc88fe7e	include	#include <zdsp/zdsp_asm.h>	zdsp.h's wrappers of the CPU policy (ZDSP_VEC_WRAP) use the symbol name of zdsp_asm.h
 dc88fe7e	include	#include <zephyr/kernel.h>	zdsp_vec_usable() under ZDSP_VEC_OFF_CORE_FALLBACK_C reads arch_curr_cpu()
 dc88fe7e	include	#include <zsdr/zsdr_place.h>	zdsp.h's wrappers of the CPU policy (ZDSP_VEC_WRAP) place the public symbol (ZSDR_CODE)
+dc88fe7e	lib/dsp	"nvec %u: the 8 nvec products overflow the kernels' 40 bit accumulator"	The assert of the rs model on ZDSP_RS_NVEC_MAX (rs.c): the S3 and P4 kernels sum in a 40 bit accumulator; a new check, not a changed message

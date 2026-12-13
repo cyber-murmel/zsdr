@@ -2,7 +2,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * Resampler kernels (ESP32-S3 PIE) of the DSP library (lib/dsp). Planar int16 data (I and Q apart), the
- * accumulator is ACCX, 40 bits: no product sum overflows. The sums of the resampler (zdsp_rs_vec, _rs_g) are
+ * accumulator is ACCX, 40 bits: no product sum overflows up to nvec 63 (8 nvec products of 2^30), the
+ * callers keep to that (ZDSP_RS_NVEC_MAX). The sums of the resampler (zdsp_rs_vec, _rs_g) are
  * floored (ACCX shifted by 15: a mean of half an LSB less, saves two instructions a plane). rs.c has every
  * kernel in C, bit for bit. The callers have the vector unit enabled and interrupts off (zdsp_vec_begin());
  * no vector register lives across a call.

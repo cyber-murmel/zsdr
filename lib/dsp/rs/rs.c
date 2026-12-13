@@ -6,6 +6,7 @@
  * kernel, and tests/bench/zdsp_kern compares both on the board. Change a kernel and its model together.
  */
 
+#include <zephyr/sys/__assert.h>
 #include <zdsp/rs.h>
 
 #include "../model.h"
@@ -14,6 +15,8 @@ void zdsp_rs_vec_c(const int16_t *in_i, const int16_t *in_q, const int16_t *taps
 		       int16_t *out_i, int16_t *out_q)
 {
 	int64_t acc_i = 0, acc_q = 0;
+
+	__ASSERT(nvec <= ZDSP_RS_NVEC_MAX, "nvec %u: the 8 nvec products overflow the kernels' 40 bit accumulator", nvec);
 
 	for (uint32_t tap_index = 0; tap_index < 8U * nvec; tap_index++) {
 		acc_i += (int32_t)in_i[tap_index] * taps[tap_index];
@@ -27,6 +30,8 @@ void zdsp_rs_run_c(struct zdsp_rs_job *job)
 {
 	/* the kernel works on pos + 2^14: the tap phase (rounded to 1/128) is then bits 15 to 21 */
 	uint32_t done_count = 0, pos = job->pos + 0x4000U;
+
+	__ASSERT_NO_MSG(job->nvec <= ZDSP_RS_NVEC_MAX);
 
 	while (done_count < job->nmax && (int32_t)(pos - job->pmax) <= 0) {
 		const uint32_t phase_index = (pos >> 15) & 0x7FU; /* 0..127 */

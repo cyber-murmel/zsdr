@@ -63,7 +63,7 @@ typedef struct {
  * The preemption rule. The vector registers (and the unit's enable) are per core and no chip's thread
  * context saves them, so a run holds the interrupt lock of its core from begin to end: nothing else, no
  * thread, no interrupt, runs there meanwhile and the registers stay the run's own. The run must not
- * block or sleep, and is short. Every backend's begin does so. The kernels clobber q0-q7, QACC, SAR and
+ * block or sleep, and is short. Every backend's begin does so. The kernels clobber q0-q7, QACC, XACC, SAR and
  * hardware loop 0 (on the S3 the equivalent state) and each sets every piece of unit state it reads. A
  * zdsp run must not share a core with a user of the unit that runs preemptibly (lib/zsdr/src/zsdr_pfbq.c
  * is the known case) unless that user moves into zdsp or locks too. A thread

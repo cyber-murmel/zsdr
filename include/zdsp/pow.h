@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * Power sum (module pow), kernel lib/dsp/pow/pow_s3pie.S (S3 vector unit), C model pow.c.
+ * Power sum (module pow), kernels lib/dsp/pow/pow_s3pie.S (S3) and pow_p4pie.S (P4 vector unit), C model pow.c.
  */
 
 #ifndef ZDSP_POW_H_

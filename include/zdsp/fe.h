@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * Front end (module fe): DC removal, clamp, gain and rotation of raw samples into the history planes, and the
- * halfband decimator. Kernels: lib/dsp/fe/fe_s3pie.S (S3 vector unit), C models: fe.c.
+ * halfband decimator. Kernels: lib/dsp/fe/fe_s3pie.S (S3) and fe_p4pie.S (P4 vector unit), C models: fe.c.
  */
 
 #ifndef ZDSP_FE_H_
@@ -22,8 +22,9 @@ extern "C" {
  * the scratch arrays the first new even sample is at index ZDSP_FE_HB_HE and the first new odd one at
  * ZDSP_FE_HB_HO, so with e and o at the scratch index of output j: tab[k] e[j + 1 + k], tab[12] o[j + 2].
  * Each part is the sum floored, shifted by 15 and saturated (no rounding: the DC remover that follows
- * takes the half LSB out). The sum is exact in 32 bits: the taps' absolute sum is 51.9 k, times 32768
- * is below 2^31.
+ * takes the half LSB out). The sum must be exact in 32 bits: the sum of the absolute values of the 13 taps
+ * must be at most 65535 (times 32768 is below 2^31; the model adds in int32, the kernels in 40 bits). The
+ * halfband's is 51.9 k.
  */
 #define ZDSP_FE_HB_TAPS 23U
 #define ZDSP_FE_HB_HE   12U
@@ -49,8 +50,10 @@ struct zdsp_fe_job {
 	uint32_t flags; /* bit 0: invert Q, bit 1: rotate */
 	uint32_t ph, ph_step; /* the first block's phase, the step of a block (8 samples) */
 	const int16_t *cos_tab;
-	const int16_t *consts; /* XLP, XLN, KI, KQ, G, C8, S8: 8 int16 each, 16 byte aligned */
-	uint32_t mirror; /* every block is stored a second time this many samples further (0: in place) */
+	const int16_t *consts; /* XLP, XLN, KI, KQ, G, C8, S8: 8 int16 each, 16 byte aligned; XLN <= XLP (the kernels clamp to the
+			* minimum XLP first, then to the maximum XLN, the model alike) */
+	uint32_t mirror; /* every block is stored a second time this many samples further (0: in place);
+			   0 or a multiple of 8, so the second store stays 16 byte aligned */
 };
 void zdsp_fe_run(const struct zdsp_fe_job *job);
 /*

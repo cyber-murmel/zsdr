@@ -20,17 +20,11 @@
 	.global	zdsp_fs4_rotate_planes
 	.type	zdsp_fs4_rotate_planes, @function
 
-/* a0 wi, a1 wq, a2 groups8; a3, a4 store pointers, t3 the shift (0), a5 masks */
-zdsp_fs4_rotate_planes:
-	beqz	a2, .Lrot_done
-	la	a5, zdsp_fs4_masks
-	esp.vld.128.ip	q4, a5, 16
-	esp.vld.128.ip	q5, a5, 16
-	esp.vld.128.ip	q6, a5, 0
-	mv	a3, a0
-	mv	a4, a1
-	li	t3, 0
-	esp.lp.setup	0, a2, .Lrot_end
+/*
+ * One group with the loop end label before its last instruction. A hardware loop of count 1 is never used
+ * (it makes the next loop run once, see doc/dev/_chips/02-p4.md): one group runs the body straight.
+ */
+	.macro	ROT_BODY end
 	esp.vld.128.ip	q0, a0, 16	/* I */
 	esp.vld.128.ip	q1, a1, 16	/* Q */
 	esp.zero.qacc
@@ -42,8 +36,28 @@ zdsp_fs4_rotate_planes:
 	esp.vmulas.s16.qacc	q0, q6
 	esp.srcmb.s16.qacc	q3, t3, 0
 	esp.vst.128.ip	q2, a3, 16
-.Lrot_end:
+\end:
 	esp.vst.128.ip	q3, a4, 16
+	.endm
+
+/* a0 wi, a1 wq, a2 groups8; a3, a4 store pointers, t3 the shift (0), a5 masks, t4 scratch */
+zdsp_fs4_rotate_planes:
+	beqz	a2, .Lrot_done
+	la	a5, zdsp_fs4_masks
+	esp.vld.128.ip	q4, a5, 16
+	esp.vld.128.ip	q5, a5, 16
+	esp.vld.128.ip	q6, a5, 0
+	mv	a3, a0
+	mv	a4, a1
+	li	t3, 0
+	addi	t4, a2, -1
+	beqz	t4, .Lrot_one
+	.balign	4				/* loop layout, doc/dev/_chips/02-p4.md */
+	esp.lp.setup	0, a2, .Lrot_end
+	ROT_BODY	.Lrot_end
+	ret
+.Lrot_one:
+	ROT_BODY	.Lrot_one_end
 .Lrot_done:
 	ret
 	.size	zdsp_fs4_rotate_planes, . - zdsp_fs4_rotate_planes

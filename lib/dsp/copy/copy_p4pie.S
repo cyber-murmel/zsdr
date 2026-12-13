@@ -16,19 +16,33 @@
 	.global	zdsp_copy_mirror
 	.type	zdsp_copy_mirror, @function
 
-/* a0 si, a1 sq, a2 di, a3 dq, a4 n; a5, t3 the mirrored copies' pointers */
-zdsp_copy_mirror:
-	beqz	a4, .Lcp_done
-	addi	a5, a2, 1024
-	addi	t3, a3, 1024
-	esp.lp.setup	0, a4, .Lcp_end
+/*
+ * One block (16 byte pair) with the loop end label before its last instruction. A hardware loop of count 1
+ * is never used (it makes the next loop run once, see doc/dev/_chips/02-p4.md): n = 1 runs the body straight.
+ */
+	.macro	COPY_BODY end
 	esp.vld.128.ip	q0, a0, 16
 	esp.vld.128.ip	q1, a1, 16
 	esp.vst.128.ip	q0, a2, 16
 	esp.vst.128.ip	q0, a5, 16
 	esp.vst.128.ip	q1, a3, 16
-.Lcp_end:
+\end:
 	esp.vst.128.ip	q1, t3, 16
+	.endm
+
+/* a0 si, a1 sq, a2 di, a3 dq, a4 n; a5, t3 the mirrored copies' pointers */
+zdsp_copy_mirror:
+	beqz	a4, .Lcp_done
+	addi	a5, a2, 1024
+	addi	t3, a3, 1024
+	addi	t4, a4, -1
+	beqz	t4, .Lcp_one
+	.balign	4				/* loop layout, doc/dev/_chips/02-p4.md */
+	esp.lp.setup	0, a4, .Lcp_end
+	COPY_BODY	.Lcp_end
+	ret
+.Lcp_one:
+	COPY_BODY	.Lcp_one_end
 .Lcp_done:
 	ret
 	.size	zdsp_copy_mirror, . - zdsp_copy_mirror
