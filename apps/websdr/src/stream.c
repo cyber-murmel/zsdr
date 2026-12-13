@@ -375,6 +375,11 @@ static void send_close_replaced(int ws_fd, int timeout_ms)
 {
 	static const uint8_t payload[] = {CLOSE_REPLACED >> 8, CLOSE_REPLACED & 0xff, 'r', 'e', 'p', 'l', 'a', 'c', 'e', 'd'};
 
+	/*
+	 * websocket_send_msg() polls (and so honours timeout_ms) only after an EAGAIN: a blocking socket whose peer has a
+	 * zero window would hold the send for seconds (seen: 9 s), so the send is made non-blocking first.
+	 */
+	(void)zsock_fcntl(ws_fd, ZVFS_F_SETFL, zsock_fcntl(ws_fd, ZVFS_F_GETFL) | ZVFS_O_NONBLOCK);
 	(void)websocket_send_msg(ws_fd, payload, sizeof(payload), WEBSOCKET_OPCODE_CLOSE, false, true, timeout_ms);
 }
 
