@@ -37,6 +37,11 @@ export function check_webgl(gl) {
     secure_context: window.isSecureContext, webgpu: null };
 }
 
+// What window.zsdr.gpu says when there is no WebGL2 context to ask: the renderer is unknown.
+export function gpu_without_webgl2() {
+  return { webgl_renderer: null, webgl_software: false, secure_context: window.isSecureContext, webgpu: null };
+}
+
 // userAgentData exists only in secure contexts, and the board page is plain http: fall back to the UA string, which
 // every Chromium-based browser starts with "Chrome/" (Edge, Opera and Brave too; Firefox and Safari do not).
 function is_chromium() {
@@ -50,7 +55,7 @@ function is_chromium() {
 // IPv6 origin would glob in zsh.
 export function build_command_line(gpu, origin) {
   const flags = ["--enable-features=Vulkan"];
-  if (!gpu.secure_context) flags.push(`'--unsafely-treat-insecure-origin-as-secure=${origin}'`);
+  if (!gpu.secure_context) flags.push(`'--unsafely-treat-insecure-origin-as-secure=${origin.replaceAll("'", "'\\''")}'`);
   return `chromium ${flags.join(" ")}`;
 }
 

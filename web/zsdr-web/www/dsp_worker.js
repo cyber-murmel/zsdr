@@ -107,14 +107,14 @@ function push_messages(lengths, analyse) {
 
 // A batch is one or more messages back to back; `lengths` says where each one ends.
 function handle_binary(buffer, lengths) {
+  wait_busy(stall_ms);   // a stall is the browser being busy: it hits the next batch, refused or not
+  stall_ms = 0;
   if (buffer.byteLength > core.capacity) {
     batches_oversize++;
     messages_refused += lengths.length;
     return;
   }
   new Uint8Array(core.memory.buffer, core.input_ptr, buffer.byteLength).set(new Uint8Array(buffer));
-  wait_busy(stall_ms);   // a stall is the browser being busy: it hits whatever message comes next
-  stall_ms = 0;
   const started_ms = performance.now();
   const behind = lag.lag_ms > LAG_DROP_MS;
   const samples_before = view_stats()[STAT_INDEX.samples];

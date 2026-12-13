@@ -10,7 +10,8 @@ import { ViewAxis } from "./axis.js";
 import { BandOverlay } from "./bands.js";
 import { bin_at_fraction } from "./bins.js";
 import { LoopLoad, FrameMeter } from "./loop_load.js";
-import { run_gpu_check, describe_missing_webgl2 } from "./gpu_check.js";
+import { WebGL2UnavailableError } from "./gl.js";
+import { run_gpu_check, describe_missing_webgl2, gpu_without_webgl2 } from "./gpu_check.js";
 
 const INFO_RETRY_FIRST_MS = 1000;
 const INFO_RETRY_MAX_MS = 8000;
@@ -247,7 +248,12 @@ async function start() {
   try {
     build_views();
   } catch (error) {
-    status_bar.show_message(`Cannot start: ${error.message}. ${describe_missing_webgl2(location.origin)}`);
+    if (error instanceof WebGL2UnavailableError) {
+      hook.gpu = gpu_without_webgl2();
+      status_bar.show_message(`Cannot start: ${error.message}. ${describe_missing_webgl2(location.origin)}`);
+    } else {
+      status_bar.show_message(`Cannot start: ${error.message}`);
+    }
     return;
   }
   build_controls();

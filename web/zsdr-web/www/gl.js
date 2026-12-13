@@ -1,9 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Small WebGL2 helpers shared by the waterfall and the spectrum: context, program, texture, buffer.
 
+export class WebGL2UnavailableError extends Error {
+  constructor() {
+    super("WebGL2 is not available in this browser");
+  }
+}
+
 export function create_context(canvas) {
   const gl = canvas.getContext("webgl2", { antialias: false, alpha: false, preserveDrawingBuffer: true });
-  if (!gl) throw new Error("WebGL2 is not available in this browser");
+  if (!gl) throw new WebGL2UnavailableError();
   return gl;
 }
 

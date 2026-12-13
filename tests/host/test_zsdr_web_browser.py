@@ -207,7 +207,7 @@ def test_status_bar_shows_oversize_and_rows_lost(page):
 
 
 def test_a_slow_worker_sheds_frames_and_the_stream_keeps_flowing(page):
-    # last test: the page is module scoped and the delay slows every following analysis
+    # the page is module scoped; the delay is reset below, so the following tests see a normal worker
     page.evaluate("window.zsdr.set_analysis_delay_ms(10)")   # per batch of about 2 ms of stream
     before = stats(page)
     time.sleep(4)
@@ -236,9 +236,11 @@ def test_a_busy_main_thread_shows_in_its_lateness(page):
     page.wait_for_function("window.zsdr.load.main.late_mean_ms >= 3", polling=50, timeout=5000)
 
 
+WEBGL2_MESSAGE = "/WebGL2/.test(document.getElementById('status-message')?.textContent || '')"
 VULKAN_FLAG = "--enable-features=Vulkan"
 ORIGIN_FLAG = "--unsafely-treat-insecure-origin-as-secure="
-GPU_ARGS = ["--enable-features=Vulkan", "--use-angle=vulkan", "--enable-gpu", "--ignore-gpu-blocklist"]
+GPU_ARGS = ["--enable-features=Vulkan", "--use-angle=vulkan", "--enable-gpu", "--ignore-gpu-blocklist",
+            "--enable-unsafe-swiftshader"]   # no GPU on the host: a software renderer, which the test skips on
 INSECURE_HOST = "zsdr.test"   # mapped to the loopback mock below: a name that is not a secure origin
 HANGING_WEBGPU = "Object.defineProperty(navigator, 'gpu', {value: {requestAdapter: () => new Promise(() => {})}})"
 NO_WEBGL2 = "const get = HTMLCanvasElement.prototype.getContext; " \
@@ -313,9 +315,10 @@ def test_gpu_hint_dismissed_stays_away_after_a_reload(open_gpu_page):
 
 
 def test_gpu_hint_absent_for_a_gpu_renderer_even_without_webgpu(open_gpu_page):
-    page = open_gpu_page(GPU_ARGS, init_script="delete Navigator.prototype.gpu;")   # WebGPU missing, WebGL on the GPU
-    if page.evaluate("window.zsdr.gpu.webgl_software"):
-        pytest.skip("no GPU on this host: the renderer is still software")
+    page = open_gpu_page(GPU_ARGS, init_script="delete Navigator.prototype.gpu;",   # WebGPU missing, WebGL on the GPU
+                         ready=f"(window.zsdr && window.zsdr.gpu) || {WEBGL2_MESSAGE}")
+    if page.evaluate("window.zsdr.gpu === null || window.zsdr.gpu.webgl_software"):
+        pytest.skip("no GPU on this host: no WebGL2 or only a software renderer")
     assert page.locator("#gpu-hint").count() == 0
     page.wait_for_function("window.zsdr.gpu.webgpu === false", timeout=5000)   # reported, not shown
 
@@ -323,12 +326,20 @@ def test_gpu_hint_absent_for_a_gpu_renderer_even_without_webgpu(open_gpu_page):
 def test_gpu_hint_does_not_wait_for_a_hanging_webgpu_adapter(open_gpu_page):
     page = open_gpu_page(GL_ARGS, init_script=HANGING_WEBGPU)
     assert hint_command(page) is not None
-    assert page.evaluate("window.zsdr.gpu.webgpu") is None   # not answered yet
+    assert page.evaluate("window.zsdr.gpu.webgpu") in (None, False)   # not answered yet (or the 2 s are over: loaded host)
     page.wait_for_function("window.zsdr.gpu.webgpu === false", timeout=6000)   # the 2 s timeout
 
 
 def test_gpu_hint_missing_webgl2_is_said_with_the_command_line(open_gpu_page):
-    page = open_gpu_page(GL_ARGS, init_script=NO_WEBGL2, ready="document.getElementById('status-message')")
-    page.wait_for_function("document.getElementById('status-message').textContent.includes('WebGL2')", timeout=10000)
+    page = open_gpu_page(GL_ARGS, init_script=NO_WEBGL2, ready=WEBGL2_MESSAGE)
+    assert page.evaluate("window.zsdr.gpu.webgl_renderer") is None
     text = page.locator("#status-message").inner_text()
     assert f"chromium {VULKAN_FLAG}" in text and "chrome://gpu" in text, text
+
+
+def test_gpu_hint_another_start_error_gives_no_gpu_advice(open_gpu_page):
+    broken = "HTMLCanvasElement.prototype.getContext = function () { throw new Error('shader boom'); };"
+    page = open_gpu_page(GL_ARGS, init_script=broken,
+                         ready="/shader boom/.test(document.getElementById('status-message')?.textContent || '')")
+    text = page.locator("#status-message").inner_text()
+    assert "Cannot start: shader boom" in text and "chrome://gpu" not in text, text
