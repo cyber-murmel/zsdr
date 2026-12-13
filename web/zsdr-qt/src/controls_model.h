@@ -198,7 +198,7 @@ private:
             return zigbee;
         }
     } m_bands;
-    int m_last_epoch = -1;
+    qint64 m_last_epoch = -1;
     std::vector<float> m_last_max;
     std::vector<float> m_last_mean;
 };

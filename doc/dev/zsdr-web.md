@@ -212,7 +212,10 @@ The tests read and drive the page through `window.zsdr`, the same object the JS 
 - Counters and results: `stats`, `info`, `rows`, `last_mean`, `last_max`, `row_listeners`, `load` (lateness, frame and draw times per thread), `gpu`, `rx_discarded_messages`.
 - Qt state, set from C++: `qt_status`, `qt_status_fields`, `qt_freq_mhz`, `qt_rate`, `qt_fft_size`, `qt_rows_per_s`, `qt_rates`, `qt_gains`, `qt_perf_warning`, `qt_rows`, `qt_drawn_rows` and more.
 - Actions that stand in for clicks, since the Qt page has no DOM controls: `configure({ freq_mhz, rate, gain, fft_size, window, rows_per_s })`, `set_freq_mhz`, `set_db`, `auto_db`, `set_view`, `set_paused`, `set_colormap`, `set_reduction`, `set_band`, `reconnect`.
-- Fault injection: `set_analysis_delay_ms`, `stall_worker_ms`, `set_rx_limit_bytes`.
+- Fault injection: `set_analysis_delay_ms`, `stall_worker_ms`, `set_rx_limit_bytes`, and
+  `qt_worker_message(message)`, which handles a message as if a worker had posted it, for example `{type: 'open'}`
+  or `{type: 'stats', stats}`. It is the loader's own handler: `{type: 'ready'}` also starts a connect, and
+  `{type: 'closed'}` also fires the pending reload of a lost WebGL context.
 
 ### One thread only
 

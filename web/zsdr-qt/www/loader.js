@@ -28,9 +28,10 @@ const hook = { ready: false, stats: null, info: null, bins: 0, batches: 0, rows:
   set_analysis_delay_ms: (delay_ms) => dsp_worker.postMessage({ cmd: "delay", delay_ms }),
   set_rx_limit_bytes: (bytes) => rx_worker.postMessage({ cmd: "limit", bytes }),
   stall_worker_ms: (stall_ms) => dsp_worker.postMessage({ cmd: "stall", stall_ms }),
-  // The Qt page has no DOM controls to click: these hooks do what the controls do. Until the Qt module is up they
-  // are queued like the worker messages.
-  qt_worker_message: (message) => handle_worker_message({ data: message }),   // as if a worker had posted it
+  // Test hook: handles a message as if a worker had posted it (fault injection, see doc/dev/zsdr-web.md).
+  qt_worker_message: (message) => handle_worker_message({ data: message }),
+  // The Qt page has no DOM controls to click: the hooks below do what the controls do. Until the Qt module is up
+  // they are queued like the worker messages.
   qt_set_status: (text) => void call_qt("zsdr_on_error", text),   // shows a message as an error does
   qt_layout: () => JSON.parse(call_qt("zsdr_layout") || "[]"),
   set_freq_mhz: (mhz) => void call_qt("zsdr_set_freq_mhz", mhz),

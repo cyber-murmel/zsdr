@@ -564,13 +564,22 @@ def test_a_context_epoch_seen_while_closed_is_forgotten_at_the_next_open(dist, o
         page, _ = open_page(url)
         wait_for_stream(page)
     page.wait_for_function("window.zsdr.qt_status_fields.split('|')[0].includes('closed')", timeout=10000)
-    stale = page.evaluate("window.zsdr.stats")   # what the worker goes on posting: the old connection's context
+    # a stats message of the old connection must go through the bridge after the close: clear the hook's copy and
+    # wait for the worker's next one, which carries the old context
+    page.evaluate("window.zsdr.stats = null")
+    page.wait_for_function("window.zsdr.stats !== null", timeout=10000)
+    stale = page.evaluate("window.zsdr.stats")
     assert stale["contexts"] > 0
-    page.evaluate("window.zsdr.qt_worker_message({ type: 'open' })")
+    resets = page.evaluate("window.zsdr.qt_hold_resets")
     fresh = {**stale, "freq_hz": stale["freq_hz"] + 40e6}   # the same epoch number, another frequency
-    page.evaluate("(stats) => window.zsdr.qt_worker_message({ type: 'stats', stats })", fresh)
+    page.evaluate("""(stats) => {   // in one call: no stale message of the worker between the open and the context
+        window.zsdr.qt_worker_message({ type: 'open' });
+        window.zsdr.qt_worker_message({ type: 'stats', stats });
+    }""", fresh)
     shown_mhz = fresh["freq_hz"] / 1e6
     page.wait_for_function(f"window.zsdr.qt_x_ticks.startsWith('{int(shown_mhz) - 1}.')", timeout=10000)   # the axis
+    assert page.evaluate("window.zsdr.qt_hold_resets") > resets   # the hold starts over
+    assert page.evaluate("window.zsdr.qt_freq_mhz") == shown_mhz   # the control shows the board's frequency
 
 
 def test_fft_size_change_still_draws_the_tone(mock_url, open_page):

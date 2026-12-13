@@ -475,7 +475,7 @@ void ControlsModel::connectionClosed(bool replaced)
 
 void ControlsModel::reflectContext(const QVariantMap &stats)
 {
-    const int epoch = stats.value("epoch").toInt();
+    const qint64 epoch = stats.value("epoch").toLongLong();
     if (stats.value("contexts").toInt() == 0 || epoch == m_last_epoch)
         return;
     m_last_epoch = epoch;
