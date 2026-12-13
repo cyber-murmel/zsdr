@@ -367,7 +367,7 @@ S31_IMAGES = {
     "esp32s31_function_coreboard": {
         "multiapp", "vrt_49_2", "vrt_49_2-onecore", "vrt_49_2-product", "vrt_49_2-injector",
         "vrt_49_2-no_rx80", "vrt_49_2-no_verify", "osmosdr", "osmosdr-loadlog",
-        "osmosdr-selftest", "zsdr-web-build"},
+        "osmosdr-selftest", "zsdr-web"},
     "ues31s043h800v480c_u": {
         "micropython", "osmosdr", "osmosdr-loadlog", "osmosdr-selftest"},
 }

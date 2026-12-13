@@ -20,7 +20,7 @@ esp32s31_function_coreboard vrt_49_2-no_rx80 vrt_49_2 true ["vrt_49_2_CONFIG_APP
 esp32s31_function_coreboard vrt_49_2-no_verify vrt_49_2 true ["vrt_49_2_CONFIG_APP_VRT_RX80_VERIFY=n"]
 esp32s31_function_coreboard vrt_49_2-onecore vrt_49_2 true ["vrt_49_2_EXTRA_CONF_FILE=onecore.conf"]
 esp32s31_function_coreboard vrt_49_2-product vrt_49_2 true ["vrt_49_2_EXTRA_CONF_FILE=product.conf"]
-esp32s31_function_coreboard zsdr-web-build zsdr-web true []
+esp32s31_function_coreboard zsdr-web zsdr-web true []
 esp32s3_devkitc flrc flrc true []
 esp32s3_devkitc lora lora true []
 mch2022 micropython micropython false []

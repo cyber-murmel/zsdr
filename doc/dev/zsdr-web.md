@@ -4,7 +4,7 @@
 Previous: [Code placement](code-placement.md) · Up: [Reference](index.md) · Next: [Repository layout](repository-layout.md)
 <!-- nav-end -->
 
-Status: in development, measured on the CoreBoards cb1 and cb2 between 2026-12-10 and 2026-12-11. The app is not yet in a release.
+Status: in development, measured on the CoreBoards cb1 and cb2 between 2026-12-10 and 2026-12-11. The image `zsdr-web` is in the release image set, but no tagged release (latest v0.4.0) has shipped it yet.
 
 `apps/zsdr-web` turns the ESP32-S31 CoreBoard into a browser SDR. Read this page to build and install it, run the tests without a board, and follow the wire protocol and the throughput limits.
 
@@ -36,7 +36,7 @@ west build -b esp32s31_function_coreboard/esp32s31/hpcore apps/zsdr-web -d build
 west flash -d build-clanker/esp32s31_function_coreboard/zsdr-web-app
 ```
 
-`sample.yaml` has the build-only case `zsdr.zsdr-web.build`. Image setup lives in `prj.conf`, `socs/esp32s31_hpcore.conf` and `net_override.conf`, applied after the shared network and MCUmgr settings.
+`sample.yaml` has the build-only case `zsdr.zsdr-web`. Image setup lives in `prj.conf`, `socs/esp32s31_hpcore.conf` and `net_override.conf`, applied after the shared network and MCUmgr settings.
 
 `make -C web/zsdr-core` bundles the modules of `js/` into `dist/dsp_worker.js` and `dist/rx_worker.js` (`web/zsdr-core/bundle.py`), and `web/zsdr-qt` copies them into its own `dist/`: a board has about eight free TCP connections, and a browser loading sixteen module files at once, or two tabs, was refused (ERR_CONNECTION_REFUSED). The sources stay plain modules.
 
