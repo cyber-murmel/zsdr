@@ -1683,3 +1683,252 @@ ZTEST(websdr_ring, test_drop_off_and_rate)
 		zassert_true(rt_drop_hit(&d), "clamped to 1000 permille drops everything");
 	}
 }
+
+/* ---- spill: sent cells move to spill slots ---- */
+
+#define SP_CELLS 4U
+#define SP_SPILL 6U
+#define SP_CTL   2U
+
+static struct rs_slot sp_slots[SP_CELLS + SP_SPILL + SP_CTL];
+static struct rs_pool sp_pool;
+static struct rt sp_rt;
+static uint32_t sp_prod;
+
+static void sp_setup(void)
+{
+	rs_init_spill(&sp_pool, sp_slots, SP_CELLS + SP_SPILL + SP_CTL, SP_SPILL, SP_CTL);
+	rs_set_gen(&sp_pool, 1);
+	sp_prod = 0;
+	rt_init(&sp_rt, &rs_rt_ops, &sp_pool, 1000, 65535, 5000, false, 0);
+}
+
+/* the producer fills n cells; returns nothing, ids come from the pool */
+static void sp_feed(unsigned int n)
+{
+	for (unsigned int i = 0; i < n; i++) {
+		const int id = rs_take(&sp_pool);
+
+		zassert_true(id >= 0 && id < (int)SP_CELLS, "the producer only gets cells, got %d", id);
+		rs_ready(&sp_pool, (uint16_t)id, SEGLEN, 0x100U + (uint64_t)id, 1, sp_prod++);
+	}
+}
+
+/* sends everything ready; the MAC keeps the frames when `mac_keeps` (no rs_tx_done()) */
+static unsigned int sp_send(bool mac_keeps, struct rt_tx *last)
+{
+	unsigned int n = 0;
+	struct rt_tx tx;
+
+	for (;;) {
+		rt_poll(&sp_rt, 0, &tx);
+		if (tx.kind != RT_TX_NEW && tx.kind != RT_TX_RETX) {
+			return n;
+		}
+		*last = tx;
+		n++;
+		if (!mac_keeps) {
+			rs_tx_done(&sp_pool, tx.slot);
+		}
+	}
+}
+
+static void sp_ack_all_below(unsigned int segs)
+{
+	rt_ack_in(&sp_rt, &(struct rt_ack){.seq = 5000, .ack = seq_of(segs), .win = 65535, .flags = 0x10}, 1);
+	rt_reap(&sp_rt);
+}
+
+ZTEST(websdr_ring, test_spill_ids_are_cells_spill_control)
+{
+	sp_setup();
+	for (unsigned int i = 0; i < SP_CELLS; i++) {
+		zassert_equal(sp_slots[i].kind, RS_DATA);
+	}
+	for (unsigned int i = SP_CELLS; i < SP_CELLS + SP_SPILL; i++) {
+		zassert_equal(sp_slots[i].kind, RS_SPILL);
+	}
+	for (unsigned int i = SP_CELLS + SP_SPILL; i < SP_CELLS + SP_SPILL + SP_CTL; i++) {
+		zassert_equal(sp_slots[i].kind, RS_CTL);
+		zassert_true(rs_ctl_take(&sp_pool) >= (int)(SP_CELLS + SP_SPILL));
+	}
+	for (unsigned int i = 0; i < SP_CELLS; i++) {
+		zassert_equal(rs_take(&sp_pool), (int)i, "the producer gets cells only");
+	}
+	zassert_equal(rs_take(&sp_pool), -1);
+}
+
+ZTEST(websdr_ring, test_spill_picks_only_sent_not_held_cells)
+{
+	struct rs_spill job;
+	struct rt_tx last;
+
+	sp_setup();
+	zassert_false(rs_spill_pick(&sp_pool, &job), "nothing sent");
+	sp_feed(4);
+	zassert_false(rs_spill_pick(&sp_pool, &job), "ready is not sent");
+	/* the MAC holds all four: not spillable */
+	zassert_equal(sp_send(true, &last), 4U);
+	zassert_false(rs_spill_pick(&sp_pool, &job), "the MAC still reads them");
+	rs_tx_done(&sp_pool, 1);
+	zassert_true(rs_spill_pick(&sp_pool, &job));
+	zassert_equal(job.from, 1U, "the only one the MAC is done with");
+	zassert_true(job.to >= SP_CELLS && job.to < SP_CELLS + SP_SPILL);
+	zassert_equal(sp_slots[job.to].state, RS_TAKEN);
+}
+
+ZTEST(websdr_ring, test_spill_takes_the_newest_sent_cell)
+{
+	struct rs_spill job;
+	struct rt_tx last;
+
+	sp_setup();
+	sp_feed(3);
+	zassert_equal(sp_send(false, &last), 3U);
+	zassert_true(rs_spill_pick(&sp_pool, &job));
+	zassert_equal(job.from, 2U, "the last sent is the last to be acknowledged");
+}
+
+ZTEST(websdr_ring, test_spill_commit_moves_identity_and_frees_the_cell)
+{
+	struct rs_spill job;
+	struct rt_tx last;
+
+	sp_setup();
+	sp_feed(4);
+	zassert_equal(sp_send(false, &last), 4U);
+	zassert_equal(rs_take(&sp_pool), -1, "no free cell");
+	zassert_true(rs_spill_pick(&sp_pool, &job));
+	zassert_true(rt_retarget(&sp_rt, job.from, job.to));
+	rs_spill_commit(&sp_pool, &job);
+	zassert_equal(sp_slots[job.from].state, RS_FREE);
+	zassert_equal(sp_slots[job.to].state, RS_SENT);
+	zassert_equal(sp_slots[job.to].len, SEGLEN);
+	zassert_equal(sp_slots[job.to].sum, 0x100U + job.from);
+	zassert_equal(sp_slots[job.to].prod_seq, sp_slots[3].prod_seq);
+	zassert_equal(sp_pool.spilled, 1U);
+	zassert_equal(rs_take(&sp_pool), (int)job.from, "the cell is the producer's again");
+	/* the window names the spill slot for that segment and nothing else changed */
+	zassert_equal(sp_rt.seg[(sp_rt.head + 3) % RT_MAX_INFLIGHT].slot, job.to);
+	zassert_equal(sp_rt.seg[sp_rt.head].slot, 0U);
+}
+
+ZTEST(websdr_ring, test_spill_ack_frees_the_spill_slot)
+{
+	struct rs_spill job;
+	struct rt_tx last;
+
+	sp_setup();
+	sp_feed(4);
+	sp_send(false, &last);
+	zassert_true(rs_spill_pick(&sp_pool, &job));
+	zassert_true(rt_retarget(&sp_rt, job.from, job.to));
+	rs_spill_commit(&sp_pool, &job);
+	zassert_equal(sp_pool.free_n[RS_SPILL], SP_SPILL - 1U);
+	sp_ack_all_below(4);
+	zassert_equal(sp_slots[job.to].state, RS_FREE);
+	zassert_equal(sp_pool.free_n[RS_SPILL], SP_SPILL);
+	for (unsigned int i = 0; i < SP_CELLS; i++) {
+		zassert_equal(sp_slots[i].state, RS_FREE, "cell %u", i);
+	}
+}
+
+ZTEST(websdr_ring, test_spill_retransmit_uses_the_spilled_copy)
+{
+	struct rs_spill job;
+	struct rt_tx last;
+	struct rt_tx tx;
+
+	sp_setup();
+	sp_feed(4);
+	sp_send(false, &last);
+	zassert_true(rs_spill_pick(&sp_pool, &job));
+	zassert_equal(job.from, 3U);
+	zassert_true(rt_retarget(&sp_rt, job.from, job.to));
+	rs_spill_commit(&sp_pool, &job);
+	/* segments 0..2 acknowledged, the peer reports 3 lost by an RTO */
+	sp_ack_all_below(3);
+	rt_poll(&sp_rt, 0, &tx);
+	zassert_equal(tx.kind, RT_TX_NONE);
+	rt_poll(&sp_rt, RT_RTO_INIT_MS + 1U, &tx);
+	zassert_equal(tx.kind, RT_TX_RETX);
+	zassert_equal(tx.seq, seq_of(3));
+	zassert_equal(tx.slot, job.to, "the retransmission reads the PSRAM copy");
+	zassert_equal(sp_slots[job.to].tx_pending, 1);
+	rs_tx_done(&sp_pool, tx.slot);
+	/* then it is acknowledged and everything is free again */
+	sp_ack_all_below(4);
+	zassert_equal(rs_free_count(&sp_pool), SP_CELLS + SP_SPILL + SP_CTL);
+}
+
+ZTEST(websdr_ring, test_spill_retransmit_queued_during_the_copy_keeps_the_cell_until_the_mac_is_done)
+{
+	struct rs_spill job;
+	struct rt_tx last;
+	struct rt_tx tx;
+
+	sp_setup();
+	sp_feed(1);
+	sp_send(false, &last);
+	zassert_true(rs_spill_pick(&sp_pool, &job));
+	/* an RTO retransmission of the cell goes to the MAC while the copy runs */
+	rt_poll(&sp_rt, RT_RTO_INIT_MS + 1U, &tx);
+	zassert_equal(tx.kind, RT_TX_RETX);
+	zassert_equal(tx.slot, job.from);
+	zassert_true(rt_retarget(&sp_rt, job.from, job.to));
+	rs_spill_commit(&sp_pool, &job);
+	zassert_not_equal(sp_slots[job.from].state, RS_FREE, "the MAC reads the cell");
+	zassert_false(rs_take(&sp_pool) == (int)job.from);
+	rs_tx_done(&sp_pool, tx.slot);
+	zassert_equal(sp_slots[job.from].state, RS_FREE, "freed when the frame completes");
+}
+
+ZTEST(websdr_ring, test_spill_acked_during_the_copy_is_cancelled)
+{
+	struct rs_spill job;
+	struct rt_tx last;
+
+	sp_setup();
+	sp_feed(2);
+	sp_send(false, &last);
+	zassert_true(rs_spill_pick(&sp_pool, &job));
+	zassert_equal(job.from, 1U);
+	/* the ACK covers it and the reap releases it while the copy runs */
+	sp_ack_all_below(2);
+	zassert_equal(sp_slots[job.from].state, RS_ACKED, "held by the copy");
+	zassert_false(rt_retarget(&sp_rt, job.from, job.to), "no longer in the window");
+	rs_spill_cancel(&sp_pool, &job);
+	zassert_equal(sp_slots[job.from].state, RS_FREE);
+	zassert_equal(sp_slots[job.to].state, RS_FREE);
+	zassert_equal(sp_pool.spill_cancelled, 1U);
+	zassert_equal(sp_pool.free_n[RS_SPILL], SP_SPILL);
+}
+
+ZTEST(websdr_ring, test_spill_stops_when_no_spill_slot_is_free)
+{
+	struct rs_spill job;
+	struct rt_tx last;
+	unsigned int spilled = 0;
+
+	sp_setup();
+	sp_feed(4);
+	zassert_equal(sp_send(false, &last), 4U);
+	while (rs_spill_pick(&sp_pool, &job)) {
+		zassert_true(rt_retarget(&sp_rt, job.from, job.to));
+		rs_spill_commit(&sp_pool, &job);
+		spilled++;
+	}
+	zassert_equal(spilled, 4U, "every sent cell moved");
+	zassert_equal(sp_pool.free_n[RS_SPILL], SP_SPILL - 4U);
+	/* refill: the spill slots left take the next round, then it is over */
+	sp_feed(4);
+	zassert_equal(sp_send(false, &last), 4U);
+	spilled = 0;
+	while (rs_spill_pick(&sp_pool, &job)) {
+		zassert_true(rt_retarget(&sp_rt, job.from, job.to));
+		rs_spill_commit(&sp_pool, &job);
+		spilled++;
+	}
+	zassert_equal(spilled, SP_SPILL - 4U, "the spill slots run out");
+	zassert_equal(sp_pool.free_n[RS_SPILL], 0U);
+}

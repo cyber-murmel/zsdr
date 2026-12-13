@@ -25,7 +25,13 @@
 
 /* ---- the slot pool ---- */
 
+/* The staging build holds cells + spill slots + control slots (about 100), the PSRAM build 252 data slots + 4 control. */
+#ifdef CONFIG_WEBSDR_STAGING
+#define RS_MAX_SLOTS 128U
+#else
 #define RS_MAX_SLOTS 256U
+#endif
+
 
 enum rs_state {
 	RS_FREE,
@@ -38,16 +44,18 @@ enum rs_state {
 enum rs_kind {
 	RS_DATA,
 	RS_CTL, /* a context packet or a reply of the control path */
+	RS_SPILL, /* a PSRAM slot only for the copy of a sent segment (rs_spill_pick()), never given to the producer */
+	RS_KINDS,
 };
 
 struct rs_slot {
+	uint64_t sum;
+	uint32_t gen;
+	uint32_t prod_seq;
+	int tx_pending; /* frames of this slot the MAC holds */
 	uint16_t len;
 	uint8_t kind;
 	uint8_t state;
-	uint32_t gen;
-	uint32_t prod_seq;
-	uint64_t sum;
-	int tx_pending; /* frames of this slot the MAC holds */
 };
 
 struct rs_item {
@@ -60,7 +68,7 @@ struct rs_pool {
 	struct rs_slot *s;
 	uint16_t n;    /* all slots, the last nctl are for control */
 	uint16_t nctl; /* control slots */
-	uint16_t free_n[2], free_[2][RS_MAX_SLOTS]; /* stacks of free ids: [RS_DATA], [RS_CTL] */
+	uint16_t free_n[RS_KINDS], free_[RS_KINDS][RS_MAX_SLOTS]; /* stacks of free ids by kind */
 	uint16_t rd_head, rd_n, rd[RS_MAX_SLOTS];   /* FIFO of ready data slots */
 	uint16_t ctl_head, ctl_n, ctl[RS_MAX_SLOTS]; /* FIFO of ready control slots */
 	uint32_t gen;      /* the generation the producer's slots must have */
@@ -70,9 +78,19 @@ struct rs_pool {
 	uint32_t dropped_oldest; /* unsent slots given up to a producer that found none free */
 	uint32_t stale;          /* unsent slots recycled for their generation */
 	uint32_t losses;         /* loss indications handed out */
+	uint32_t spilled;        /* sent segments moved from a cell to a spill slot */
+	uint32_t spill_cancelled; /* a spill whose segment was acknowledged while it was copied */
+};
+
+/** A segment that moves from `from` (a data slot the MAC no longer reads) to `to` (a spill slot). */
+struct rs_spill {
+	uint16_t from, to;
 };
 
 void rs_init(struct rs_pool *pool, struct rs_slot *slots, uint16_t slot_count, uint16_t nctl);
+
+/** As rs_init(), the `nspill` slots before the control slots are spill slots (ids: data, spill, control). */
+void rs_init_spill(struct rs_pool *pool, struct rs_slot *slots, uint16_t slot_count, uint16_t nspill, uint16_t nctl);
 
 /** A new run (a setting changed): slots of other generations are recycled unsent; no loss is shown across it. */
 void rs_set_gen(struct rs_pool *pool, uint32_t gen);
@@ -105,6 +123,20 @@ void rs_tx_done(struct rs_pool *pool, uint16_t id);
 
 /** Free all unsent slots; sent ones follow as they are acknowledged or by rs_acked(). */
 void rs_drop_unsent(struct rs_pool *pool);
+
+/**
+ * Starts moving the newest sent data slot, that the MAC no longer reads and no ACK covers yet, to a free spill slot:
+ * true with `job` set, false when there is none or no spill slot is free. The caller copies the segment to the spill
+ * slot (the data slot is held meanwhile) and calls rs_spill_commit() or rs_spill_cancel().
+ */
+bool rs_spill_pick(struct rs_pool *pool, struct rs_spill *job);
+
+/** The segment is in the spill slot: it takes over the identity (length, sum, generation, sequence) of the data slot,
+ * which is freed as soon as the MAC is done with it. */
+void rs_spill_commit(struct rs_pool *pool, const struct rs_spill *job);
+
+/** The copy is not needed (the segment was acknowledged meanwhile): the spill slot is free again. */
+void rs_spill_cancel(struct rs_pool *pool, const struct rs_spill *job);
 
 unsigned int rs_free_count(const struct rs_pool *pool);
 
@@ -235,6 +267,10 @@ void rt_poll(struct rt *sender, uint32_t now_ms, struct rt_tx *out);
 
 /** Milliseconds until rt_poll() has something to do for a timer (0: now, UINT32_MAX: nothing armed). */
 uint32_t rt_wait_ms(const struct rt *sender, uint32_t now_ms);
+
+/** The window segment that sits in slot `from` goes on in slot `to` (a spilled copy): true when it is in flight and was
+ * changed. Not in the window (acknowledged already): false, nothing changes. */
+bool rt_retarget(struct rt *sender, uint16_t from, uint16_t to);
 
 /** Gives the slots of the acknowledged segments back to the pool. rt_ack_in() only counts them (it runs in the
  * interrupt, and the pool lives in PSRAM); rt_poll() and rt_flush() call this first. */

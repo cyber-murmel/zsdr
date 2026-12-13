@@ -46,12 +46,18 @@ LOG_MODULE_REGISTER(ring, LOG_LEVEL_INF);
 
 #define NSLOT      256U
 #ifdef CONFIG_WEBSDR_STAGING
-#define NCELL CONFIG_WEBSDR_STAGING_CELLS
+#define NCELL       CONFIG_WEBSDR_STAGING_CELLS
+#define NSPILL      (IS_ENABLED(CONFIG_WEBSDR_SPILL) ? CONFIG_WEBSDR_SPILL_SLOTS : 0U)
+#define NDATA_PSRAM 0U
 #else
-#define NCELL 0U
+#define NCELL       0U
+#define NSPILL      0U
+#define NDATA_PSRAM (NSLOT - NCTL)
 #endif
 #define CELL_STRIDE 1408U /* TCP_OFF + SEG_BYTES, rounded up to a cache line */
 #define NCTL       4U
+/* the pool's ids: the data slots (cells, or PSRAM slots without staging), the spill slots, the control slots */
+#define NPOOL      (NCELL + NDATA_PSRAM + NSPILL + NCTL)
 #define STRIDE     1536U
 #define TCP_OFF    8U /* the segment in the slot: the samples then start 16 aligned */
 #define PKT_SAMPLE 1360U
@@ -70,6 +76,7 @@ LOG_MODULE_REGISTER(ring, LOG_LEVEL_INF);
 #define NPEERS     8U
 
 BUILD_ASSERT(ZSDR_DIAG16_PAYLOAD == PER_NODE * PKT_SAMPLE, "a node is three packets");
+BUILD_ASSERT(NPOOL <= RS_MAX_SLOTS, "the pool holds every slot");
 BUILD_ASSERT(TCP_OFF + SEG_BYTES <= CELL_STRIDE, "a segment fits its cell");
 BUILD_ASSERT(TCP_OFF + SEG_BYTES <= STRIDE, "a segment fits its slot");
 BUILD_ASSERT(!IS_ENABLED(CONFIG_WEBSDR_PIE) ||
@@ -81,11 +88,12 @@ BUILD_ASSERT(TF_HDR6_LEN <= HDR_STRIDE, "a header fits");
 /* PSRAM: the slots, the ring's retransmit copy. Internal RAM: their metadata, the
  * pool, the sender and the headers (the MAC reads those too); every access of them was a PSRAM access, 37 MB/s became
  * 42 at 40 MS/s requested */
-static uint8_t slot_buf[NSLOT][STRIDE] ZSDR_PSRAM_NOINIT_ATTR __aligned(64);
-static struct rs_slot slot_meta[NSLOT];
+static uint8_t slot_buf[NPOOL - NCELL][STRIDE] ZSDR_PSRAM_NOINIT_ATTR __aligned(64); /* slot id - NCELL */
+static struct rs_slot slot_meta[NPOOL];
 /* WEBSDR_STAGING: the data slots are cells in internal RAM, the payload never visits PSRAM. Internal RAM is not cached,
- * so the pack needs no write-back, and the cell is the retransmit copy until the segment is acknowledged. The window
- * is the cell count; the control slots stay in slot_buf. */
+ * so the pack needs no write-back, and the cell is the retransmit copy until the segment is acknowledged or spilled
+ * (CONFIG_WEBSDR_SPILL: spill_cells_for_node()). The window is the cells plus the spill slots; those and the control
+ * slots are in slot_buf. */
 static uint8_t cell_buf[NCELL][CELL_STRIDE] __aligned(64);
 static struct rs_pool pool;
 static struct rt rt __aligned(64); /* the first two lines are the ACK path's */
@@ -163,7 +171,7 @@ static inline uint8_t *seg_of(uint16_t id)
 	if (IS_ENABLED(CONFIG_WEBSDR_STAGING) && id < NCELL) {
 		return &cell_buf[id][TCP_OFF];
 	}
-	return &slot_buf[id][TCP_OFF];
+	return &slot_buf[id - NCELL][TCP_OFF];
 }
 
 /* ---- the peers' MACs, learned from the frames the MAC receives ---- */
@@ -844,7 +852,7 @@ static int find_attachable_connection(int ws_sock)
 
 static void reset_attach_state(void)
 {
-	rs_init(&pool, slot_meta, IS_ENABLED(CONFIG_WEBSDR_STAGING) ? NCELL + NCTL : NSLOT, NCTL);
+	rs_init_spill(&pool, slot_meta, NPOOL, NSPILL, NCTL);
 	rs_set_gen(&pool, radio_gen());
 	hdr_n = 0U;
 	for (unsigned int i = 0; i < NHDR; i++) {
@@ -991,10 +999,10 @@ int ring_attach(int ws_sock)
 static void print_stats(void)
 {
 	LOG_INF("ring: frames %u new %u retx %u (fast %u sack %u rto %u partial %u) probe %u acks %u dup %u old %u high %u "
-		"rtos %u | slots stale %u dropped_oldest %u losses %u | node drops %u stale %u | desc waits %u short %u ctl full %u ctx %u",
+		"rtos %u | slots stale %u dropped_oldest %u losses %u | spill %u cancelled %u | node drops %u stale %u | desc waits %u short %u ctl full %u ctx %u",
 		st.frames, rt.st.tx_new, rt.st.tx_retx, rt.st.retx_fast, rt.st.retx_sack, rt.st.retx_rto, rt.st.retx_partial,
 		rt.st.tx_probe, rt.st.acks, rt.st.dupacks, rt.st.old_acks, rt.st.high_acks, rt.st.rtos, pool.stale,
-		pool.dropped_oldest, pool.losses, st.node_drops, st.node_stale, st.desc_waits, st.short_sends, st.ctl_full,
+		pool.dropped_oldest, pool.losses, pool.spilled, pool.spill_cancelled, st.node_drops, st.node_stale, st.desc_waits, st.short_sends, st.ctl_full,
 		st.ctxs);
 }
 
@@ -1077,6 +1085,35 @@ void ring_run_end(void)
 	run_ready = false;
 }
 
+/*
+ * Under ACK pressure the cells run out: a sent segment that no ACK covers yet moves to a PSRAM spill slot, which frees
+ * its cell (the pack stays in internal RAM, the copy is paid only now). The copy runs outside the lock with the cell
+ * held; the sender's window then names the spill slot. The write back makes the copy readable for a retransmission
+ * by the MAC (frame->b2_flushed). Runs on the radio core, which has the headroom (the ring thread is the busier one).
+ */
+static void spill_cells_for_node(void)
+{
+	for (;;) {
+		struct rs_spill job;
+		k_spinlock_key_t key = k_spin_lock(&lock);
+		const bool picked = pool.free_n[RS_DATA] < PER_NODE && rs_spill_pick(&pool, &job);
+
+		k_spin_unlock(&lock, key);
+		if (!picked) {
+			return;
+		}
+		memcpy(seg_of(job.to), seg_of(job.from), slot_meta[job.from].len);
+		sys_cache_data_flush_range(seg_of(job.to), slot_meta[job.from].len);
+		key = k_spin_lock(&lock);
+		if (rt_retarget(&rt, job.from, job.to)) {
+			rs_spill_commit(&pool, &job);
+		} else {
+			rs_spill_cancel(&pool, &job);
+		}
+		k_spin_unlock(&lock, key);
+	}
+}
+
 void ring_node(const uint8_t *payload, uint64_t index, bool (*valid)(void *arg), void *arg)
 {
 	static const uint8_t wsh[4] = {0x82U, 0x7eU, PKT_BYTES >> 8, PKT_BYTES & 0xffU};
@@ -1089,6 +1126,9 @@ void ring_node(const uint8_t *payload, uint64_t index, bool (*valid)(void *arg),
 
 	if (!run_ready) {
 		return;
+	}
+	if (NSPILL != 0U && pool.free_n[RS_DATA] < PER_NODE) { /* unlocked peek: spill_cells_for_node() decides under the lock */
+		spill_cells_for_node();
 	}
 	key = k_spin_lock(&lock);
 	if (pool.free_n[RS_DATA] < PER_NODE) {

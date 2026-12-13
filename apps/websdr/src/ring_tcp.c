@@ -23,14 +23,27 @@ static void rs_free(struct rs_pool *pool, uint16_t id)
 
 void rs_init(struct rs_pool *pool, struct rs_slot *slots, uint16_t slot_count, uint16_t nctl)
 {
-	assert(slot_count <= RS_MAX_SLOTS && nctl <= slot_count);
+	rs_init_spill(pool, slots, slot_count, 0U, nctl);
+}
+
+static uint8_t kind_of_slot(uint16_t id, uint16_t slot_count, uint16_t nspill, uint16_t nctl)
+{
+	if (id >= (uint16_t)(slot_count - nctl)) {
+		return RS_CTL;
+	}
+	return id >= (uint16_t)(slot_count - nctl - nspill) ? RS_SPILL : RS_DATA;
+}
+
+void rs_init_spill(struct rs_pool *pool, struct rs_slot *slots, uint16_t slot_count, uint16_t nspill, uint16_t nctl)
+{
+	assert(slot_count <= RS_MAX_SLOTS && nctl + nspill <= slot_count);
 	memset(pool, 0, sizeof(*pool));
 	pool->s = slots;
 	pool->n = slot_count;
 	pool->nctl = nctl;
 	memset(slots, 0, slot_count * sizeof(*slots));
 	for (uint16_t i = 0; i < slot_count; i++) {
-		slots[i].kind = i >= (uint16_t)(slot_count - nctl) ? RS_CTL : RS_DATA;
+		slots[i].kind = kind_of_slot(i, slot_count, nspill, nctl);
 		slots[i].state = RS_TAKEN; /* rs_free() below puts them on the stacks */
 	}
 	/* lowest id on top */
@@ -212,7 +225,71 @@ void rs_drop_unsent(struct rs_pool *pool)
 
 unsigned int rs_free_count(const struct rs_pool *pool)
 {
-	return (unsigned int)pool->free_n[RS_DATA] + pool->free_n[RS_CTL];
+	return (unsigned int)pool->free_n[RS_DATA] + pool->free_n[RS_CTL] + pool->free_n[RS_SPILL];
+}
+
+/* the newest sent data slot (the last to be acknowledged) that no frame holds: the best one to give up */
+static int find_spill_candidate(const struct rs_pool *pool)
+{
+	int best = -1;
+
+	for (uint16_t id = 0; id < pool->n; id++) {
+		const struct rs_slot *slot = &pool->s[id];
+
+		if (slot->kind != RS_DATA) {
+			break; /* the data slots come first */
+		}
+		if (slot->state != RS_SENT || slot->tx_pending != 0) {
+			continue;
+		}
+		if (best < 0 || (int32_t)(slot->prod_seq - pool->s[best].prod_seq) > 0) {
+			best = id;
+		}
+	}
+	return best;
+}
+
+bool rs_spill_pick(struct rs_pool *pool, struct rs_spill *job)
+{
+	int from;
+
+	if (pool->free_n[RS_SPILL] == 0U) {
+		return false;
+	}
+	from = find_spill_candidate(pool);
+	if (from < 0) {
+		return false;
+	}
+	job->from = (uint16_t)from;
+	job->to = pool->free_[RS_SPILL][--pool->free_n[RS_SPILL]];
+	pool->s[job->to].state = RS_TAKEN;
+	pool->s[from].tx_pending++; /* held while the caller copies */
+	return true;
+}
+
+void rs_spill_commit(struct rs_pool *pool, const struct rs_spill *job)
+{
+	struct rs_slot *from = &pool->s[job->from];
+	struct rs_slot *to = &pool->s[job->to];
+
+	to->len = from->len;
+	to->sum = from->sum;
+	to->gen = from->gen;
+	to->prod_seq = from->prod_seq;
+	to->tx_pending = 0;
+	to->state = RS_SENT;
+	/* the sender now names `to`: `from` is done for as soon as the last frame that reads it completes (the hold of
+	 * rs_spill_pick() and a retransmission queued meanwhile), the state of an acknowledged slot says just that */
+	from->state = RS_ACKED;
+	pool->spilled++;
+	rs_tx_done(pool, job->from);
+}
+
+void rs_spill_cancel(struct rs_pool *pool, const struct rs_spill *job)
+{
+	rs_free(pool, job->to);
+	pool->spill_cancelled++;
+	rs_tx_done(pool, job->from);
 }
 
 static bool ops_peek(void *user, struct rs_item *item)
@@ -383,6 +460,19 @@ WS_ISR_FN static ALWAYS_INLINE void release_acked_segments(struct rt *sender, ui
 		sender->cnt--;
 		sender->done++;
 	}
+}
+
+bool rt_retarget(struct rt *sender, uint16_t from, uint16_t to)
+{
+	for (unsigned int i = 0; i < sender->cnt; i++) {
+		struct rt_seg *seg = seg_at(sender, i);
+
+		if (seg->slot == from) {
+			seg->slot = to;
+			return true;
+		}
+	}
+	return false;
 }
 
 void rt_reap(struct rt *sender)

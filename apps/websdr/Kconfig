@@ -23,11 +23,30 @@ config WEBSDR_STAGING
 
 config WEBSDR_STAGING_CELLS
 	int "Cells of the staging pool"
-	default 30
-	range 8 32
+	default 36
+	range 8 44
 	depends on WEBSDR_STAGING
 	help
-	  1408 bytes of internal RAM each; 30 cells fit in what the 64 KB diag ring leaves of the libc heap area.
+	  1408 bytes of internal RAM each; 36 cells leave 6016 bytes of what the 64 KB diag ring leaves of the libc
+	  heap area (14464 bytes before the cells, with spill slots' metadata and the shrunk pool).
+
+config WEBSDR_SPILL
+	bool "Spill sent, unacknowledged cells to PSRAM when the cells run out"
+	default y
+	depends on WEBSDR_STAGING
+	help
+	  A slow ACK path would turn the cell count (about one bandwidth delay product at 40 MS/s) into dropped
+	  nodes. With this, the radio core copies a sent segment that the MAC is done with to a PSRAM slot, the
+	  sender's window names that copy, and the cell is free again: the window grows to the spill slots plus
+	  the cells, and the copy (and its cache write back) is paid only under ACK pressure (src/ring.c).
+
+config WEBSDR_SPILL_SLOTS
+	int "PSRAM slots for spilled segments"
+	default 64
+	range 8 90
+	depends on WEBSDR_SPILL
+	help
+	  The sender keeps at most RT_MAX_INFLIGHT (64) segments in flight, so more than that is unused.
 
 config WEBSDR_RING_ISR_ACK
 	bool "Claim the peer's pure ACKs in the MAC interrupt"
