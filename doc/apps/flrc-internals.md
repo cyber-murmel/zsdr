@@ -139,7 +139,7 @@ Measured with `sflrc rx fec` (the Viterbi) and the profile build (`prof.conf`, `
 
 The idle row is the receiver's work with the gate on: the framer does not run until the gate opens, so it covers only the stage scan and the gate.
 
-The decoder runs at the frame's end in 1.1 ms of CPU time at 240 MHz for a 117 byte frame. The demodulator is the limit, not the decoder. At 4 MS/s the budget is 60 cycles per input sample (120 at 2 MS/s). At 1.3 Mb/s a symbol is 3.08 samples and 185 cycles, and a burst costs about 400 per sample, about 1230 per symbol. So the decoder lags the air and the gate and the FIFO carry it over the pauses between frames.
+The decoder runs at the frame's end in 1.1 ms of CPU time at 240 MHz for a 117 byte frame. The demodulator is the limit, not the decoder. At 4 MS/s the budget is 60 cycles per input sample (120 at 2 MS/s). At 1.3 Mb/s a symbol is 3.08 samples and 185 cycles, and a burst costs about 400 per sample, about 1230 per symbol. So the decoder lags the air and the gate and the FIFO carry it over the pauses between frames. Back-to-back frames at 1.3 Mb/s are therefore not sustained. On air (2026-12-11) the per-sample path costs about 313 cycles per call of the event loop, most of it the edge and mid matched filters (about 190 each) and the symbol step (about 330); bit-identical changes (inlining the edge event, a 32-bit power sum) moved this by under 1 %. Faster paths change the output (fused I/Q taps, skipping the mid filter, a lower sample rate) and are not done.
 
 ## Results
 
