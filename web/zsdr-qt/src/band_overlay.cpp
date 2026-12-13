@@ -11,6 +11,10 @@ constexpr double WIFI_CHANNEL_WIDTH_HZ = 22e6;
 constexpr double NARROW_HALF_WIDTH_HZ = 1e6;   // BLE and 802.15.4 channels span 2 MHz
 constexpr int WIFI_CHANNELS = 14;
 constexpr int WIFI_CHANNELS_ON_THE_GRID = 13;   // channel 14 sits alone at 2484 MHz
+// 22 MHz wide channels on a 5 MHz grid: a channel overlaps the next four, the fifth is clear of it.
+constexpr int WIFI_LANES = 5;
+constexpr int BLE_LANE = WIFI_LANES;
+constexpr int ZIGBEE_LANE = BLE_LANE + 1;
 constexpr int BLE_CHANNELS = 40;
 constexpr int ZIGBEE_CHANNELS = 16;
 constexpr int ZIGBEE_FIRST_CHANNEL = 11;
@@ -41,8 +45,10 @@ int advertisingNumber(double center_mhz)
 void addWifi(QList<BandOverlay::Channel> &list)
 {
     for (int index = 0; index < WIFI_CHANNELS; index++) {
-        const double center_mhz = index < WIFI_CHANNELS_ON_THE_GRID ? 2412 + 5 * index : 2484;
-        list.append(makeChannel(BandGroup::Wifi, 0, index + 1, center_mhz * 1e6, WIFI_CHANNEL_WIDTH_HZ / 2));
+        const bool on_the_grid = index < WIFI_CHANNELS_ON_THE_GRID;
+        const double center_mhz = on_the_grid ? 2412 + 5 * index : 2484;
+        const int lane = on_the_grid ? index % WIFI_LANES : 0;   // channel 14 starts where 11, in lane 0, ends
+        list.append(makeChannel(BandGroup::Wifi, lane, index + 1, center_mhz * 1e6, WIFI_CHANNEL_WIDTH_HZ / 2));
     }
 }
 
@@ -52,7 +58,8 @@ void addBle(QList<BandOverlay::Channel> &list)
     for (int step = 0; step < BLE_CHANNELS; step++) {
         const double center_mhz = 2402 + 2 * step;
         const int advertising = advertisingNumber(center_mhz);
-        BandOverlay::Channel channel = makeChannel(BandGroup::Ble, 1, advertising >= 0 ? advertising : data_channel++,
+        BandOverlay::Channel channel = makeChannel(BandGroup::Ble, BLE_LANE,
+                                                   advertising >= 0 ? advertising : data_channel++,
                                                    center_mhz * 1e6, NARROW_HALF_WIDTH_HZ);
         channel.advertising = advertising >= 0;
         list.append(channel);
@@ -62,8 +69,8 @@ void addBle(QList<BandOverlay::Channel> &list)
 void addZigbee(QList<BandOverlay::Channel> &list)
 {
     for (int index = 0; index < ZIGBEE_CHANNELS; index++)
-        list.append(makeChannel(BandGroup::Zigbee, 2, ZIGBEE_FIRST_CHANNEL + index, (2405 + 5 * index) * 1e6,
-                                NARROW_HALF_WIDTH_HZ));
+        list.append(makeChannel(BandGroup::Zigbee, ZIGBEE_LANE, ZIGBEE_FIRST_CHANNEL + index,
+                                (2405 + 5 * index) * 1e6, NARROW_HALF_WIDTH_HZ));
 }
 
 QString displayName(BandGroup group)

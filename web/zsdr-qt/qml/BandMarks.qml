@@ -3,10 +3,11 @@ import QtQuick
 import QtQuick.Controls.Material
 import ZsdrQt
 
-// The channel marks over the spectrum: one lane of 14 px per group, each with its title as a tooltip.
+// The channel marks over the spectrum in lanes, overlapping channels staggered, each with its title as a tooltip.
 // The plot clips marks at its edges.
 Item {
     id: root
+    readonly property int laneHeight: 11   // seven lanes end above the noise floor of the default dB range
 
     function fillColor(mark) {
         if (mark.group === "wifi")
@@ -19,11 +20,12 @@ Item {
     Repeater {
         model: Bridge.bands.marks
         Rectangle {
+            id: band
             required property var modelData
             x: modelData.left * root.width
-            y: modelData.lane * 14
+            y: modelData.lane * root.laneHeight
             width: (modelData.right - modelData.left) * root.width
-            height: 12
+            height: root.laneHeight - 1
             color: root.fillColor(modelData)
             border.color: Qt.rgba(1, 1, 1, 0.35)
             clip: true
@@ -36,7 +38,11 @@ Item {
             ToolTip.text: modelData.title
 
             Text {
-                anchors.centerIn: parent
+                // In the middle of the visible part: a narrow span shows only the edge of most WiFi channels.
+                readonly property real visibleLeft: Math.max(0, -band.x)
+                readonly property real visibleRight: Math.min(band.width, root.width - band.x)
+                x: (visibleLeft + visibleRight - width) / 2
+                anchors.verticalCenter: parent.verticalCenter
                 text: parent.modelData.label
                 color: "white"
                 font.pixelSize: 9

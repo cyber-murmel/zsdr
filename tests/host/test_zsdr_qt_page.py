@@ -35,23 +35,24 @@ ROWS_WANTED = 100
 # The height leaves room for the banner of gpu_check.js (software WebGL in this browser), which takes about 160 px
 # above the canvas.
 VIEWPORT = {"width": 960, "height": 800}
-# The layout of qml/Main.qml, in canvas pixels: the controls (three rows of 32 px and 4 px between) and the status
-# bar above the plots, which start at the margin plus the dB axis; the x axis is below the waterfall.
-MARGIN_PX = 12
+# The default layout of qml/Main.qml, in canvas pixels: the plots fill the window between the margin and the dock
+# area of the two panels on the right (320 px); the dB axis is left of the plots, the x axis below the waterfall,
+# and the status bar is below all of it. test_the_plots_sit_where_the_layout_constants_say reads the boxes from
+# window.zsdr.qt_layout() and fails when one of these constants no longer holds.
+MARGIN_PX = 8
+DOCK_WIDTH_PX = 320
 Y_AXIS_WIDTH_PX = 40
 X_AXIS_HEIGHT_PX = 22
 PLOT_LEFT_PX = MARGIN_PX + Y_AXIS_WIDTH_PX
-PLOT_WIDTH_PX = VIEWPORT["width"] - MARGIN_PX - PLOT_LEFT_PX
-CONTROLS_HEIGHT_PX = 104
-STATUS_HEIGHT_PX = 48
+PLOT_WIDTH_PX = VIEWPORT["width"] - MARGIN_PX - PLOT_LEFT_PX - DOCK_WIDTH_PX
 SPECTRUM_HEIGHT_PX = 200
-WATERFALL_TOP_PX = MARGIN_PX + CONTROLS_HEIGHT_PX + STATUS_HEIGHT_PX + SPECTRUM_HEIGHT_PX
+SPECTRUM_TOP_PX = MARGIN_PX
+WATERFALL_TOP_PX = SPECTRUM_TOP_PX + SPECTRUM_HEIGHT_PX
 WATERFALL_ROWS_PX = 90   # of its pixel rows: one history row per pixel row, ROWS_WANTED rows have arrived
 TONE_COLUMN_TOLERANCE_PX = 6
 FFT_SIZE = 1024
 TONE_BIN = FFT_SIZE // 2 + round(125000 / 1250000 * FFT_SIZE)   # the mock's defaults: tone 125 kHz at 1.25 MS/s
 TONE_BIN_TOLERANCE = 3
-SPECTRUM_TOP_PX = MARGIN_PX + CONTROLS_HEIGHT_PX + STATUS_HEIGHT_PX
 RATE_AFTER_CHANGE_SPS = 2500000
 TONE_BIN_AFTER_RATE_CHANGE = FFT_SIZE // 2 + round(125000 / RATE_AFTER_CHANGE_SPS * FFT_SIZE)
 ROWS_AFTER_RATE_CHANGE = 30   # new rows to wait for; the rows of the old rate stay below them
@@ -305,6 +306,27 @@ def click_control(page, name):
     return item
 
 
+def item_box(page, name):
+    """The box of a named item in canvas pixels, from the layout hook."""
+    return next(item for item in page.evaluate("window.zsdr.qt_layout()") if item["name"] == name)
+
+
+def test_the_plots_sit_where_the_layout_constants_say(mock_url, open_page):
+    page, errors = open_running(open_page, mock_url)
+    spectrum = item_box(page, "spectrum")
+    waterfall = item_box(page, "waterfall")
+    assert (spectrum["x"], spectrum["y"], spectrum["width"], spectrum["height"]) \
+        == (PLOT_LEFT_PX, SPECTRUM_TOP_PX, PLOT_WIDTH_PX, SPECTRUM_HEIGHT_PX)
+    assert (waterfall["x"], waterfall["y"], waterfall["width"]) == (PLOT_LEFT_PX, WATERFALL_TOP_PX, PLOT_WIDTH_PX)
+    x_axis = item_box(page, "xAxis")
+    assert (x_axis["x"], x_axis["height"], x_axis["y"]) \
+        == (PLOT_LEFT_PX, X_AXIS_HEIGHT_PX, waterfall["y"] + waterfall["height"])
+    status = item_box(page, "status")
+    assert (status["x"], status["width"]) == (0, VIEWPORT["width"])
+    assert status["y"] >= x_axis["y"] + x_axis["height"]
+    assert errors == []
+
+
 def test_arrow_keys_and_the_wheel_step_the_number_boxes(mock_url, open_page):
     page, errors = open_page(mock_url)
     wait_for_stream(page)
@@ -351,7 +373,7 @@ LAYOUT_SETTLE_TRIES = 20
 LAYOUT_SETTLE_MS = 100
 
 
-def test_controls_and_status_wrap_in_a_narrow_window(mock_url, open_page):
+def test_panels_and_status_stay_inside_a_narrow_window(mock_url, open_page):
     page, errors = open_page(mock_url)
     wait_for_stream(page)
     page.set_viewport_size({"width": NARROW_WIDTH_PX, "height": VIEWPORT["height"]})
@@ -363,14 +385,17 @@ def test_controls_and_status_wrap_in_a_narrow_window(mock_url, open_page):
     for _ in range(LAYOUT_SETTLE_TRIES):   # the Flow places its items a frame after the Text found its width
         items = page.evaluate("window.zsdr.qt_layout()")
         names = {item["name"] for item in items}
-        assert {"freq", "dbMax", "bandZigbee", "statusField", "statusMessage"} <= names
-        margin = next(item["x"] for item in items if item["name"] == "controls")
-        right_edge = NARROW_WIDTH_PX - margin   # the content ends at the margin, as it starts at it
-        outside = [item for item in items if item["x"] < margin - 0.5 or item["x"] + item["width"] > right_edge + 0.5]
+        assert {"freq", "dbMax", "bandZigbee", "statusField", "statusMessage", "status"} <= names
+        # Only the width counts: a panel taller than the window scrolls.
+        outside = [item for item in items if item["x"] < -0.5 or item["x"] + item["width"] > NARROW_WIDTH_PX + 0.5]
         if not outside:
             break
         page.wait_for_timeout(LAYOUT_SETTLE_MS)
     assert outside == []
+    status = item_box(page, "status")
+    message = item_box(page, "statusMessage")
+    canvas_height_px = page.locator("canvas").first.bounding_box()["height"]
+    assert status["y"] + status["height"] <= canvas_height_px + 0.5 and message["y"] >= status["y"]   # in the bar
     assert errors == []
 
 
@@ -861,9 +886,9 @@ def test_the_qt_page_reads_a_hash_as_the_golden_settings(mock_url, open_page, te
 
 
 # Part C: axes, band overlays, the readout, the status bar and the load figures, the GPU hint and the load failure.
-LANE_HEIGHT_PX = 14
-LANE_ROWS_PX = 8        # the rows inside a 12 px mark, away from its border
-BAND_LANES = {"wifi": 0, "ble": 1, "zigbee": 2}
+LANE_HEIGHT_PX = 11
+LANE_ROWS_PX = 6        # the rows inside a 10 px mark, away from its border
+BAND_LANES = {"wifi": 0, "ble": 5, "zigbee": 6}   # WiFi is staggered over lanes 0 to 4, channel 6 is in 0
 BAND_VISIBLE_FREQ_MHZ = 2440   # inside WiFi channel 6, on BLE channel 19 and at the 802.15.4 channel 18
 BAND_CHANGE_MIN = 20           # sum of the channel differences of the mean colour of a lane
 LABEL_PIXEL_MIN = 40           # label pixels in an axis strip
@@ -897,7 +922,7 @@ def test_axes_have_labels_in_the_hook_and_on_the_canvas(run):
     assert page.evaluate("window.zsdr.qt_y_ticks") == ",".join(str(db) for db in range(-110, 0, 10))
     x_ticks = page.evaluate("window.zsdr.qt_x_ticks").split(",")
     assert x_ticks == ["2436.4", "2436.6", "2436.8", "2437.0", "2437.2", "2437.4", "2437.6"]
-    x_strip_top = canvas_height(png) - MARGIN_PX - X_AXIS_HEIGHT_PX
+    x_strip_top = item_box(page, "xAxis")["y"]
     assert bright_pixels(png, PLOT_LEFT_PX, x_strip_top, PLOT_WIDTH_PX, X_AXIS_HEIGHT_PX) >= LABEL_PIXEL_MIN
     assert bright_pixels(png, MARGIN_PX, SPECTRUM_TOP_PX, Y_AXIS_WIDTH_PX, SPECTRUM_HEIGHT_PX) >= LABEL_PIXEL_MIN
 
@@ -916,9 +941,8 @@ def lane_mean(png, group, top_px=SPECTRUM_TOP_PX):
 
 
 def spectrum_top_px(page):
-    """Where the spectrum starts: lower than SPECTRUM_TOP_PX when the controls wrap (a page that lost its link shows
-    Reconnect, which no longer fits the first row)."""
-    return next(item["y"] for item in page.evaluate("window.zsdr.qt_layout()") if item["name"] == "spectrum")
+    """Where the spectrum starts, from the layout hook."""
+    return item_box(page, "spectrum")["y"]
 
 
 def test_band_toggles_change_the_overlay_pixels(mock_url, open_page):
@@ -1011,8 +1035,8 @@ def test_status_bar_shows_all_its_fields(mock_url, open_page):
     assert re.fullmatch(r"main late [\d.]+/\d+ ms, frame \d+/\d+ ms, draw [\d.]+/[\d.]+ ms", fields[6]), fields
     assert fields[-1].startswith("radio 2437.000 MHz, 1.250 MS/s"), fields
     png = page.locator("canvas").first.screenshot()
-    assert bright_pixels(png, MARGIN_PX, SPECTRUM_TOP_PX - STATUS_HEIGHT_PX, PLOT_WIDTH_PX, STATUS_HEIGHT_PX, 200) \
-        > LABEL_PIXEL_MIN
+    status = item_box(page, "status")
+    assert bright_pixels(png, 0, status["y"], VIEWPORT["width"], status["height"], 200) > LABEL_PIXEL_MIN
 
 
 def test_the_hooks_name_the_board_and_list_rates_and_gains(mock_url, open_page):
@@ -1115,8 +1139,8 @@ def test_the_status_message_is_empty_once_connected_and_red_only_for_errors(mock
     page.evaluate("window.zsdr.configure({ fft_size: 3000 })")
     page.wait_for_function("window.zsdr.qt_status.startsWith('refused: FFT size 3000')", timeout=5000)
     page.wait_for_timeout(500)
-    status_top = SPECTRUM_TOP_PX - STATUS_HEIGHT_PX
-    assert red_pixels(screenshot(page), MARGIN_PX, status_top, PLOT_WIDTH_PX, STATUS_HEIGHT_PX) > LABEL_PIXEL_MIN
+    status = item_box(page, "status")
+    assert red_pixels(screenshot(page), 0, status["y"], VIEWPORT["width"], status["height"]) > LABEL_PIXEL_MIN
     assert errors == []
 
 
@@ -1558,3 +1582,132 @@ def test_a_board_that_answers_late_does_not_warn(dist, open_page, alone):
         page.wait_for_timeout(PERF_QUIET_MS)
         assert errors == []
         skip_if_the_warnings_are_the_loaded_host(page)
+
+
+# The dock areas of the panels: qml/DockArea.qml, qml/DockPanel.qml, src/dock_layout.cpp.
+
+def wait_for_item(page, name, present=True):
+    page.wait_for_function(f"window.zsdr.qt_layout().some((item) => item.name === '{name}') === {str(present).lower()}",
+                           timeout=10000)
+
+
+def canvas_point(page, item, fx=0.5, fy=0.5):
+    canvas = page.locator("canvas").first.bounding_box()
+    return canvas["x"] + item["x"] + item["width"] * fx, canvas["y"] + item["y"] + item["height"] * fy
+
+
+def press(page, name):
+    """Click the middle of a named item, once it shows."""
+    wait_for_item(page, name)
+    page.mouse.click(*canvas_point(page, item_box(page, name)))
+
+
+def choose_from_menu(page, panel, entry):
+    press(page, f"dockMenu_{panel}")
+    press(page, f"dock{entry}_{panel}")
+    page.wait_for_timeout(300)
+
+
+def drag_header(page, panel, target_x, target_y):
+    start = canvas_point(page, item_box(page, f"dockHeader_{panel}"), 0.3)
+    canvas = page.locator("canvas").first.bounding_box()
+    page.mouse.move(*start)
+    page.mouse.down()
+    page.mouse.move(start[0] - 30, start[1] + 10, steps=3)
+    page.mouse.move(canvas["x"] + target_x, canvas["y"] + target_y, steps=10)
+    page.mouse.up()
+    page.wait_for_timeout(300)
+
+
+def open_with_panels(open_page, mock_url):
+    page, errors = open_running(open_page, mock_url)
+    wait_for_item(page, "dockPanel_radio")
+    return page, errors
+
+
+def test_default_layout_stacks_both_panels_right_of_the_plots(mock_url, open_page):
+    page, errors = open_with_panels(open_page, mock_url)
+    spectrum = item_box(page, "spectrum")
+    radio = item_box(page, "dockPanel_radio")
+    view = item_box(page, "dockPanel_view")
+    assert radio["x"] >= spectrum["x"] + spectrum["width"] and view["x"] == radio["x"]
+    assert radio["y"] < view["y"]
+    assert radio["width"] > 200
+    assert errors == []
+
+
+def test_menu_moves_a_panel_to_the_left_area(mock_url, open_page):
+    page, errors = open_with_panels(open_page, mock_url)
+    choose_from_menu(page, "radio", "Move")
+    spectrum = item_box(page, "spectrum")
+    assert item_box(page, "dockPanel_radio")["x"] + item_box(page, "dockPanel_radio")["width"] <= spectrum["x"]
+    assert item_box(page, "dockPanel_view")["x"] > spectrum["x"]
+    assert errors == []
+
+
+def test_tabs_show_one_panel_at_a_time(mock_url, open_page):
+    page, errors = open_with_panels(open_page, mock_url)
+    choose_from_menu(page, "radio", "Mode")
+    wait_for_item(page, "dockPanel_view", present=False)
+    assert item_box(page, "dockPanel_radio")
+    press(page, "dockTab_view")
+    wait_for_item(page, "dockPanel_radio", present=False)
+    assert item_box(page, "dockPanel_view")
+    assert errors == []
+
+
+def test_dragging_a_header_to_the_other_area_moves_the_panel(mock_url, open_page):
+    page, errors = open_with_panels(open_page, mock_url)
+    spectrum = item_box(page, "spectrum")
+    drag_header(page, "view", 20, spectrum["y"] + 100)   # the drop strip of the empty left area
+    assert item_box(page, "dockPanel_view")["x"] < spectrum["x"]
+    assert item_box(page, "dockPanel_radio")["x"] > spectrum["x"]
+    assert errors == []
+
+
+def panel_drop_point(page, panel, fy):
+    item = item_box(page, f"dockPanel_{panel}")
+    return item["x"] + item["width"] / 2, item["y"] + item["height"] * fy
+
+
+def test_a_drag_within_a_stacked_area_reorders_only_past_the_other_panel(mock_url, open_page):
+    page, errors = open_with_panels(open_page, mock_url)
+    drag_header(page, "radio", *panel_drop_point(page, "radio", 0.8))   # still over itself
+    assert item_box(page, "dockPanel_radio")["y"] < item_box(page, "dockPanel_view")["y"]
+    drag_header(page, "radio", *panel_drop_point(page, "view", 0.6))
+    assert item_box(page, "dockPanel_view")["y"] < item_box(page, "dockPanel_radio")["y"]
+    assert errors == []
+
+
+def test_a_drag_within_a_tabbed_area_reorders_only_past_the_other_tab(mock_url, open_page):
+    page, errors = open_with_panels(open_page, mock_url)
+    choose_from_menu(page, "radio", "Mode")
+    wait_for_item(page, "dockTab_view")
+    area = item_box(page, "dockRight")
+    drag_header(page, "radio", area["x"] + area["width"] * 0.5, 100)   # right of its own tab, left of the other
+    assert item_box(page, "dockTab_radio")["x"] < item_box(page, "dockTab_view")["x"]
+    drag_header(page, "radio", area["x"] + area["width"] * 0.95, 100)
+    assert item_box(page, "dockTab_view")["x"] < item_box(page, "dockTab_radio")["x"]
+    assert errors == []
+
+
+def test_the_layout_survives_a_reload(mock_url, open_page):
+    page, errors = open_with_panels(open_page, mock_url)
+    choose_from_menu(page, "radio", "Move")
+    page.reload()
+    page.wait_for_function(f"window.zsdr && window.zsdr.qt_rows >= {ROWS_WANTED}", timeout=LOAD_TIMEOUT_MS)
+    wait_for_item(page, "dockPanel_radio")
+    assert item_box(page, "dockPanel_radio")["x"] < item_box(page, "spectrum")["x"]
+    assert errors == []
+
+
+def test_hiding_a_side_gives_the_plots_its_width_and_the_strip_brings_it_back(mock_url, open_page):
+    page, errors = open_with_panels(open_page, mock_url)
+    before = item_box(page, "plots")["width"]
+    press(page, "dockHide_right")
+    wait_for_item(page, "dockPanel_radio", present=False)
+    assert item_box(page, "plots")["width"] > before + 200
+    press(page, "dockShow_right")
+    wait_for_item(page, "dockPanel_radio")
+    assert item_box(page, "plots")["width"] == before
+    assert errors == []

@@ -138,6 +138,7 @@ Bridge::Bridge()
     connect(&m_controls, &ControlsModel::displayRejected, this,
             [this](const QString &what) { onError(QStringLiteral("refused: ") + what); });
     connect(this, &Bridge::colormapChanged, this, &Bridge::writeHash);
+    connect(&m_dock, &DockLayout::layoutChanged, this, &Bridge::writeDock);
 }
 
 QStringList Bridge::colormaps() const
@@ -171,6 +172,18 @@ void Bridge::flushHash()
         return;   // the hash of the link must reach applyInfo() unchanged
     // zsdr_replace_hash of loader.js catches the refusal of a browser that limits the calls.
     val::global("zsdr_replace_hash")("#" + currentHash().format().toStdString());
+}
+
+// The dock layout is kept in the localStorage of the browser, apart from the hash: it is a personal preference, not
+// part of a link. loader.js does the access: a browser that refuses the storage must not throw into the Qt event loop.
+void Bridge::writeDock()
+{
+    val::global("zsdr_dock_save")(m_dock.format().toStdString());
+}
+
+void Bridge::restoreDock()
+{
+    m_dock.restore(QString::fromStdString(val::global("zsdr_dock_load")().as<std::string>()));
 }
 
 // The core runs what the settings of the page say. Before its "ready" it has not been initialised: a configure
@@ -537,6 +550,7 @@ void Bridge::attachWindow(QObject *window)
     if (!quick_window)
         return;
     m_window = quick_window;
+    restoreDock();
     connect(quick_window, &QQuickWindow::beforeSynchronizing, this,
             [this] { m_draw_started_ms = m_load.nowMs(); }, Qt::DirectConnection);
     connect(quick_window, &QQuickWindow::afterRendering, this,

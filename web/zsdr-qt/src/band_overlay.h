@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The 2.4 GHz channel plans (WiFi 1 to 14, BLE 0 to 39, 802.15.4 channels 11 to 26) and the
-// marks that fall into the displayed span, one lane per group. No emscripten here: it has unit tests.
+// marks that fall into the displayed span, in lanes without overlaps. No emscripten here: it has unit tests.
 #pragma once
 
 #include <QList>
@@ -29,7 +29,8 @@ class BandOverlay : public QObject
     Q_PROPERTY(bool ble MEMBER m_ble NOTIFY changed)
     Q_PROPERTY(bool zigbee MEMBER m_zigbee NOTIFY changed)
     // Visible marks as {left, right, lane, group, label, title, advertising}; left and right are fractions of the
-    // span (they may lie outside 0 to 1, the plot clips).
+    // span (they may lie outside 0 to 1, the plot clips). A channel keeps its lane: the overlapping WiFi
+    // channels are staggered over lanes 0 to 4, BLE is in 5, 802.15.4 in 6.
     Q_PROPERTY(QVariantList marks READ marks NOTIFY changed)
 
 public:

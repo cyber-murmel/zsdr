@@ -109,6 +109,24 @@ window.zsdr_replace_hash = (text) => {
   }
 };
 
+// The dock layout of the panels (C++ DockLayout) is a personal preference kept in the localStorage. A browser may
+// refuse the storage (private mode, a full quota): then the layout is the default and is not remembered.
+const DOCK_KEY = "zsdr-qt.dock";
+window.zsdr_dock_save = (text) => {
+  try {
+    localStorage.setItem(DOCK_KEY, text);
+  } catch (error) {
+    console.warn(`the panel layout was not saved: ${error.message}`);
+  }
+};
+window.zsdr_dock_load = () => {
+  try {
+    return localStorage.getItem(DOCK_KEY) || "";
+  } catch (error) {
+    return "";
+  }
+};
+
 function note_rows(message) {
   const bins = message.bins;
   const newest = (rows) => rows.subarray((message.count - 1) * bins, message.count * bins);

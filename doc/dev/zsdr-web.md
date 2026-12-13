@@ -215,6 +215,16 @@ nix-build web/zsdr-qt/nix/qt-wasm.nix -o build-clanker/zsdr-qt/qt-wasm
 
 Never nest `nix-shell` calls: start the shell once and run everything in it.
 
+### Layout: plots, panels and the status bar
+
+The plots fill the window, as in gqrx. The controls sit in two panels, **Radio** (board name, frequency with step buttons, step, preset, rate, gain, Start/Stop, Reconnect) and **View** (FFT, window, row shows, rows/s, dB range and Auto, colors, pause, band marks), in dock areas on the left and right of the plots; the status line is a full-width bar at the bottom. Both panels start in the right area, stacked.
+
+Docking works like in VS Code, without floating windows. Drag a panel by its header onto the other area (or to a position within an area) to move it; the "..." button of the header offers the same without a drag (move to the other side, show the area as tabs or stacked, hide the side). An area shows its panels stacked (each header has a collapse button) or as tabs. An area without a panel takes no width and shows a drop strip while a panel is dragged. The hide button of an area collapses it to a narrow strip with a show button, so the plots can take the full width in a narrow window. The layout is a personal preference: `DockLayout` (`web/zsdr-qt/src/dock_layout.cpp`, unit tests in `tst_dock_layout.cpp`) keeps it, and the page stores its text in `localStorage["zsdr-qt.dock"]` (through `zsdr_dock_save` and `zsdr_dock_load` of `loader.js`, so a browser that refuses the storage only forgets the layout). Text that is not a complete layout restores the default. The layout is not part of the URL hash.
+
+The channel marks over the spectrum sit in fixed lanes, so that overlapping channels never cover each other: the WiFi channels are staggered over lanes 0 to 4, BLE is in lane 5 and 802.15.4 in lane 6. The number of a channel is in the middle of the visible part of its mark.
+
+The test hook `window.zsdr.qt_layout()` lists the boxes of the named items (`plots`, `spectrum`, `waterfall`, `xAxis`, `status`, `dockPanel_radio`, `dockHeader_radio`, `dockMenu_radio`, `dockHide_right`, `dockShow_right`, the controls by their names, ...); the page tests take positions from it.
+
 ### The bridge between the page and Qt
 
 `loader.js` is the page script. It starts the rx worker, the DSP worker and the `MessageChannel` between them, loads the Qt module, and hands every worker message to C++ through the embind functions `zsdr_on_ready`, `zsdr_on_rows`, `zsdr_on_stats`, `zsdr_on_info`, `zsdr_on_configured`, `zsdr_on_ctl`, `zsdr_on_open`, `zsdr_on_closed`, `zsdr_on_error`, `zsdr_on_hash_changed`, `zsdr_on_display_hz` and `zsdr_on_visibility` (`src/bridge.cpp`). Messages that arrive before the Qt module is up wait in a queue, in order. C++ answers through `zsdr_command()`, which `loader.js` turns into a message to the workers or a control frame on the socket.

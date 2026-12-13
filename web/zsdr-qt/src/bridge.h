@@ -8,6 +8,7 @@
 #include "board_control.h"
 #include "controls_model.h"
 #include "display_rate.h"
+#include "dock_layout.h"
 #include "probe_gate.h"
 #include "frequency_axis.h"
 #include "load_meter.h"
@@ -42,6 +43,7 @@ class Bridge : public QObject
     Q_PROPERTY(ControlsModel *controls READ controls CONSTANT)
     Q_PROPERTY(FrequencyAxis *axis READ axis CONSTANT)
     Q_PROPERTY(BandOverlay *bands READ bands CONSTANT)
+    Q_PROPERTY(DockLayout *dock READ dock CONSTANT)
     // [{text, error}] of the status bar; empty until the first stats message.
     Q_PROPERTY(QVariantList statusFields READ statusFields NOTIFY statusFieldsChanged)
     // Empty, or what the chosen FFT size and Rows/s ask beyond this machine (window.zsdr.qt_perf_warning).
@@ -70,6 +72,7 @@ public:
     ControlsModel *controls() { return &m_controls; }
     FrequencyAxis *axis() { return &m_axis; }
     BandOverlay *bands() { return &m_bands; }
+    DockLayout *dock() { return &m_dock; }
     QVariantList statusFields() const { return m_status_fields; }
     QString perfWarning() const { return m_perf.text(); }
     QString readout() const { return m_readout; }
@@ -157,6 +160,8 @@ private:
     void publishControls();
     HashSettings currentHash() const;
     void writeHash();
+    void writeDock();
+    void restoreDock();
     void flushHash();
     void sendDisplaySettings();
     bool displayDiffers(const QVariantMap &settings) const;
@@ -189,6 +194,7 @@ private:
     bool m_hash_write_queued = false;
     FrequencyAxis m_axis;
     BandOverlay m_bands;
+    DockLayout m_dock;
     LoadMeter m_load;
     PerfWarning m_perf;
     double m_last_stats_ms = 0;

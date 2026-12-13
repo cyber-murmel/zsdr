@@ -2,15 +2,18 @@
 import QtQuick
 import ZsdrQt
 
-// The status line: one field per figure (red when it signals loss), then the message of the page.
-Item {
+// The status line at the bottom of the window: one field per figure (red when it signals loss), then the message of
+// the page. It is as high as its lines; a long text wraps.
+Rectangle {
     id: root
-    // Room for three lines, as the plots start where the page tests expect them; more lines push the plots down.
-    height: Math.max(48, fields.height)
+    color: "#18181c"
+    implicitHeight: fields.height + 8
 
     Flow {
         id: fields
-        width: parent.width
+        x: 8
+        y: 4
+        width: parent.width - 16
         spacing: 0   // the fields carry their own right padding: a Flow has one spacing for both directions
         // First: what the user can act on comes before the figures.
         Text {

@@ -18,6 +18,7 @@ private slots:
     void bleDataChannelsAreNumberedFrom0();
     void labelsAreChannelNumbers();
     void groupsSitInTheirLanes();
+    void marksOfALaneDoNotOverlap();
     void advertisingFlagMarksOnlyBle();
     void titleNamesTheStandardTheChannelAndTheFrequency();
     void unknownGroupNamesDoNothing();
@@ -163,8 +164,18 @@ void TstBandOverlay::groupsSitInTheirLanes()
 {
     BandOverlay overlay;
     QCOMPARE(markAt(overlay, 2437, "wifi", "6").value("lane").toInt(), 0);
-    QCOMPARE(markAt(overlay, 2440, "ble").value("lane").toInt(), 1);
-    QCOMPARE(markAt(overlay, 2440, "zigbee").value("lane").toInt(), 2);
+    QCOMPARE(markAt(overlay, 2440, "ble").value("lane").toInt(), 5);
+    QCOMPARE(markAt(overlay, 2440, "zigbee").value("lane").toInt(), 6);
+}
+
+void TstBandOverlay::marksOfALaneDoNotOverlap()
+{
+    QMap<int, double> lane_end_hz;
+    for (const BandOverlay::Channel &channel : BandOverlay::channels()) {   // of a group: by rising frequency
+        QVERIFY2(channel.low_hz >= lane_end_hz.value(channel.lane, 0), qPrintable(QString::number(channel.number)));
+        lane_end_hz[channel.lane] = channel.high_hz;
+    }
+    QCOMPARE(lane_end_hz.size(), 7);   // five of WiFi, BLE, 802.15.4
 }
 
 void TstBandOverlay::advertisingFlagMarksOnlyBle()

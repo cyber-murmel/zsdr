@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The state behind the control bars: presets, rates and gains from /info, the
+// The state behind the Radio and View panels: presets, rates and gains from /info, the
 // frequency and its step, start and stop, the dB range of the plots. A change the user makes goes to the board
 // through BoardControl; what the board reports (the context of a stats message) is shown without being sent back.
 // No emscripten here, so it builds natively.

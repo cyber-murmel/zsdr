@@ -19,14 +19,15 @@ qt_add_executable(zsdr_qt src/main.cpp)
 qt_add_qml_module(zsdr_qt
     URI ZsdrQt
     VERSION 1.0
-    QML_FILES qml/Main.qml qml/Controls.qml qml/StatusBar.qml qml/BandMarks.qml qml/AxisLabels.qml
+    QML_FILES qml/Main.qml qml/DockArea.qml qml/DockPanel.qml qml/RadioPanel.qml qml/ViewPanel.qml
+        qml/RowField.qml qml/RowButton.qml qml/StatusBar.qml qml/BandMarks.qml qml/AxisLabels.qml
         qml/ViewInteraction.qml
     SOURCES src/bridge.cpp src/bridge.h src/colormaps.cpp src/colormaps.h src/ring_texture.cpp src/ring_texture.h
         src/waterfall_item.cpp src/waterfall_item.h src/spectrum_item.cpp src/spectrum_item.h
         src/board_control.cpp src/board_control.h src/controls_model.cpp src/controls_model.h
         src/hash_state.cpp src/hash_state.h src/frequency_axis.cpp src/frequency_axis.h
         src/view_span.cpp src/view_span.h src/trace_columns.cpp src/trace_columns.h
-        src/number_step.cpp src/number_step.h
+        src/number_step.cpp src/number_step.h src/dock_layout.cpp src/dock_layout.h
         src/band_overlay.cpp src/band_overlay.h src/load_meter.cpp src/load_meter.h
         src/status_fields.cpp src/status_fields.h src/perf_warning.cpp src/perf_warning.h src/display_rate.h
 )
