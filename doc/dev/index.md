@@ -39,7 +39,6 @@ Do not mix the two: "measured" on a register page is a confidence level, "measur
 - [Code style](code-style.md): the rules for C sources: speaking names, flat control flow, short functions, helpers and hot code, and the check for converted modules.
 - [DSP library](dsp-library.md): lib/dsp: modules, capabilities, backends per chip, the vector unit contract and how to add a module or a backend.
 - [Code placement](code-placement.md): memory regions, usage categories and placement rules, and the tools that check and measure where code and data went.
-
 - [Browser SDR (zsdr-web)](zsdr-web.md): build, install the page, mock server and tests, the wire protocol and the throughput of the browser SDR app.
 
 ### Look-up
