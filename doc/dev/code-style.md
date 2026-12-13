@@ -8,7 +8,7 @@ Status: in use for converted modules; the rest follows module by module. This pa
 
 ## Overview
 
-The code structure and the names say what happens. A comment says why it happens. Four rules shape the structure (names, flat control flow, short functions, repeated patterns in helpers). Two keep hot code fast and chip differences in one place. Tests in `tests/host/` check what a scan can decide: `test_code_style.py` C1 to C3, `test_code_rules.py` C4 to C7, `test_refactor_literals.py` that a refactor keeps every string. Each rule below says what is checked and what stays with the reviewer.
+The code structure and the names say what happens. A comment says why it happens. Four rules shape the structure (names, flat control flow, short functions, repeated patterns in helpers). Two keep hot code fast and chip differences in one place, and one asks for the chip's parallel and vector hardware when a path is too slow. Tests in `tests/host/` check what a scan can decide: `test_code_style.py` C1 to C3, `test_code_rules.py` C4 to C7, `test_refactor_literals.py` that a refactor keeps every string. Each rule below says what is checked and what stays with the reviewer.
 
 ## Maxims
 
@@ -117,6 +117,10 @@ Hot code is a function whose placement category is `PACED_SAMPLE`, `PACED_CHUNK`
 Choose a chip difference once, at build time, not inside a function body. A difference that is a constant or a register address goes into a table or a helper in a header. A difference in behaviour goes behind a function declared in a shared header, with one implementation file per chip under `src/soc/<soc>/`, picked in `CMakeLists.txt` by `CONFIG_SOC_*`. Shared code then calls the function on every chip and stays free of `#if`. Where an `#if` is unavoidable, test a capability (a Kconfig `HAS_*` symbol, `DT_HAS_COMPAT_STATUS_OKAY`), not a chip name, because the next chip with the same block then needs no edit. The Great Scott Gadgets Apollo debugger keeps its board code apart in the same way.
 
 `test_code_rules.py` fails an `#if`, `#ifdef` or `#elif` on `CONFIG_SOC_*` (also inside `IS_ENABLED()` or `defined()`) between the braces of a function. A test of a capability, such as `CONFIG_ZSDR_HAS_*`, is not looked at.
+
+### C8 Use the hardware for speed
+
+When a signal path is too slow for real time, use what the chip offers before giving up rate or features: both cores under SMP (a pipeline split with pinned threads and a single-producer, single-consumer block queue), the vector unit (PIE on the S3, S31 and P4), wide vector operations, and accelerators such as the S31 CORDIC for phase, magnitude, sine and cosine. Each vector kernel has a C model that gives the same bits, and the scalar, single-core path stays buildable for the `native_sim` unit tests. Measure before and after on the board (cycles per sample per core, share of real time) and give the figures in the commit message. No test checks this rule.
 
 ## Where the checks apply
 
