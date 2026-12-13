@@ -10,6 +10,7 @@ import { ViewAxis } from "./axis.js";
 import { BandOverlay } from "./bands.js";
 import { bin_at_fraction } from "./bins.js";
 import { LoopLoad, FrameMeter } from "./loop_load.js";
+import { run_gpu_check } from "./gpu_check.js";
 
 const INFO_RETRY_FIRST_MS = 1000;
 const INFO_RETRY_MAX_MS = 8000;
@@ -24,6 +25,8 @@ const hook = { ready: false, stats: null, info: null, bins: 0, batches: 0, rows:
   rx_discarded_messages: 0, rx_discarded_bytes: 0, rx_outstanding_bytes: 0,
   rx_peak_outstanding_bytes: 0,
   // Event loop saturation per thread (see loop_load.js): timer lateness and, for main, frame interval and draw time.
+  // {webgl_renderer, webgl_software, secure_context, webgpu}, set once the check after the start has run.
+  gpu: null,
   load: { net: null, dsp: null, main: null }, msps: 0,
   // Test only: the worker busy-waits this long for every batch of messages it analyses (not for one it drops).
   set_analysis_delay_ms: (delay_ms) => worker.postMessage({ cmd: "delay", delay_ms }),
@@ -265,6 +268,7 @@ async function start() {
     settings: controls.display_settings(), rate_hz: controls.rate_hz() }, [channel.port2]);
   window.addEventListener("hashchange", () => controls.reload_from_hash());
   requestAnimationFrame(draw_frame);
+  run_gpu_check(waterfall.gl, $("status"), (gpu) => { hook.gpu = gpu; });   // not awaited: it must not delay anything
 }
 
 start();
