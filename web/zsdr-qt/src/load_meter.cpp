@@ -72,7 +72,7 @@ QVariantMap LoadMeter::take()
     const std::lock_guard<std::mutex> guard(m_lock);
     const int frames = std::max(1, m_frames);
     const QVariantMap report{{"late_mean_ms", m_ticks ? m_late_sum_ms / m_ticks : 0.0},
-                             {"late_max_ms", m_late_max_ms}, {"ticks", m_ticks},
+                             {"late_max_ms", m_late_max_ms}, {"ticks", m_ticks}, {"frames", m_frames},
                              {"frame_mean_ms", m_interval_sum_ms / frames}, {"frame_max_ms", m_interval_max_ms},
                              {"draw_mean_ms", m_draw_sum_ms / frames}, {"draw_max_ms", m_draw_max_ms}};
     m_late_sum_ms = m_late_max_ms = 0;

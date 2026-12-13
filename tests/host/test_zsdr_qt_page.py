@@ -1004,6 +1004,9 @@ def test_the_measured_display_rate_is_the_frame_limit(mock_url, open_page, alone
     low, high = SLOW_DISPLAY_HZ
     assert low <= page.evaluate("window.zsdr.qt_display_hz") <= high
     page.wait_for_timeout(PERF_QUIET_MS * 2)
+    # Qt's frames go through the patched requestAnimationFrame: they come at its 30 Hz too.
+    frame_ms = page.evaluate("window.zsdr.load.main.frame_mean_ms")
+    assert 1000 / SLOW_DISPLAY_HZ[1] <= frame_ms <= 1000 / SLOW_DISPLAY_HZ[0]
     # 60 rows/s on a display of 30 Hz draw 30 frames/s: all that there is. A limit of a fixed 60 would warn.
     assert perf_seen(page) == []
     assert errors == []

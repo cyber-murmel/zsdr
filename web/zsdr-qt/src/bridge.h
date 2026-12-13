@@ -103,6 +103,7 @@ public:
     void onVisibility(bool hidden);
     // One measurement of the display refresh rate; the best of them counts, a busy loop only measures too slow.
     void onDisplayHz(double hertz);
+    void judgePendingProbe();
     void onError(const QString &text);
     // /info of the board, and the sample rate loader.js started the workers with.
     void onInfo(const QVariantMap &info, int rate_hz);
@@ -181,6 +182,9 @@ private:
     qint64 m_drawn_at_last_stats = 0;
     qint64 m_rows_at_last_stats = 0;
     DisplayRate m_display_rate;   // from the rAF probes
+    // A probe that came in and waits for a load window that lies after it (see onDisplayHz).
+    double m_pending_probe_hz = 0;
+    bool m_probe_window_seen = false;
     bool m_hidden = false;
     std::atomic<double> m_draw_started_ms{0};
     QString m_connection = QStringLiteral("connecting");

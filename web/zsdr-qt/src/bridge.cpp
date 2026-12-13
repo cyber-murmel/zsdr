@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 using emscripten::val;
 
@@ -335,6 +336,7 @@ void Bridge::onStats(const QVariantMap &message)
 {
     m_last_stats = message;
     m_main_load = m_load.take();
+    judgePendingProbe();
     publishMainLoad();
     updatePerfWarning(message);
     refreshStatusFields();
@@ -417,12 +419,31 @@ void Bridge::onVisibility(bool hidden)
 {
     m_hidden = hidden;
     m_load.forgetFrameMark();
+    m_load.take();   // the window up to now is the other state's: a hidden tab has no draws and throttled timers
     resetPerfWarning();
 }
 
+// A probe is not judged on the load figures it finds: those come from before it (QML still loading in the
+// constructor, the hidden period before a tab show) or are empty. It waits for a load window that starts after it:
+// the window that is open when it arrives is skipped, the next one with enough frames judges it. A newer probe
+// replaces one that still waits.
 void Bridge::onDisplayHz(double hertz)
 {
-    m_display_rate.note(hertz, m_main_load.value("draw_mean_ms").toDouble());
+    m_pending_probe_hz = hertz;
+    m_probe_window_seen = false;
+}
+
+void Bridge::judgePendingProbe()
+{
+    if (m_pending_probe_hz <= 0)
+        return;
+    if (!std::exchange(m_probe_window_seen, true))
+        return;
+    if (m_main_load.value("frames").toInt() < DISPLAY_PROBE_MIN_GAPS)
+        return;
+    m_display_rate.note(m_pending_probe_hz, m_main_load.value("draw_mean_ms").toDouble(),
+                        m_main_load.value("late_mean_ms").toDouble());
+    m_pending_probe_hz = 0;
     hook().set("qt_display_hz", m_display_rate.hz());
 }
 
