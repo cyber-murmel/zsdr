@@ -148,6 +148,20 @@ def test_second_client_replaces_first(mock):
             second.recv(timeout=5)
 
 
+def test_three_clients_in_quick_succession(mock):
+    """A and B are both replaced (4001) even when C arrives during A's close handshake; C streams."""
+    from websockets.exceptions import ConnectionClosed
+    url = f"ws://127.0.0.1:{mock}/iq"
+    with connect(url, max_size=None) as a, connect(url, max_size=None) as b, connect(url, max_size=None) as c:
+        for old in (a, b):
+            with pytest.raises(ConnectionClosed):
+                while True:
+                    old.recv(timeout=5)
+            assert old.protocol.close_code == 4001
+            assert old.protocol.close_reason == "replaced"
+        c.recv(timeout=5)
+
+
 def test_install_www(tmp_path):
     inst = load_install()
     written = inst.install(WWW, tmp_path)

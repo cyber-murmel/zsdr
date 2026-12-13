@@ -159,6 +159,37 @@ def test_second_client_takes_over():
     asyncio.run(run())
 
 
+TAKEOVER_S = 5.0  # a newer client must be served within this, whatever the evicted peer does
+
+
+def test_stalled_peer_is_replaced():
+    """The live client stops reading (zero window, no close handshake possible): a second one is served within
+    TAKEOVER_S, then a third replaces the second."""
+    async def first_data(ws):
+        while True:
+            if isinstance(await ws.recv(), bytes):
+                return
+
+    async def served(ws):
+        await start(ws)
+        await asyncio.wait_for(first_data(ws), TAKEOVER_S)
+
+    async def run():
+        stalled = await connect(RCVBUF)
+        await start(stalled)
+        await read_for(stalled, 1.0)
+        stalled.transport.pause_reading()  # its window fills, the board's close and 4001 frames cannot be sent
+        await asyncio.sleep(PAUSE_S)
+        second = await connect()
+        await served(second)
+        third = await connect()
+        await served(third)
+        await third.close()
+        stalled.transport.abort()
+
+    asyncio.run(run())
+
+
 def test_zero_window_then_resume():
     async def run():
         ws = await connect(RCVBUF)

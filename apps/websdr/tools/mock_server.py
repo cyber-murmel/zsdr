@@ -171,9 +171,10 @@ def make_handlers(a):
     current = []   # the live session: the newest client wins, as on the board
 
     async def iq(ws):
-        for old in current:
+        olds = list(current)
+        current[:] = [ws]  # before the close handshakes: a client arriving meanwhile replaces this one
+        for old in olds:
             await old.close(4001, "replaced")
-        current[:] = [ws]
         try:
             await Session(ws, a).run()
         finally:

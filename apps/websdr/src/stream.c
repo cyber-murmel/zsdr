@@ -15,7 +15,9 @@
 
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/net/socket.h>
 #include <zephyr/net/websocket.h>
+#include <zephyr/sys/fdtable.h>
 #include <zephyr/sys/atomic.h>
 #include <zephyr/sys/util.h>
 
@@ -30,6 +32,7 @@
 #include "slot.h"
 #include "stream.h"
 #include "vrt_cmd.h"
+#include "websocket_internal.h"
 
 LOG_MODULE_REGISTER(stream, LOG_LEVEL_INF);
 
@@ -42,7 +45,9 @@ LOG_MODULE_REGISTER(stream, LOG_LEVEL_INF);
 #define RECV_MS       200
 #define CLOSE_SEND_MS 200 /* a close frame to a peer that may be gone: do not hold up the next client */
 #define CLOSE_REPLACED 4001 /* WebSocket close code (application range): replaced by a newer client */
-#define CTL_MAX       256U
+#define CTL_MAX       192U /* the longest control message is far shorter; the size is bound by the RAM budget (_end) */
+/* the connection being served, the one being replaced and the one that replaces it all hold a websocket context */
+BUILD_ASSERT(CONFIG_WEBSOCKET_MAX_CONTEXTS >= 3, "newest client wins needs a websocket context per overlapping client");
 #define SEND_STACK    1920
 #define CONN_STACK    1792
 
@@ -87,7 +92,7 @@ static K_THREAD_STACK_DEFINE(send_stack, SEND_STACK);
 static struct k_thread send_thread;
 static K_THREAD_STACK_DEFINE(conn_stack, CONN_STACK);
 static struct k_thread conn_thread;
-static uint8_t ws_recv_buf[CTL_MAX + 64];
+static uint8_t ws_recv_buf[CTL_MAX];
 
 static bool take(void)
 {
@@ -373,6 +378,31 @@ static void send_close_replaced(int s, int timeout_ms)
 	(void)websocket_send_msg(s, payload, sizeof(payload), WEBSOCKET_OPCODE_CLOSE, false, true, timeout_ms);
 }
 
+/*
+ * Closes a websocket and its TCP socket in bounded time. websocket_unregister() closes the ws fd, and that sends a close
+ * frame with SYS_FOREVER_MS (websocket.c:507 -> websocket_internal_disconnect :489); sendmsg_all (:623-641) polls
+ * POLLOUT forever on EAGAIN, so a peer that stopped reading (zero window) would hold this thread for good. A
+ * zsock_shutdown(SHUT_WR) does not make that send fail: Zephyr answers ENOTSUP (sockets_inet.c:320-345). The send goes
+ * to ctx->real_sock (websocket.c:712): with it set to -1 the send fails at once with EBADF, and the real socket is closed
+ * here instead of by websocket_unregister() (:1310-1334, which does nothing once real_sock is -1). The 4001 close frame
+ * the peer is owed was sent before, with a timeout.
+ */
+static void ws_close(int s)
+{
+	struct websocket_context *w = zvfs_get_fd_obj(s, NULL, 0);
+	int real;
+
+	if (w == NULL) {
+		return;
+	}
+	real = w->real_sock;
+	w->real_sock = -1;
+	(void)zsock_close(s);
+	if (real >= 0) {
+		(void)zsock_close(real);
+	}
+}
+
 /* a socket that never started, or whose teardown hangs: told why, then closed */
 static void close_socket(int s)
 {
@@ -380,7 +410,7 @@ static void close_socket(int s)
 		return;
 	}
 	send_close_replaced(s, CLOSE_SEND_MS);
-	(void)websocket_unregister(s);
+	ws_close(s);
 }
 
 /* returns false when the sender does not end: the socket is closed and the slot must not take another client */
@@ -441,8 +471,17 @@ static bool serve_client(int s)
 	}
 	if (!sender_gone) {
 		LOG_ERR("sender thread does not end: no new client");
-		(void)websocket_unregister(s);
+		/*
+		 * The sender may still be inside websocket_send_msg(): sock goes to -1 under the lock it sends under
+		 * (bounded wait, the sender holds it for at most SEND_MS), so no later send reaches a reused fd number.
+		 */
+		const bool locked = k_mutex_lock(&stream_tx_lock, K_MSEC(SEND_MS + 500)) == 0;
+
 		sock = -1;
+		ws_close(s);
+		if (locked) {
+			k_mutex_unlock(&stream_tx_lock);
+		}
 		return false;
 	}
 	/* the ring's run ends with the setting: the buffers are the sink's until then */
@@ -463,7 +502,7 @@ static bool serve_client(int s)
 	if (slot_evicted(&slot)) {
 		send_close_replaced(s, CLOSE_SEND_MS);
 	}
-	(void)websocket_unregister(s);
+	ws_close(s);
 	sock = -1;
 	LOG_INF("client gone, %u nodes dropped for lack of a buffer, %u dropped after packing, %u sends over 20 ms, longest %u ms", drops, stale, slow, slow_max);
 	return true;
