@@ -11,6 +11,7 @@
 
 #include <errno.h>
 #include <string.h>
+#include <zephyr/sys/util.h>
 
 /* The per sample code runs from IRAM, not through the flash cache (CONFIG_ZSDR_FLRC_IRAM, S3). */
 #ifdef FLRC_PHY_IRAM
@@ -463,6 +464,25 @@ static void clamp_slots(struct flrc_phy *rx)
 	}
 }
 
+/*
+ * Matches are searched with more errors than the sync word is allowed (SEARCH_EXTRA): the carrier offset the
+ * acquisition starts from is off after a short preamble (the trigger comes late, the marker is not
+ * alternating) and the weak isolated bits of the marker are decided wrongly until the data aided fit at the
+ * match (refine_cfo()). Such a match counts when the decisions, made again with the fitted offset, are within the
+ * tolerance (sync_confirmed()). A tolerance that the distances limit (near the preamble) is not widened.
+ */
+#define SEARCH_EXTRA 5U
+
+static uint8_t search_tol(const struct flrc_phy *rx, unsigned int slot)
+{
+	unsigned int tol = rx->tol[slot];
+
+	if (tol == rx->cfg.sync_tol && tol != 0U) {
+		tol = MIN(tol + SEARCH_EXTRA, MIN(8U, rx->pat_len[slot] / 2U));
+	}
+	return (uint8_t)tol;
+}
+
 static int setup_sync(struct flrc_phy *rx)
 {
 	bool any = false;
@@ -483,14 +503,14 @@ static int setup_sync(struct flrc_phy *rx)
 	clamp_slots(rx);
 	for (unsigned int s = 0; s < FLRC_PHY_SYNC_SLOTS; s++) {
 		if (rx->cfg.sync[s].len != 0U &&
-		    gfsk_sync_set(&rx->sync, s, rx->pat[s], rx->pat_len[s], rx->tol[s]) != 0) {
+		    gfsk_sync_set(&rx->sync, s, rx->pat[s], rx->pat_len[s], search_tol(rx, s)) != 0) {
 			return -EINVAL;
 		}
 	}
 	if (!any) { /* FLRC with the sync word off: the preamble alone */
 		build_pattern(rx, 0, &none);
 		set_tol(rx, 0);
-		if (gfsk_sync_set(&rx->sync, 0, rx->pat[0], rx->pat_len[0], rx->tol[0]) != 0) {
+		if (gfsk_sync_set(&rx->sync, 0, rx->pat[0], rx->pat_len[0], search_tol(rx, 0)) != 0) {
 			return -EINVAL;
 		}
 	}
@@ -714,7 +734,8 @@ FLRC_HOT(rx_bit) static bool rx_bit(struct flrc_phy *rx, unsigned int bit)
 }
 
 /* The symbols of the sync match: its end is @p lag symbols before the one being processed. */
-static void refine_cfo(struct flrc_phy *rx, unsigned int slot, uint32_t lag)
+/* Returns whether the offset was fitted. */
+static bool refine_cfo(struct flrc_phy *rx, unsigned int slot, uint32_t lag)
 {
 	unsigned int plen = rx->pat_len[slot];
 	uint64_t pat = rx->pat[slot];
@@ -725,9 +746,28 @@ static void refine_cfo(struct flrc_phy *rx, unsigned int slot, uint32_t lag)
 	}
 	if (gfsk_d2_refine_cfo(&rx->d2, lag + after, pat, plen, true) != INT32_MIN) {
 		rx->recheck = true;
-	} else {
-		rx->stats.refine_skipped++;
+		return true;
 	}
+	rx->stats.refine_skipped++;
+	return false;
+}
+
+/* The match's bits decided again with the offset refine_cfo() fitted: within the slot's tolerance? A bit that is
+ * not in the symbol history any more cannot be judged (the match stands). */
+static bool sync_confirmed(struct flrc_phy *rx, unsigned int slot, uint32_t lag)
+{
+	unsigned int plen = rx->pat_len[slot], errors = 0;
+	uint32_t after = rx->blk_ns - 1U - rx->blk_k;
+
+	for (unsigned int k = 0; k < plen; k++) {
+		int bit = gfsk_d2_ring_sym(&rx->d2, after + lag + (plen - 1U - k), NULL);
+
+		if (bit < 0) {
+			return true;
+		}
+		errors += ((unsigned int)bit ^ (rx->cfg.invert ? 1U : 0U)) != (unsigned int)((rx->pat[slot] >> k) & 1U);
+	}
+	return errors <= rx->tol[slot];
 }
 
 /* Samples of @p bits bits. */
@@ -981,6 +1021,7 @@ FLRC_PLACE(start_frame) static void start_frame(struct flrc_phy *rx, const struc
 	const bool recorded = rx->ncand != 0U;
 	unsigned int plen = rx->pat_len[m->slot];
 	uint32_t lag = (uint32_t)(rx->sync.count - (m->bit_pos + plen));
+	bool fitted;
 
 	rx->stats.syncs++;
 	if (lag > 63U && !recorded) {
@@ -994,13 +1035,21 @@ FLRC_PLACE(start_frame) static void start_frame(struct flrc_phy *rx, const struc
 	 * (gfsk_d2_refine_cfo(), data aided) and applied before the header is decoded. The tracking loop
 	 * does not follow the carrier: the offset stays what it is here until the next burst.
 	 */
-	refine_cfo(rx, m->slot, lag);
+	fitted = refine_cfo(rx, m->slot, lag);
+	if (m->errors > rx->tol[m->slot] && !(fitted && sync_confirmed(rx, m->slot, lag))) {
+		rx->stats.sync_rejected++;
+		return;
+	}
 	rx->power_cdb = gfsk_d2_power_db(&rx->d2);
 	if (rx->power_cdb != INT32_MIN) { /* no power stays no power */
 		rx->power_cdb += 602 * (int32_t)rx->cfg.in_shift; /* 6.02 dB per bit */
 	}
 	snap_estimates(rx);
 	begin_frame(rx, m);
+	if (!recorded && lag + plen <= 64U) { /* the decisions the match was found on, against its pattern */
+		rx->frame.sync_mask = ((rx->sync.reg >> (64U - lag - plen)) ^ rx->pat[m->slot]) &
+				      (plen < 64U ? (1ULL << plen) - 1ULL : ~0ULL);
+	}
 	/* The bits that came in while the search settled on the best of its run (and waited for the candidates). */
 	for (uint32_t i = lag; i > 0U; i--) { /* i - 1 symbols back from the newest */
 		unsigned int idx = recorded ? (unsigned int)rx->raw_n - i : 0U;

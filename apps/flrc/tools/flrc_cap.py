@@ -275,7 +275,7 @@ GFSK_SX_RATES = {125: "125_300", 250: "250_600", 400: "400_600", 500: "500_600",
                  1000: "1000_1200", 1600: "1600_2400", 2000: "2000_2400"}
 FRAME_LINE = re.compile(r"^FRAME\s+n=(\d+)\s+len=(\d+)\s+crc=(ok|bad|none)\s+rssi_cdb=(-?\d+)"
                         r"\s+cfo_hz=(-?\d+)\s+ppm=(-?\d+)\s+slot=(\d+)\s+serr=(\d+)\s+chk=([0-9a-fA-F]{8})"
-                        r"\s+data=([0-9a-fA-F]*)$")
+                        r"\s+data=([0-9a-fA-F]*)(?:\s+smask=([0-9a-fA-F]+))?$")
 PER_COLUMNS = ["mode", "rate_kbps", "bt", "h", "white", "hdr", "len", "sent", "ok", "crc_bad", "missing",
                "per", "rssi_cdb", "cfo_hz", "ppm", "cyc_per_sample", "rt_pct", "gaps", "ring_full",
                "q_drop", "status"]

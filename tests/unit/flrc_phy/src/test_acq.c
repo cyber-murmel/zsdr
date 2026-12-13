@@ -36,6 +36,11 @@ static uint8_t aq_bits[MAXB], aq_bytes[MAXB / 8U + 1U];
 static uint8_t aq_mem[16384] __aligned(8);
 static struct flrc_phy aq_rx;
 static unsigned int aq_ok;
+static unsigned int aq_lead_extra; /* samples added to the lead: the timing phase of the burst */
+static unsigned int aq_cut; /* samples of the burst's start that are missing (the PA ramp, a late trigger) */
+static uint64_t aq_mask;
+static uint8_t aq_serr;
+static bool aq_narrow; /* search the sync word at the configured tolerance only, as before the wider search */
 static bool aq_dbg;
 static int32_t aq_cf;
 static size_t aq_ct;
@@ -48,6 +53,8 @@ static void aq_cb(const struct flrc_phy_frame *f, void *user)
 {
 	ARG_UNUSED(user);
 	aq_ok += f->crc_ok ? 1U : 0U;
+	aq_mask = f->sync_mask;
+	aq_serr = f->sync_err;
 }
 
 static struct flrc_phy_cfg aq_cfg(uint8_t pre)
@@ -81,7 +88,7 @@ static bool aq_run(uint8_t pre, double cfo_hz, double ebn0_db, uint64_t seed, bo
 				   .if_hz = (int32_t)lrint(cfo_hz), .amp = (int16_t)AMP};
 	struct gfsk_modx mod;
 	double sigma = sqrt(AMP * AMP * FS / (2.0 * pow(10.0, ebn0_db / 10.0) * RATE));
-	size_t nfr, n, lead = LEAD * FS / RATE;
+	size_t nfr, n, lead = LEAD * FS / RATE + aq_lead_extra;
 	int nb;
 
 	test_rng_seed(seed);
@@ -102,7 +109,7 @@ static bool aq_run(uint8_t pre, double cfo_hz, double ebn0_db, uint64_t seed, bo
 	for (size_t m = 0; m < n; m++) {
 		double vi = sigma * test_rng_gauss(), vq = sigma * test_rng_gauss();
 
-		if (m >= lead && m - lead < nfr) {
+		if (m >= lead + aq_cut && m - lead < nfr) {
 			vi += aq_frame[m - lead].i;
 			vq += aq_frame[m - lead].q;
 		}
@@ -113,13 +120,16 @@ static bool aq_run(uint8_t pre, double cfo_hz, double ebn0_db, uint64_t seed, bo
 	if (!redecide) {
 		aq_rx.d2.cfg.flags &= ~GFSK_D2_ACQ_RETIME;
 	}
+	if (aq_narrow) {
+		zassert_equal(gfsk_sync_set(&aq_rx.sync, 0, aq_rx.pat[0], aq_rx.pat_len[0], aq_rx.tol[0]), 0);
+	}
 	aq_ok = 0;
 	for (size_t off = 0; off < n; off += 64U) {
 		flrc_phy_feed(&aq_rx, &aq_iq[2U * off], MIN(64U, n - off));
 		if (aq_dbg) {
 			for (uint32_t q = 0; q < aq_rx.blk_ns && aq_rx.d2.state != GFSK_D2_IDLE; q++) {
 				if (aq_nb < sizeof(aq_sb) - 2U) {
-					if ((aq_rx.sym[q].flags & GFSK_D2_SYM_RETUNE) != 0U) { aq_cf = aq_rx.d2.cfo_now; aq_ct = aq_rx.nin; }
+					if ((aq_rx.sym[q].flags & GFSK_D2_SYM_RETUNE) != 0U && aq_cf == 0) { aq_cf = aq_rx.d2.cfo_now; aq_ct = aq_rx.nin; }
 					aq_sb[aq_nb++] = (char)('0' + aq_rx.sym[q].bit + 2 * ((aq_rx.sym[q].flags & GFSK_D2_SYM_RETUNE) != 0U));
 				}
 			}
@@ -151,6 +161,7 @@ ZTEST(flrc_acq, test_retime_pre16)
 {
 	static const double cfo[] = {20000, 60000, 100000, 140000};
 
+	aq_narrow = true; /* the wider search of the sync word would hide what the timing costs */
 	for (size_t i = 0; i < ARRAY_SIZE(cfo); i++) {
 		unsigned int before = aq_hits(16, cfo[i], 18.0, false), after = aq_hits(16, cfo[i], 18.0, true);
 
@@ -158,6 +169,7 @@ ZTEST(flrc_acq, test_retime_pre16)
 		zassert_true(after >= NSEEDS - 3U, "cfo %.0f: %u of %u", cfo[i], after, NSEEDS);
 		zassert_true(after >= before + 3U, "cfo %.0f: %u before, %u after", cfo[i], before, after);
 	}
+	aq_narrow = false;
 }
 
 /* The shortest preamble (8 bits) is gone by the time the half symbol move could act, and the move cost
@@ -213,4 +225,41 @@ ZTEST(flrc_acq, test_false_starts)
 	zassert_equal(st.frame_ends, 0U);
 	zassert_true(st.false_starts >= 1U && st.false_starts <= st.bursts);
 	zassert_true(st.false_samples > 0U);
+}
+
+/*
+ * With the start of the burst cut off (the PA ramp, a late trigger) the acquisition estimates the carrier
+ * offset from the marker and the first decisions of weak bits are wrong. The search takes a few extra
+ * errors and the match is confirmed after the data aided fit, so the frames still sync.
+ */
+ZTEST(flrc_acq, test_sync_mask)
+{
+	for (unsigned int cut = 0; cut <= 36U; cut += 6U) {
+		unsigned int got = 0, narrow = 0;
+
+		aq_cut = cut;
+		aq_narrow = true;
+		for (unsigned int k = 0; k < NSEEDS; k++) {
+			aq_lead_extra = k % 3U;
+			(void)aq_run(16, -3400.0, 20.0, 0xacc0ULL + k, true);
+			narrow += aq_rx.stats.frames;
+		}
+		aq_narrow = false;
+		for (unsigned int k = 0; k < NSEEDS; k++) {
+			aq_lead_extra = k % 3U;
+			aq_mask = 0;
+			aq_serr = 0;
+			(void)aq_run(16, -3400.0, 20.0, 0xacc0ULL + k, true);
+			got += aq_rx.stats.frames;
+			zassert_equal(__builtin_popcountll(aq_mask), aq_serr, "cut %u seed %u: mask %llx, errors %u", cut, k,
+				      (unsigned long long)aq_mask, (unsigned int)aq_serr);
+		}
+		zassert_true(got >= NSEEDS - 2U, "cut %u: %u of %u synced", cut, got, NSEEDS);
+		zassert_true(got >= narrow, "cut %u: %u synced, %u at the configured tolerance", cut, got, narrow);
+		if (cut == 30U) {
+			zassert_true(got >= narrow + 3U, "cut 30: %u synced, only %u at the configured tolerance", got, narrow);
+		}
+	}
+	aq_cut = 0;
+	aq_lead_extra = 0;
 }

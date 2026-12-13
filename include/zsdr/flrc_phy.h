@@ -135,6 +135,10 @@ struct flrc_phy_frame {
 	/** The slot that matched and its bit errors. */
 	uint8_t sync_slot;
 	uint8_t sync_err;
+	/** The bits of the marker pattern the search matched that came out wrong (bit i: the i-th sent;
+	 * the pattern is the 21 bit preamble and the sync word, one bit short in FLRC), 0 if sync_err is 0
+	 * or the bits were not in the symbol history (a match behind candidates). */
+	uint64_t sync_mask;
 	/** Signal power at the filter output when the sync word was found, 1/100 dB re 1 LSB^2 (INT32_MIN
 	 * when the receiver had none to report). */
 	int32_t power_cdb;
@@ -173,6 +177,9 @@ struct flrc_phy_stats {
 	 * receiver's symbol ring or has only ones or zeros); the frame is then decoded on the
 	 * acquisition's estimate. */
 	uint32_t refine_skipped;
+	/** Sync matches beyond the tolerance (found with SEARCH_EXTRA more errors) whose bits, decided again
+	 * with the fitted carrier offset, were still beyond it. */
+	uint32_t sync_rejected;
 };
 
 /* receive state, see flrc_phy.c */

@@ -91,6 +91,7 @@ enum trace_ev {
 	EV_FLUSH,
 	EV_BURST, /* a long burst ended: a is the cycles it took */
 	EV_FPOS,  /* a frame's place in the stage: see frame_cb() */
+	EV_SYNC,  /* a frame's sync errors: a, b are the low and high word of the mask */
 };
 
 /* A frame as `frames` prints it. */
@@ -100,6 +101,7 @@ struct rx_frame {
 	uint16_t len;
 	uint8_t crc; /* 0 bad, 1 ok, 2 none */
 	uint8_t slot, serr;
+	uint64_t smask;
 	uint8_t head[FRAME_HEAD];
 };
 
@@ -257,6 +259,7 @@ static void frame_cb(const struct flrc_phy_frame *frame, void *user)
 		.crc = !frame->crc_present ? 2U : (frame->crc_ok ? 1U : 0U),
 		.slot = frame->sync_slot,
 		.serr = frame->sync_err,
+		.smask = frame->sync_mask,
 	};
 	memcpy(rec.head, frame->payload, MIN((size_t)frame->len, (size_t)FRAME_HEAD));
 	rx.seq++;
@@ -276,6 +279,8 @@ static void frame_cb(const struct flrc_phy_frame *frame, void *user)
 	trace_add(EV_FPOS, rx.pos_base + frame->sync_sample,
 		  (int32_t)(rx.feed_end - (rx.pos_base + frame->end_sample)),
 		  (int32_t)(frame->end_sample - frame->sync_sample));
+	trace_add(EV_SYNC, rx.pos_base + frame->sync_sample, (int32_t)(uint32_t)frame->sync_mask,
+		  (int32_t)(uint32_t)(frame->sync_mask >> 32));
 	if (k_msgq_put(&frame_q, &rec, K_NO_WAIT) != 0) {
 		static struct rx_frame old;
 
@@ -764,7 +769,7 @@ static void print_d2_stats(const struct shell *sh, bool valid)
  *  stats: running= mode= rate_hz= fs= pre= ring= hot=
  *  stats: d2_bursts= d2_false_starts= d2_false_samples= d2_frame_ends= d2_tail_samples=
  *         d2_false_per_s_x100= (the trigger, see gfsk_d2_get_stats())
- *  stats: frames= ok= crc_bad= syncs= aborted= overrun= dropped_syms= q_drop=
+ *  stats: frames= ok= crc_bad= syncs= aborted= overrun= dropped_syms= q_drop= sync_rejected=
  *  stats: gaps= lost= lapped= ring_full= fill_max= ring_runs= ring_abandoned= ring_lost_pairs=
  *         ring_late_max= ring_stalls= ring_ended= err=
  *  stats: samples= cyc_per_sample_x100= drain_cyc_per_sample_x100= rt_pct_x10= work_max=
@@ -800,9 +805,9 @@ static int cmd_stats(const struct shell *sh, size_t argc, char **argv)
 		    U(phy_cfg.ring_samples), U(sizeof(hot_mem)));
 	print_d2_stats(sh, phy_valid);
 	shell_print(sh, "stats: frames=%u ok=%u crc_bad=%u syncs=%u aborted=%u overrun=%u "
-			"dropped_syms=%u q_drop=%u",
+			"dropped_syms=%u q_drop=%u sync_rejected=%u",
 		    U(phy_st->frames), U(rx.ok), U(rx.crc_bad), U(phy_st->syncs), U(phy_st->aborted),
-		    U(phy_st->overrun), U(phy_st->dropped_syms), U(rx.q_drop));
+		    U(phy_st->overrun), U(phy_st->dropped_syms), U(rx.q_drop), U(phy_st->sync_rejected));
 	shell_print(sh, "stats: gaps=%u lost=%u lapped=%u ring_full=%u fill_max=%u ring_runs=%u "
 			"ring_abandoned=%u ring_lost_pairs=%u ring_late_max=%u ring_stalls=%u "
 			"ring_ended=%u err=%d",
@@ -827,7 +832,8 @@ static int cmd_stats(const struct shell *sh, size_t argc, char **argv)
 /*
  * frames [clear]: the queued frames, oldest first, one line each, then a summary.
  *  FRAME n=<seq> len=<bytes> crc=<ok|bad|none> rssi_cdb=<int> cfo_hz=<int> ppm=<int> slot=<u>
- *        serr=<u> chk=<crc32 of the whole payload, 8 hex> data=<first 16 bytes, hex>
+ *        serr=<u> chk=<crc32 of the whole payload, 8 hex> data=<first 16 bytes, hex> smask=<hex>
+ *  (smask: the sync pattern bits that were wrong, bit i of the pattern's i-th sent bit)
  *  frames: printed=<n> q_drop=<n> dropped=<n> (dropped: since the last frames)
  */
 static int cmd_frames(const struct shell *sh, size_t argc, char **argv)
@@ -846,9 +852,10 @@ static int cmd_frames(const struct shell *sh, size_t argc, char **argv)
 
 		(void)bin2hex(rec.head, MIN((size_t)rec.len, (size_t)FRAME_HEAD), hex, sizeof(hex));
 		shell_print(sh, "FRAME n=%u len=%u crc=%s rssi_cdb=%d cfo_hz=%d ppm=%d slot=%u "
-				"serr=%u chk=%08x data=%s",
+				"serr=%u chk=%08x data=%s smask=%llx",
 			    U(rec.n), U(rec.len), crc_name[rec.crc], (int)rec.rssi_cdb,
-			    (int)rec.cfo_hz, (int)rec.ppm, U(rec.slot), U(rec.serr), U(rec.chk), hex);
+			    (int)rec.cfo_hz, (int)rec.ppm, U(rec.slot), U(rec.serr), U(rec.chk), hex,
+			    (unsigned long long)rec.smask);
 		printed++;
 	}
 	shell_print(sh, "frames: printed=%u q_drop=%u dropped=%u", U(printed), U(rx.q_drop),
@@ -859,17 +866,17 @@ static int cmd_frames(const struct shell *sh, size_t argc, char **argv)
 
 /*
  * trace [on|off|clear|<n>]: the last n events (default 32), oldest first.
- *  trace: i=<index> ev=<FRAME|GAP|FULL|FLUSH|BURST|FPOS> pos=<stage sample> a=<int> b=<int>
+ *  trace: i=<index> ev=<FRAME|GAP|FULL|FLUSH|BURST|FPOS|SYNC> pos=<stage sample> a=<int> b=<int>
  * FRAME: pos the sync word's end, a = len | crc << 16 (0 bad, 1 ok, 2 none), b the carrier
  * offset; GAP: a samples lost; FULL: a samples the PHY's ring had no room for; FLUSH: the receiver
  * started over after a gap (b=1: the burst path went on or off);
  * FPOS: a frame's place in the stage's time base (the one of FLUSH and GAP), pos the sync word's
  * end, a the samples the framer had been fed past the frame's end when it came out, b the frame's
- * length in samples (sync end to frame end).
+ * length in samples (sync end to frame end). SYNC: a and b the low and high word of the frame's sync error mask.
  */
 static int cmd_trace(const struct shell *sh, size_t argc, char **argv)
 {
-	static const char *const ev_name[] = {"?", "FRAME", "GAP", "FULL", "FLUSH", "BURST", "FPOS"};
+	static const char *const ev_name[] = {"?", "FRAME", "GAP", "FULL", "FLUSH", "BURST", "FPOS", "SYNC"};
 	struct trace_buf *trc = &trace_buf[0];
 	uint32_t count = 32, written = trc->wr, first;
 
