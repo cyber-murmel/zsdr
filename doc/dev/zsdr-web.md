@@ -142,18 +142,28 @@ Numbers are measured (M) on one CoreBoard on 2026-12-10 against a Linux host ove
 
 The ceiling is the TCP send path, not the radio. The CPU is not saturated (cpu0 83 % idle, cpu1 36 % busy at 2.5 MS/s requested). The Zephyr TCP connection lock serializes about 400 us per segment (M): the sender takes about 307 us (copy into the send queue 51, copy for the segment 30, software checksum 43, Ethernet send 92, other about 74) and each ACK about 95 us. The receive thread waits about 416 us per ACK on that lock, so the MAC misses ACKs.
 
-### Rates up to 20 MS/s
+### Rates up to 40 MS/s
 
-`/info` offers 640 kS/s to 5 MS/s (ten steps) and 8, 10, 16 and 20 MS/s. Measured (M) on the board cb1, 60 s each, link 1 Gbit/s full duplex:
+`/info` offers 640 kS/s to 5 MS/s (ten steps), then 8, 10, 16, 20 and 40 MS/s. What made 40 MS/s possible, in the order it was built:
 
-| Rate | Result |
+1. The packer copies and sums with PIE (`ZSDR_WEB_PIE`) and `ws_radio` is pinned to CPU 1, the core with the vector unit.
+2. `-falign-functions=16` for the app (`apps/zsdr-web/CMakeLists.txt`): without it the 40 MS/s rate halves, a code-layout effect (M).
+3. The diag16 ring shrunk to 64 KB to free SRAM, with the ring metadata in internal RAM.
+4. Staging (`ZSDR_WEB_STAGING`, `ZSDR_WEB_STAGING_CELLS`): the data cells live in uncached internal RAM, so the packer pays no PSRAM write-back.
+5. Spill (`ZSDR_WEB_SPILL`, `ZSDR_WEB_SPILL_SLOTS`): sent but unacknowledged cells move to PSRAM slots, which keeps the TCP window deep.
+
+Measured (M) on the board cb2, link 1 Gbit/s:
+
+| Check | Result |
 |---|---|
-| 8 and 10 MS/s | clean (M) |
-| 16 MS/s | clean (M), 0 to 1 loss flags per 60 s |
-| 20 MS/s | 99 % delivered, 54 to 72 loss flags per minute (M), accepted |
-| 40 MS/s requested | plateaus near 19 MS/s (M), both cores saturated: not offered |
+| Raw TCP sink, 40 MS/s requested | 79.9 to 81.4 MB/s, where 81.3 MB/s is lossless (2 bytes per sample), on IPv4 and IPv6 (M) |
+| `ws_probe`, 20 MS/s, 30 s runs | 0 gaps, 0 to 3 loss flags (M) |
+| Browser page, 40 MS/s, Vulkan GPU drawing | 40.0 MS/s delivered, 0.07 to 0.09 % loss per message (M) |
+| Browser page, 40 MS/s, software WebGL (SwiftShader) | 38.3 to 38.6 MS/s, about 0.75 % loss (M) |
 
-The link is not the limit: the CPU of the `ws_radio` thread is. At 20 MS/s the page's FFT sees the same frames per second as before, so its cost does not grow with the rate.
+The browser rows are Chromium on bare CDP, 1280x720, 3 rounds of 14 s each; the software WebGL cost is described under the GPU check above. Playwright attached inflates the page loss about 2 to 5 times, so the loss figures come from bare CDP. The older run on the board cb1, 60 s each, before the steps above (M): 8 and 10 MS/s clean, 16 MS/s clean with 0 to 1 loss flags per 60 s, 20 MS/s 99 % delivered with 54 to 72 loss flags per minute.
+
+Still open: staging is required at 40 MS/s. With `ZSDR_WEB_STAGING` off the image corrupts TCP checksums at that rate and the stream stalls (M). The remaining limit is the CPU: `ws_ring` on core 0 is about 96 % busy at 40 MS/s (M). The page's FFT sees the same frames per second at any rate, so its cost does not grow with the rate.
 
 ### Acceptance margins
 
