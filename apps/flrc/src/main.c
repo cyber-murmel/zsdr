@@ -29,6 +29,7 @@
 
 #include "app_cal.h"
 #include "app_cpu.h"
+#include "app_rx.h"
 #include "app_shell.h"
 #include "app_usb.h"
 #include "cal.h"
@@ -49,11 +50,8 @@
 /* The ISM band the S3 and the SX1280 are allowed to be tuned in, kHz. */
 #define BAND_MIN_KHZ 2400000U
 #define BAND_MAX_KHZ 2500000U
-/* The LO's distance below the stream's centre (the fs/4 mix). */
-#define LO_BELOW_KHZ 4000U
 /* Full scale of the raw 10 bit samples. */
-#define RAW_FULL_SCALE 512
-#define LEVEL_BURSTS   16U
+#define RAW_FULL_SCALE APP_RX_RAW_FULL_SCALE
 #define CAP_BYTES      ((size_t)CONFIG_APP_CAP_KB * 1024U)
 /* Hex payloads of `sx send` fit the shell's line (CONFIG_SHELL_CMD_BUFF_SIZE). */
 #define SHELL_PAYLOAD_MAX 120U
@@ -64,16 +62,6 @@ BUILD_ASSERT(CAP_BYTES >= 4U * ZSDR_SAMPLES_MAX, "capture buffer smaller than a 
 
 ZSDR_BUF_DEFINE(BULK, uint8_t, cap_buf, [CAP_BYTES], 32, NONE);
 
-/* The S3 receiver as `tune` left it; up once zsdr_init() has run. */
-static struct {
-	bool up;
-	uint32_t centre_khz;
-	int gain;
-} rx = {
-	.centre_khz = CONFIG_APP_RX_FREQ_MHZ * 1000U,
-	.gain = CONFIG_APP_RX_GAIN,
-};
-
 /* The last `cap`, for `cap dump`. */
 static struct {
 	uint32_t samples;
@@ -82,41 +70,10 @@ static struct {
 
 /* ---- Parsing ---- */
 
-/* A frequency in MHz, "2425" or "2425.5" (up to three decimals), as kHz. */
-static int parse_khz(const struct shell *sh, const char *text, uint32_t *khz)
-{
-	uint32_t whole = 0, frac = 0, scale = 100;
-	const char *cursor = text;
-
-	if (*cursor < '0' || *cursor > '9') {
-		goto bad;
-	}
-	for (; *cursor >= '0' && *cursor <= '9'; cursor++) {
-		whole = whole * 10U + (uint32_t)(*cursor - '0');
-		if (whole > 100000U) {
-			goto bad;
-		}
-	}
-	if (*cursor == '.') {
-		for (cursor++; *cursor >= '0' && *cursor <= '9' && scale > 0U;
-		     cursor++, scale /= 10U) {
-			frac += scale * (uint32_t)(*cursor - '0');
-		}
-	}
-	if (*cursor != '\0') {
-		goto bad;
-	}
-	*khz = whole * 1000U + frac;
-	return 0;
-bad:
-	shell_error(sh, "bad frequency: %s (MHz, up to 3 decimals)", text);
-	return -EINVAL;
-}
-
 /* A frequency that lies in the band, kHz. */
 static int parse_band_khz(const struct shell *sh, const char *text, uint32_t *khz)
 {
-	if (parse_khz(sh, text, khz) != 0) {
+	if (app_parse_khz(sh, text, khz) != 0) {
 		return -EINVAL;
 	}
 	if (*khz < BAND_MIN_KHZ || *khz > BAND_MAX_KHZ) {
@@ -127,141 +84,23 @@ static int parse_band_khz(const struct shell *sh, const char *text, uint32_t *kh
 	return 0;
 }
 
-/* "dB" of a power ratio in tenths, as text (no float printf in the build). */
-static void db_str(char *out, size_t size_bytes, float ratio)
-{
-	int tenths_db = ratio > 1e-12f ? (int)lroundf(100.0f * log10f(ratio)) : -1200;
-
-	snprintk(out, size_bytes, "%s%d.%d", tenths_db < 0 ? "-" : "", abs(tenths_db) / 10,
-		 abs(tenths_db) % 10);
-}
-
-/* ---- The S3 receiver ---- */
-
-static int rx_set(const struct shell *sh, uint32_t centre_khz, int gain)
-{
-	uint32_t lo_khz = centre_khz - LO_BELOW_KHZ;
-	int ret;
-
-	ret = zsdr_set_freq_offset((int32_t)(lo_khz % 1000U));
-	if (ret == 0 || ret == -ERANGE) {
-		ret = zsdr_set_freq(lo_khz / 1000U);
-	}
-	if (ret == -ERANGE) {
-		shell_warn(sh, "tuned, but the PLL may not lock there");
-	} else if (ret != 0) {
-		shell_error(sh, "tune failed: %d (LO %u kHz)", ret, U(lo_khz));
-		return ret;
-	}
-	if (gain != ZSDR_RX_GAIN_AUTO) {
-		gain = MIN(gain, zsdr_rx_gain_max());
-	}
-	ret = zsdr_rx_set_gain(gain);
-	if (ret != 0) {
-		shell_error(sh, "gain failed: %d", ret);
-		return ret;
-	}
-	rx.centre_khz = centre_khz;
-	rx.gain = gain;
-	return 0;
-}
-
-/* Bring the radio up on first use, at the defaults. */
-static int rx_up(const struct shell *sh)
-{
-	int ret;
-
-	if (rx.up) {
-		return 0;
-	}
-	ret = zsdr_init();
-	if (ret != 0) {
-		shell_error(sh, "zsdr_init failed: %d", ret);
-		return ret;
-	}
-	rx.up = true;
-	return rx_set(sh, rx.centre_khz, rx.gain);
-}
-
 bool flrc_app_radio_started(void)
 {
-	return rx.up;
+	return app_rx.up;
 }
 
 /* sflrc tune <MHz> [gain|auto] */
 static int cmd_tune(const struct shell *sh, size_t argc, char **argv)
 {
-	uint32_t khz;
-	long gain = rx.gain;
-	int ret;
-
-	if (parse_band_khz(sh, argv[1], &khz) != 0) {
-		return -EINVAL;
-	}
-	if (argc > 2) {
-		if (strcmp(argv[2], "auto") == 0) {
-			gain = ZSDR_RX_GAIN_AUTO;
-		} else if (app_shell_long(sh, argv[2], 0, 255, &gain) != 0) {
-			return -EINVAL;
-		}
-	}
-	ret = rx_up(sh);
-	if (ret == 0) {
-		ret = rx_set(sh, khz, (int)gain);
-	}
-	if (ret == 0) {
-		shell_print(sh, "tune: centre_khz=%u gain=%d", U(rx.centre_khz), rx.gain);
-	}
-	return ret;
+	return app_rx_tune(sh, argc, argv, BAND_MIN_KHZ, BAND_MAX_KHZ);
 }
 
 /* sflrc level: raw 10 bit samples at 16 MS/s over some milliseconds. */
 static int cmd_level(const struct shell *sh, size_t argc, char **argv)
 {
-	struct zsdr_iq16 *raw_iq = (struct zsdr_iq16 *)(void *)cap_buf;
-	uint64_t first_ns;
-	int64_t sum_i = 0, sum_q = 0;
-	uint64_t sum_sq = 0;
-	uint32_t peak_sq = 0, max_abs = 0, sample_count = 0;
-	char mean_s[16], peak_s[16];
-	float mean_i, mean_q, power;
-	int ret;
-
 	ARG_UNUSED(argc);
 	ARG_UNUSED(argv);
-	ret = rx_up(sh);
-	if (ret != 0) {
-		return ret;
-	}
-	for (uint32_t burst = 0; burst < LEVEL_BURSTS; burst++) {
-		ret = zsdr_rx_capture_iq(ZSDR_RATE_16MSPS, ZSDR_SAMPLES_MAX, raw_iq, &first_ns);
-		if (ret != 0) {
-			shell_error(sh, "capture failed: %d", ret);
-			return ret;
-		}
-		for (uint32_t k = 0; k < ZSDR_SAMPLES_MAX; k++) {
-			int32_t in_i = raw_iq[k].i, in_q = raw_iq[k].q;
-			uint32_t power_sq = (uint32_t)(in_i * in_i + in_q * in_q);
-
-			sum_i += in_i;
-			sum_q += in_q;
-			sum_sq += power_sq;
-			peak_sq = MAX(peak_sq, power_sq);
-			max_abs = MAX(max_abs, (uint32_t)MAX(abs(in_i), abs(in_q)));
-		}
-		sample_count += ZSDR_SAMPLES_MAX;
-	}
-	mean_i = (float)sum_i / (float)sample_count;
-	mean_q = (float)sum_q / (float)sample_count;
-	/* Power without the DC, against a full scale complex tone (|x| = 512). */
-	power = (float)sum_sq / (float)sample_count - (mean_i * mean_i + mean_q * mean_q);
-	db_str(mean_s, sizeof(mean_s), power / (float)(RAW_FULL_SCALE * RAW_FULL_SCALE));
-	db_str(peak_s, sizeof(peak_s), (float)peak_sq / (float)(RAW_FULL_SCALE * RAW_FULL_SCALE));
-	shell_print(sh, "level: samples=%u mean_dbfs=%s peak_dbfs=%s max_abs=%u of %d clip=%u "
-			"dc_i=%d dc_q=%d gain=%d wideband=1",
-		    U(sample_count), mean_s, peak_s, U(max_abs), RAW_FULL_SCALE - 1, max_abs >= 511U,
-		    (int)mean_i, (int)mean_q, rx.gain);
-	return 0;
+	return app_rx_level(sh, (struct zsdr_iq16 *)(void *)cap_buf);
 }
 
 /* sflrc cap <n_samples> <rate 16|40|80> [dump]: one raw burst, 16 bit I and Q. */
@@ -296,7 +135,7 @@ static int cmd_cap(const struct shell *sh, size_t argc, char **argv)
 		shell_error(sh, "usage: sflrc cap <n_samples> <16|40|80 MS/s> [dump]");
 		return -EINVAL;
 	}
-	ret = rx_up(sh);
+	ret = app_rx_up(sh);
 	if (ret != 0) {
 		return ret;
 	}
@@ -313,11 +152,11 @@ static int cmd_cap(const struct shell *sh, size_t argc, char **argv)
 		sum_sq += (uint32_t)(in_i * in_i + in_q * in_q);
 		peak = MAX(peak, (uint32_t)MAX(abs(in_i), abs(in_q)));
 	}
-	db_str(mean_s, sizeof(mean_s),
+	app_db_str(mean_s, sizeof(mean_s),
 	       (float)sum_sq / (float)last_cap.samples / ((float)RAW_FULL_SCALE * RAW_FULL_SCALE));
 	shell_print(sh, "cap: samples=%u rate=%u centre_khz=%u gain=%d first_ns=%llu peak=%u of %d "
 			"mean_dbfs=%s crc=0x%08x",
-		    U(last_cap.samples), U(last_cap.rate_hz), U(rx.centre_khz), rx.gain,
+		    U(last_cap.samples), U(last_cap.rate_hz), U(app_rx.centre_khz), app_rx.gain,
 		    (unsigned long long)first_ns, U(peak), RAW_FULL_SCALE - 1, mean_s,
 		    U(crc32_ieee(cap_buf, last_cap.samples * 4U)));
 	if (dump) {

@@ -192,7 +192,6 @@
 25f7c167	apps/lora	#include <zsdr/zsdr_cal.h>	Include list of code moved between apps/lora/src and lib/app_common (S3 TX engine, calibration shell), as the code needs it at its new place
 25f7c167	apps/lora	#include "app_cal.h"	Include list of code moved between apps/lora/src and lib/app_common (S3 TX engine, calibration shell), as the code needs it at its new place
 25f7c167	apps/lora	#include "app_s3tx.h"	Include list of code moved between apps/lora/src and lib/app_common (S3 TX engine, calibration shell), as the code needs it at its new place
-25f7c167	apps/lora	#include <stdint.h>	Include list of code moved between apps/lora/src and lib/app_common (S3 TX engine, calibration shell), as the code needs it at its new place
 25f7c167	lib/app_common	" (applied at radio start)"	Moved into lib/app_common from apps/lora/src (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
 25f7c167	lib/app_common	""	Moved into lib/app_common from apps/lora/src (S3 TX engine app_s3tx.c, calibration shell app_cal.c) unchanged, so other apps can reuse it
 25f7c167	lib/app_common	"%s"	New with the S3 TX engine and the calibration shell of lib/app_common: they print a message the app hands them, which the app used to spell in its own format string
@@ -273,3 +272,181 @@
 25f7c167	lib/gfsk	#include <zsdr/gfsk_d2.h>	New file lib/gfsk/gfsk_d2.c includes its own header
 25f7c167	drivers/lora	#include <zsdr/sx128x_modes.h>	The SX1280 driver implements the new FLRC, GFSK and BLE API of sx128x_modes.h
 25f7c167	include	#include <zephyr/device.h>	New header sx128x_modes.h takes const struct device * in its API
+25f7c167	apps/flrc	" "	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	""	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"%02x"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"%04x%04x%c"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"%s MHz is outside %u to %u MHz"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"%s%s"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	")"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"0.35"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"0.5"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"0.75"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"1.0"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"1.25"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"1.5"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"1.75"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"1/1"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"1/2"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"1000_1200"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"1000_2400"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"1040"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"125_300"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"1300"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"1600_2400"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"2.0"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"2.25"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"2.5"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"2.75"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"2000_2400"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"250_300"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"250_600"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"255"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"260"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"3.0"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"3.25"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"3.5"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"3.75"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"3/4"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"31"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"325"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"37"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"4.0"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"400_1200"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"400_600"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"500_1200"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"500_600"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"520"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"650"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"800_1200"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"800_2400"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"<MHz> [gain|auto]: S3 receiver centre and gain"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"<flrc|gfsk|ble> [key=val ...]: freq bt hdr; flrc: rate cr pre sync nosync "	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"<hex>|len=<n>: one frame"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"<n> <len> <interval_ms>: counting frames"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"<n_samples> <16|40|80 MS/s> [dump]: one raw IQ burst"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"<timeout_ms>: receive one frame"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"Crystal correction: show, set, clear"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"SX1280 FLRC, GFSK and BLE and S3 recorder"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"SX1280 FLRC, GFSK and BLE: cfg, show, send, sendn, rx"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"SX1280 config failed: %d"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"SX1280 not configured: sflrc sx cfg <flrc|gfsk|ble> [key=val..]"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"SX1280 not ready"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"SXRX header_error"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"SXRX len=%d rssi=%d slot=%u sync_err=%u crc_err=%u len_err=%u trunc=%u "	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"SXRX timeout"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"Short burst: mean and peak power, clipping"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"The SX1280 mode settings and error counters"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"aa"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"aa=0x%08x init=0x%06x"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"abort=%u hdr=%u data="	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"bad %s: %s ("	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"bad %s: %s (up to %u hex digits)"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"bad payload: an even number of hex digits, 1 to %u bytes, or "	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"bad sync: %s (2 to 10 hex digits, whole bytes)"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"ble"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"ble: rate=0x%02x mi=0x%02x bt=0x%02x state=0x%02x crc=%u wh=%u "	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"bt"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"cap: samples=%u rate=%u centre_khz=%u gain=%d first_ns=%llu peak=%u of %d "	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"capture buffer smaller than a burst"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"capture failed: %d"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"cr"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"crc"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"crc_errors=%u header_errors=%u"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"dump"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"fixed"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"flrc %s\n"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"flrc"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"flrc: SX1280 not ready\n"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"flrc: rate=0x%02x cr=0x%02x bt=0x%02x agc_pre=0x%02x sync32=%u "	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"flrc: usb init failed\n"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"for %s"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"freq"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"gfsk"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"gfsk: rate=0x%02x mi=0x%02x bt=0x%02x pre=%u sync_len=%u match=%u "	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"hdr"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"init"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"len"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"len="	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"len=<n>"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"match=%u sync0=0x%08x hdr=0x%02x len=%u crc=0x%02x tol=%d"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"mean_dbfs=%s crc=0x%08x"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"mi"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"nosync"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"not key=val: %s"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"off"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"pre"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"pre: 8 to 32, a multiple of 4"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"rate"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"recv failed: %d"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"send failed: %d"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"send: mode=%s len=%u ret=%d"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"sendn: mode=%s sent=%ld of %ld len=%ld ret=%d"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"state crc wh aa init"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"state"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"sx cfg: mode=%s freq_khz=%u power_dbm=%d"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"sx: not ready"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"sx: ready=0 chip_mode=%d"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"sx: ready=1 mode=%s chip_mode=%d freq_khz=%u power_dbm=%d "	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"sync"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"sync0=%02x%02x%02x%02x%02x hdr=0x%02x len=%u crc=%u wh=%u tol=%d"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"test"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"tol crc len; gfsk: rate mi pre sync nosync tol crc len wh; ble: rate mi "	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"tol"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"unknown key for %s: %s"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"unknown mode: %s (flrc, gfsk, ble)"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"usage: sflrc cap <n_samples> <16|40|80 MS/s> [dump]"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"var"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	"wh"	New app apps/flrc (SX1280 FLRC/GFSK/BLE/LoRa): shell text, mode name tables and error strings of new code, not a refactor
+25f7c167	apps/flrc	#include "app_cal.h"	New app apps/flrc: the include list of its main.c, as the code needs it
+25f7c167	apps/flrc	#include "app_cpu.h"	New app apps/flrc: the include list of its main.c, as the code needs it
+25f7c167	apps/flrc	#include "app_rx.h"	New app apps/flrc: the include list of its main.c, as the code needs it
+25f7c167	apps/flrc	#include "app_shell.h"	New app apps/flrc: the include list of its main.c, as the code needs it
+25f7c167	apps/flrc	#include "app_usb.h"	New app apps/flrc: the include list of its main.c, as the code needs it
+25f7c167	apps/flrc	#include "cal.h"	New app apps/flrc: the include list of its main.c, as the code needs it
+25f7c167	apps/flrc	#include <errno.h>	New app apps/flrc: the include list of its main.c, as the code needs it
+25f7c167	apps/flrc	#include <math.h>	New app apps/flrc: the include list of its main.c, as the code needs it
+25f7c167	apps/flrc	#include <stdbool.h>	New app apps/flrc: the include list of its main.c, as the code needs it
+25f7c167	apps/flrc	#include <stdlib.h>	New app apps/flrc: the include list of its main.c, as the code needs it
+25f7c167	apps/flrc	#include <string.h>	New app apps/flrc: the include list of its main.c, as the code needs it
+25f7c167	apps/flrc	#include <zephyr/app_version.h>	New app apps/flrc: the include list of its main.c, as the code needs it
+25f7c167	apps/flrc	#include <zephyr/device.h>	New app apps/flrc: the include list of its main.c, as the code needs it
+25f7c167	apps/flrc	#include <zephyr/devicetree.h>	New app apps/flrc: the include list of its main.c, as the code needs it
+25f7c167	apps/flrc	#include <zephyr/drivers/lora.h>	New app apps/flrc: the include list of its main.c, as the code needs it
+25f7c167	apps/flrc	#include <zephyr/kernel.h>	New app apps/flrc: the include list of its main.c, as the code needs it
+25f7c167	apps/flrc	#include <zephyr/shell/shell.h>	New app apps/flrc: the include list of its main.c, as the code needs it
+25f7c167	apps/flrc	#include <zephyr/sys/byteorder.h>	New app apps/flrc: the include list of its main.c, as the code needs it
+25f7c167	apps/flrc	#include <zephyr/sys/crc.h>	New app apps/flrc: the include list of its main.c, as the code needs it
+25f7c167	apps/flrc	#include <zephyr/sys/printk.h>	New app apps/flrc: the include list of its main.c, as the code needs it
+25f7c167	apps/flrc	#include <zephyr/sys/util.h>	New app apps/flrc: the include list of its main.c, as the code needs it
+25f7c167	apps/flrc	#include <zsdr/lora_sx128x.h>	New app apps/flrc: the include list of its main.c, as the code needs it
+25f7c167	apps/flrc	#include <zsdr/sx128x_modes.h>	New app apps/flrc: the include list of its main.c, as the code needs it
+25f7c167	apps/flrc	#include <zsdr/zsdr.h>	New app apps/flrc: the include list of its main.c, as the code needs it
+25f7c167	apps/flrc	#include <zsdr/zsdr_place.h>	New app apps/flrc: the include list of its main.c, as the code needs it
+25f7c167	apps/flrc	#include <zsdr/zsdr_rx.h>	New app apps/flrc: the include list of its main.c, as the code needs it
+25f7c167	apps/lora	"bad frequency: %s (MHz, up to 3 decimals)"	Moved with the receiver tune and level code to lib/app_common/app_rx.c, text unchanged
+25f7c167	apps/lora	"capture failed: %d"	Moved with the receiver tune and level code to lib/app_common/app_rx.c, text unchanged
+25f7c167	apps/lora	"dc_i=%d dc_q=%d gain=%d wideband=1"	Moved with the receiver tune and level code to lib/app_common/app_rx.c, text unchanged
+25f7c167	apps/lora	"gain failed: %d"	Moved with the receiver tune and level code to lib/app_common/app_rx.c, text unchanged
+25f7c167	apps/lora	"level: samples=%u mean_dbfs=%s peak_dbfs=%s max_abs=%u of %d clip=%u "	Moved with the receiver tune and level code to lib/app_common/app_rx.c, text unchanged
+25f7c167	apps/lora	"tune failed: %d (LO %u kHz)"	Moved with the receiver tune and level code to lib/app_common/app_rx.c, text unchanged
+25f7c167	apps/lora	"tune: centre_khz=%u gain=%d"	Moved with the receiver tune and level code to lib/app_common/app_rx.c, text unchanged
+25f7c167	apps/lora	"tuned, but the PLL may not lock there"	Moved with the receiver tune and level code to lib/app_common/app_rx.c, text unchanged
+25f7c167	apps/lora	"zsdr_init failed: %d"	Moved with the receiver tune and level code to lib/app_common/app_rx.c, text unchanged
+25f7c167	apps/lora	#include "app_rx.h"	apps/lora uses the receiver code that moved to lib/app_common/app_rx.c
+25f7c167	lib/app_common	"%s MHz is outside %u to %u kHz"	Moved here from apps/lora with the receiver tune and level code (shared with apps/flrc), text unchanged
+25f7c167	lib/app_common	"%s%d.%d"	Moved here from apps/lora with the receiver tune and level code (shared with apps/flrc), text unchanged
+25f7c167	lib/app_common	"-"	Moved here from apps/lora with the receiver tune and level code (shared with apps/flrc), text unchanged
+25f7c167	lib/app_common	"auto"	Moved here from apps/lora with the receiver tune and level code (shared with apps/flrc), text unchanged
+25f7c167	lib/app_common	"bad frequency: %s (MHz, up to 3 decimals)"	Moved here from apps/lora with the receiver tune and level code (shared with apps/flrc), text unchanged
+25f7c167	lib/app_common	"capture failed: %d"	Moved here from apps/lora with the receiver tune and level code (shared with apps/flrc), text unchanged
+25f7c167	lib/app_common	"dc_i=%d dc_q=%d gain=%d wideband=1"	Moved here from apps/lora with the receiver tune and level code (shared with apps/flrc), text unchanged
+25f7c167	lib/app_common	"gain failed: %d"	Moved here from apps/lora with the receiver tune and level code (shared with apps/flrc), text unchanged
+25f7c167	lib/app_common	"level: samples=%u mean_dbfs=%s peak_dbfs=%s max_abs=%u of %d clip=%u "	Moved here from apps/lora with the receiver tune and level code (shared with apps/flrc), text unchanged
+25f7c167	lib/app_common	"tune failed: %d (LO %u kHz)"	Moved here from apps/lora with the receiver tune and level code (shared with apps/flrc), text unchanged
+25f7c167	lib/app_common	"tune: centre_khz=%u gain=%d"	Moved here from apps/lora with the receiver tune and level code (shared with apps/flrc), text unchanged
+25f7c167	lib/app_common	"tuned, but the PLL may not lock there"	Moved here from apps/lora with the receiver tune and level code (shared with apps/flrc), text unchanged
+25f7c167	lib/app_common	"zsdr_init failed: %d"	Moved here from apps/lora with the receiver tune and level code (shared with apps/flrc), text unchanged
+25f7c167	lib/app_common	#include "app_rx.h"	The receiver code (tune, level, state) moved here from apps/lora and apps/flrc, with the includes it needs
+25f7c167	lib/app_common	#include <zephyr/sys/printk.h>	The receiver code (tune, level, state) moved here from apps/lora and apps/flrc, with the includes it needs
+25f7c167	lib/app_common	#include <zsdr/zsdr_rx.h>	The receiver code (tune, level, state) moved here from apps/lora and apps/flrc, with the includes it needs

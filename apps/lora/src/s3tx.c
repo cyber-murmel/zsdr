@@ -25,6 +25,7 @@
 #include <zsdr/zsdr_tx.h>
 #include <zsdr/lora_tx.h>
 
+#include "app_rx.h"
 #include "app_s3tx.h"
 #include "app_shell.h"
 #include "s3tx.h"
@@ -220,7 +221,7 @@ static int cmd_cfg(const struct shell *sh, size_t argc, char **argv)
 	long spreading_factor, bandwidth, coding_rate;
 
 	ARG_UNUSED(argc);
-	if (parse_khz(sh, argv[1], &next.channel_khz) != 0 ||
+	if (app_parse_khz(sh, argv[1], &next.channel_khz) != 0 ||
 	    app_shell_long(sh, argv[2], 5, 12, &spreading_factor) != 0 ||
 	    app_shell_long(sh, argv[3], 1, 2000, &bandwidth) != 0 ||
 	    app_shell_long(sh, argv[4], 1, 4, &coding_rate) != 0) {

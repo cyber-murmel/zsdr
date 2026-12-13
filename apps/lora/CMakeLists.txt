@@ -12,6 +12,6 @@ project(lora)
 include(${ZEPHYR_ZSDR_MODULE_DIR}/lib/app_common/common.cmake)
 
 target_sources(app PRIVATE src/main.c)
-target_sources(app PRIVATE src/cal.c ${ZEPHYR_ZSDR_MODULE_DIR}/lib/app_common/src/app_cal.c ${ZEPHYR_ZSDR_MODULE_DIR}/lib/app_common/src/app_cal_math.c)
+target_sources(app PRIVATE src/cal.c ${ZEPHYR_ZSDR_MODULE_DIR}/lib/app_common/src/app_rx.c ${ZEPHYR_ZSDR_MODULE_DIR}/lib/app_common/src/app_cal.c ${ZEPHYR_ZSDR_MODULE_DIR}/lib/app_common/src/app_cal_math.c)
 target_sources_ifdef(CONFIG_APP_LORA_TX app PRIVATE src/s3tx.c ${ZEPHYR_ZSDR_MODULE_DIR}/lib/app_common/src/app_s3tx.c)
 target_include_directories(app PRIVATE ../../include ../../lib/lora)
