@@ -27,6 +27,9 @@ set_source_files_properties(src/pack_hot.c PROPERTIES COMPILE_OPTIONS -O3)
 # functions: a build that differed only in 8 bytes of code before ring_node gave 25 MB/s, an aligned one 42 to 45
 # MB/s (rawsink, 15 s, IPv4, cb1). Without this the rate flips with every change that moves code.
 target_compile_options(app PRIVATE -falign-functions=16)
+# The receive ring's DMA and the Ethernet MAC stop before every software reset, MCUboot being loaded over their
+# groups (lib/app_common/reboot_s31.cmake).
+include(${ZEPHYR_ZSDR_MODULE_DIR}/lib/app_common/reboot_s31.cmake)
 target_include_directories(app PRIVATE src ${vrt_dir} ${CMAKE_CURRENT_LIST_DIR}/../../include)
 
 # the service's resources (HTTP_RESOURCE_DEFINE) are an iterable section of their own
