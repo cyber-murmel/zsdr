@@ -26,10 +26,11 @@
 
 LOG_MODULE_REGISTER(usb_disk, LOG_LEVEL_INF);
 
+#define FLASH_DISK_NAME "FLASH"
 #define FLASH_ROOT "/FLASH:/www"
 #define USB_ROOT   "/USB:/www"
 #define POLL_MS    500
-#define STACK_SIZE 1600
+#define STACK_SIZE 2048
 
 USBH_CONTROLLER_DEFINE(uhs_ctx, DEVICE_DT_GET(DT_NODELABEL(zephyr_uhc0)));
 
@@ -128,18 +129,30 @@ static void usb_entry(void *p1, void *p2, void *p3)
 	}
 }
 
-int usb_disk_init(const char **root_path)
+/* Mounts the flash volume and makes its www directory (MCUmgr's file put creates files, not directories). */
+static int mount_flash(void)
 {
 	int ret = fs_mount(&flash_mnt);
+
+	if (ret != 0) {
+		return ret;
+	}
+	if (dir_exists("/FLASH:/www")) {
+		return 0;
+	}
+	ret = fs_mkdir("/FLASH:/www");
+	LOG_INF("created /FLASH:/www: %d", ret);
+	return ret;
+}
+
+int usb_disk_init(const char **root_path)
+{
+	int ret = mount_flash();
 
 	root_slot = root_path;
 	set_root(FLASH_ROOT);
 	if (ret != 0) {
-		LOG_WRN("mount %s: %d", flash_mnt.mnt_point, ret);
-	} else if (!dir_exists("/FLASH:/www")) {
-		/* MCUmgr's file put creates files, not directories */
-		ret = fs_mkdir("/FLASH:/www");
-		LOG_INF("created /FLASH:/www: %d", ret);
+		LOG_WRN("mount %s: %d (format it with `websdr mkfs flash yes`)", flash_mnt.mnt_point, ret);
 	}
 	ret = usbh_init(&uhs_ctx);
 	if (ret != 0) {
@@ -175,27 +188,31 @@ static int cmd_www(const struct shell *sh, size_t argc, char **argv)
 static uint8_t mkfs_work[MKFS_WORK_BYTES] ZSDR_PSRAM_NOINIT_ATTR __aligned(4);
 static uint8_t copy_buf[COPY_BYTES] __aligned(4);
 
-static int cmd_mkfs(const struct shell *sh, size_t argc, char **argv)
+static void unmount_stick_for_format(const struct shell *sh)
+{
+	int ret;
+
+	if (!usb_mounted) {
+		return;
+	}
+	set_root(FLASH_ROOT);
+	ret = fs_unmount(&usb_mnt);
+	usb_mounted = false;
+	shell_print(sh, "unmount: %d", ret);
+}
+
+static int format_stick(const struct shell *sh)
 {
 	MKFS_PARM opt = {.fmt = FM_FAT32 | FM_SFD, .n_fat = 1, .align = 0, .n_root = 0, .au_size = 32768};
 	FRESULT res;
 	int ret;
 
-	if (argc < 2 || strcmp(argv[1], "yes") != 0) {
-		shell_error(sh, "this erases the USB stick: type `websdr mkfs yes`");
-		return -EINVAL;
-	}
 	if (disk_access_status(CONFIG_USBH_MSC_DISK_NAME) != DISK_STATUS_OK) {
 		shell_error(sh, "no USB disk");
 		return -ENODEV;
 	}
 	k_mutex_lock(&disk_lock, K_FOREVER);
-	if (usb_mounted) {
-		set_root(FLASH_ROOT);
-		ret = fs_unmount(&usb_mnt);
-		usb_mounted = false;
-		shell_print(sh, "unmount: %d", ret);
-	}
+	unmount_stick_for_format(sh);
 	shell_print(sh, "formatting FAT32, 32 KB clusters (takes a while)...");
 	res = f_mkfs(CONFIG_USBH_MSC_DISK_NAME ":", &opt, mkfs_work, sizeof(mkfs_work));
 	shell_print(sh, "f_mkfs: FRESULT %d", (int)res);
@@ -207,6 +224,40 @@ static int cmd_mkfs(const struct shell *sh, size_t argc, char **argv)
 	shell_print(sh, "mount %s: %d, the page is served from %s", usb_mnt.mnt_point, ret, root);
 	k_mutex_unlock(&disk_lock);
 	return (res == FR_OK && ret == 0) ? 0 : -EIO;
+}
+
+/* The flash volume is small (FAT12/16, cluster size chosen by FatFs from the partition size). Its automatic mount
+ * has no format flag on purpose: only this command formats it. */
+static int format_flash(const struct shell *sh)
+{
+	MKFS_PARM opt = {.fmt = FM_FAT | FM_SFD, .n_fat = 1, .align = 0, .n_root = 0, .au_size = 0};
+	uint32_t sector_count = 0;
+	FRESULT res;
+	int ret;
+
+	k_mutex_lock(&disk_lock, K_FOREVER);
+	(void)fs_unmount(&flash_mnt);
+	(void)disk_access_ioctl(FLASH_DISK_NAME, DISK_IOCTL_GET_SECTOR_COUNT, &sector_count);
+	shell_print(sh, "formatting %s: %u sectors...", FLASH_DISK_NAME, (unsigned int)sector_count);
+	res = f_mkfs(FLASH_DISK_NAME ":", &opt, mkfs_work, sizeof(mkfs_work));
+	shell_print(sh, "f_mkfs: FRESULT %d", (int)res);
+	ret = res == FR_OK ? mount_flash() : -EIO;
+	shell_print(sh, "mount %s and create %s: %d", flash_mnt.mnt_point, FLASH_ROOT, ret);
+	select_root();
+	k_mutex_unlock(&disk_lock);
+	return ret;
+}
+
+static int cmd_mkfs(const struct shell *sh, size_t argc, char **argv)
+{
+	bool flash = argc > 2 && strcmp(argv[1], "flash") == 0;
+	const char *confirm = argc > 1 ? argv[argc - 1] : "";
+
+	if (strcmp(confirm, "yes") != 0 || argc > 3 || (argc == 3 && !flash)) {
+		shell_error(sh, "this erases a volume: `websdr mkfs yes` (USB stick) or `websdr mkfs flash yes`");
+		return -EINVAL;
+	}
+	return flash ? format_flash(sh) : format_stick(sh);
 }
 
 static int copy_file(const struct shell *sh, const char *src, const char *dst, size_t *total_bytes)
@@ -338,7 +389,7 @@ static int cmd_ls(const struct shell *sh, size_t argc, char **argv)
 }
 
 SHELL_STATIC_SUBCMD_SET_CREATE(websdr_cmds, SHELL_CMD(www, NULL, "the directory the page is served from", cmd_www),
-			       SHELL_CMD_ARG(mkfs, NULL, "yes: format the USB disk as FAT32 (erases it)", cmd_mkfs, 1, 1),
+			       SHELL_CMD_ARG(mkfs, NULL, "yes | flash yes: format the USB disk (FAT32) or the flash volume (erases it)", cmd_mkfs, 1, 2),
 			       SHELL_CMD_ARG(cp, NULL, "[src [dst]]: copy a tree, default /FLASH:/www to /USB:/www", cmd_cp, 1, 2),
 			       SHELL_CMD_ARG(ls, NULL, "[path]: list a directory with sizes", cmd_ls, 1, 1),
 			       SHELL_SUBCMD_SET_END);
