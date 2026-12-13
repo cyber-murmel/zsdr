@@ -54,6 +54,7 @@
 #define WORK_BYTES 6144U
 #define FRAME_HEAD 16U
 #define TRACE_N    128U
+#define BURST_TRACE_CYC 150000U /* a burst shorter than this is a false start: not traced */
 
 /* Static data in PSRAM plus its heap must fit the PSRAM (2 MiB quad, 8 MiB octal), with room for
  * the library's own. */
@@ -75,6 +76,7 @@ enum trace_ev {
 	EV_GAP,
 	EV_FULL,
 	EV_FLUSH,
+	EV_BURST, /* a long burst ended: a is the cycles it took */
 };
 
 /* A frame as `frames` prints it. */
@@ -137,7 +139,8 @@ static struct {
 	uint32_t gaps, lost, lapped, full, fill_max;
 	uint32_t frames, ok, crc_bad, q_drop, seq, ring_ended;
 	uint64_t work_cyc, drain_cyc;
-	uint64_t burst_cyc, burst_samples; /* feeds that began or ended inside a burst */
+	uint64_t burst_cyc, burst_samples, burst_mark;
+	bool in_burst; /* feeds that began or ended inside a burst */
 	uint64_t samples;
 	uint32_t work_max;
 	int32_t cfo_hz, rssi_cdb;
@@ -294,6 +297,17 @@ static uint32_t feed(void)
 	if (burst_in || flrc_phy_in_burst(&phy)) {
 		rx.burst_cyc += t_done - t_feed;
 		rx.burst_samples += got;
+	}
+	const bool burst_out = flrc_phy_in_burst(&phy);
+
+	if (burst_out != rx.in_burst) {
+		const uint32_t cyc = (uint32_t)(rx.burst_cyc - rx.burst_mark);
+
+		if (!burst_out && cyc >= BURST_TRACE_CYC) {
+			trace_add(EV_BURST, rx.produced + got, (int32_t)cyc, 0);
+		}
+		rx.burst_mark = rx.burst_cyc;
+		rx.in_burst = burst_out;
 	}
 	rx.work_cyc += t_done - t_feed;
 	rx.work_max = MAX(rx.work_max, t_done - t_feed);
@@ -703,7 +717,7 @@ static int cmd_frames(const struct shell *sh, size_t argc, char **argv)
  */
 static int cmd_trace(const struct shell *sh, size_t argc, char **argv)
 {
-	static const char *const ev_name[] = {"?", "FRAME", "GAP", "FULL", "FLUSH"};
+	static const char *const ev_name[] = {"?", "FRAME", "GAP", "FULL", "FLUSH", "BURST"};
 	struct trace_buf *trc = &trace_buf[0];
 	uint32_t count = 32, written = trc->wr, first;
 
