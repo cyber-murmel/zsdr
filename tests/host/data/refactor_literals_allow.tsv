@@ -129,3 +129,21 @@
 25f7c167	lib/lora	#include <zsdr/sdrdsp.h>	lora_dsp.h includes the generic DSP header it took the helpers from
 25f7c167	lib/lora	"lora_pie_rs_g's history index"	Static assert message; the kernel is now sdr_pie_rs_g (lib/sdrdsp), a rename
 25f7c167	lib/lora	"sdr_pie_rs_g's history index"	Static assert message; the kernel is now sdr_pie_rs_g (lib/sdrdsp), a rename
+25f7c167	apps/ubertooth	#include "gfsk_demod.h"	The GFSK modem's public headers moved to include/zsdr/gfsk_*.h (lib/gfsk extraction): the include now names the new path
+25f7c167	apps/ubertooth	#include "gfsk_mod.h"	The GFSK modem's public headers moved to include/zsdr/gfsk_*.h (lib/gfsk extraction): the include now names the new path
+25f7c167	apps/ubertooth	#include "gfsk_ref.h"	The GFSK modem's public headers moved to include/zsdr/gfsk_*.h (lib/gfsk extraction): the include now names the new path
+25f7c167	apps/ubertooth	#include "gfsk_sym.h"	The GFSK modem's public headers moved to include/zsdr/gfsk_*.h (lib/gfsk extraction): the include now names the new path
+25f7c167	apps/ubertooth	#include <zsdr/gfsk_demod.h>	The GFSK modem's public headers moved to include/zsdr/gfsk_*.h (lib/gfsk extraction): the include now names the new path
+25f7c167	apps/ubertooth	#include <zsdr/gfsk_mod.h>	The GFSK modem's public headers moved to include/zsdr/gfsk_*.h (lib/gfsk extraction): the include now names the new path
+25f7c167	apps/ubertooth	#include <zsdr/gfsk_ref.h>	The GFSK modem's public headers moved to include/zsdr/gfsk_*.h (lib/gfsk extraction): the include now names the new path
+25f7c167	apps/ubertooth	#include <zsdr/gfsk_sym.h>	The GFSK modem's public headers moved to include/zsdr/gfsk_*.h (lib/gfsk extraction): the include now names the new path
+25f7c167	include	#include "gfsk_sym.h"	The GFSK modem's public headers moved to include/zsdr/gfsk_*.h (lib/gfsk extraction): the include now names the new path
+25f7c167	include	#include <zsdr/gfsk_sym.h>	The GFSK modem's public headers moved to include/zsdr/gfsk_*.h (lib/gfsk extraction): the include now names the new path
+25f7c167	lib/gfsk	#include "gfsk_demod.h"	The GFSK modem's public headers moved to include/zsdr/gfsk_*.h (lib/gfsk extraction): the include now names the new path
+25f7c167	lib/gfsk	#include "gfsk_mod.h"	The GFSK modem's public headers moved to include/zsdr/gfsk_*.h (lib/gfsk extraction): the include now names the new path
+25f7c167	lib/gfsk	#include "gfsk_ref.h"	The GFSK modem's public headers moved to include/zsdr/gfsk_*.h (lib/gfsk extraction): the include now names the new path
+25f7c167	lib/gfsk	#include "ubt_attr.h"	The GFSK modem's attribute macros moved from the ubertooth app to lib/gfsk/gfsk_attr.h (UBT_HOT became GFSK_HOT, same expansion)
+25f7c167	lib/gfsk	#include "gfsk_attr.h"	The GFSK modem's attribute macros moved from the ubertooth app to lib/gfsk/gfsk_attr.h (UBT_HOT became GFSK_HOT, same expansion)
+25f7c167	lib/gfsk	#include <zsdr/gfsk_demod.h>	The GFSK modem's public headers moved to include/zsdr/gfsk_*.h (lib/gfsk extraction): the include now names the new path
+25f7c167	lib/gfsk	#include <zsdr/gfsk_mod.h>	The GFSK modem's public headers moved to include/zsdr/gfsk_*.h (lib/gfsk extraction): the include now names the new path
+25f7c167	lib/gfsk	#include <zsdr/gfsk_ref.h>	The GFSK modem's public headers moved to include/zsdr/gfsk_*.h (lib/gfsk extraction): the include now names the new path

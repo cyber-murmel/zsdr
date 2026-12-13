@@ -18,7 +18,7 @@
 
 #include <zephyr/ztest.h>
 
-#include "gfsk_mod.h"
+#include <zsdr/gfsk_mod.h>
 #include "ubt_tx.h"
 #include "bluetooth_le.h"
 #include "txref.h"

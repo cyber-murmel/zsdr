@@ -13,9 +13,9 @@
 
 #include <string.h>
 
-#include "gfsk_demod.h"
+#include <zsdr/gfsk_demod.h>
 #include "gfsk_demod_off.h"
-#include "ubt_attr.h"
+#include "gfsk_attr.h"
 
 #if defined(__ZEPHYR__) && defined(CONFIG_SOC_SERIES_ESP32S3)
 #include <zephyr/kernel.h>
@@ -399,7 +399,7 @@ static inline __attribute__((always_inline)) void early_late(const uint32_t *cum
  * (while @p early: the samples after the window are there) the eye opening one sample later
  * against one sample earlier moves the sampling phase when it is clearly better on one side.
  */
-UBT_HOT(SAMPLE, slice_c)
+GFSK_HOT(SAMPLE, slice_c)
 static void slice_c(struct gfsk_demod *demod, struct emit *emitter, uint32_t last, bool early)
 {
 	uint32_t cur = demod->cur;
@@ -483,7 +483,7 @@ struct gfsk_sym *gfsk_slice_fast(struct gfsk_demod *d, uint32_t last, struct gfs
  * The symbols up to @p last (see slice_c()): with the early/late comparison gfsk_slice.S on the
  * S3, which stops where the burst is to be acquired; the acquisition, and the flushes, in C.
  */
-UBT_HOT(SAMPLE, slice_batch)
+GFSK_HOT(SAMPLE, slice_batch)
 static void slice_batch(struct gfsk_demod *demod, struct emit *emitter, uint32_t last, bool early)
 {
 #ifdef GFSK_PIE
@@ -544,7 +544,7 @@ static __attribute__((noinline)) void zp_fill_c(const struct in *input, uint32_t
 }
 
 /* The plane from the block holding @p low_index on, as far as it reaches. */
-UBT_HOT(SAMPLE, zp_fill)
+GFSK_HOT(SAMPLE, zp_fill)
 static void zp_fill(const struct in *input, uint32_t low_index)
 {
 	uint32_t block_begin = low_index & ~15U;
@@ -588,7 +588,7 @@ static __attribute__((noinline)) void zp_fill_e_c(void)
 }
 
 /* The discriminator of the plane's samples from zb + 2 on. */
-UBT_HOT(SAMPLE, zp_fill_e)
+GFSK_HOT(SAMPLE, zp_fill_e)
 static void zp_fill_e(const struct in *input)
 {
 #ifdef GFSK_PIE
@@ -617,7 +617,7 @@ static inline void zp_need(const struct in *input, uint32_t low_index, uint32_t 
 }
 
 /* ... and the discriminator of [lo, hi), which needs z from lo - 2 on (once a batch). */
-UBT_HOT(SAMPLE, zp_need_e)
+GFSK_HOT(SAMPLE, zp_need_e)
 static void zp_need_e(const struct in *input, uint32_t low_index, uint32_t high_index)
 {
 	zp_need(input, low_index - 2U, high_index);
@@ -658,7 +658,7 @@ static void front_start(struct gfsk_demod *demod, const struct in *input, uint32
  * group the power. In the reference's units: the discriminator x 256, the power x 2048 (it works
  * on the int16 stream (x << 6) + 32, with the discriminator of z >> 2 and the power halved).
  */
-UBT_HOT(SAMPLE, hot)
+GFSK_HOT(SAMPLE, hot)
 static void hot(struct gfsk_demod *demod, const int32_t *disc, const int16_t *plane_i,
 			const int16_t *plane_q, unsigned int group_count)
 {
@@ -860,7 +860,7 @@ static __attribute__((noinline)) bool groups_c(struct gfsk_demod *demod)
  * The groups the sample loop completed: the per group logic, then the decisions the cursor can
  * take. Returns true when the squelch closes (d->f is then the first sample not processed).
  */
-UBT_HOT(SAMPLE, run_groups)
+GFSK_HOT(SAMPLE, run_groups)
 static bool run_groups(struct gfsk_demod *demod, struct emit *emitter)
 {
 #ifdef GFSK_PIE
@@ -889,7 +889,7 @@ static bool run_groups(struct gfsk_demod *demod, struct emit *emitter)
 }
 
 /* Returns true when the squelch closed (d->f is then the first sample not processed). */
-UBT_HOT(SAMPLE, front_run)
+GFSK_HOT(SAMPLE, front_run)
 static bool front_run(struct gfsk_demod *demod, const struct in *input, struct emit *emitter)
 {
 	int32_t k = (int32_t)(demod->f - input->base);
@@ -935,7 +935,7 @@ static bool front_run(struct gfsk_demod *demod, const struct in *input, struct e
  * smoothed power of each group end from d->f on, groups whose FIR reaches before the first
  * sample of the input since the last reset or gap skipped.
  */
-UBT_HOT(SAMPLE, closed_scan)
+GFSK_HOT(SAMPLE, closed_scan)
 static bool closed_scan(struct gfsk_demod *demod, const struct in *input)
 {
 	uint32_t idx = demod->f + ((3U - demod->f) & 3U);
@@ -983,7 +983,7 @@ static bool closed_scan(struct gfsk_demod *demod, const struct in *input)
 	return false;
 }
 
-UBT_HOT(CHUNK, gfsk_demod_push)
+GFSK_HOT(CHUNK, gfsk_demod_push)
 size_t gfsk_demod_push(struct gfsk_demod *demod, const int8_t *i, const int8_t *q, size_t count,
 		       struct gfsk_sym *out, size_t out_cap)
 {

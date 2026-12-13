@@ -22,8 +22,8 @@
 #include <test_rng.h>
 
 #include "gen.h"
-#include "gfsk_demod.h"
-#include "gfsk_ref.h"
+#include <zsdr/gfsk_demod.h>
+#include <zsdr/gfsk_ref.h>
 
 #define DN       24576U
 #define MAX_PUSH 3000U

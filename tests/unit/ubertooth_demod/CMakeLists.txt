@@ -3,7 +3,7 @@
 # Unit test of the receive side of apps/ubertooth below the modes on native_sim: the GFSK
 # demodulator (the frozen reference gfsk_ref.c, and gfsk_demod.c against it bit for bit in diff.c)
 # against a GFSK generator of its own (gen.h), the RX_SYMBOLS block builder and
-# hop sequence (ubt_br.c), the RSSI conventions and carrier sense (ubt_rssi.c). ubt_attr.h takes its
+# hop sequence (ubt_br.c), the RSSI conventions and carrier sense (ubt_rssi.c). gfsk_attr.h (lib/gfsk) and ubt_attr.h take their
 # __ZEPHYR__ branch (IRAM placement from hal_espressif) inside any Zephyr app, so it is undefined
 # for the sources.
 
@@ -13,7 +13,8 @@ find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(ubertooth_demod_unit)
 
 set(UBT_SRC ${CMAKE_CURRENT_LIST_DIR}/../../../apps/ubertooth/src)
-set(UBT_DEMOD_SRC ${UBT_SRC}/gfsk_demod.c ${UBT_SRC}/gfsk_ref.c
+set(GFSK_LIB ${CMAKE_CURRENT_LIST_DIR}/../../../lib/gfsk)
+set(UBT_DEMOD_SRC ${GFSK_LIB}/gfsk_demod.c ${GFSK_LIB}/gfsk_ref.c
   ${UBT_SRC}/ubt_br.c
   ${UBT_SRC}/ubt_rssi.c)
 

@@ -2,12 +2,12 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * The reference demodulator: gfsk_demod as of commit 0918f8f with its names prefixed (gfsk_ref_,
- * GFSK_REF_), frozen but for changes to the algorithm, each priced with tools/gfsk_sim.c and made
+ * GFSK_REF_), frozen but for changes to the algorithm, each priced with lib/gfsk/tools/gfsk_sim.c and made
  * here and in gfsk_demod alike (2026-11-12: the squelch's gate kept over a reset; a step up
  * inside a run of the gate starts the run over, `restep`; the channel at DC, the FIR the sum of 4
  * without the derotation by 1 MHz). The faster gfsk_demod must produce the
  * same symbols, bit for bit, from the same input cut into the same pushes; the bench (ubt rx
- * bench) and the unit tests compare them. Tuning experiments (tools/gfsk_sim.c,
+ * bench) and the unit tests compare them. Tuning experiments (lib/gfsk/tools/gfsk_sim.c,
  * GFSK_REF_TUNABLE) run here. Do not optimise it.
  *
  * 1 Msym/s GFSK demodulator (Bluetooth BR and LE) for the 4 MS/s planar int16 stream of the
@@ -22,7 +22,7 @@
  * (LE) fall into them; the ring's own sums cancel the LO's leakage. A delay-2 discriminator
  * follows, -Im(z z[n-2]*) (negative for a positive deviation); its output is summed over
  * 2 samples around the symbol centre and sliced against the middle of the two levels it takes
- * (so a carrier offset is absorbed). tools/gfsk_sim.c holds the numbers behind these choices.
+ * (so a carrier offset is absorbed). lib/gfsk/tools/gfsk_sim.c holds the numbers behind these choices.
  *
  * Symbol timing: when the signal power rises (a burst), the sampling phase is picked from the
  * four candidates by the opening of the eye over the alternating preamble; afterwards an
@@ -51,7 +51,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "gfsk_sym.h"
+#include <zsdr/gfsk_sym.h>
 
 /* Decisions trail the newest sample by this many symbols (look-ahead of the estimates). */
 #define GFSK_REF_LAT_SYMS    12U
@@ -209,7 +209,7 @@ uint32_t gfsk_ref_s_from_pwr(uint8_t pwr);
 
 
 #ifdef GFSK_REF_TUNABLE
-/* Parameters swept by tools/gfsk_sim.c; the defaults are the shipped ones. */
+/* Parameters swept by lib/gfsk/tools/gfsk_sim.c; the defaults are the shipped ones. */
 struct gfsk_ref_tune {
 	int disc;       /* 1 to 4: discriminator delay in samples */
 	int win;        /* samples of the discriminator summed per symbol (1 to 4) */

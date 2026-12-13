@@ -7,7 +7,7 @@
  * ADC, mix by -fs/4, every 4th sample), then the real demodulator. Prints symbol and packet
  * error rates against SNR for variants of the demodulator's parameters.
  *
- *   cc -O2 -Wall -DGFSK_REF_TUNABLE -I../src -I../../../include ../src/gfsk_ref.c ../src/ubt_rssi.c gfsk_sim.c \
+ *   cc -O2 -Wall -DGFSK_REF_TUNABLE -I../../../apps/ubertooth/src -I../../../include ../gfsk_ref.c ../../../apps/ubertooth/src/ubt_rssi.c gfsk_sim.c \
  *      -lm -o gfsk_sim
  *   MOD=ble SNRS=8:20:1 ./gfsk_sim                 (BER table, one line per SNR)
  *   MOD=br CFO=100000 PPM=-100 SWEEP=disc:1,2 ./gfsk_sim
@@ -48,7 +48,7 @@
 
 #include <zsdr/zsdr_dsp.h>
 
-#include "gfsk_ref.h"
+#include <zsdr/gfsk_ref.h>
 
 #define FS16   16.0e6
 

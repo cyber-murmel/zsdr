@@ -7,11 +7,14 @@ project(zsdr_ubertooth)
 
 include(${ZEPHYR_ZSDR_MODULE_DIR}/lib/app_common/common.cmake)
 
+# The software GFSK modem (lib/gfsk) is compiled into the app's own target, so its objects stay in
+# libapp.a under the app's place scope (place.h, hot_text_s3.ld). Its per file options are set there.
+include(${ZEPHYR_ZSDR_MODULE_DIR}/lib/gfsk/sources.cmake)
+
 # The vendored Ubertooth whitening and CRC (bluetooth_le.h, GPL-2.0-or-later).
 target_include_directories(app PRIVATE ${ZEPHYR_ZSDR_MODULE_DIR}/lib/bluetooth_le)
 target_sources(app PRIVATE
-  src/gfsk_demod.c
-  src/gfsk_mod.c
+  ${GFSK_SOURCES}
   src/le_conn.c
   src/main.c
   src/shell.c
@@ -25,9 +28,7 @@ target_sources(app PRIVATE
   src/ubt_plat.c
   src/ubt_pie.c
   src/ubt_pie_copy.S
-  src/gfsk_pie.S
-  src/gfsk_slice.S
-  src/gfsk_groups.S
+  ${GFSK_ASM}
   src/ubt_pack8.S
   src/ubt_queue.c
   src/ubt_radio.c
@@ -44,19 +45,15 @@ target_sources(app PRIVATE
   src/ubt_pack.c)
 
 # Per-sample loops of the DSP.
-set_source_files_properties(src/ubt_specan.c src/gfsk_mod.c src/ubt_le.c src/ubt_br.c
+# (gfsk_mod.c and gfsk_demod.c: lib/gfsk/sources.cmake.)
+set_source_files_properties(src/ubt_specan.c src/ubt_le.c src/ubt_br.c
   PROPERTIES COMPILE_OPTIONS "-O3")
-# The modulator's replay copy must stay a loop of word stores too.
-set_property(SOURCE src/gfsk_mod.c APPEND PROPERTY COMPILE_OPTIONS "-fno-tree-loop-distribute-patterns")
-# The demodulator's copy loops must stay loops: memcpy() here is the ROM's, a byte at a time.
-set_source_files_properties(src/gfsk_demod.c
-  PROPERTIES COMPILE_OPTIONS "-O3;-fno-tree-loop-distribute-patterns")
 # The ring reader's int8 copy too (the rest of the file keeps the default -Os).
 set_source_files_properties(src/ubt_radio.c
   PROPERTIES COMPILE_OPTIONS "-fno-tree-loop-distribute-patterns")
 
 # The frozen reference demodulator for the bench's comparison, and the profiling split.
-target_sources_ifdef(CONFIG_APP_UBERTOOTH_GFSK_REF app PRIVATE src/gfsk_ref.c)
+target_sources_ifdef(CONFIG_APP_UBERTOOTH_GFSK_REF app PRIVATE ${GFSK_REF_SOURCES})
 if(CONFIG_APP_UBERTOOTH_GFSK_PROF)
   target_compile_definitions(app PRIVATE GFSK_PROF)
 endif()

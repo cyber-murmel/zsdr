@@ -47,7 +47,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "gfsk_sym.h"
+#include <zsdr/gfsk_sym.h>
 #include "ubt_proto.h"
 
 #define UBT_LE_ADV_AA       0x8E89BED6U

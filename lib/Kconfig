@@ -3,6 +3,7 @@
 rsource "zsdr/Kconfig"
 rsource "ieee802154/Kconfig"
 rsource "sdrdsp/Kconfig"
+rsource "gfsk/Kconfig"
 rsource "lora/Kconfig"
 rsource "zigbee/Kconfig"
 rsource "boot_select/Kconfig"

@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+config ZSDR_GFSK
+	bool "Software GFSK modem"
+	help
+	  The software GFSK demodulator (with the S3's vector kernels), the modulator and the frozen
+	  reference demodulator, see include/zsdr/gfsk_demod.h, gfsk_mod.h and gfsk_ref.h. The
+	  Ubertooth app compiles lib/gfsk/sources.cmake into its own target (its placement rules
+	  apply to the objects), so the symbol gates nothing yet; the FLRC, SX1280 GFSK and BLE
+	  framers that share the modem select it.

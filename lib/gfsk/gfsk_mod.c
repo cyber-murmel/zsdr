@@ -4,11 +4,11 @@
  * GFSK modulator for the transmit DAC, see gfsk_mod.h for the design.
  */
 
-#include "gfsk_mod.h"
+#include <zsdr/gfsk_mod.h>
 
 #include <string.h>
 
-#include "ubt_attr.h"
+#include "gfsk_attr.h"
 
 _Static_assert(GFSK_LUT_BITS >= 5 && GFSK_LUT_BITS <= 10,
 	       "the sine table is cut from a 1024 point grid");
@@ -292,7 +292,7 @@ static inline uint32_t inc_of(int16_t value)
 }
 
 /* Samples of a symbol run, steady amplitude: the hot loop. */
-UBT_HOT(PACED_SAMPLE, emit)
+GFSK_HOT(PACED_SAMPLE, emit)
 static void emit(const uint32_t *lut, uint32_t acc, const int16_t *row, uint32_t cnt,
 			 uint32_t *dst)
 {
@@ -420,7 +420,7 @@ static inline __attribute__((always_inline)) void copy_sym(uint32_t *dst, const 
 }
 
 /* gen_steady() from the rows: pick by history and the quarter turn of the start phase, copy. */
-UBT_HOT(PACED_SAMPLE, gen_replay)
+GFSK_HOT(PACED_SAMPLE, gen_replay)
 static void gen_replay(const struct gfsk_mod *mod, uint32_t *dst, uint32_t symbol_index, uint32_t nsym,
 		       int32_t sum)
 {
@@ -452,7 +452,7 @@ static void gen_replay(const struct gfsk_mod *mod, uint32_t *dst, uint32_t symbo
  * and clear of the ramps: the loop that matters, with the state in registers. @p sum is the sum
  * of the symbols before symbol_index - 1.
  */
-UBT_HOT(PACED_SAMPLE, gen_steady)
+GFSK_HOT(PACED_SAMPLE, gen_steady)
 static void gen_steady(const struct gfsk_mod *mod, uint32_t *dst, uint32_t symbol_index, uint32_t nsym,
 			       int32_t sum)
 {
@@ -488,7 +488,7 @@ static int32_t ramp_gain(const struct gfsk_mod *mod, uint32_t ramp_index)
 }
 
 /* A symbol run inside a ramp: samples [u, u + cnt) of the burst, per sample gain. */
-UBT_HOT(PACED_SAMPLE, emit_ramp)
+GFSK_HOT(PACED_SAMPLE, emit_ramp)
 static void emit_ramp(const struct gfsk_mod *mod, uint32_t acc, const int16_t *row,
 			      uint32_t cnt, uint32_t ramp_pos, uint32_t *dst)
 {
@@ -640,7 +640,7 @@ static void gen_range(const struct gfsk_mod *mod, uint32_t *dst, uint32_t pos, u
 	}
 }
 
-UBT_HOT(PACED_CHUNK, gfsk_mod_gen)
+GFSK_HOT(PACED_CHUNK, gfsk_mod_gen)
 void gfsk_mod_gen(const struct gfsk_mod *mod, uint32_t *dst, uint64_t index, uint32_t count)
 {
 	if (mod->b.kind != GFSK_BURST) {

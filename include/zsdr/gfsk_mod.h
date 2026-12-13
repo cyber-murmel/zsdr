@@ -41,7 +41,7 @@
  * Memory: struct gfsk_tab 680 bytes per deviation and IF, struct gfsk_lut 4 << GFSK_LUT_BITS + 4
  * bytes (2 KB at the default 9 bits: error vector -49 dB against the ideal GFSK, below the DAC and
  * the analog chain; 8 bits: 1 KB, -44 dB; 10 bits: 4 KB, -53 dB), const Gaussian and quarter wave
- * tables about 760 bytes in flash. Code in IRAM (UBT_HOT): about 0.8 KB, the rest of the file may
+ * tables about 760 bytes in flash. Code in IRAM (GFSK_HOT): about 0.8 KB, the rest of the file may
  * stay in flash.
  *
  * Speed: Xtensa gcc -O2 compiles the steady state (gen_steady()) to 5.5 instructions per sample in

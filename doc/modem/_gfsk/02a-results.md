@@ -1,6 +1,6 @@
 ### Results
 
-The simulator `tools/gfsk_sim.c` prices the demodulator against an ideal receiver, the genie. The table gives the SNR each needs, behind the modes' squelch. Each value is {term}`simulated`, graded D (simulated); the studies are in the [demodulator studies](../../apps/ubertooth-internals-demod.md#the-move).
+The simulator `lib/gfsk/tools/gfsk_sim.c` prices the demodulator against an ideal receiver, the genie. The table gives the SNR each needs, behind the modes' squelch. Each value is {term}`simulated`, graded D (simulated); the studies are in the [demodulator studies](../../apps/ubertooth-internals-demod.md#the-move).
 
 | Channel | LE, BER 1e-3 (dB) | BR, BER 1e-2 (dB) | Grade |
 | --- | --- | --- | --- |

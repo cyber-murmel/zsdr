@@ -36,7 +36,7 @@ config APP_UBERTOOTH_GFSK_REF
 	bool "Reference demodulator for the bench"
 	default y
 	help
-	  src/gfsk_ref.c, the demodulator as of commit 0918f8f, in flash, its state in PSRAM:
+	  lib/gfsk/gfsk_ref.c, the demodulator as of commit 0918f8f, in flash, its state in PSRAM:
 	  ubt rx bench runs it next to gfsk_demod on the same capture and compares every symbol
 	  (the faster demodulator must match it bit for bit).
 

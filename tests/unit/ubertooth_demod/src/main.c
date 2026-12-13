@@ -17,7 +17,7 @@
 #include <test_rng.h>
 
 #include "gen.h"
-#include "gfsk_ref.h"
+#include <zsdr/gfsk_ref.h>
 #include "ubt_br.h"
 #include "ubt_rssi.h"
 

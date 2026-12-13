@@ -20,7 +20,7 @@
  * channel: the neighbours at +-1 MHz (BR) or +-2 MHz (LE) fall into them. A delay-2
  * discriminator follows; its output is summed over
  * 2 samples around the symbol centre and sliced against the middle of the two levels it takes
- * (so a carrier offset is absorbed). tools/gfsk_sim.c holds the numbers behind these choices.
+ * (so a carrier offset is absorbed). lib/gfsk/tools/gfsk_sim.c holds the numbers behind these choices.
  *
  * Symbol timing: when the signal power rises (a burst), the sampling phase is picked from the
  * four candidates by the opening of the eye over the alternating preamble; afterwards an
@@ -49,7 +49,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "gfsk_sym.h"
+#include <zsdr/gfsk_sym.h>
 
 /* Decisions trail the newest sample by this many symbols (look-ahead of the estimates). */
 #define GFSK_LAT_SYMS    12U

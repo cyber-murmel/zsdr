@@ -14,7 +14,7 @@
 
 #include <zsdr/zsdr_place.h>
 
-#include "gfsk_ref.h"
+#include <zsdr/gfsk_ref.h>
 
 #ifdef GFSK_REF_TUNABLE
 #define TUNE(f, def) (gfsk_ref_tune.f)
