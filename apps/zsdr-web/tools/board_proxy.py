@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Serve web/zsdr-web/dist from this PC and forward /info and the /iq WebSocket to a board.
+"""Serve a page dist (web/zsdr-web/dist by default) from this PC and forward /info and the /iq WebSocket to a board.
 
 Lets the page run against a real board without uploading it, e.g. when the board has no stick or no
 /FLASH:/www. Needs aiohttp: nix-shell -p python3Packages.aiohttp --run 'python3 board_proxy.py 192.168.178.164'
@@ -42,17 +42,18 @@ async def forward_iq(request):
     return browser
 
 
-async def serve_index(_request):
-    return web.FileResponse(DIST / "index.html")
+async def serve_index(request):
+    return web.FileResponse(request.app["www"] / "index.html")
 
 
-def build_app(board):
+def build_app(board, www=DIST):
     app = web.Application()
     app["board"] = board
+    app["www"] = Path(www).resolve()
     app.router.add_get("/info", forward_info)
     app.router.add_get("/iq", forward_iq)
     app.router.add_get("/", serve_index)
-    app.router.add_static("/", DIST)
+    app.router.add_static("/", app["www"])
     return app
 
 
@@ -60,5 +61,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("board", help="board address, e.g. 192.168.178.164")
     parser.add_argument("--port", type=int, default=8080)
+    parser.add_argument("--www", default=str(DIST), help="page to serve, e.g. web/zsdr-qt/dist")
     args = parser.parse_args()
-    web.run_app(build_app(args.board), port=args.port)
+    web.run_app(build_app(args.board, args.www), port=args.port)
