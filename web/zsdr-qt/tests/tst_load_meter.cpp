@@ -14,6 +14,7 @@ private slots:
     void frameIntervalsStartWithTheSecondFrame();
     void drawTimesGiveMeanAndMax();
     void takeStartsANewPeriodButKeepsTheLastFrame();
+    void aForgottenFrameMarkRecordsNoGap();
 };
 
 void TstLoadMeter::emptyPeriodReportsZeros()
@@ -79,6 +80,19 @@ void TstLoadMeter::takeStartsANewPeriodButKeepsTheLastFrame()
     const QVariantMap report = meter.take();
     QCOMPARE(report.value("frame_max_ms").toDouble(), 20.0);
     QCOMPARE(meter.take().value("frame_max_ms").toDouble(), 0.0);
+}
+
+void TstLoadMeter::aForgottenFrameMarkRecordsNoGap()
+{
+    LoadMeter meter;
+    meter.beginFrame(100);
+    meter.forgetFrameMark();
+    meter.beginFrame(60000);   // the first frame after a hidden tab
+    meter.beginFrame(60016);
+    meter.endDraw(60000, 60001);
+    meter.endDraw(60016, 60017);
+    const QVariantMap report = meter.take();
+    QCOMPARE(report.value("frame_max_ms").toDouble(), 16.0);
 }
 
 QTEST_APPLESS_MAIN(TstLoadMeter)

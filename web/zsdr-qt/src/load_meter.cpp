@@ -52,6 +52,12 @@ void LoadMeter::beginFrame(double now_ms)
     m_last_frame_ms = now_ms;
 }
 
+void LoadMeter::forgetFrameMark()
+{
+    const std::lock_guard<std::mutex> guard(m_lock);
+    m_have_last_frame = false;
+}
+
 void LoadMeter::endDraw(double started_ms, double now_ms)
 {
     const std::lock_guard<std::mutex> guard(m_lock);

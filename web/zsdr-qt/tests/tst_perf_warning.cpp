@@ -9,22 +9,39 @@ class TstPerfWarning : public QObject
 
 private slots:
     void keepsQuietWhileTheRateIsReached();
-    void warnsWithTheAchievedRowRate();
+    void warnsWithTheDrawnRowRateAndNamesTheLimit();
     void warnsWithTheFrameRateWhenRowsArriveButFramesAreSlow();
-    void needsAFullWindowBeforeItJudges();
+    void namesTheBoardWhenTheRowsDoNotArrive();
+    void judgesAfterAWindowOfSecondsWhateverThePeriodLength();
+    void theFirstPeriodAfterAStartIsDropped();
     void hysteresisKeepsTheWarningUntilTheRateIsNearlyBack();
     void pausedOrStoppedNeverWarnsAndClearsTheWarning();
-    void aChangeOfSettingsStartsAgain();
+    void aChangeOfSettingsStartsAgainAndDropsTheStraddlingPeriod();
+    void aSlowerRowRateIsJudgedAgainstItself();
+    void theDisplayRateLimitsTheWantedFrames();
+    void noDisplayRateYetNoJudgement();
+    void aPeriodWithoutFramesCountsAsNone();
+    void resetClearsTheWarningAndDropsTheNextPeriod();
 };
 
 namespace {
 
-const PerfWarning::Settings RUNNING{8192, 60, true};
+const PerfWarning::Settings RUNNING{8192, 60, true, 60};
 
-void feed(PerfWarning &perf, const PerfWarning::Settings &settings, int periods, int rows, double frame_ms)
+// The periods of 1 s at the wanted rate, except for the arguments. The first one after a start is dropped.
+void feed(PerfWarning &perf, const PerfWarning::Settings &settings, int periods, double drawn, double frame_ms,
+          double received = -1, double period_s = 1.0)
 {
     for (int i = 0; i < periods; i++)
-        perf.note(settings, 1.0, rows, frame_ms);
+        perf.note(settings, {period_s, received < 0 ? double(settings.rows_per_s) * period_s : received, drawn,
+                             frame_ms});
+}
+
+// Past the first, dropped period and the window.
+void settle(PerfWarning &perf, const PerfWarning::Settings &settings, double drawn, double frame_ms,
+            double received = -1)
+{
+    feed(perf, settings, 1 + int(PerfWarning::WINDOW_S), drawn, frame_ms, received);
 }
 
 }   // namespace
@@ -32,37 +49,54 @@ void feed(PerfWarning &perf, const PerfWarning::Settings &settings, int periods,
 void TstPerfWarning::keepsQuietWhileTheRateIsReached()
 {
     PerfWarning perf;
+    settle(perf, RUNNING, 60, 16.7);
     feed(perf, RUNNING, 6, 60, 16.7);
     QVERIFY(perf.text().isEmpty());
 }
 
-void TstPerfWarning::warnsWithTheAchievedRowRate()
+void TstPerfWarning::warnsWithTheDrawnRowRateAndNamesTheLimit()
 {
     PerfWarning perf;
-    feed(perf, RUNNING, 3, 41, 16.7);
-    QCOMPARE(perf.text(), QString("60 rows/s set, 41 drawn: lower FFT size or Rows/s"));
+    settle(perf, RUNNING, 41, 16.7);
+    QCOMPARE(perf.text(), QString("60 rows/s set, 41 of 60 rows/s drawn: lower FFT size or Rows/s"));
 }
 
 void TstPerfWarning::warnsWithTheFrameRateWhenRowsArriveButFramesAreSlow()
 {
     PerfWarning perf;
-    feed(perf, RUNNING, 3, 60, 25.0);
-    QCOMPARE(perf.text(), QString("60 rows/s set, 40 frames/s drawn: lower FFT size or Rows/s"));
+    settle(perf, RUNNING, 60, 25.0);
+    QCOMPARE(perf.text(), QString("60 rows/s set, 40 of 60 frames/s drawn: lower FFT size or Rows/s"));
 }
 
-void TstPerfWarning::needsAFullWindowBeforeItJudges()
+void TstPerfWarning::namesTheBoardWhenTheRowsDoNotArrive()
 {
     PerfWarning perf;
-    feed(perf, RUNNING, PerfWarning::WINDOW_PERIODS - 1, 10, 40);
+    settle(perf, RUNNING, 30, 16.7, 30);   // nothing more was there to draw
+    QCOMPARE(perf.text(), QString("60 rows/s set, 30 of 60 rows/s received: the board, link or DSP is the limit"));
+}
+
+void TstPerfWarning::judgesAfterAWindowOfSecondsWhateverThePeriodLength()
+{
+    PerfWarning perf;
+    feed(perf, RUNNING, 1, 5, 16.7, 5, 0.5);   // dropped
+    feed(perf, RUNNING, 5, 5, 16.7, 5, 0.5);   // 2.5 s: not yet
     QVERIFY(perf.text().isEmpty());
-    feed(perf, RUNNING, 1, 10, 40);
+    feed(perf, RUNNING, 1, 5, 16.7, 5, 0.5);   // 3 s of 10 rows/s
     QVERIFY(!perf.text().isEmpty());
+}
+
+void TstPerfWarning::theFirstPeriodAfterAStartIsDropped()
+{
+    PerfWarning perf;
+    feed(perf, RUNNING, 1, 0, 0, 0, 30.0);   // the wasm load and the connect: nothing drawn
+    feed(perf, RUNNING, 3, 60, 16.7);
+    QVERIFY(perf.text().isEmpty());
 }
 
 void TstPerfWarning::hysteresisKeepsTheWarningUntilTheRateIsNearlyBack()
 {
     PerfWarning perf;
-    feed(perf, RUNNING, 3, 40, 16.7);
+    settle(perf, RUNNING, 40, 16.7);
     QVERIFY(!perf.text().isEmpty());
     feed(perf, RUNNING, 3, 54, 16.7);   // 0.90: above the warn ratio, below the clear ratio
     QVERIFY(!perf.text().isEmpty());
@@ -75,24 +109,78 @@ void TstPerfWarning::hysteresisKeepsTheWarningUntilTheRateIsNearlyBack()
 void TstPerfWarning::pausedOrStoppedNeverWarnsAndClearsTheWarning()
 {
     PerfWarning perf;
-    feed(perf, RUNNING, 3, 10, 16.7);
+    settle(perf, RUNNING, 10, 16.7);
     QVERIFY(!perf.text().isEmpty());
     PerfWarning::Settings paused = RUNNING;
     paused.active = false;
     feed(perf, paused, 5, 0, 16.7);
     QVERIFY(perf.text().isEmpty());
+    feed(perf, RUNNING, 1, 0, 0);   // the first period of the resume is dropped, with its gap
+    feed(perf, RUNNING, 2, 60, 16.7);
+    QVERIFY(perf.text().isEmpty());
 }
 
-void TstPerfWarning::aChangeOfSettingsStartsAgain()
+void TstPerfWarning::aChangeOfSettingsStartsAgainAndDropsTheStraddlingPeriod()
 {
     PerfWarning perf;
-    feed(perf, RUNNING, 3, 10, 16.7);
+    settle(perf, RUNNING, 10, 16.7);
     QVERIFY(!perf.text().isEmpty());
-    const PerfWarning::Settings lowered{1024, 60, true};
-    feed(perf, lowered, 2, 10, 16.7);
+    const PerfWarning::Settings lowered{1024, 60, true, 60};
+    feed(perf, lowered, 1, 0, 16.7);   // old rows thrown away undrawn: dropped
+    feed(perf, lowered, 3, 60, 16.7);
     QVERIFY(perf.text().isEmpty());
-    feed(perf, lowered, 1, 10, 16.7);
-    QVERIFY(!perf.text().isEmpty());   // judged afresh after a full window
+    feed(perf, lowered, 3, 10, 16.7);   // judged afresh after a full window
+    QVERIFY(!perf.text().isEmpty());
+}
+
+void TstPerfWarning::aSlowerRowRateIsJudgedAgainstItself()
+{
+    PerfWarning perf;
+    const PerfWarning::Settings thirty{8192, 30, true, 60};
+    settle(perf, thirty, 30, 33.3);   // 30 frames a second are what 30 rows/s want
+    QVERIFY(perf.text().isEmpty());
+    settle(perf, {8192, 24, true, 60}, 12, 33.3, 24);
+    QCOMPARE(perf.text(), QString("24 rows/s set, 12 of 24 rows/s drawn: lower FFT size or Rows/s"));
+}
+
+void TstPerfWarning::theDisplayRateLimitsTheWantedFrames()
+{
+    PerfWarning perf;
+    const PerfWarning::Settings fifty{8192, 240, true, 50};
+    settle(perf, fifty, 240, 20.0);   // 50 frames/s of a 50 Hz display are all there is
+    QVERIFY(perf.text().isEmpty());
+    PerfWarning fast;
+    const PerfWarning::Settings hz144{8192, 240, true, 144};
+    settle(fast, hz144, 240, 16.7);   // 60 frames/s of a 144 Hz display are short
+    QCOMPARE(fast.text(), QString("240 rows/s set, 60 of 144 frames/s drawn: lower FFT size or Rows/s"));
+}
+
+void TstPerfWarning::noDisplayRateYetNoJudgement()
+{
+    PerfWarning perf;
+    PerfWarning::Settings unknown = RUNNING;
+    unknown.display_hz = 0;
+    settle(perf, unknown, 1, 100);
+    QVERIFY(perf.text().isEmpty());
+}
+
+void TstPerfWarning::aPeriodWithoutFramesCountsAsNone()
+{
+    PerfWarning perf;
+    settle(perf, RUNNING, 60, 0);
+    QVERIFY(!perf.text().isEmpty());
+}
+
+void TstPerfWarning::resetClearsTheWarningAndDropsTheNextPeriod()
+{
+    PerfWarning perf;
+    settle(perf, RUNNING, 10, 16.7);
+    QVERIFY(!perf.text().isEmpty());
+    perf.reset();
+    QVERIFY(perf.text().isEmpty());
+    feed(perf, RUNNING, 1, 0, 0);
+    feed(perf, RUNNING, 2, 60, 16.7);
+    QVERIFY(perf.text().isEmpty());
 }
 
 QTEST_APPLESS_MAIN(TstPerfWarning)

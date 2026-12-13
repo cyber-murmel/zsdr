@@ -30,6 +30,9 @@ public:
     void noteTimerTick(double now_ms, double expected_ms);
     void beginFrame(double now_ms);
     void endDraw(double started_ms, double now_ms);
+    // The next frame is the first of a new run: its interval to the last one (a hidden tab, a stopped loop) is no
+    // frame interval and is not recorded.
+    void forgetFrameMark();
     // {late_mean_ms, late_max_ms, ticks, frame_mean_ms, frame_max_ms, draw_mean_ms, draw_max_ms}, then a new period.
     QVariantMap take();
 

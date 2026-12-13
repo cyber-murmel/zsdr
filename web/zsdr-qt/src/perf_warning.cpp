@@ -12,57 +12,81 @@ bool sameSettings(const PerfWarning::Settings &a, const PerfWarning::Settings &b
 
 }   // namespace
 
+void PerfWarning::reset()
+{
+    restart(Settings{});
+}
+
 void PerfWarning::restart(const Settings &settings)
 {
     m_settings = settings;
+    m_skip_period = settings.active;
     m_window.clear();
+    m_window_s = 0;
     m_warning = false;
     m_text.clear();
 }
 
-void PerfWarning::note(const Settings &settings, double period_s, int rows_drawn, double frame_mean_ms)
+void PerfWarning::note(const Settings &given, const Period &period)
 {
+    Settings settings = given;
+    settings.active = given.active && given.display_hz > 0 && given.rows_per_s > 0;
     if (!sameSettings(settings, m_settings))
         restart(settings);
-    if (!settings.active || period_s <= 0)
+    m_settings.display_hz = settings.display_hz;
+    if (!settings.active || period.seconds <= 0)
         return;
-    m_window.push_back({period_s, rows_drawn, frame_mean_ms});
-    if (int(m_window.size()) > WINDOW_PERIODS)
+    if (m_skip_period) {
+        m_skip_period = false;
+        return;
+    }
+    m_window.push_back(period);
+    m_window_s += period.seconds;
+    while (m_window.size() > 1 && m_window_s - m_window.front().seconds >= WINDOW_S) {
+        m_window_s -= m_window.front().seconds;
         m_window.pop_front();
-    if (int(m_window.size()) == WINDOW_PERIODS)
-        judge(settings);
+    }
+    if (m_window_s >= WINDOW_S)
+        judge(rates(settings));
 }
 
-void PerfWarning::judge(const Settings &settings)
+// Rates over the window. A period without a frame counts as no frames in its seconds.
+PerfWarning::Rates PerfWarning::rates(const Settings &settings) const
 {
-    double seconds = 0;
-    double rows = 0;
-    double frame_ms_sum = 0;
-    int frame_periods = 0;
+    double received = 0;
+    double drawn = 0;
+    double frames = 0;
     for (const Period &period : m_window) {
-        seconds += period.seconds;
-        rows += period.rows;
-        if (period.frame_mean_ms > 0) {
-            frame_ms_sum += period.frame_mean_ms;
-            frame_periods++;
-        }
+        received += period.rows_received;
+        drawn += period.rows_drawn;
+        if (period.frame_mean_ms > 0)
+            frames += period.seconds * 1000.0 / period.frame_mean_ms;
     }
-    const double rows_rate = rows / seconds;
-    const double frame_rate = frame_periods ? 1000.0 * frame_periods / frame_ms_sum : DISPLAY_HZ;
-    const double wanted_frames = std::min<double>(settings.rows_per_s, DISPLAY_HZ);
-    // The worse of the two shortfalls decides; the rows come first, they are what the user chose.
-    const double rows_ratio = rows_rate / settings.rows_per_s;
-    const double frames_ratio = frame_rate / wanted_frames;
-    const double ratio = std::min(rows_ratio, frames_ratio);
-    if (ratio < WARN_RATIO)
+    return {double(settings.rows_per_s), std::min<double>(settings.rows_per_s, settings.display_hz),
+            received / m_window_s, drawn / m_window_s, frames / m_window_s};
+}
+
+void PerfWarning::judge(const Rates &rates)
+{
+    const double worst = std::min({rates.received / rates.wanted_rows, rates.drawn / rates.wanted_rows,
+                                   rates.frames / rates.wanted_frames});
+    if (worst < WARN_RATIO)
         m_warning = true;
-    else if (ratio >= CLEAR_RATIO)
+    else if (worst >= CLEAR_RATIO)
         m_warning = false;
-    if (!m_warning) {
-        m_text.clear();
-        return;
-    }
-    const QString drawn = rows_ratio <= frames_ratio ? QStringLiteral("%1 drawn").arg(qRound(rows_rate))
-                                                      : QStringLiteral("%1 frames/s drawn").arg(qRound(frame_rate));
-    m_text = QStringLiteral("%1 rows/s set, %2: lower FFT size or Rows/s").arg(settings.rows_per_s).arg(drawn);
+    m_text = m_warning ? describe(rates) : QString();
+}
+
+// The first stage that falls short names the limit: what does not arrive cannot be drawn.
+QString PerfWarning::describe(const Rates &rates) const
+{
+    const QString set = QStringLiteral("%1 rows/s set, ").arg(m_settings.rows_per_s);
+    if (rates.received / rates.wanted_rows < CLEAR_RATIO)
+        return set + QStringLiteral("%1 of %2 rows/s received: the board, link or DSP is the limit")
+                         .arg(qRound(rates.received)).arg(qRound(rates.wanted_rows));
+    if (rates.drawn / rates.wanted_rows <= rates.frames / rates.wanted_frames)
+        return set + QStringLiteral("%1 of %2 rows/s drawn: lower FFT size or Rows/s")
+                         .arg(qRound(rates.drawn)).arg(qRound(rates.wanted_rows));
+    return set + QStringLiteral("%1 of %2 frames/s drawn: lower FFT size or Rows/s")
+                     .arg(qRound(rates.frames)).arg(qRound(rates.wanted_frames));
 }

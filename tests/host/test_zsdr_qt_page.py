@@ -102,14 +102,17 @@ def browser():
 
 @pytest.fixture(scope="module")
 def open_page(browser):
-    """open_page(url, keep=False) -> (page, console errors); a page closes with its test unless it is kept, then
-    at the end of the module. The app draws every frame, so a page left open would starve the later tests."""
+    """open_page(url, keep=False, init_script=None) -> (page, console errors); a page closes with its test unless it
+    is kept, then at the end of the module. The app draws every frame, so a page left open would starve the later
+    tests."""
     pages = []
     kept = []
 
-    def open_it(url, keep=False):
+    def open_it(url, keep=False, init_script=None):
         errors = []
         page = browser.new_page(viewport=VIEWPORT)
+        if init_script:
+            page.add_init_script(init_script)
         pages.append(page)
         if keep:
             kept.append(page)
@@ -123,7 +126,14 @@ def open_page(browser):
             pages.remove(page)
             page.close()
 
+    def close_kept():
+        for page in kept:
+            page.close()
+            pages.remove(page)
+        kept.clear()
+
     open_it.close_unkept = close_unkept
+    open_it.close_kept = close_kept
     yield open_it
     for page in pages:
         page.close()
@@ -133,6 +143,13 @@ def open_page(browser):
 def close_the_pages_of_the_test(open_page):
     yield
     open_page.close_unkept()
+
+
+@pytest.fixture
+def alone(open_page):
+    """Only the page of the test is open: the performance warning judges how fast this machine draws, and the kept
+    page of `run` (it draws every frame, also frozen) would take its share. After this, `run` is gone."""
+    open_page.close_kept()
 
 
 @pytest.fixture(scope="module")
@@ -923,35 +940,103 @@ def test_the_hash_is_written_once_per_event_and_a_refused_write_does_not_kill_th
         page.close()
 
 
-PERF_FFT = 8192
-PERF_ROWS_PER_S = 240
-PERF_WARNING_TIMEOUT_MS = 40000
-PERF_WARNING_TEXT = re.compile(rf"^{PERF_ROWS_PER_S} rows/s set, \d+ (drawn|frames/s drawn): lower FFT size or Rows/s$")
+PERF_ROWS_PER_S = 60   # the default of the page, which a machine of the tests draws and receives in full
+PERF_DRAW_CAP = 20   # rows/s: window.zsdr.perf_draw_cap says the machine draws no more, whatever its speed
+PERF_WARNING_TIMEOUT_MS = 30000
+PERF_QUIET_MS = 8000   # more than the 3 s window and the dropped first period
+PERF_WARNING_TEXT = re.compile(
+    rf"^{PERF_ROWS_PER_S} rows/s set, \d+ of {PERF_ROWS_PER_S} rows/s drawn: lower FFT size or Rows/s$")
+# Remembers every warning the page shows from the first moment on.
+PERF_SEEN_INIT = """
+window.perf_seen = [];
+setInterval(() => {
+  const text = window.zsdr && window.zsdr.qt_perf_warning;
+  if (text) window.perf_seen.push(text);
+}, 50);
+"""
 
 
-def test_a_rate_the_machine_cannot_draw_warns_and_lowering_the_fft_clears_it(mock_url, open_page):
-    """FFT 8192 at 240 rows/s: the page draws fewer frames than the 60 a row rate that high wants (swiftshader)."""
-    page, errors = open_running(open_page, mock_url, f"#fft={PERF_FFT}&rps={PERF_ROWS_PER_S}&running=1")
+def perf_seen(page):
+    return page.evaluate("window.perf_seen")
+
+
+def capped_warning(page):
+    """Cap the rows drawn and wait for the warning that follows."""
+    page.evaluate(f"window.zsdr.perf_draw_cap = {PERF_DRAW_CAP}")
     page.wait_for_function("window.zsdr.qt_perf_warning !== ''", timeout=PERF_WARNING_TIMEOUT_MS)
-    assert PERF_WARNING_TEXT.match(page.evaluate("window.zsdr.qt_perf_warning"))
+    return page.evaluate("window.zsdr.qt_perf_warning")
+
+
+def test_rows_the_machine_cannot_draw_warn_with_the_limit_and_lowering_the_rate_clears_it(mock_url, open_page, alone):
+    page, errors = open_running(open_page, mock_url)
+    assert PERF_WARNING_TEXT.match(capped_warning(page))
     assert page.evaluate("window.zsdr.qt_status_fields").startswith("link"), "the fields stay"
-    page.evaluate("window.zsdr.configure({ fft_size: 256, rows_per_s: 30 })")
+    page.evaluate("window.zsdr.configure({ fft_size: 256, rows_per_s: 15 })")   # 15 rows/s are below the cap
     page.wait_for_function("window.zsdr.qt_perf_warning === ''", timeout=PERF_WARNING_TIMEOUT_MS)
-    page.wait_for_timeout(5000)   # judged afresh after a full window: the lowered settings are reached
+    page.wait_for_timeout(PERF_QUIET_MS)   # judged afresh after a full window: the lowered settings are reached
     assert page.evaluate("window.zsdr.qt_perf_warning") == ""
     assert errors == []
 
 
-def test_no_warning_while_paused(mock_url, open_page):
-    page, errors = open_running(open_page, mock_url, f"#fft={PERF_FFT}&rps={PERF_ROWS_PER_S}&running=1")
+def test_the_display_rate_is_measured(mock_url, open_page, alone):
+    page, errors = open_running(open_page, mock_url)
+    page.wait_for_function("window.zsdr.qt_display_hz > 0", timeout=PERF_WARNING_TIMEOUT_MS)
+    assert 20 <= page.evaluate("window.zsdr.qt_display_hz") <= 500
+    assert errors == []
+
+
+def test_no_warning_while_paused_or_stopped(mock_url, open_page, alone):
+    page, errors = open_running(open_page, mock_url)
+    capped_warning(page)
     page.evaluate("window.zsdr.set_paused(true)")
-    page.wait_for_timeout(8000)
+    page.wait_for_function("window.zsdr.qt_perf_warning === ''", timeout=PERF_WARNING_TIMEOUT_MS)
+    page.wait_for_timeout(PERF_QUIET_MS)
     assert page.evaluate("window.zsdr.qt_perf_warning") == ""
+    page.evaluate("window.zsdr.set_paused(false)")
+    capped_warning(page)
+    page.evaluate("window.zsdr.configure({ running: false })")
+    page.wait_for_function("window.zsdr.qt_perf_warning === ''", timeout=PERF_WARNING_TIMEOUT_MS)
+    page.wait_for_timeout(PERF_QUIET_MS)
+    assert page.evaluate("window.zsdr.qt_perf_warning") == ""
+    assert errors == []
+
+
+def test_no_warning_in_a_hidden_tab(mock_url, open_page, alone):
+    page, errors = open_running(open_page, mock_url)
+    capped_warning(page)
+    set_hidden = "hidden => { Object.defineProperty(document, 'hidden', {get: () => hidden, configurable: true});" \
+                 " document.dispatchEvent(new Event('visibilitychange')); }"
+    page.evaluate(f"({set_hidden})(true)")
+    page.wait_for_function("window.zsdr.qt_perf_warning === ''", timeout=PERF_WARNING_TIMEOUT_MS)
+    page.wait_for_timeout(PERF_QUIET_MS)
+    assert page.evaluate("window.zsdr.qt_perf_warning") == ""
+    assert errors == []
+
+
+def test_the_default_settings_never_warn_through_start_reconnect_pause_and_a_change(mock_url, open_page, alone):
+    page, errors = open_page(mock_url, init_script=PERF_SEEN_INIT)
+    page.wait_for_function(f"window.zsdr && window.zsdr.qt_rows >= {ROWS_WANTED}", timeout=LOAD_TIMEOUT_MS)
+    page.wait_for_timeout(PERF_QUIET_MS)
+    page.evaluate("window.zsdr_command('rx', {cmd: 'close'})")
+    page.wait_for_timeout(PERF_QUIET_MS / 2)
+    page.evaluate("window.zsdr_command('rx', {cmd: 'connect'})")
+    page.wait_for_timeout(PERF_QUIET_MS)
+    page.evaluate("window.zsdr.set_paused(true)")
+    page.wait_for_timeout(PERF_QUIET_MS / 2)
+    page.evaluate("window.zsdr.set_paused(false)")
+    page.wait_for_timeout(PERF_QUIET_MS)
+    page.evaluate("window.zsdr.configure({ fft_size: 2048, rows_per_s: 30 })")
+    page.wait_for_timeout(PERF_QUIET_MS)
+    assert perf_seen(page) == []
     assert errors == []
 
 
 ZOOM_STEP = 1.25
 VIEW_TOLERANCE = 1e-6
+ANCHOR_TOLERANCE = 1.5 / PLOT_WIDTH_PX   # the cursor sits on a whole pixel
+CLICK_PX = 2   # below the drag threshold of the handler
+PAN_MOVED_MIN = 1e-3
+PAN_SETTLE_MS = 500
 DRAG_PX = 120
 DRAG_TOLERANCE_PX = 8   # the drag threshold of the handler is not part of the pan
 MIN_SPAN = 1 / 256

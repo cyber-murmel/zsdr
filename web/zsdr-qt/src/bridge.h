@@ -98,6 +98,10 @@ public:
     void onCtl(const QVariantMap &message);
     void onOpen();
     void onClosed(bool replaced);
+    // The page came or went from the screen (document.hidden): no frames come while it is hidden.
+    void onVisibility(bool hidden);
+    // One measurement of the display refresh rate; the best of them counts, a busy loop only measures too slow.
+    void onDisplayHz(double hertz);
     void onError(const QString &text);
     // /info of the board, and the sample rate loader.js started the workers with.
     void onInfo(const QVariantMap &info, int rate_hz);
@@ -145,7 +149,10 @@ private:
     void refreshStatusFields();
     void publishMainLoad();
     void publishAxis();
-    void updatePerfWarning();
+    void updatePerfWarning(const QVariantMap &message);
+    void resetPerfWarning();
+    void publishPerfWarning(const QString &before);
+    double drawnRowsIn(double period_s) const;
     void noteContext(const QVariantMap &stats);
     void syncBands();
     double traceDbAt(double data_fraction) const;
@@ -171,6 +178,9 @@ private:
     PerfWarning m_perf;
     double m_last_stats_ms = 0;
     qint64 m_drawn_at_last_stats = 0;
+    qint64 m_rows_at_last_stats = 0;
+    double m_display_hz = 0;    // the best of the rAF probes, 0 until the first
+    bool m_hidden = false;
     std::atomic<double> m_draw_started_ms{0};
     QString m_connection = QStringLiteral("connecting");
     QVariantMap m_last_stats;

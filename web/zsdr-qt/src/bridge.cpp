@@ -54,7 +54,37 @@ val toVal(const QVariantMap &map)
     return object;
 }
 
+constexpr int DISPLAY_PROBE_GAPS = 30;
+constexpr int DISPLAY_PROBE_EVERY_MS = 20000;
+
 }   // namespace
+
+// The display refresh rate: the median gap of requestAnimationFrame callbacks (the hook of the page has no other
+// source). A busy main loop only makes the gaps longer, so the owner keeps the best of the probes, which are repeated
+// when the page is shown again and every DISPLAY_PROBE_EVERY_MS. Visibility changes go to the bridge from here too.
+EM_JS(void, zsdr_start_display_probe, (int gaps_wanted, int every_ms), {
+    const probe = () => {
+        const gaps = [];
+        let last = 0;
+        const step = (now) => {
+            if (last && now - last < 200)
+                gaps.push(now - last);
+            last = now;
+            if (gaps.length < gaps_wanted)
+                requestAnimationFrame(step);
+            else
+                Module.zsdr_on_display_hz(1000 / gaps.sort((a, b) => a - b)[gaps.length >> 1]);
+        };
+        requestAnimationFrame(step);
+    };
+    document.addEventListener("visibilitychange", () => {
+        Module.zsdr_on_visibility(document.hidden);
+        if (!document.hidden)
+            probe();
+    });
+    setInterval(() => { if (!document.hidden) probe(); }, every_ms);
+    probe();
+});
 
 Bridge::Bridge()
 {
@@ -62,6 +92,8 @@ Bridge::Bridge()
     connect(&m_axis, &FrequencyAxis::changed, this, &Bridge::publishAxis);
     connect(&m_controls, &ControlsModel::bandsChanged, this, &Bridge::syncBands);
     m_load.startTimer();
+    m_hidden = val::global("document")["hidden"].as<bool>();
+    zsdr_start_display_probe(DISPLAY_PROBE_GAPS, DISPLAY_PROBE_EVERY_MS);
     connect(&m_board, &BoardControl::send, this, &Bridge::sendToBoard);
     connect(&m_board, &BoardControl::refused, this,
             [this](const QString &, const QString &reason) { onError(QStringLiteral("board: ") + reason); });
@@ -282,7 +314,7 @@ void Bridge::onStats(const QVariantMap &message)
     m_last_stats = message;
     m_main_load = m_load.take();
     publishMainLoad();
-    updatePerfWarning();
+    updatePerfWarning(message);
     refreshStatusFields();
     noteContext(message.value("stats").toMap());
     emit statsReceived(message);
@@ -318,19 +350,58 @@ void Bridge::refreshStatusFields()
     emit statusFieldsChanged();
 }
 
-void Bridge::updatePerfWarning()
+// The rows drawn in the period; window.zsdr.perf_draw_cap (rows/s, a test hook) caps them, as a machine that draws
+// that many rows at most would.
+double Bridge::drawnRowsIn(double period_s) const
+{
+    const double drawn = double(m_drawn_rows - m_drawn_at_last_stats);
+    const val cap = hook()["perf_draw_cap"];
+    if (cap.isNumber() && cap.as<double>() > 0)
+        return std::min(drawn, cap.as<double>() * period_s);
+    return drawn;
+}
+
+void Bridge::updatePerfWarning(const QVariantMap &message)
 {
     const double now_ms = m_load.nowMs();
-    const PerfWarning::Settings settings{m_controls.fftSize(), m_controls.rowsPerS(),
-                                         m_controls.isRunning() && !m_paused};
+    const double period_s = (now_ms - m_last_stats_ms) / 1e3;
+    const bool active = message.value("open").toBool() && m_controls.isRunning() && !m_paused && !m_hidden;
+    const PerfWarning::Settings settings{m_controls.fftSize(), m_controls.rowsPerS(), active, m_display_hz};
+    const PerfWarning::Period period{period_s, double(m_rows - m_rows_at_last_stats), drawnRowsIn(period_s),
+                                     m_main_load.value("frame_mean_ms").toDouble()};
     const QString before = m_perf.text();
-    m_perf.note(settings, (now_ms - m_last_stats_ms) / 1e3, int(m_drawn_rows - m_drawn_at_last_stats),
-                m_main_load.value("frame_mean_ms").toDouble());
+    m_perf.note(settings, period);
     m_last_stats_ms = now_ms;
+    m_rows_at_last_stats = m_rows;
     m_drawn_at_last_stats = m_drawn_rows;
+    publishPerfWarning(before);
+}
+
+void Bridge::resetPerfWarning()
+{
+    const QString before = m_perf.text();
+    m_perf.reset();
+    publishPerfWarning(before);
+}
+
+void Bridge::publishPerfWarning(const QString &before)
+{
     hook().set("qt_perf_warning", m_perf.text().toStdString());
     if (m_perf.text() != before)
         emit perfWarningChanged();
+}
+
+void Bridge::onVisibility(bool hidden)
+{
+    m_hidden = hidden;
+    m_load.forgetFrameMark();
+    resetPerfWarning();
+}
+
+void Bridge::onDisplayHz(double hertz)
+{
+    m_display_hz = std::max(m_display_hz, std::round(hertz));
+    hook().set("qt_display_hz", m_display_hz);
 }
 
 // window.zsdr.load.main of the JS page: timer lateness, frame interval and draw time, one report per stats message.
@@ -423,6 +494,7 @@ void Bridge::onOpen()
     setConnection("open");
     setStatus("");   // as main.js: an open socket clears the message of the last error
     m_board.setOpen(true);
+    resetPerfWarning();
     emit opened();
     m_controls.connectionOpened();
 }
@@ -430,6 +502,7 @@ void Bridge::onOpen()
 void Bridge::onClosed(bool replaced)
 {
     m_board.setOpen(false);
+    resetPerfWarning();
     m_last_epoch = -1;
     setConnection(replaced ? "replaced by another client" : "closed, retrying");
     m_controls.connectionClosed(replaced);
@@ -476,6 +549,8 @@ void zsdr_on_stats(const val &message) { Bridge::instance()->onStats(toVariantMa
 void zsdr_on_ctl(const val &message) { Bridge::instance()->onCtl(toVariantMap(message)); }
 void zsdr_on_open() { Bridge::instance()->onOpen(); }
 void zsdr_on_closed(bool replaced) { Bridge::instance()->onClosed(replaced); }
+void zsdr_on_visibility(bool hidden) { Bridge::instance()->onVisibility(hidden); }
+void zsdr_on_display_hz(double hertz) { Bridge::instance()->onDisplayHz(hertz); }
 void zsdr_on_error(const std::string &text) { Bridge::instance()->onError(QString::fromStdString(text)); }
 
 // The test hooks of window.zsdr that set a control, as the control would.
@@ -514,6 +589,8 @@ EMSCRIPTEN_BINDINGS(zsdr_bridge)
     emscripten::function("zsdr_on_open", &zsdr_on_open);
     emscripten::function("zsdr_on_closed", &zsdr_on_closed);
     emscripten::function("zsdr_on_error", &zsdr_on_error);
+    emscripten::function("zsdr_on_visibility", &zsdr_on_visibility);
+    emscripten::function("zsdr_on_display_hz", &zsdr_on_display_hz);
     emscripten::function("zsdr_set_freq_mhz", &zsdr_set_freq_mhz);
     emscripten::function("zsdr_select_rate", &zsdr_select_rate);
     emscripten::function("zsdr_select_gain", &zsdr_select_gain);

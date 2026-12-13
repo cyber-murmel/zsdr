@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Tells when the chosen FFT size and Rows/s ask for more than this machine draws. Once per stats period the owner
-// gives the rows drawn and the frame interval of that period (the figures of window.zsdr.load.main and
-// qt_drawn_rows); the last WINDOW_PERIODS of them are judged together, so one slow second does not flicker. The
-// warning comes on below WARN_RATIO of the wanted rate and goes off again at CLEAR_RATIO (hysteresis). Nothing is
-// judged while paused or stopped, and a change of the settings starts the window again. No Quick here: unit tested.
+// Tells when the chosen FFT size and Rows/s ask for more than this machine takes in and draws. Once per stats period
+// the owner gives the rows received and drawn and the frame interval of that period (the figures of
+// window.zsdr.load.main, qt_rows and qt_drawn_rows); the last WINDOW_S seconds of them are judged together, so one
+// slow second does not flicker. The warning comes on below WARN_RATIO of the wanted rate and goes off again at
+// CLEAR_RATIO (hysteresis), and the text names what falls short: the rows that arrive (board, link, DSP), the rows
+// drawn or the frames drawn. Nothing is judged while the settings say inactive (paused, stopped, closed, hidden)
+// or before the display rate is known. A change of the settings, or of activity, starts the window again and drops
+// the period it falls in: that period is partly the old state (the rows of the old FFT size are thrown away undrawn,
+// the first frame after a hidden tab records the whole gap). No Quick here: unit tested.
 #pragma once
 
 #include <QString>
@@ -13,37 +17,50 @@
 class PerfWarning
 {
 public:
-    static constexpr int WINDOW_PERIODS = 3;
+    static constexpr double WINDOW_S = 3.0;
     static constexpr double WARN_RATIO = 0.85;
     static constexpr double CLEAR_RATIO = 0.95;
-    // A frame per row is wanted up to this rate: the display of the JS page draws at the refresh rate of the screen.
-    static constexpr double DISPLAY_HZ = 60;
 
     struct Settings
     {
         int fft_size = 0;
         int rows_per_s = 0;
-        bool active = false;   // running, not paused
+        bool active = false;      // running, connected, shown, not paused
+        double display_hz = 0;    // the measured refresh rate of the display, 0: not known yet
     };
 
-    // period_s: seconds since the last call; rows_drawn: rows handed to the GPU in it; frame_mean_ms: mean frame
-    // interval of it (0: no frame in the period).
-    void note(const Settings &settings, double period_s, int rows_drawn, double frame_mean_ms);
+    struct Period
+    {
+        double seconds = 0;           // since the last call
+        double rows_received = 0;     // rows that came from the board in it
+        double rows_drawn = 0;        // rows handed to the GPU in it
+        double frame_mean_ms = 0;     // mean frame interval of it, 0: no frame in the period
+    };
+
+    void note(const Settings &settings, const Period &period);
+    // Forget the window and the warning: the connection came or went, the page came back.
+    void reset();
     // The text to show, or empty.
     const QString &text() const { return m_text; }
 
 private:
-    struct Period
+    struct Rates
     {
-        double seconds;
-        int rows;
-        double frame_mean_ms;
+        double wanted_rows;
+        double wanted_frames;
+        double received;
+        double drawn;
+        double frames;
     };
 
     void restart(const Settings &settings);
-    void judge(const Settings &settings);
+    Rates rates(const Settings &settings) const;
+    void judge(const Rates &rates);
+    QString describe(const Rates &rates) const;
 
     Settings m_settings;
+    bool m_skip_period = false;
+    double m_window_s = 0;
     std::deque<Period> m_window;
     bool m_warning = false;
     QString m_text;
