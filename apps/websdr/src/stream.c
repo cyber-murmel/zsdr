@@ -40,7 +40,8 @@ LOG_MODULE_REGISTER(stream, LOG_LEVEL_INF);
 #define SEND_MS       5000
 #define POLL_MS       20
 #define RECV_MS       200
-#define TEARDOWN_WAIT_MS 500 /* how long a new client waits for the end of the previous one's teardown */
+#define CLOSE_SEND_MS 200 /* a close frame to a peer that may be gone: do not hold up the next client */
+#define CLOSE_REPLACED 4001 /* WebSocket close code (application range): replaced by a newer client */
 #define CTL_MAX       256U
 #define SEND_STACK    1920
 #define CONN_STACK    1792
@@ -315,7 +316,6 @@ static void sender_entry(void *p1, void *p2, void *p3)
 	}
 	/* a send failed or the connection is over: the receiver notices through the socket, or has asked */
 	atomic_set(&stop_req, 1);
-	slot_closing(&slot);
 }
 
 static void reply(int n, char *buf)
@@ -366,17 +366,32 @@ static void control(const char *text, size_t len)
 	ring_kick();
 }
 
-static void conn_entry(void *p1, void *p2, void *p3)
+static void send_close_replaced(int s, int timeout_ms)
 {
-	int s = POINTER_TO_INT(p1);
+	static const uint8_t payload[] = {CLOSE_REPLACED >> 8, CLOSE_REPLACED & 0xff, 'r', 'e', 'p', 'l', 'a', 'c', 'e', 'd'};
+
+	(void)websocket_send_msg(s, payload, sizeof(payload), WEBSOCKET_OPCODE_CLOSE, false, true, timeout_ms);
+}
+
+/* a socket that never started, or whose teardown hangs: told why, then closed */
+static void close_socket(int s)
+{
+	if (s == SLOT_NO_SOCKET) {
+		return;
+	}
+	send_close_replaced(s, CLOSE_SEND_MS);
+	(void)websocket_unregister(s);
+}
+
+/* returns false when the sender does not end: the socket is closed and the slot must not take another client */
+static bool serve_client(int s)
+{
 	int waited = 0;
 	bool discard = false;
 	bool sender_gone = false;
 	bool ringed = false;
 	uint8_t idx;
 
-	ARG_UNUSED(p2);
-	ARG_UNUSED(p3);
 	sock = s;
 	atomic_set(&stop_req, 0);
 	atomic_set(&stream_ctx_req, 1);
@@ -392,7 +407,8 @@ static void conn_entry(void *p1, void *p2, void *p3)
 		k_thread_name_set(&send_thread, "ws_send");
 		LOG_INF("client connected");
 	}
-	while (atomic_get(&stop_req) == 0) {
+	/* a newer client ends this loop within RECV_MS: slot_evicted is polled between the receives */
+	while (atomic_get(&stop_req) == 0 && !slot_evicted(&slot)) {
 		uint32_t type = 0U;
 		uint64_t remaining = 0U;
 		int n = websocket_recv_msg(s, ws_recv_buf, CTL_MAX, &type, &remaining, RECV_MS);
@@ -418,7 +434,6 @@ static void conn_entry(void *p1, void *p2, void *p3)
 		}
 	}
 	atomic_set(&stop_req, 1);
-	slot_closing(&slot);
 	(void)radio_set_on(false);
 	/* the sender's send is bounded by SEND_MS; wait for it, never leave it running into the next connection */
 	for (int tries = 0; tries < 5 && !sender_gone; tries++) {
@@ -428,7 +443,7 @@ static void conn_entry(void *p1, void *p2, void *p3)
 		LOG_ERR("sender thread does not end: no new client");
 		(void)websocket_unregister(s);
 		sock = -1;
-		return; /* the slot stays taken */
+		return false;
 	}
 	/* the ring's run ends with the setting: the buffers are the sink's until then */
 	while (atomic_get(&in_run) != 0 && waited < 2000) {
@@ -444,21 +459,48 @@ static void conn_entry(void *p1, void *p2, void *p3)
 	if (atomic_get(&in_run) == 0) {
 		flush();
 	}
+	/* the ring sender is detached and the sender joined: nothing else writes frames to the socket */
+	if (slot_evicted(&slot)) {
+		send_close_replaced(s, CLOSE_SEND_MS);
+	}
 	(void)websocket_unregister(s);
 	sock = -1;
 	LOG_INF("client gone, %u nodes dropped for lack of a buffer, %u dropped after packing, %u sends over 20 ms, longest %u ms", drops, stale, slow, slow_max);
-	slot_release(&slot);
+	return true;
+}
+
+static void conn_entry(void *p1, void *p2, void *p3)
+{
+	int s = POINTER_TO_INT(p1);
+
+	ARG_UNUSED(p2);
+	ARG_UNUSED(p3);
+	while (serve_client(s)) {
+		if (!slot_next(&slot, &s)) {
+			return;
+		}
+	}
+	LOG_ERR("teardown hangs: no new client");
+	close_socket(slot_hang(&slot));
 }
 
 int stream_accept(int s)
 {
-	/* a client whose socket is already gone but whose teardown is pending (a reload's RST) is waited for */
-	if (slot_acquire(&slot, K_MSEC(TEARDOWN_WAIT_MS)) != 0) {
+	int displaced_sock;
+
+	switch (slot_offer(&slot, s, &displaced_sock)) {
+	case SLOT_REFUSED:
 		return -EBUSY;
+	case SLOT_PENDED:
+		/* the live client is evicted; the connection thread starts this one after the teardown */
+		close_socket(displaced_sock);
+		return 0;
+	default:
+		break;
 	}
-	/* conn_entry releases the slot just before it returns: wait until the thread is really gone */
+	/* conn_entry returns right after slot_next found no pending client: the join is short */
 	if (conn_started && k_thread_join(&conn_thread, K_SECONDS(2)) != 0) {
-		slot_release(&slot);
+		close_socket(slot_hang(&slot));
 		return -EBUSY;
 	}
 	conn_started = true;

@@ -83,6 +83,8 @@ function onMessage(ev) {
   if (now - lastStats >= 500) stats(now);
 }
 
+const REPLACED_CODE = 4001;
+
 function connect() {
   clearTimeout(retryTimer);
   if (!wantOpen) return;
@@ -90,8 +92,12 @@ function connect() {
   ws.binaryType = "arraybuffer";
   ws.onopen = () => { lastCount = -1; postMessage({ type: "open" }); };
   ws.onmessage = onMessage;
-  ws.onclose = () => {
-    ws = null; postMessage({ type: "closed" });
+  ws.onclose = (ev) => {
+    ws = null;
+    // 4001: a newer client took the stream. Reconnecting would make two tabs evict each other forever.
+    const replaced = ev.code === REPLACED_CODE;
+    if (replaced) wantOpen = false;
+    postMessage({ type: "closed", replaced });
     if (wantOpen) retryTimer = setTimeout(connect, 1000);
   };
   ws.onerror = () => {};

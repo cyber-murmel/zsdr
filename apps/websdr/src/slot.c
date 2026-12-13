@@ -1,48 +1,72 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-#include <errno.h>
-
 #include "slot.h"
 
 void slot_init(struct slot *s)
 {
-	atomic_set(&s->busy, 0);
-	atomic_set(&s->closing, 0);
-	k_sem_init(&s->freed, 0, 1);
+	s->state = SLOT_IDLE;
+	s->pending_sock = SLOT_NO_SOCKET;
+	s->evict = false;
 }
 
-int slot_acquire(struct slot *s, k_timeout_t wait)
+enum slot_action slot_offer(struct slot *s, int sock, int *displaced_sock)
 {
-	if (atomic_cas(&s->busy, 0, 1)) {
-		atomic_set(&s->closing, 0);
-		k_sem_reset(&s->freed);
-		return 0;
+	k_spinlock_key_t key = k_spin_lock(&s->lock);
+	enum slot_action action;
+
+	*displaced_sock = SLOT_NO_SOCKET;
+	if (s->state == SLOT_HUNG) {
+		action = SLOT_REFUSED;
+	} else if (s->state == SLOT_IDLE) {
+		s->state = SLOT_LIVE;
+		s->evict = false;
+		action = SLOT_START;
+	} else {
+		*displaced_sock = s->pending_sock;
+		s->pending_sock = sock;
+		s->evict = true;
+		action = SLOT_PENDED;
 	}
-	if (atomic_get(&s->closing) == 0) {
-		return -EBUSY;
-	}
-	/* the old client is being torn down: its release gives the semaphore */
-	if (k_sem_take(&s->freed, wait) != 0) {
-		return -EBUSY;
-	}
-	if (!atomic_cas(&s->busy, 0, 1)) {
-		return -EBUSY; /* another new client was faster */
-	}
-	atomic_set(&s->closing, 0);
-	return 0;
+	k_spin_unlock(&s->lock, key);
+	return action;
 }
 
-void slot_closing(struct slot *s)
+bool slot_evicted(struct slot *s)
 {
-	atomic_set(&s->closing, 1);
+	k_spinlock_key_t key = k_spin_lock(&s->lock);
+	bool evict = s->evict;
+
+	k_spin_unlock(&s->lock, key);
+	return evict;
 }
 
-void slot_release(struct slot *s)
+bool slot_next(struct slot *s, int *sock)
 {
-	atomic_set(&s->busy, 0);
-	k_sem_give(&s->freed);
+	k_spinlock_key_t key = k_spin_lock(&s->lock);
+	bool taken = s->pending_sock != SLOT_NO_SOCKET;
+
+	s->evict = false;
+	if (taken) {
+		*sock = s->pending_sock;
+		s->pending_sock = SLOT_NO_SOCKET;
+	} else {
+		s->state = SLOT_IDLE;
+	}
+	k_spin_unlock(&s->lock, key);
+	return taken;
 }
 
-bool slot_is_busy(const struct slot *s)
+int slot_hang(struct slot *s)
 {
-	return atomic_get(&s->busy) != 0;
+	k_spinlock_key_t key = k_spin_lock(&s->lock);
+	int pending_sock = s->pending_sock;
+
+	s->state = SLOT_HUNG;
+	s->pending_sock = SLOT_NO_SOCKET;
+	k_spin_unlock(&s->lock, key);
+	return pending_sock;
+}
+
+bool slot_is_busy(struct slot *s)
+{
+	return s->state != SLOT_IDLE;
 }

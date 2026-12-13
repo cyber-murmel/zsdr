@@ -4,8 +4,8 @@ const $ = (id) => document.getElementById(id);
 const DB_MIN = -110, DB_MAX = -10;
 
 const stats = window.websdrStats = { msps: 0, gaps: 0, lost: 0, buffered: 0, fftMs: 0, rows: 0, fftN: 1024,
-  open: false, ctx: null, peakBin: -1, peakDb: -200, proto: null, error: null, running: true };
-let info = null, worker = null, running = true;
+  open: false, replaced: false, ctx: null, peakBin: -1, peakDb: -200, proto: null, error: null, running: true };
+let info = null, worker = null, running = true, wsUrl = null;
 
 const spec = $("spectrum"), sctx = spec.getContext("2d");
 const wf = $("waterfall"), wctx = wf.getContext("2d");
@@ -26,6 +26,10 @@ function status(text, err) {
 function showStatus() {
   const c = stats.ctx;
   const ctxText = c ? `${(c.freqHz / 1e6).toFixed(3)} MHz, ${(c.rateHz / 1e6).toFixed(3)} MS/s, gain ${c.gain === null || c.gain < 0 ? "auto" : c.gain} dB, epoch ${c.epoch}${c.failed ? " (FAILED)" : ""}` : "no context yet";
+  if (stats.replaced) {
+    status("stream taken over by another client", true);
+    return;
+  }
   status(`${stats.open ? (running ? "streaming" : "stopped") : "reconnecting"} | board ${ctxText}\n` +
     `rx ${stats.msps.toFixed(3)} MS/s | gaps ${stats.gaps} | sample loss ${stats.lost} | ws buffered ${stats.buffered} B | FFT ${stats.fftMs.toFixed(3)} ms (${stats.fftN})`, c && c.failed);
 }
@@ -95,14 +99,17 @@ async function init() {
       case "ctx": stats.ctx = m.ctx; if (m.ctx.changed || !ctxSeen) reflect(m.ctx); ctxSeen = true; break;
       case "stats": Object.assign(stats, { msps: m.msps, gaps: m.gaps, lost: m.lost, buffered: m.buffered,
         fftMs: m.fftMs || stats.fftMs, fftN: m.fftN, open: m.open }); showStatus(); break;
-      case "open": stats.open = true; sendSettings(); if (running) send({ op: "start" }); break;
-      case "closed": stats.open = false; ctxSeen = false; showStatus(); break;
+      case "open": stats.open = true; stats.replaced = false; $("reconnect").hidden = true; sendSettings(); if (running) send({ op: "start" }); break;
+      case "closed": stats.open = false; ctxSeen = false; stats.replaced = m.replaced; $("reconnect").hidden = !m.replaced; showStatus(); break;
       case "ctl": if (m.msg.op === "err") status("board: " + m.msg.msg, true); break;
     }
   };
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
-  worker.postMessage({ cmd: "connect", url: `${proto}//${location.host}/iq` });
+  wsUrl = `${proto}//${location.host}/iq`;
+  worker.postMessage({ cmd: "connect", url: wsUrl });
 }
+
+$("reconnect").onclick = () => worker.postMessage({ cmd: "connect", url: wsUrl });
 
 $("freq").onchange = () => worker && send({ op: "tune", hz: Math.round(parseFloat($("freq").value) * 1e6) });
 $("rate").onchange = () => { worker.postMessage({ cmd: "reset" }); send({ op: "rate", sps: parseInt($("rate").value, 10) }); };

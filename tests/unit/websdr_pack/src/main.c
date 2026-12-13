@@ -386,41 +386,60 @@ ZTEST(websdr_pack, test_ctl_replies)
 
 static struct slot slot;
 
-static void teardown_end_work(struct k_work *w)
+ZTEST(websdr_pack, test_slot_idle_starts_a_client)
 {
-	ARG_UNUSED(w);
-	slot_release(&slot);
-}
+	int displaced_sock;
 
-static K_WORK_DELAYABLE_DEFINE(teardown_end, teardown_end_work);
-
-ZTEST(websdr_pack, test_slot_live_client_is_refused)
-{
 	slot_init(&slot);
-	zassert_equal(slot_acquire(&slot, K_MSEC(500)), 0);
-	zassert_equal(slot_acquire(&slot, K_MSEC(500)), -EBUSY, "live holder: refused at once");
-	slot_release(&slot);
-	zassert_equal(slot_acquire(&slot, K_NO_WAIT), 0);
-	slot_release(&slot);
-}
-
-ZTEST(websdr_pack, test_slot_waits_for_teardown)
-{
-	slot_init(&slot);
-	zassert_equal(slot_acquire(&slot, K_NO_WAIT), 0);
-	slot_closing(&slot);
-	k_work_schedule(&teardown_end, K_MSEC(50));
-	zassert_equal(slot_acquire(&slot, K_MSEC(500)), 0, "the teardown ends within the wait");
+	zassert_false(slot_is_busy(&slot));
+	zassert_equal(slot_offer(&slot, 10, &displaced_sock), SLOT_START);
+	zassert_equal(displaced_sock, SLOT_NO_SOCKET);
 	zassert_true(slot_is_busy(&slot));
-	zassert_equal(slot_acquire(&slot, K_MSEC(10)), -EBUSY, "the new holder is live again");
-	slot_release(&slot);
+	zassert_false(slot_next(&slot, &displaced_sock), "no pending client: the slot goes idle");
+	zassert_false(slot_is_busy(&slot));
 }
 
-ZTEST(websdr_pack, test_slot_teardown_outlasts_wait)
+ZTEST(websdr_pack, test_slot_replaces_live_client)
 {
+	int displaced_sock;
+	int next_sock = 0;
+
 	slot_init(&slot);
-	zassert_equal(slot_acquire(&slot, K_NO_WAIT), 0);
-	slot_closing(&slot);
-	zassert_equal(slot_acquire(&slot, K_MSEC(50)), -EBUSY);
-	slot_release(&slot);
+	zassert_equal(slot_offer(&slot, 10, &displaced_sock), SLOT_START);
+	zassert_false(slot_evicted(&slot));
+	zassert_equal(slot_offer(&slot, 11, &displaced_sock), SLOT_PENDED);
+	zassert_equal(displaced_sock, SLOT_NO_SOCKET);
+	zassert_true(slot_evicted(&slot), "the live client is told to leave");
+	zassert_true(slot_next(&slot, &next_sock), "the teardown ended: the newer client takes over");
+	zassert_equal(next_sock, 11);
+	zassert_false(slot_evicted(&slot), "the new client is not evicted");
+	zassert_true(slot_is_busy(&slot));
+	zassert_false(slot_next(&slot, &next_sock));
+}
+
+ZTEST(websdr_pack, test_slot_replaces_pending_client)
+{
+	int displaced_sock;
+	int next_sock = 0;
+
+	slot_init(&slot);
+	zassert_equal(slot_offer(&slot, 10, &displaced_sock), SLOT_START);
+	zassert_equal(slot_offer(&slot, 11, &displaced_sock), SLOT_PENDED);
+	zassert_equal(slot_offer(&slot, 12, &displaced_sock), SLOT_PENDED);
+	zassert_equal(displaced_sock, 11, "the pending one never started: it is closed");
+	zassert_true(slot_next(&slot, &next_sock));
+	zassert_equal(next_sock, 12);
+}
+
+ZTEST(websdr_pack, test_slot_hung_teardown_refuses)
+{
+	int displaced_sock;
+
+	slot_init(&slot);
+	zassert_equal(slot_offer(&slot, 10, &displaced_sock), SLOT_START);
+	zassert_equal(slot_offer(&slot, 11, &displaced_sock), SLOT_PENDED);
+	zassert_equal(slot_hang(&slot), 11, "the pending client is handed back to be closed");
+	zassert_equal(slot_offer(&slot, 12, &displaced_sock), SLOT_REFUSED);
+	zassert_equal(displaced_sock, SLOT_NO_SOCKET);
+	zassert_true(slot_is_busy(&slot));
 }

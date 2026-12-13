@@ -18,7 +18,7 @@ from conftest import REPO
 import websdr_board as wb
 import websdr_margins as wm
 
-pytest.importorskip("websockets")
+websockets = pytest.importorskip("websockets")
 sys.path.insert(0, str(REPO / "apps/websdr/tools"))
 import ws_probe  # noqa: E402
 
@@ -29,6 +29,7 @@ RUN_S = 10.0
 PAUSE_S = 5.0
 SETTLE_S = 2.0
 RCVBUF = 4096
+REPLACED_CODE = 4001  # stream.c: the client was replaced by a newer one
 
 pytestmark = pytest.mark.skipif(not (URL and wb.ENABLED),
                                 reason="no board: set WEBSDR_URL=http://<board>/ and WEBSDR_CONSOLE=roc")
@@ -109,27 +110,6 @@ async def read_for(ws, secs, meter=None):
             meter.feed(m)
 
 
-RETRIES = 6
-
-
-async def connect_retry():
-    """The board serves one client: a connection that arrives before it has noticed the reset of the previous one is
-    closed at once (stream.c busy). A browser reload behaves like this; allow a few tries and count them."""
-    for tries in range(RETRIES):
-        ws = await connect()
-        await start(ws)
-        try:
-            await asyncio.wait_for(ws.recv(), 1.0)
-            RETRY_LOG.append(tries)
-            return ws
-        except Exception:
-            await asyncio.sleep(0.3)
-    raise AssertionError(f"no stream after {RETRIES} connection tries")
-
-
-RETRY_LOG = []
-
-
 def abort_tcp(ws):
     """Drop the connection without a WebSocket or TCP close handshake (RST)."""
     sock = ws.transport.get_extra_info("socket")
@@ -145,7 +125,8 @@ def stream_run(secs):
 
 def test_reloads_then_stream_within_margins():
     async def reload(i):
-        ws = await connect_retry()
+        ws = await connect()  # the newest client wins: a reload needs no retry
+        await start(ws)
         await read_for(ws, 1.0)
         if i % 2:
             abort_tcp(ws)
@@ -157,10 +138,25 @@ def test_reloads_then_stream_within_margins():
             asyncio.run(reload(i))
         except Exception as e:
             raise AssertionError(f"reload {i} ({'abort' if i % 2 else 'close'}): {e!r}") from e
-    time.sleep(SETTLE_S)  # the board serves one client: it may still be tearing down the last reset connection
-    print("connection tries needed per reload (0 = first try):", RETRY_LOG)
+    time.sleep(SETTLE_S)  # the board may still be tearing down the last reset connection
     fails, r = stream_run(RUN_S)
     assert not fails, f"{fails}; lossat {r['loss_at']} gapat {r['gap_at']}"
+
+
+def test_second_client_takes_over():
+    async def run():
+        first = await connect()
+        await start(first)
+        await read_for(first, 1.0)
+        second = await connect()
+        await start(second)
+        await read_for(second, 1.0)
+        with pytest.raises(websockets.exceptions.ConnectionClosed):
+            await read_for(first, 5.0)
+        assert first.close_code == REPLACED_CODE, f"close code {first.close_code}"
+        await second.close()
+
+    asyncio.run(run())
 
 
 def test_zero_window_then_resume():

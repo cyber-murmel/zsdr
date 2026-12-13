@@ -133,6 +133,21 @@ def test_data_packets(mock):
         last_count, last_t = count, t
 
 
+def test_second_client_replaces_first(mock):
+    """The newest client wins: the first gets close code 4001, the second streams."""
+    from websockets.exceptions import ConnectionClosed
+    with connect(f"ws://127.0.0.1:{mock}/iq", max_size=None) as first:
+        first.recv(timeout=5)
+        with connect(f"ws://127.0.0.1:{mock}/iq", max_size=None) as second:
+            second.recv(timeout=5)
+            with pytest.raises(ConnectionClosed):
+                while True:
+                    first.recv(timeout=5)
+            assert first.protocol.close_code == 4001
+            assert first.protocol.close_reason == "replaced"
+            second.recv(timeout=5)
+
+
 def test_install_www(tmp_path):
     inst = load_install()
     written = inst.install(WWW, tmp_path)

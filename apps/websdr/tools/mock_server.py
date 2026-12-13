@@ -168,8 +168,17 @@ def make_handlers(a):
         ctype = mimetypes.guess_type(f.name)[0] or "application/octet-stream"
         return Response(200, "OK", Headers({"Content-Type": ctype, "Cache-Control": "no-store"}), f.read_bytes())
 
+    current = []   # the live session: the newest client wins, as on the board
+
     async def iq(ws):
-        await Session(ws, a).run()
+        for old in current:
+            await old.close(4001, "replaced")
+        current[:] = [ws]
+        try:
+            await Session(ws, a).run()
+        finally:
+            if ws in current:
+                current.remove(ws)
 
     return http, iq
 
