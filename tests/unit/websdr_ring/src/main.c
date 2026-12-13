@@ -356,6 +356,98 @@ ZTEST(websdr_ring, test_pool_generation_filter)
 	rs_pop(&pool);
 }
 
+/* a node of three segments, `more` on all but the last; returns the first slot id */
+static int produce_node(uint32_t gen)
+{
+	int first = -1;
+
+	for (unsigned int k = 0; k < 3U; k++) {
+		const int id = rs_take(&pool);
+
+		zassert_true(id >= 0);
+		first = first < 0 ? id : first;
+		rs_ready_node(&pool, (uint16_t)id, SEGLEN, 0, gen, pseq++, k + 1U < 3U);
+	}
+	return first;
+}
+
+ZTEST(websdr_ring, test_node_ws_header_byte_per_segment)
+{
+	zassert_equal(rs_ws_byte0(0, 3), 0x02, "binary, FIN=0");
+	zassert_equal(rs_ws_byte0(1, 3), 0x00, "continuation, FIN=0");
+	zassert_equal(rs_ws_byte0(2, 3), 0x80, "continuation, FIN=1");
+	zassert_equal(rs_ws_byte0(0, 1), 0x82, "a single segment is a whole binary message");
+	zassert_equal(rs_ws_byte0(0, 2), 0x02);
+	zassert_equal(rs_ws_byte0(1, 2), 0x80);
+}
+
+ZTEST(websdr_ring, test_node_control_waits_for_the_last_segment)
+{
+	struct rs_item it;
+	int c0;
+	int first;
+
+	pool_reset();
+	first = produce_node(1);
+
+	zassert_true(rs_peek(&pool, &it));
+	zassert_equal(it.slot, first);
+	rs_pop(&pool); /* segment 0 is out: the node is open */
+	c0 = rs_ctl_take(&pool);
+	zassert_true(c0 >= 0);
+	rs_ctl_ready(&pool, (uint16_t)c0, 100, 0);
+	zassert_true(rs_peek(&pool, &it));
+	zassert_equal(it.slot, first + 1, "the control frame must not split the message");
+	rs_pop(&pool);
+	zassert_true(rs_peek(&pool, &it));
+	zassert_equal(it.slot, first + 2);
+	rs_pop(&pool); /* the last segment: the node is closed */
+	zassert_true(rs_peek(&pool, &it));
+	zassert_equal(it.slot, c0, "control goes out after the node");
+	rs_pop(&pool);
+	zassert_false(rs_peek(&pool, &it));
+}
+
+ZTEST(websdr_ring, test_node_gen_change_mid_node_sends_the_rest)
+{
+	struct rs_item it;
+	int first;
+
+	pool_reset();
+	first = produce_node(1);
+
+	zassert_true(rs_peek(&pool, &it));
+	rs_pop(&pool);
+	rs_set_gen(&pool, 2); /* a setting changed while the node is half out */
+	for (unsigned int k = 1; k < 3U; k++) {
+		zassert_true(rs_peek(&pool, &it));
+		zassert_equal(it.slot, first + (int)k, "the open node is finished");
+		rs_pop(&pool);
+	}
+	zassert_equal(pool.stale, 0U);
+	zassert_false(rs_peek(&pool, &it));
+}
+
+ZTEST(websdr_ring, test_node_gen_change_before_node_drops_it_whole)
+{
+	struct rs_item it;
+	int next;
+
+	pool_reset();
+
+	produce_node(1);
+	rs_set_gen(&pool, 2);
+	next = produce_node(2);
+	zassert_true(rs_peek(&pool, &it));
+	zassert_equal(it.slot, next, "the stale node is gone as a whole");
+	zassert_equal(pool.stale, 3U);
+	zassert_false(pool.node_open);
+	rs_pop(&pool);
+	zassert_true(pool.node_open);
+	rs_drop_unsent(&pool);
+	zassert_false(pool.node_open, "a dropped node does not block control");
+}
+
 ZTEST(websdr_ring, test_pool_control_first_and_reserved)
 {
 	struct rs_item it;

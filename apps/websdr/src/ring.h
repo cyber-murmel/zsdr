@@ -2,7 +2,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * The ring sender: the stream's TCP segments go straight to the MAC (design: tmp/websdr/ring_design.md). One VRT
- * packet of 1360 sample bytes is one WebSocket binary frame is one TCP segment of 1388 bytes, in a slot of a ring in
+ * packet of 1360 sample bytes is one WebSocket frame is one TCP segment of 1388 bytes (a ring node of three of them is
+ * one WebSocket message of three RFC 6455 fragments, sent uninterrupted), in a slot of a ring in
  * PSRAM, the checksum partial sum made while the producer copies the samples. A thread builds the headers of the
  * segments (tcpframe.h), sends them with dwmac_send_frames() and runs the retransmission (ring_tcp.h); the TCP
  * stack keeps the receive side and the close (tcp_ext_tx.h) and forwards the acknowledgments.

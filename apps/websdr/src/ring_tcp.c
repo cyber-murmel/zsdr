@@ -83,8 +83,15 @@ int rs_take(struct rs_pool *pool)
 
 void rs_ready(struct rs_pool *pool, uint16_t id, uint16_t len, uint64_t sum, uint32_t gen, uint32_t prod_seq)
 {
+	rs_ready_node(pool, id, len, sum, gen, prod_seq, false);
+}
+
+void rs_ready_node(struct rs_pool *pool, uint16_t id, uint16_t len, uint64_t sum, uint32_t gen, uint32_t prod_seq,
+		   bool more)
+{
 	struct rs_slot *slot = &pool->s[id];
 
+	slot->more = more;
 	slot->len = len;
 	slot->sum = sum;
 	slot->gen = gen;
@@ -130,7 +137,7 @@ static bool gap(const struct rs_pool *pool, const struct rs_slot *slot)
 
 bool rs_peek(struct rs_pool *pool, struct rs_item *item)
 {
-	if (pool->ctl_n != 0U) {
+	if (pool->ctl_n != 0U && !pool->node_open) {
 		const uint16_t id = pool->ctl[pool->ctl_head];
 
 		item->slot = id;
@@ -142,7 +149,7 @@ bool rs_peek(struct rs_pool *pool, struct rs_item *item)
 		const uint16_t id = pool->rd[pool->rd_head];
 		const struct rs_slot *slot = &pool->s[id];
 
-		if (slot->gen != pool->gen) {
+		if (slot->gen != pool->gen && !pool->node_open) {
 			pool->rd_head = (uint16_t)((pool->rd_head + 1U) % RS_MAX_SLOTS);
 			pool->rd_n--;
 			pool->stale++;
@@ -161,7 +168,7 @@ void rs_pop(struct rs_pool *pool)
 {
 	uint16_t id;
 
-	if (pool->ctl_n != 0U) {
+	if (pool->ctl_n != 0U && !pool->node_open) {
 		id = pool->ctl[pool->ctl_head];
 		pool->ctl_head = (uint16_t)((pool->ctl_head + 1U) % RS_MAX_SLOTS);
 		pool->ctl_n--;
@@ -175,6 +182,7 @@ void rs_pop(struct rs_pool *pool)
 		}
 		pool->have_prod = true;
 		pool->last_prod = slot->prod_seq;
+		pool->node_open = slot->more;
 		pool->rd_head = (uint16_t)((pool->rd_head + 1U) % RS_MAX_SLOTS);
 		pool->rd_n--;
 	} else {
@@ -216,6 +224,7 @@ void rs_tx_done(struct rs_pool *pool, uint16_t id)
 
 void rs_drop_unsent(struct rs_pool *pool)
 {
+	pool->node_open = false;
 	while (pool->ctl_n != 0U) {
 		rs_free(pool, pool->ctl[pool->ctl_head]);
 		pool->ctl_head = (uint16_t)((pool->ctl_head + 1U) % RS_MAX_SLOTS);

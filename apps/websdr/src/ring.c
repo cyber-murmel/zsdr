@@ -1121,7 +1121,6 @@ static void spill_cells_for_node(void)
 
 void ring_node(const uint8_t *payload, uint64_t index, bool (*valid)(void *arg), void *arg)
 {
-	static const uint8_t wsh[4] = {0x82U, 0x7eU, PKT_BYTES >> 8, PKT_BYTES & 0xffU};
 	const uint64_t step = PKT_SAMPLE / vrt_bytes_per_sample(pack.rate);
 	uint16_t id[PER_NODE];
 	uint64_t sum[PER_NODE];
@@ -1151,6 +1150,8 @@ void ring_node(const uint8_t *payload, uint64_t index, bool (*valid)(void *arg),
 	save = pack;
 	for (k = 0; k < PER_NODE; k++) {
 		uint8_t *seg = seg_of(id[k]);
+		/* a node is one WebSocket message of PER_NODE fragments, each with its own 0x7e + length header */
+		const uint8_t wsh[4] = {rs_ws_byte0(k, PER_NODE), 0x7eU, PKT_BYTES >> 8, PKT_BYTES & 0xffU};
 		size_t len = sizeof(wsh);
 		uint64_t psum = 0U;
 
@@ -1166,7 +1167,7 @@ void ring_node(const uint8_t *payload, uint64_t index, bool (*valid)(void *arg),
 			k_spin_unlock(&lock, key);
 			return;
 		}
-		sum[k] = psum + 0x827eU + PKT_BYTES; /* the header's words 0x827e and the length */
+		sum[k] = psum + (((uint32_t)wsh[0] << 8) | wsh[1]) + PKT_BYTES; /* the header's words */
 		if (!IS_ENABLED(CONFIG_WEBSDR_STAGING)) {
 			sys_cache_data_flush_range(seg, SEG_BYTES);
 		}
@@ -1185,7 +1186,7 @@ void ring_node(const uint8_t *payload, uint64_t index, bool (*valid)(void *arg),
 	}
 	key = k_spin_lock(&lock);
 	for (k = 0; k < PER_NODE; k++) {
-		rs_ready(&pool, id[k], SEG_BYTES, sum[k], cur_gen, ++prod_seq);
+		rs_ready_node(&pool, id[k], SEG_BYTES, sum[k], cur_gen, ++prod_seq, k + 1U < PER_NODE);
 	}
 	k_spin_unlock(&lock, key);
 	k_sem_give(&wake);

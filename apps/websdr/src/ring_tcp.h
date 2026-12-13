@@ -68,6 +68,7 @@ struct rs_slot {
 	uint16_t len;
 	uint8_t kind;
 	uint8_t state;
+	bool more; /* data slot: a further segment of the same node (one WebSocket message) follows */
 };
 
 struct rs_item {
@@ -85,6 +86,7 @@ struct rs_pool {
 	uint16_t rd_head, rd_n, rd[RS_MAX_SLOTS];   /* FIFO of ready data slots */
 	uint16_t ctl_head, ctl_n, ctl[RS_MAX_SLOTS]; /* FIFO of ready control slots */
 	uint32_t gen;      /* the generation the producer's slots must have */
+	bool node_open;    /* a segment with `more` went out, the node's last has not: nothing else may be sent between */
 	bool have_prod;    /* last_prod is valid */
 	uint32_t last_prod; /* prod_seq of the last data slot handed out */
 	/* counters */
@@ -108,11 +110,24 @@ void rs_init_spill(struct rs_pool *pool, struct rs_slot *slots, uint16_t slot_co
 /** A new run (a setting changed): slots of other generations are recycled unsent; no loss is shown across it. */
 void rs_set_gen(struct rs_pool *pool, uint32_t gen);
 
-/** A data slot for the producer: a free one, else the oldest unsent (counted), else -1 (all in flight). */
+/** A data slot for the producer: a free one, else the oldest unsent (counted), else -1 (all in flight). The unsent
+ * case may cut a node: the app never reaches it (ring_node() takes a node's slots only when enough are free). */
 int rs_take(struct rs_pool *pool);
 
 /** The producer filled the slot: `len` payload bytes, their sum, the generation and a count of its packets. */
 void rs_ready(struct rs_pool *pool, uint16_t id, uint16_t len, uint64_t sum, uint32_t gen, uint32_t prod_seq);
+
+/** As rs_ready() for a segment of a node: `more` is set on all but the node's last. The node goes out whole and
+ * uninterrupted (rs_peek() serves no control slot and drops no stale slot between its segments). */
+void rs_ready_node(struct rs_pool *pool, uint16_t id, uint16_t len, uint64_t sum, uint32_t gen, uint32_t prod_seq,
+		   bool more);
+
+/** The first byte of the WebSocket frame header of segment `k` of a node of `n` segments, sent as one message
+ * fragmented by RFC 6455: binary (FIN=0), continuations (FIN=0), the last continuation (FIN=1). */
+static inline uint8_t rs_ws_byte0(unsigned int k, unsigned int n)
+{
+	return (uint8_t)((k == 0U ? 0x02U : 0x00U) | (k + 1U == n ? 0x80U : 0x00U));
+}
 
 /** A control slot, or -1. */
 int rs_ctl_take(struct rs_pool *pool);
@@ -121,7 +136,9 @@ void rs_ctl_ready(struct rs_pool *pool, uint16_t id, uint16_t len, uint64_t sum)
 /** A taken slot that is not used after all. */
 void rs_put_back(struct rs_pool *pool, uint16_t id);
 
-/** The next slot to send (control before data; stale generations are recycled on the way), or false. */
+/** The next slot to send (control before data, stale generations are recycled on the way), or false. While a node is
+ * open only its next data slot is served, stale or not: all slots of a node share one generation, so a stale head
+ * means a stale node, which is dropped whole. */
 bool rs_peek(struct rs_pool *pool, struct rs_item *item);
 
 /** The item rs_peek() showed goes on the wire: it is in flight now. */

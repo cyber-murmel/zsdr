@@ -80,7 +80,7 @@ The worker measures its lag from the time stamps of the data packets (the board 
 
 ### Data
 
-One WebSocket message holds whole VRT 49.2 packets back to back. The board packs four data packets per message, which is 16 KB. The mock packs more per message, so a client reads packet sizes from the header and not from a constant.
+One WebSocket message holds whole VRT 49.2 packets back to back. The board packs one ring node of three data packets (4152 bytes) into each message and sends it fragmented as RFC 6455 allows: the first frame is binary without FIN (byte 0x02), the second a continuation without FIN (0x00), the third a continuation with FIN (0x80), each with its own 0x7e and 16 bit length of one packet. No other frame (a text reply, a context packet, the close) goes between the fragments. A browser delivers the three as one message, which cuts the message rate Chrome has to handle. The mock packs three per message too. A client reads packet sizes from the header and not from a constant.
 
 | Field | Value |
 |---|---|
