@@ -14,7 +14,7 @@ const hook = { ready: false, stats: null, info: null, bins: 0, batches: 0, rows:
   last_mean: null, row_listeners: [], batches_dropped: 0, batches_oversize: 0, busy: 0, rx_busy: 0, rx_messages: 0,
   rx_batches: 0, messages_handled: 0, messages_refused: 0, rx_discarded_messages: 0, rx_discarded_bytes: 0,
   rx_outstanding_bytes: 0, rx_peak_outstanding_bytes: 0, load: { net: null, dsp: null, main: null }, msps: 0,
-  lag_ms: 0, qt_rows: 0, qt_bins: 0, qt_peak_bin: -1, qt_copy_ms: 0,
+  lag_ms: 0, qt_rows: 0, qt_bins: 0, qt_peak_bin: -1, qt_copy_ms: 0, qt_rows_dropped: 0,
   set_analysis_delay_ms: (delay_ms) => dsp_worker.postMessage({ cmd: "delay", delay_ms }),
   set_rx_limit_bytes: (bytes) => rx_worker.postMessage({ cmd: "limit", bytes }),
   stall_worker_ms: (stall_ms) => dsp_worker.postMessage({ cmd: "stall", stall_ms }) };
@@ -25,11 +25,24 @@ const rx_worker = new Worker("rx_worker.js", { type: "module" });
 const workers = { dsp: dsp_worker, rx: rx_worker };
 
 let qt_module = null;
+let qt_failed = false;
 const pending = [];   // [function name, arguments] of what arrived before the Qt module
+const PENDING_MAX = 200;   // a Qt module that never comes up must not make the queue grow without bound
 
 function call_qt(name, ...args) {
-  if (qt_module === null) pending.push([name, args]);
-  else qt_module[name](...args);
+  if (qt_module !== null) return qt_module[name](...args);
+  if (!qt_failed && pending.length < PENDING_MAX) return pending.push([name, args]);
+  if (name === "zsdr_on_rows") hook.qt_rows_dropped++;
+}
+
+function show_load_failure(error) {
+  qt_failed = true;
+  pending.length = 0;
+  console.error(error);
+  const message = document.createElement("pre");
+  message.style.color = "white";
+  message.textContent = `Cannot load the Qt app: ${error.message || error}`;
+  document.body.append(message);
 }
 
 window.zsdr_command = (target, message) => workers[target].postMessage(message);
@@ -59,6 +72,7 @@ function handle_worker_message({ data: message }) {
       hook.ready = true;
       hook.bins = message.settings.fft_size;
       call_qt("zsdr_on_ready", message.settings);
+      rx_worker.postMessage({ cmd: "connect" });   // as main.js does: the worker is up, the socket may open
       break;
     case "configured":
       hook.bins = message.settings.fft_size;
@@ -103,8 +117,13 @@ async function fetch_info_until_answered() {
   }
 }
 
+function choose_rate(info) {
+  return info.rates.includes(DEFAULT_RATE_SPS) ? DEFAULT_RATE_SPS : info.rates[0];
+}
+
 function start_workers(info) {
-  const rate_hz = info.rates.includes(DEFAULT_RATE_SPS) ? DEFAULT_RATE_SPS : info.rates[0];
+  const rate_hz = choose_rate(info);
+  call_qt("zsdr_on_rate", rate_hz);
   const scheme = location.protocol === "https:" ? "wss:" : "ws:";
   // The socket's data goes from the rx worker to the dsp worker over this channel, not through this thread.
   const channel = new MessageChannel();
@@ -116,8 +135,7 @@ function start_workers(info) {
 
 async function load_qt() {
   const screen = document.getElementById("screen");
-  const instance = await qtLoad({ qt: { entryFunction: window.zsdr_qt_entry, containerElements: [screen] } });
-  qt_module = instance;
+  qt_module = await qtLoad({ qt: { entryFunction: window.zsdr_qt_entry, containerElements: [screen] } });
   for (const [name, args] of pending.splice(0)) qt_module[name](...args);
 }
 
@@ -126,10 +144,9 @@ async function start() {
   rx_worker.onmessage = handle_worker_message;   // only errors
   dsp_worker.onerror = (event) => call_qt("zsdr_on_error", `worker: ${event.message}`);
   rx_worker.onerror = (event) => call_qt("zsdr_on_error", `rx worker: ${event.message}`);
-  const qt_loaded = load_qt();
+  const qt_loaded = load_qt().catch(show_load_failure);
   const info = await fetch_info_until_answered();
   hook.info = info;
-  call_qt("zsdr_on_info", info);
   start_workers(info);
   await qt_loaded;
 }

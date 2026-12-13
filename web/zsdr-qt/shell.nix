@@ -22,11 +22,13 @@ pkgs.mkShell {
     pkgs.llvmPackages.clang-unwrapped
     pkgs.llvmPackages.lld
     pkgs.nodejs
-    (pkgs.python3.withPackages (p: [ p.numpy p.pytest p.websockets p.playwright ]))
+    (import ../zsdr-web/test-python.nix { inherit pkgs; })
   ];
   EMSDK = "${qtWasm.emsdk}";
   QT_HOST_PATH = "${qtWasm.hostQt}";
   shellHook = ''
+    # The host Qt tools (moc, rcc, qmlcachegen, ...) last on PATH, so that qt-cmake stays the one of Qt for wasm.
+    export PATH=$PATH:${qtWasm.hostQt}/bin
     export EM_CACHE=''${EM_CACHE:-$HOME/.cache/zsdr-qt-em-cache}
     if [ ! -d "$EM_CACHE" ]; then
       mkdir -p "$(dirname "$EM_CACHE")"

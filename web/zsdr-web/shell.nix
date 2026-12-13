@@ -11,6 +11,6 @@ pkgs.mkShell {
     pkgs.llvmPackages.clang-unwrapped
     pkgs.llvmPackages.lld
     pkgs.gnumake
-    (pkgs.python3.withPackages (p: [ p.numpy p.pytest p.websockets p.playwright ]))
+    (import ./test-python.nix { inherit pkgs; })
   ];
 }

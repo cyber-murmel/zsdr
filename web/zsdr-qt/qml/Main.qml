@@ -6,7 +6,7 @@ Window {
     visible: true
     width: 640
     height: 360
-    color: "#101820"
+    color: "#204060"
 
     Column {
         anchors.centerIn: parent

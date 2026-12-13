@@ -13,7 +13,6 @@ using emscripten::val;
 
 namespace {
 
-constexpr int DEFAULT_RATE_SPS = 1250000;
 constexpr qint64 DEFAULT_CENTER_HZ = 2437000000;   // the default of the JS page: 2.437 GHz, Wi-Fi channel 6
 
 QVariantMap toVariantMap(const val &object)
@@ -37,7 +36,7 @@ void copyFloats(const val &source, std::vector<float> &target)
     val(emscripten::typed_memory_view(count, target.data())).call<void>("set", source);
 }
 
-QJsonObject op(const QString &name, const QString &key = {}, const QJsonValue &value = {})
+QJsonObject makeOp(const QString &name, const QString &key = {}, const QJsonValue &value = {})
 {
     QJsonObject message{{"op", name}};
     if (!key.isEmpty())
@@ -81,30 +80,32 @@ void Bridge::sendToBoard(const QJsonObject &message)
 
 void Bridge::onReady(const QVariantMap &settings)
 {
-    m_bins = settings.value("fft_size").toInt();
+    setBins(settings.value("fft_size").toInt());
     setStatus("ready");
-    emit ready(settings);
-    // As the JS page does: the worker is up, so the rx worker may open the socket.
-    command("rx", QJsonObject{{"cmd", "connect"}});
+    emit ready(settings);   // loader.js has asked the rx worker to connect
 }
 
 void Bridge::onConfigured(const QVariantMap &settings)
 {
-    m_bins = settings.value("fft_size").toInt();
+    setBins(settings.value("fft_size").toInt());
     emit configured(settings);
 }
 
-void Bridge::onInfo(const QVariantMap &info)
+void Bridge::setBins(int bins)
 {
-    const QVariantList rates = info.value("rates").toList();
-    if (!rates.isEmpty())
-        m_rate = rates.contains(DEFAULT_RATE_SPS) ? DEFAULT_RATE_SPS : rates.first().toInt();
+    if (bins == m_bins)
+        return;
+    m_bins = bins;
+    emit binsChanged();
+}
+
+void Bridge::onRate(int rate_hz)
+{
+    m_rate_hz = rate_hz;
 }
 
 void Bridge::onRows(int bins, int count)
 {
-    if (bins != m_bins)
-        return;   // rows of the old size still in flight, as in main.js
     m_rows += count;
     val zsdr = hook();
     zsdr.set("qt_rows", double(m_rows));
@@ -120,18 +121,36 @@ void Bridge::onStats(const QVariantMap &stats)
     emit statsReceived(stats);
 }
 
+// An ack or err answers the oldest op sent; the board echoes no id (control.js matches them the same way).
 void Bridge::onCtl(const QVariantMap &message)
 {
     emit ctlReceived(message);
+    const QString kind = message.value("op").toString();
+    if (kind == "ack")
+        sendNextOp();
+    else if (kind == "err")
+        stopStream(message.value("msg").toString());
 }
 
-// The board's ops, as main.js sends them after a connect; the board acks them in order and the acks arrive as ctl.
 void Bridge::startStream()
 {
-    sendToBoard(op("tune", "hz", DEFAULT_CENTER_HZ));
-    sendToBoard(op("rate", "sps", m_rate));
-    sendToBoard(op("gain", "db", "auto"));
-    sendToBoard(op("start"));
+    m_ops_waiting = {makeOp("tune", "hz", DEFAULT_CENTER_HZ), makeOp("rate", "sps", m_rate_hz),
+                     makeOp("gain", "db", "auto"), makeOp("start")};
+    sendNextOp();
+}
+
+void Bridge::sendNextOp()
+{
+    if (m_ops_waiting.isEmpty())
+        return;
+    sendToBoard(m_ops_waiting.takeFirst());
+}
+
+// A refused op ends the sequence: the later ones depend on it (no start without the rate).
+void Bridge::stopStream(const QString &reason)
+{
+    m_ops_waiting.clear();
+    onError(QStringLiteral("board refused: ") + reason);
 }
 
 void Bridge::onOpen()
@@ -143,6 +162,7 @@ void Bridge::onOpen()
 
 void Bridge::onClosed(bool replaced)
 {
+    m_ops_waiting.clear();
     setStatus(replaced ? "replaced by another client" : "closed, retrying");
     emit closed(replaced);
 }
@@ -158,10 +178,21 @@ namespace {
 // The max and mean Float32Arrays are copied once each, per batch: 2 * count * bins * 4 bytes, for example 480 KB
 // per second at 1024 bins and 60 rows/s. The structured clone of postMessage has copied them once already when
 // they crossed from the DSP worker, so this is the second and last copy before Qt owns them. The time of the
-// copies adds up in window.zsdr.qt_copy_ms.
+// copies adds up in window.zsdr.qt_copy_ms. A batch of another size than the settings (rows of the old size still
+// in flight, as in main.js) or of inconsistent arrays is dropped before it can touch the buffers.
+bool rowsFitSettings(const Bridge &bridge, const val &max, const val &mean, int bins, int count)
+{
+    if (bins <= 0 || count <= 0 || bins != bridge.bins())
+        return false;
+    const size_t expected_floats = size_t(count) * size_t(bins);
+    return max["length"].as<size_t>() == expected_floats && mean["length"].as<size_t>() == expected_floats;
+}
+
 void zsdr_on_rows(const val &max, const val &mean, int bins, int count)
 {
     Bridge *bridge = Bridge::instance();
+    if (!rowsFitSettings(*bridge, max, mean, bins, count))
+        return;
     const double start_ms = emscripten_get_now();
     copyFloats(max, bridge->maxBuffer());
     copyFloats(mean, bridge->meanBuffer());
@@ -171,7 +202,7 @@ void zsdr_on_rows(const val &max, const val &mean, int bins, int count)
 
 void zsdr_on_ready(const val &settings) { Bridge::instance()->onReady(toVariantMap(settings)); }
 void zsdr_on_configured(const val &settings) { Bridge::instance()->onConfigured(toVariantMap(settings)); }
-void zsdr_on_info(const val &info) { Bridge::instance()->onInfo(toVariantMap(info)); }
+void zsdr_on_rate(int rate_hz) { Bridge::instance()->onRate(rate_hz); }
 void zsdr_on_stats(const val &stats) { Bridge::instance()->onStats(toVariantMap(stats)); }
 void zsdr_on_ctl(const val &message) { Bridge::instance()->onCtl(toVariantMap(message)); }
 void zsdr_on_open() { Bridge::instance()->onOpen(); }
@@ -185,7 +216,7 @@ EMSCRIPTEN_BINDINGS(zsdr_bridge)
     emscripten::function("zsdr_on_rows", &zsdr_on_rows);
     emscripten::function("zsdr_on_ready", &zsdr_on_ready);
     emscripten::function("zsdr_on_configured", &zsdr_on_configured);
-    emscripten::function("zsdr_on_info", &zsdr_on_info);
+    emscripten::function("zsdr_on_rate", &zsdr_on_rate);
     emscripten::function("zsdr_on_stats", &zsdr_on_stats);
     emscripten::function("zsdr_on_ctl", &zsdr_on_ctl);
     emscripten::function("zsdr_on_open", &zsdr_on_open);

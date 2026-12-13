@@ -30,7 +30,7 @@ DIST = QT_DIR / "dist"
 GL_ARGS = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"]
 LOAD_TIMEOUT_MS = 60000
 ROWS_WANTED = 100
-BACKGROUND_RGB = (0x10, 0x18, 0x20)
+BACKGROUND_RGB = (0x20, 0x40, 0x60)   # the QML window, not the page body (#101820)
 COUNTER_RGB = (0x80, 0xD0, 0xFF)
 BACKGROUND_SHARE_MIN = 0.5
 FFT_SIZE = 1024
