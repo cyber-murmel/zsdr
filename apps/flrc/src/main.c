@@ -33,6 +33,7 @@
 #include "app_shell.h"
 #include "app_usb.h"
 #include "cal.h"
+#include "rx.h"
 
 #define U(x) ((unsigned int)(x))
 
@@ -92,6 +93,10 @@ bool flrc_app_radio_started(void)
 /* sflrc tune <MHz> [gain|auto] */
 static int cmd_tune(const struct shell *sh, size_t argc, char **argv)
 {
+	if (flrc_rx_running()) {
+		shell_error(sh, "the live receiver runs: sflrc rx stop");
+		return -EBUSY;
+	}
 	return app_rx_tune(sh, argc, argv, BAND_MIN_KHZ, BAND_MAX_KHZ);
 }
 
@@ -100,6 +105,10 @@ static int cmd_level(const struct shell *sh, size_t argc, char **argv)
 {
 	ARG_UNUSED(argc);
 	ARG_UNUSED(argv);
+	if (flrc_rx_running()) {
+		shell_error(sh, "the live receiver runs: sflrc rx stop");
+		return -EBUSY;
+	}
 	return app_rx_level(sh, (struct zsdr_iq16 *)(void *)cap_buf);
 }
 
@@ -134,6 +143,10 @@ static int cmd_cap(const struct shell *sh, size_t argc, char **argv)
 	if (!found || (dump && strcmp(argv[3], "dump") != 0)) {
 		shell_error(sh, "usage: sflrc cap <n_samples> <16|40|80 MS/s> [dump]");
 		return -EINVAL;
+	}
+	if (flrc_rx_running()) {
+		shell_error(sh, "the live receiver runs: sflrc rx stop");
+		return -EBUSY;
 	}
 	ret = app_rx_up(sh);
 	if (ret != 0) {
@@ -803,6 +816,7 @@ SHELL_STATIC_SUBCMD_SET_CREATE(
 	SHELL_CMD(level, NULL, "Short burst: mean and peak power, clipping", cmd_level),
 	SHELL_CMD_ARG(cap, NULL, "<n_samples> <16|40|80 MS/s> [dump]: one raw IQ burst", cmd_cap,
 		      3, 1),
+	SHELL_CMD(rx, &flrc_rx_cmds, "Live receiver: start, stop, stats, frames, trace", NULL),
 	SHELL_CMD(cal, &app_cal_cmds, "Crystal correction: show, set, clear", NULL),
 	SHELL_SUBCMD_SET_END);
 
@@ -813,6 +827,7 @@ int main(void)
 	printk("flrc %s\n", APP_VERSION_STRING);
 	/* Before USB starts: its controller interrupt lands on the CPU that allocates it. */
 	app_cpu_pin_system_threads(0);
+	flrc_rx_init();
 	if (app_usb_init() != 0) {
 		printk("flrc: usb init failed\n");
 	}

@@ -8,6 +8,8 @@
   flrc_cap.py toa JOBS [--caps N]
   flrc_cap.py bits FILE [--rate BPS] [--fs HZ] [--fif HZ]
   flrc_cap.py pack RAW OUT [--rate BPS] [--decimate N] [--margin-us US]
+  flrc_cap.py per [--mode flrc|gfsk] [--rate KBPS] [--bt B] [--h H] [--white] [--hdr var|fixed] [--len N]
+                  [--n N] [--gap MS] [--power DBM] [--matrix] [--csv FILE]
 
 `cap`: the TX board (T3-S3 with the SX1280, default serial 9C139EF10CA0) is configured with
 `sflrc sx cfg MODE freq=2475 ARGS` and read back (`sflrc sx show`), the RX board (DevKitC, serial
@@ -22,6 +24,14 @@ prints the slicer bits (the discriminator decisions, before the MSK decoding); `
 duration matrix (a jobs file of `name|sx cfg args|len` lines, the durations by edge detection);
 `pack` trims a raw capture to its burst plus a margin, mixes the IF away and decimates, and writes
 the compact int16 form the host tests store.
+
+`per` is the packet error rate of the live receiver (`sflrc rx start/frames/stats` on the DevKitC):
+the SX1280 on the T3-S3 sends `sflrc sx sendn` frames (batches of 100, at most 1000 per call) at the
+power its firmware is built for, which the tool reads back and refuses above --power (default -18 dBm,
+never above +3). A frame is good when its CRC held and its length, CRC-32 and first bytes are those of
+the counting payload of a new sequence number. --matrix runs six FLRC rates x BT x header x 6/64/117 B
+and GFSK 250/1000/2000 kb/s x h x whitening and writes a CSV (a configuration the receiver refuses,
+GFSK 2 Mb/s needs 8 MS/s, gets a row with its reason).
 """
 
 import argparse
@@ -29,14 +39,16 @@ import glob
 import importlib.util
 import json
 import os
+import re
 import sys
 import time
+import zlib
 
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "..", "scripts"))
-from zsdr_host import rfswitch, shell  # noqa: E402
+from zsdr_host import capture, rfswitch, shell  # noqa: E402
 from zsdr_host.shell import ToolError  # noqa: E402
 
 FS = 16e6
@@ -233,6 +245,262 @@ def cmd_pack(a):
     return 0
 
 
+SX_TRANSMITS = re.compile(r"^\s*sflrc\s+sx\s+(send|sendn)\b")
+
+
+# ----------------------------------------------------------------------------------------------
+# Packet error rate of the live receiver (`sflrc rx`) against the SX1280 (`sflrc sx sendn`)
+# ----------------------------------------------------------------------------------------------
+
+SX_MAX_DBM = 3  # the rated input of the external power amplifier: never above
+SX_DEFAULT_DBM = -18
+MAX_N = 1000  # frames of one `sx sendn` call
+BATCH = 100  # frames per sendn: under the receiver's queue (CONFIG_APP_RX_FRAMES, 128)
+SETTLE_S = 0.5
+FLRC_SYNC = "8c432e8c"
+GFSK_SYNC = "2dd42dd4"
+FLRC_RATES = (260, 325, 520, 650, 1040, 1300)
+# The SX1280's GFSK rate and the receiver bandwidth that goes with it (`sx cfg gfsk rate=`).
+GFSK_SX_RATES = {125: "125_300", 250: "250_600", 400: "400_600", 500: "500_600", 800: "800_1200",
+                 1000: "1000_1200", 1600: "1600_2400", 2000: "2000_2400"}
+FRAME_LINE = re.compile(r"^FRAME\s+n=(\d+)\s+len=(\d+)\s+crc=(ok|bad|none)\s+rssi_cdb=(-?\d+)"
+                        r"\s+cfo_hz=(-?\d+)\s+ppm=(-?\d+)\s+slot=(\d+)\s+serr=(\d+)\s+chk=([0-9a-fA-F]{8})"
+                        r"\s+data=([0-9a-fA-F]*)$")
+PER_COLUMNS = ["mode", "rate_kbps", "bt", "h", "white", "hdr", "len", "sent", "ok", "crc_bad", "missing",
+               "per", "rssi_cdb", "cfo_hz", "ppm", "cyc_per_sample", "rt_pct", "gaps", "ring_full",
+               "q_drop", "status"]
+
+
+def parse_rx_frames(lines):
+    """The `sflrc rx frames` lines: a dict per FRAME line (n, len, crc 'ok'|'bad'|'none', rssi_cdb,
+    cfo_hz, ppm, slot, serr, chk (int), head (bytes, the first 16 payload bytes)); others are skipped."""
+    out = []
+    for line in lines:
+        m = FRAME_LINE.match(line.strip())
+        if m and len(m.group(10)) % 2 == 0:
+            n, ln, crc, rssi, cfo, ppm, slot, serr = m.groups()[:8]
+            out.append({"n": int(n), "len": int(ln), "crc": crc, "rssi_cdb": int(rssi), "cfo_hz": int(cfo),
+                        "ppm": int(ppm), "slot": int(slot), "serr": int(serr), "chk": int(m.group(9), 16),
+                        "head": bytes.fromhex(m.group(10))})
+    return out
+
+
+def seq_payload(seq, length):
+    """The payload `sflrc sx sendn` sends: a big endian sequence number, then byte i = i."""
+    return bytes([seq >> 8 & 0xFF, seq & 0xFF]) + bytes(k & 0xFF for k in range(2, length))
+
+
+def frame_key(length, payload):
+    """What a received frame shows of its payload: its length, the CRC-32 and the first 16 bytes."""
+    return (length, zlib.crc32(payload) & 0xFFFFFFFF, bytes(payload[:16]))
+
+
+def count_frames(frames, sent):
+    """(good, crc_bad) of one sendn run of `sent` frames: good are the frames with a good CRC whose
+    length, checksum and head are those of the counting payload of their (new) sequence number."""
+    shown = [{"crc": f["crc"] == "ok", "len": f["len"], "payload": (f["len"], f["chk"], f["head"])}
+             for f in frames]
+    good, _ = capture.count_ok(shown, sent, lambda p: int.from_bytes(p[2][:2], "big"),
+                               lambda seq, length: frame_key(length, seq_payload(seq, length)))
+    return len(good), sum(1 for f in frames if f["crc"] == "bad")
+
+
+def sx_cfg_line(c, freq_mhz=FREQ_MHZ):
+    """`sflrc sx cfg ...` of a configuration dict (mode, rate_kbps, bt, h, white, hdr, len)."""
+    if c["mode"] == "flrc":
+        line = "sflrc sx cfg flrc freq=%d rate=%d cr=1/1 pre=16 bt=%s sync=%s hdr=%s crc=1 len=%d" % (
+            freq_mhz, c["rate_kbps"], c["bt"], FLRC_SYNC, c["hdr"], c["len"])
+    else:
+        if c["rate_kbps"] not in GFSK_SX_RATES:
+            raise ToolError("gfsk rate: one of %s kb/s" % " ".join(map(str, GFSK_SX_RATES)))
+        line = "sflrc sx cfg gfsk freq=%d rate=%s mi=%s bt=%s pre=16 sync=%s hdr=%s crc=2 len=%d wh=%d" % (
+            freq_mhz, GFSK_SX_RATES[c["rate_kbps"]], c["h"], c["bt"], GFSK_SYNC, c["hdr"], c["len"],
+            1 if c["white"] else 0)
+    return line
+
+
+def rx_start_line(c, a):
+    """`sflrc rx start ...` of a configuration dict."""
+    bt = a.rx_bt
+    if c["mode"] == "flrc":
+        line = "sflrc rx start flrc %d %s sync=%s" % (c["rate_kbps"], bt, FLRC_SYNC)
+    else:
+        line = "sflrc rx start gfsk %d %s %s%s sync=%s" % (c["rate_kbps"], c["h"], bt,
+                                                          " white" if c["white"] else "", GFSK_SYNC)
+    if c["hdr"] == "fixed":
+        line += " len=%d" % c["len"]
+    else:
+        line += " hdr=var"
+    if a.fs:
+        line += " fs=%d" % a.fs
+    line += " inv=%d" % (1 if a.inv else 0)
+    if a.rx_opts:
+        line += " " + a.rx_opts
+    return line
+
+
+def sx_power_dbm(show):
+    """power_dbm of the `sflrc sx show` lines, None when it is not there."""
+    return shell.parse_kv(show, "sx:").get("power_dbm")
+
+
+def check_power(show, limit):
+    """Refuse a SX1280 that sends above `limit` dBm (never above SX_MAX_DBM): the power is built into
+    its firmware (CONFIG_APP_SX_POWER_DBM), the host can only check it."""
+    if limit > SX_MAX_DBM:
+        raise ToolError("--power %d: never above %+d dBm" % (limit, SX_MAX_DBM))
+    dbm = sx_power_dbm(show)
+    if dbm is None:
+        raise ToolError("the SX1280 shows no power_dbm: not ready? %r" % show)
+    if dbm > limit:
+        raise ToolError("the SX1280 sends at %+d dBm, above --power %+d" % (dbm, limit))
+    return dbm
+
+
+def airtime_ms(c):
+    """A generous airtime of one frame: payload, CRC, header, sync and preamble bytes at the rate."""
+    return (c["len"] + 16) * 8.0 / c["rate_kbps"]
+
+
+def per_row(c, sent, ok, crc_bad, frames, stats, status="ok"):
+    """The result of one configuration."""
+    def mean(key):
+        return capture.mean([f[key] for f in frames if f["crc"] == "ok"])
+    return {"mode": c["mode"], "rate_kbps": c["rate_kbps"], "bt": c["bt"],
+            "h": c["h"] if c["mode"] == "gfsk" else None, "white": int(c["white"]) if c["mode"] == "gfsk" else None,
+            "hdr": c["hdr"], "len": c["len"], "sent": sent, "ok": ok, "crc_bad": crc_bad,
+            "missing": sent - ok - crc_bad, "per": capture.per(ok, sent), "rssi_cdb": mean("rssi_cdb"),
+            "cfo_hz": mean("cfo_hz"), "ppm": mean("ppm"),
+            "cyc_per_sample": stats.get("cyc_per_sample_x100", 0) / 100.0,
+            "rt_pct": stats.get("rt_pct_x10", 0) / 10.0, "gaps": stats.get("gaps"),
+            "ring_full": stats.get("ring_full"), "q_drop": stats.get("q_drop"), "status": status}
+
+
+def format_row(r, header=False):
+    def num(v, spec):
+        return "-" if v is None else spec % v
+    if header:
+        return "%-4s %6s %4s %4s %5s %5s %4s %5s %5s %7s %6s %7s %8s %6s %8s %5s %s" % (
+            "mode", "kb/s", "bt", "h", "white", "hdr", "len", "sent", "ok", "CRCbad", "PER", "rssi_dB",
+            "cfo_Hz", "ppm", "cyc/smp", "%RT", "status")
+    return "%-4s %6d %4s %4s %5s %5s %4d %5d %5d %7d %5.1f%% %7s %8s %6s %8.1f %5.1f %s" % (
+        r["mode"], r["rate_kbps"], r["bt"], r["h"] if r["h"] is not None else "-",
+        r["white"] if r["white"] is not None else "-", r["hdr"], r["len"], r["sent"], r["ok"], r["crc_bad"],
+        100.0 * r["per"], num(None if r["rssi_cdb"] is None else r["rssi_cdb"] / 100.0, "%.1f"), num(r["cfo_hz"], "%.0f"),
+        num(r["ppm"], "%.1f"), r["cyc_per_sample"], r["rt_pct"], r["status"])
+
+
+def per_matrix():
+    """The configurations of --matrix: FLRC six rates x BT 0.5/1.0 x fixed/variable header x 6/64/117
+    bytes, GFSK 250/1000/2000 kb/s x h 0.5/1.0 x whitening off/on (variable header, 64 bytes)."""
+    out = []
+    for rate in FLRC_RATES:
+        for bt in ("0.5", "1.0"):
+            for hdr in ("fixed", "var"):
+                for ln in (6, 64, 117):
+                    out.append({"mode": "flrc", "rate_kbps": rate, "bt": bt, "h": None, "white": False,
+                                "hdr": hdr, "len": ln})
+    for rate in (250, 1000, 2000):
+        for h in ("0.5", "1.0"):
+            for white in (False, True):
+                out.append({"mode": "gfsk", "rate_kbps": rate, "bt": "0.5", "h": h, "white": white,
+                            "hdr": "var", "len": 64})
+    return out
+
+
+def per_one(tx, rx, a, c, log=print):
+    """One configuration: configure both sides, send `a.n` frames in batches, count. Returns the row."""
+    show = tx.command(sx_cfg_line(c))
+    if any(w in x for x in show for w in ("rror", "bad ", "failed", "refused")):
+        raise ToolError("the SX1280 refused the configuration: %r" % show)
+    show = tx.command("sflrc sx show")
+    check_power(show, a.power)
+    tx.verified = True
+    rx.command("sflrc rx stop")
+    start = rx.command(rx_start_line(c, a), timeout=15)
+    if not any(x.startswith("rx: running") for x in start):
+        return per_row(c, 0, 0, 0, [], {}, "rx refused: " + " ".join(start)[:60])
+    time.sleep(SETTLE_S)
+    frames_all, sent, ok, crc_bad = [], 0, 0, 0
+    try:
+        while sent < a.n:
+            batch = min(BATCH, a.n - sent)
+            rx.command("sflrc rx frames clear")
+            out = tx.command("sflrc sx sendn %d %d %d" % (batch, c["len"], a.gap),
+                             timeout=batch * (a.gap + airtime_ms(c) + 100) / 1000.0 + 20)
+            if not any(" ret=0" in ln for ln in out):
+                raise ToolError("the send failed: " + " | ".join(out))
+            time.sleep(a.gap / 1000.0 + 0.2)
+            frames = parse_rx_frames(rx.command("sflrc rx frames", timeout=20))
+            good, bad = count_frames(frames, batch)
+            frames_all += frames
+            sent, ok, crc_bad = sent + batch, ok + good, crc_bad + bad
+        stats = shell.parse_kv(rx.command("sflrc rx stats"), "stats:")
+    finally:
+        rx.command("sflrc rx stop")
+    return per_row(c, sent, ok, crc_bad, frames_all, stats)
+
+
+def open_per_boards(a):
+    sw = shell.open_serial_quiet(a.switch_port or port_of(SWITCH_SERIAL))
+    try:
+        print("switch", rfswitch.select_switch(sw, "lora", 6, (5, 6), 5))
+    finally:
+        sw.close()
+    tx = shell.open_shell(a.tx_port or port_of(TX_SERIAL), root="sflrc", transmits=SX_TRANSMITS)
+    rx = shell.open_shell(a.rx_port or port_of(RX_SERIAL))
+    print("\n".join(rx.command("sflrc tune %d %d" % (FREQ_MHZ, a.gain))))
+    return tx, rx
+
+
+def cmd_per(a):
+    if not 1 <= a.n <= MAX_N:
+        raise ToolError("--n: 1 to %d frames" % MAX_N)
+    if a.matrix:
+        configs = per_matrix()
+    else:
+        configs = [{"mode": a.mode, "rate_kbps": a.rate, "bt": a.bt, "h": a.h, "white": a.white,
+                    "hdr": a.hdr, "len": a.len}]
+    if a.power > SX_MAX_DBM:
+        raise ToolError("--power %d: never above %+d dBm" % (a.power, SX_MAX_DBM))
+    tx, rx = open_per_boards(a)
+    print(format_row(None, header=True))
+    rows = []
+    for c in configs:
+        row = per_one(tx, rx, a, c)
+        rows.append(row)
+        print(format_row(row), flush=True)
+    path = a.csv or (time.strftime("flrc_per_%Y%m%d_%H%M%S.csv") if a.matrix else None)
+    if path:
+        capture.write_csv(path, rows, PER_COLUMNS)
+        print("wrote %s" % path)
+    return 0
+
+
+def per_args(p):
+    p.add_argument("--mode", choices=("flrc", "gfsk"), default="flrc")
+    p.add_argument("--rate", type=int, default=260, help="kb/s (flrc: %s)" % " ".join(map(str, FLRC_RATES)))
+    p.add_argument("--bt", default="0.5", choices=("off", "0.5", "1.0"), help="the SX1280's BT")
+    p.add_argument("--h", default="0.5", help="gfsk modulation index")
+    p.add_argument("--white", action="store_true", help="gfsk whitening")
+    p.add_argument("--hdr", default="var", choices=("var", "fixed"))
+    p.add_argument("--len", type=int, default=64, help="payload bytes (2 to 255)")
+    p.add_argument("--n", type=int, default=100, help="frames per configuration, at most %d" % MAX_N)
+    p.add_argument("--gap", type=int, default=30, help="ms between frames")
+    p.add_argument("--power", type=int, default=SX_DEFAULT_DBM,
+                   help="the SX1280 power in dBm that is allowed (default %d, never above %d): the "
+                        "firmware sets it, the tool refuses a board that sends more" % (SX_DEFAULT_DBM, SX_MAX_DBM))
+    p.add_argument("--gain", type=int, default=RX_GAIN, help="`sflrc tune` gain")
+    p.add_argument("--rx-bt", default="auto", help="the receiver's filter BT (default auto)")
+    p.add_argument("--fs", type=int, choices=(2, 4), help="the receiver's sample rate in MS/s")
+    p.add_argument("--inv", action="store_true", help="receiver: inverted IQ")
+    p.add_argument("--rx-opts", help="more `sflrc rx start` options")
+    p.add_argument("--matrix", action="store_true",
+                   help="FLRC 6 rates x BT x header x 6/64/117 B, GFSK 0.25/1/2 Mb/s x h x whitening")
+    p.add_argument("--csv", help="write the rows here (--matrix: flrc_per_DATE.csv)")
+
+
+
 def build_parser():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--tx-port")
@@ -278,6 +546,8 @@ def build_parser():
     k.add_argument("--rate", type=float, default=260e3)
     k.add_argument("--decimate", type=int, default=4)
     k.add_argument("--margin-us", type=float, default=50.0)
+    pr = sub.add_parser("per", help="packet error rate of the live receiver")
+    per_args(pr)
     return ap
 
 
@@ -285,7 +555,7 @@ def main(argv=None):
     a = build_parser().parse_args(argv)
     try:
         return {"cap": cmd_cap, "decode": cmd_decode, "bits": cmd_bits, "toa": cmd_toa,
-                "pack": cmd_pack}[a.cmd](a)
+                "pack": cmd_pack, "per": cmd_per}[a.cmd](a)
     except ToolError as e:
         print("flrc_cap: %s" % e, file=sys.stderr)
         return 1
