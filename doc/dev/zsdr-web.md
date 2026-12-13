@@ -4,7 +4,7 @@
 Previous: [Code placement](code-placement.md) · Up: [Reference](index.md) · Next: [Repository layout](repository-layout.md)
 <!-- nav-end -->
 
-Status: in development, measured on the CoreBoards cb1 and cb2 between 2026-12-10 and 2026-12-11. The image `zsdr-web` is in the release image set, but no tagged release (latest v0.4.0) has shipped it yet.
+Status: in development, measured on the CoreBoards cb1 and cb2 between 2026-12-10 and 2026-12-11. It is in the release set, but no tag has it yet.
 
 `apps/zsdr-web` turns the ESP32-S31 CoreBoard into a browser SDR. Read this page to build and install it, run the tests without a board, and follow the wire protocol and the throughput limits.
 

@@ -51,15 +51,26 @@ def load_core(path):
     return core
 
 
+def libvrt_dir():
+    """The libvrt checkout the Makefile will find, as an absolute path (the Makefile runs in another directory, so a
+    relative LIBVRT would not do), or skip the test."""
+    # The Makefile's own search (west workspace or worktree) or LIBVRT=<directory> (CI fetches it there).
+    env = os.environ.get("LIBVRT")
+    candidates = [os.path.abspath(env)] if env else []
+    candidates += [str(REPO.parents[n] / "modules/lib/libvrt") for n in (0, 2)]
+    for candidate in candidates:
+        if os.path.isdir(candidate):
+            return candidate
+    pytest.skip("no libvrt checkout (west workspace modules/lib/libvrt, or set LIBVRT)")
+
+
 @pytest.fixture(scope="module")
 def lib():
     if not shutil.which("make") or not shutil.which("cc"):
         pytest.skip("no make or cc")
-    # The Makefile's own search (west workspace or worktree) or LIBVRT=<directory> (CI fetches it there).
-    candidates = [os.environ.get("LIBVRT") or "", *(str(REPO.parents[n] / "modules/lib/libvrt") for n in (0, 2))]
-    if not any(c and os.path.isdir(c) for c in candidates):
-        pytest.skip("no libvrt checkout (west workspace modules/lib/libvrt, or set LIBVRT)")
-    done = subprocess.run(["make", "-C", str(WEB), "native"], capture_output=True, text=True)
+    libvrt = libvrt_dir()
+    done = subprocess.run(["make", "-C", str(WEB), "native"], capture_output=True, text=True,
+                          env={**os.environ, "LIBVRT": libvrt})
     assert done.returncode == 0, done.stdout + done.stderr
     return load_core(WEB / "build/libzsdr_core.so")
 
@@ -430,7 +441,9 @@ def wasm_names(data, section_id):
 def wasm():
     if not shutil.which("clang") or not shutil.which("wasm-ld"):
         pytest.skip("no clang with wasm-ld (nix-shell web/zsdr-core/shell.nix)")
-    done = subprocess.run(["make", "-C", str(WEB), "dist/zsdr_core.wasm"], capture_output=True, text=True)
+    libvrt = libvrt_dir()
+    done = subprocess.run(["make", "-C", str(WEB), "dist/zsdr_core.wasm"], capture_output=True, text=True,
+                          env={**os.environ, "LIBVRT": libvrt})
     assert done.returncode == 0, done.stdout + done.stderr
     return (WEB / "dist/zsdr_core.wasm").read_bytes()
 

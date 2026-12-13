@@ -225,7 +225,8 @@ jobs:
         run: pip install -r tests/host/requirements.txt
 
       # tests/host/test_zsdr_core.py compiles libvrt's codec into the web core (LIBVRT=, as the Makefile reads
-      # it) and tests/host/test_vrt_49_2_c.py the C sender against it: the revision west.yml pins.
+      # it): the revision west.yml pins. (test_vrt_49_2_c.py needs libvrt only for its receive loopback, which
+      # runs with VRT_49_2_LOOPBACK=1, not in this job.)
       - name: libvrt
         run: |
           rev=$(awk '/name: libvrt/ {f = 1} f && /revision:/ {print $2; exit}' west.yml)
