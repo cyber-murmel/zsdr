@@ -3,19 +3,20 @@
 
 #include "ackparse.h"
 #include "tcpframe.h"
+#include "ws_isr.h"
 
-static uint16_t be16(const uint8_t *p)
+WS_ISR_FN static uint16_t be16(const uint8_t *p)
 {
 	return (uint16_t)(((uint16_t)p[0] << 8) | p[1]);
 }
 
-static uint32_t be32(const uint8_t *p)
+WS_ISR_FN static uint32_t be32(const uint8_t *p)
 {
 	return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3];
 }
 
 /* the options: false if anything but NOP, EOL and a well formed SACK is there */
-static bool options(const uint8_t *o, unsigned int n, struct rt_ack *out)
+WS_ISR_FN static bool options(const uint8_t *o, unsigned int n, struct rt_ack *out)
 {
 	unsigned int i = 0;
 
@@ -52,7 +53,7 @@ static bool options(const uint8_t *o, unsigned int n, struct rt_ack *out)
 	return true;
 }
 
-enum ap_res ap_parse(const uint8_t *frame, uint16_t len, const struct ap_conn *c, struct rt_ack *out)
+WS_ISR_FN enum ap_res ap_parse(const uint8_t *frame, uint16_t len, const struct ap_conn *c, struct rt_ack *out)
 {
 	const uint8_t *ip, *tcp;
 	const size_t an = c->v6 ? 16U : 4U;
@@ -93,12 +94,15 @@ enum ap_res ap_parse(const uint8_t *frame, uint16_t len, const struct ap_conn *c
 		return AP_PASS;
 	}
 	doff = (unsigned int)(tcp[12] >> 4) * 4U;
-	/* flags exactly ACK (no ECN bits, no URG, PSH, ...), no payload, in sequence */
-	if (doff < TF_TCP_LEN || doff != tcplen || tcp[13] != TF_ACK || be32(tcp + 4) != c->rcv_nxt) {
-		return AP_PASS;
+	/* flags exactly ACK (no ECN bits, no URG, PSH, ...), no payload, options we know */
+	if (doff < TF_TCP_LEN || doff != tcplen || tcp[13] != TF_ACK) {
+		return AP_FLAGS;
+	}
+	if (be32(tcp + 4) != c->rcv_nxt) {
+		return AP_SEQ;
 	}
 	if (!options(tcp + TF_TCP_LEN, doff - TF_TCP_LEN, out)) {
-		return AP_PASS;
+		return AP_FLAGS;
 	}
 	if (tf_tcp_checksum(c->remote_ip, c->local_ip, c->v6, tcp, tcplen) != 0U) {
 		return AP_BADSUM;

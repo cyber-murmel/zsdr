@@ -11,4 +11,13 @@ config WEBSDR_RING
 	  path (src/ring.c), the segments' acknowledgments coming from the stack's hook. Without it, or when
 	  the peer's MSS is below 1388, the stream goes through websocket_send_msg() (src/stream.c).
 
+config WEBSDR_RING_ISR_ACK
+	bool "Claim the peer's pure ACKs in the MAC interrupt"
+	default y
+	depends on WEBSDR_RING
+	help
+	  The receive hook of the MAC claims the pure, in sequence ACKs of the ring's connection (checksum verified,
+	  SACK parsed) and feeds the sender directly, in internal RAM code; the stack no longer sees them. Everything
+	  else goes to the stack as before. `ring israck on|off` switches it at run time (src/ring.c).
+
 source "Kconfig.zephyr"

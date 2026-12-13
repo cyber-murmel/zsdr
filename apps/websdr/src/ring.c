@@ -32,12 +32,14 @@
 
 #include "websocket_internal.h"
 
+#include "ackparse.h"
 #include "pack.h"
 #include "radio.h"
 #include "ring.h"
 #include "ring_tcp.h"
 #include "stream.h"
 #include "tcpframe.h"
+#include "ws_isr.h"
 
 LOG_MODULE_REGISTER(ring, LOG_LEVEL_INF);
 
@@ -108,6 +110,32 @@ struct stats {
 };
 static struct stats st;
 
+/*
+ * The ISR ACK path: the receive hook (MAC interrupt, CPU0) claims the pure in sequence ACKs of the attached connection
+ * and feeds rt_ack_in() itself; everything else goes to the stack as before. The stack's receive sequence number is
+ * ext.rcv_nxt (published at the end of tcp_in(), tcp_ext_tx.h): only seq == rcv_nxt is claimed, so a segment of the
+ * peer that the stack has not processed yet (data, a FIN) moves rcv_nxt past the ACKs behind it, which then fall back
+ * to the stack, in the order the peer sent them. Data are never claimed.
+ */
+struct isr_stats {
+	uint32_t claimed;
+	uint32_t rej_tuple; /* not the connection's: every other frame of the interface */
+	uint32_t rej_flags; /* the connection's but data, FIN, RST, PSH, other options... */
+	uint32_t rej_seq;   /* a plain ACK whose seq is not the stack's rcv_nxt */
+	uint32_t rej_csum;  /* the connection's, TCP checksum wrong (the stack drops it as before) */
+	uint32_t rej_state; /* parsed fine, but the ring is not ready or detached */
+	uint32_t cyc_max, cyc_n;
+	uint64_t cyc_sum;
+};
+static struct isr_stats isr_st; /* the interrupt writes, the shell reads */
+static struct ap_conn apc;      /* written before isr_armed is set */
+static atomic_t isr_armed;
+static bool isr_on = IS_ENABLED(CONFIG_WEBSDR_RING_ISR_ACK);
+/* The interrupt's clock: ms of k_uptime_get_32() from one read of the cycle counter (a read of the timer costs
+ * 1 us, k_uptime_get_32() 1.6 us). The sender's loop sets the pair (under lock) at least every POLL_MS. */
+static uint32_t clk_cyc, clk_ms;
+static bool isr_woke; /* a claimed ACK since the batch's wake (interrupt only) */
+
 static inline uint8_t *seg_of(uint16_t id)
 {
 	return &slot_buf[id][TCP_OFF];
@@ -166,8 +194,72 @@ static bool peer_find(const uint8_t *ip, bool v6, uint8_t *mac)
 	return found;
 }
 
-/* the frames to port 80 (the page and the stream): the source MAC of the peer or of the router in front of it. Never claims. */
-static bool rx_hook(const struct device *dev, const struct dwmac_rx_frame *f, void *user)
+#if defined(CONFIG_WEBSDR_RING_ISR_ACK)
+/* A pure in sequence ACK of the attached connection: into the sender, the frame is ours. Interrupt context, CPU0. */
+WS_ISR_FN static bool isr_ack(const struct dwmac_rx_frame *f)
+{
+	struct rt_ack a;
+	k_spinlock_key_t key;
+	const uint32_t t0 = k_cycle_get_32();
+	uint32_t dt;
+
+	apc.rcv_nxt = (uint32_t)atomic_get(&ext.rcv_nxt);
+	switch (ap_parse(f->data, f->len, &apc, &a)) {
+	case AP_ACK:
+		break;
+	case AP_FLAGS:
+		isr_st.rej_flags++;
+		return false;
+	case AP_SEQ:
+		isr_st.rej_seq++;
+		return false;
+	case AP_BADSUM:
+		isr_st.rej_csum++;
+		return false;
+	default:
+		isr_st.rej_tuple++;
+		return false;
+	}
+	key = k_spin_lock(&lock);
+	if (!rt_ready || detached) {
+		k_spin_unlock(&lock, key);
+		isr_st.rej_state++;
+		return false;
+	}
+	(void)rt_ack_in(&rt, &a, clk_ms + k_cyc_to_ms_floor32(t0 - clk_cyc));
+	atomic_set(&ext.snd_una, (atomic_val_t)rt.una);
+	k_spin_unlock(&lock, key);
+	isr_woke = true;
+	net_buf_unref(f->buf);
+	dt = k_cycle_get_32() - t0;
+	isr_st.claimed++;
+	isr_st.cyc_sum += dt;
+	isr_st.cyc_n++;
+	if (dt > isr_st.cyc_max) {
+		isr_st.cyc_max = dt;
+	}
+	return true;
+}
+
+/* once per interrupt that claimed ACKs: one wake of the sender */
+WS_ISR_FN static void rx_batch(const struct device *dev, unsigned int claimed, void *user)
+{
+	ARG_UNUSED(dev);
+	ARG_UNUSED(claimed);
+	ARG_UNUSED(user);
+	if (isr_woke) {
+		isr_woke = false;
+		k_sem_give(&wake);
+	}
+}
+#define RX_BATCH rx_batch
+#else
+#define RX_BATCH NULL
+#endif
+
+/* The frames to port 80 (the page and the stream): the source MAC of the peer or of the router in front of it. Claims
+ * the pure ACKs of the attached connection (isr_ack()), nothing else. */
+WS_ISR_FN static bool rx_hook(const struct device *dev, const struct dwmac_rx_frame *f, void *user)
 {
 	const uint8_t *d = f->data;
 	const uint8_t *ip, *tcp;
@@ -175,6 +267,11 @@ static bool rx_hook(const struct device *dev, const struct dwmac_rx_frame *f, vo
 
 	ARG_UNUSED(dev);
 	ARG_UNUSED(user);
+#if defined(CONFIG_WEBSDR_RING_ISR_ACK)
+	if (isr_on && atomic_get(&isr_armed) != 0 && isr_ack(f)) {
+		return true;
+	}
+#endif
 	if (f->len < TF_HDR4_LEN) {
 		return false;
 	}
@@ -210,7 +307,7 @@ static int ring_init(void)
 		return 0;
 	}
 	eth = net_if_get_device(iface);
-	if (dwmac_rx_hook_set(eth, rx_hook, NULL, NULL) != 0) {
+	if (dwmac_rx_hook_set(eth, rx_hook, RX_BATCH, NULL) != 0) {
 		LOG_WRN("rx hook not set: no ring sender");
 		eth = NULL;
 	}
@@ -582,7 +679,9 @@ static void ring_entry(void *p1, void *p2, void *p3)
 		}
 		/* drained: nothing unacknowledged and no control bytes waiting */
 		const bool idle = rt.cnt == 0U && pool.ctl_n == 0U && nfr == 0U && atomic_get(&outstanding) == 0;
-		wait = rt_wait_ms(&rt, k_uptime_get_32());
+		clk_cyc = k_cycle_get_32();
+		clk_ms = k_uptime_get_32();
+		wait = rt_wait_ms(&rt, clk_ms);
 		k_spin_unlock(&lock, key);
 		if (dt) {
 			net_tcp_ext_tx_ready(conn);
@@ -654,6 +753,7 @@ int ring_attach(int ws_sock)
 	for (unsigned int i = 0; i < NHDR; i++) {
 		hdr_put((uint8_t)i);
 	}
+	atomic_clear(&isr_armed);
 	rt_ready = false;
 	pend_valid = false;
 	detached = false;
@@ -715,8 +815,15 @@ int ring_attach(int ws_sock)
 
 		rt_init(&rt, &rs_rt_ops, &pool, (uint32_t)atomic_get(&ext.snd_nxt), info.peer_win,
 			(uint32_t)atomic_get(&ext.rcv_nxt), info.sack_perm, k_uptime_get_32());
+		clk_cyc = k_cycle_get_32();
+		clk_ms = k_uptime_get_32();
 		rt_ready = true;
 		rt_inited = true;
+		apc = (struct ap_conn){.v6 = v6, .local_port = sport, .remote_port = dport};
+		memcpy(apc.local_ip, src_ip, v6 ? 16U : 4U);
+		memcpy(apc.remote_ip, dst_ip, v6 ? 16U : 4U);
+		memset(&isr_st, 0, sizeof(isr_st));
+		atomic_set(&isr_armed, 1);
 		if (pend_valid) {
 			pend_valid = false;
 			if (!detached) {
@@ -788,6 +895,7 @@ void ring_detach(void)
 	{
 		k_spinlock_key_t key = k_spin_lock(&lock);
 
+		atomic_clear(&isr_armed);
 		rt_ready = false;
 		k_spin_unlock(&lock, key);
 	}
@@ -885,20 +993,40 @@ void ring_node(const uint8_t *payload, uint64_t index, bool (*valid)(void *arg),
 
 /* ---- shell ---- */
 
+static void print_isr(const struct shell *sh)
+{
+	const uint32_t hz = sys_clock_hw_cycles_per_sec();
+	const struct isr_stats is = isr_st;
+	const uint32_t avg = is.cyc_n != 0U ? (uint32_t)(is.cyc_sum / is.cyc_n) : 0U;
+
+	shell_print(sh, "isr ack %s%s: claimed %u, rejected tuple %u flags %u seq %u csum %u state %u", isr_on ? "on" : "off",
+		    IS_ENABLED(CONFIG_WEBSDR_RING_ISR_ACK) ? "" : " (not built)", is.claimed, is.rej_tuple, is.rej_flags,
+		    is.rej_seq, is.rej_csum, is.rej_state);
+	shell_print(sh, "isr ack time per claimed ACK: max %u cycles (%u ns), avg %u cycles (%u ns), %u Hz",
+		    is.cyc_max, (uint32_t)((uint64_t)is.cyc_max * 1000000000ULL / hz), avg,
+		    (uint32_t)((uint64_t)avg * 1000000000ULL / hz), hz);
+}
+
 static int cmd_ring(const struct shell *sh, size_t argc, char **argv)
 {
-	ARG_UNUSED(argc);
-	ARG_UNUSED(argv);
+	if (argc >= 2 && strcmp(argv[1], "israck") == 0) {
+		if (argc >= 3) {
+			isr_on = strcmp(argv[2], "on") == 0;
+		}
+		print_isr(sh);
+		return 0;
+	}
 	if (!rt_inited) {
 		shell_print(sh, "ring not attached");
 		return 0;
 	}
 	shell_print(sh, "ring %s, free slots %u, inflight %u B, headers free %u, MAC frames %d", ring_active() ? "on" : "off",
 		    rs_free_count(&pool), (unsigned int)rt_inflight_bytes(&rt), hdr_n, (int)atomic_get(&outstanding));
+	print_isr(sh);
 	if (ring_active()) {
 		print_stats();
 	}
 	return 0;
 }
 
-SHELL_CMD_REGISTER(ring, NULL, "ring sender counters", cmd_ring);
+SHELL_CMD_REGISTER(ring, NULL, "ring sender counters; ring israck [on|off]", cmd_ring);

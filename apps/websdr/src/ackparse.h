@@ -20,7 +20,9 @@ struct ap_conn {
 };
 
 enum ap_res {
-	AP_PASS,    /* not ours, or not a plain ACK: the stack gets it */
+	AP_PASS,    /* not ours (not TCP, another connection): the stack gets it */
+	AP_FLAGS,   /* the connection's, but not a plain ACK (flags, payload, options): the stack gets it */
+	AP_SEQ,     /* a plain ACK of the connection, but seq != rcv_nxt: the stack gets it */
 	AP_ACK,     /* a pure in sequence ACK of the connection, *out filled: the hook claims it */
 	AP_BADSUM,  /* the connection's, but the TCP checksum is wrong: the stack drops it as before */
 };

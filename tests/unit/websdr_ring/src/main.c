@@ -1036,6 +1036,69 @@ ZTEST(websdr_ring, test_rt_reordered_acks_isr_vs_stack)
 	zassert_equal(rt.wnd, 20000U);
 }
 
+/* cs_sum()'s word path (2 aligned) and byte path (odd address) give the same sum at every alignment and length */
+ZTEST(websdr_ring, test_cs_sum_alignment_independent)
+{
+	static uint8_t buf[2048 + 8];
+
+	for (unsigned int i = 0; i < sizeof(buf); i++) {
+		buf[i] = (uint8_t)(rnd() >> 7);
+	}
+	buf[10] = buf[11] = 0xff;
+	for (unsigned int off = 0; off < 4U; off++) {
+		for (size_t n = 0; n < 130U; n++) {
+			uint64_t ref = 0;
+
+			for (size_t k = 0; k + 1U < n; k += 2U) {
+				ref += ((uint32_t)buf[off + k] << 8) | buf[off + k + 1U];
+			}
+			if ((n & 1U) != 0U) {
+				ref += (uint32_t)buf[off + n - 1U] << 8;
+			}
+			zassert_equal(cs_fold(cs_sum(buf + off, n)), cs_fold(ref), "off %u n %zu", off, n);
+		}
+		zassert_equal(cs_fold(cs_sum(buf + off, 2048)), cs_fold(cs_sum(buf + off + 1, 0) + cs_sum(buf + off, 2048)));
+	}
+	memset(buf, 0xff, sizeof(buf));
+	zassert_equal(cs_fold(cs_sum(buf, 2048)), 0xffffU);
+}
+
+ZTEST(websdr_ring, test_rt_isr_stack_interleaved_window_and_dupacks)
+{
+	/* the peer's segments in the order it sent them: three pure ACKs (the ISR claims) with a data segment
+	 * between them (the stack's, seq 5000 len 100, then the pure ACKs carry seq 5100) */
+	rt_setup(1000, 65535, false);
+	feed(6);
+	drain(0);
+	/* ISR: the first duplicate */
+	zassert_equal(rt_ack_in(&rt, &(struct rt_ack){.seq = 5000, .ack = 1000, .win = 65535, .flags = 0x10}, 1),
+		      RT_ACK_DUP);
+	/* the stack's data segment with a new window is handled after the ACK that followed it (ISR first) */
+	zassert_equal(rt_ack_in(&rt, &(struct rt_ack){.seq = 5100, .ack = 1000, .win = 40000, .flags = 0x10}, 2),
+		      RT_ACK_WINDOW, "newer segment, window update, not a dupack");
+	zassert_equal(rt.dupacks, 1U);
+	zassert_equal(rt.wnd, 40000U);
+	/* now the data segment itself (older seq, other window) arrives from the stack: no window, no dupack */
+	{
+		struct rt_ack d = {.seq = 5000, .ack = 1000, .win = 20000, .len = 100, .flags = 0x10};
+
+		zassert_equal(rt_ack_in(&rt, &d, 3), RT_ACK_NONE);
+	}
+	zassert_equal(rt.wnd, 40000U);
+	zassert_equal(rt.dupacks, 1U, "len > 0 is never a dupack");
+	/* a pure ACK with the unchanged window is a dupack again, whichever path delivers it */
+	zassert_equal(rt_ack_in(&rt, &(struct rt_ack){.seq = 5100, .ack = 1000, .win = 40000, .flags = 0x10}, 4),
+		      RT_ACK_DUP);
+	zassert_equal(rt.dupacks, 2U);
+	/* a late ISR copy of an ACK that the stack's later one already advanced past */
+	zassert_equal(rt_ack_in(&rt, &(struct rt_ack){.seq = 5100, .ack = seq_of(2), .win = 40000, .flags = 0x10}, 5),
+		      RT_ACK_ADVANCED);
+	zassert_equal(rt_ack_in(&rt, &(struct rt_ack){.seq = 5100, .ack = 1000, .win = 40000, .flags = 0x10}, 5),
+		      RT_ACK_IGNORED);
+	zassert_equal(rt.una, seq_of(2));
+	zassert_equal(rt.dupacks, 0U);
+}
+
 ZTEST(websdr_ring, test_rt_data_ack_with_payload_counts_no_dupack)
 {
 	rt_setup(1000, 65535, false);
@@ -1274,14 +1337,14 @@ ZTEST(websdr_ring, test_ap_sack_blocks)
 	o.opts = bad;
 	o.nopts = 20;
 	n = mkframe(fb, &c, &o);
-	zassert_equal(ap_parse(fb, (uint16_t)n, &c, &a), AP_PASS);
+	zassert_equal(ap_parse(fb, (uint16_t)n, &c, &a), AP_FLAGS);
 	/* an option that runs over the end */
 	uint8_t over[4] = {1, 1, 5, 18};
 
 	o.opts = over;
 	o.nopts = 4;
 	n = mkframe(fb, &c, &o);
-	zassert_equal(ap_parse(fb, (uint16_t)n, &c, &a), AP_PASS);
+	zassert_equal(ap_parse(fb, (uint16_t)n, &c, &a), AP_FLAGS);
 	/* EOL ends the options */
 	uint8_t eol[4] = {1, 0, 0xff, 0xff};
 
@@ -1300,11 +1363,11 @@ ZTEST(websdr_ring, test_ap_timestamps_and_unknown_options_go_to_the_stack)
 	struct fopt o = {.opts = ts, .nopts = sizeof(ts)};
 	unsigned int n = mkframe(fb, &c, &o);
 
-	zassert_equal(ap_parse(fb, (uint16_t)n, &c, &a), AP_PASS);
+	zassert_equal(ap_parse(fb, (uint16_t)n, &c, &a), AP_FLAGS);
 	o.opts = mss;
 	o.nopts = sizeof(mss);
 	n = mkframe(fb, &c, &o);
-	zassert_equal(ap_parse(fb, (uint16_t)n, &c, &a), AP_PASS);
+	zassert_equal(ap_parse(fb, (uint16_t)n, &c, &a), AP_FLAGS);
 }
 
 ZTEST(websdr_ring, test_ap_not_a_pure_in_sequence_ack)
@@ -1314,32 +1377,32 @@ ZTEST(websdr_ring, test_ap_not_a_pure_in_sequence_ack)
 	struct fopt o = {.paylen = 10};
 	unsigned int n = mkframe(fb, &c, &o);
 
-	zassert_equal(ap_parse(fb, (uint16_t)n, &c, &a), AP_PASS, "payload");
+	zassert_equal(ap_parse(fb, (uint16_t)n, &c, &a), AP_FLAGS, "payload");
 	o = (struct fopt){.flags = TF_ACK | TF_FIN};
 	n = mkframe(fb, &c, &o);
-	zassert_equal(ap_parse(fb, (uint16_t)n, &c, &a), AP_PASS, "FIN");
+	zassert_equal(ap_parse(fb, (uint16_t)n, &c, &a), AP_FLAGS, "FIN");
 	o.flags = TF_ACK | TF_PSH;
 	n = mkframe(fb, &c, &o);
-	zassert_equal(ap_parse(fb, (uint16_t)n, &c, &a), AP_PASS, "PSH");
+	zassert_equal(ap_parse(fb, (uint16_t)n, &c, &a), AP_FLAGS, "PSH");
 	o.flags = TF_ACK | TF_RST;
 	n = mkframe(fb, &c, &o);
-	zassert_equal(ap_parse(fb, (uint16_t)n, &c, &a), AP_PASS, "RST");
+	zassert_equal(ap_parse(fb, (uint16_t)n, &c, &a), AP_FLAGS, "RST");
 	o.flags = TF_SYN | TF_ACK;
 	n = mkframe(fb, &c, &o);
-	zassert_equal(ap_parse(fb, (uint16_t)n, &c, &a), AP_PASS, "SYN");
+	zassert_equal(ap_parse(fb, (uint16_t)n, &c, &a), AP_FLAGS, "SYN");
 	o.flags = 0x50; /* ACK + ECE */
 	n = mkframe(fb, &c, &o);
-	zassert_equal(ap_parse(fb, (uint16_t)n, &c, &a), AP_PASS, "ECE");
+	zassert_equal(ap_parse(fb, (uint16_t)n, &c, &a), AP_FLAGS, "ECE");
 	o = (struct fopt){.flags = TF_ACK, .seq = 0x1001};
 	n = mkframe(fb, &c, &o);
-	zassert_equal(ap_parse(fb, (uint16_t)n, &c, &a), AP_PASS, "seq above rcv_nxt");
+	zassert_equal(ap_parse(fb, (uint16_t)n, &c, &a), AP_SEQ, "seq above rcv_nxt");
 	o.seq = 0xfff;
 	n = mkframe(fb, &c, &o);
-	zassert_equal(ap_parse(fb, (uint16_t)n, &c, &a), AP_PASS, "seq below rcv_nxt");
+	zassert_equal(ap_parse(fb, (uint16_t)n, &c, &a), AP_SEQ, "seq below rcv_nxt");
 	/* the same for IPv6 */
 	o = (struct fopt){.paylen = 4};
 	n = mkframe(fb, &c6, &o);
-	zassert_equal(ap_parse(fb, (uint16_t)n, &c6, &a), AP_PASS, "v6 payload");
+	zassert_equal(ap_parse(fb, (uint16_t)n, &c6, &a), AP_FLAGS, "v6 payload");
 }
 
 ZTEST(websdr_ring, test_ap_wrong_tuple_family_and_ip_options)

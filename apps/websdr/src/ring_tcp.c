@@ -3,10 +3,11 @@
 #include <string.h>
 
 #include "ring_tcp.h"
+#include "ws_isr.h"
 
 /* ---- the slot pool ---- */
 
-static void rs_free(struct rs_pool *p, uint16_t id)
+WS_ISR_FN static void rs_free(struct rs_pool *p, uint16_t id)
 {
 	struct rs_slot *s = &p->s[id];
 	const unsigned int k = s->kind;
@@ -162,7 +163,7 @@ void rs_pop(struct rs_pool *p)
 	p->s[id].state = RS_SENT;
 }
 
-void rs_acked(struct rs_pool *p, uint16_t id)
+WS_ISR_FN void rs_acked(struct rs_pool *p, uint16_t id)
 {
 	struct rs_slot *s = &p->s[id];
 
@@ -222,7 +223,7 @@ static void ops_pop(void *u)
 	rs_pop(u);
 }
 
-static void ops_release(void *u, uint16_t slot)
+WS_ISR_FN static void ops_release(void *u, uint16_t slot)
 {
 	rs_acked(u, slot);
 }
@@ -237,12 +238,12 @@ const struct rt_ops rs_rt_ops = {
 
 /* ---- the sender ---- */
 
-static inline int32_t sdiff(uint32_t a, uint32_t b)
+WS_ISR_FN static inline int32_t sdiff(uint32_t a, uint32_t b)
 {
 	return (int32_t)(a - b);
 }
 
-static struct rt_seg *seg_at(struct rt *r, unsigned int i)
+WS_ISR_FN static struct rt_seg *seg_at(struct rt *r, unsigned int i)
 {
 	return &r->seg[(r->head + i) % RT_MAX_INFLIGHT];
 }
@@ -270,7 +271,7 @@ void rt_set_rcv(struct rt *r, uint32_t rcv_nxt, uint16_t rcv_wnd)
 	r->rcv_wnd = rcv_wnd;
 }
 
-static void rtt_sample(struct rt *r, uint32_t rtt)
+WS_ISR_FN static void rtt_sample(struct rt *r, uint32_t rtt)
 {
 	uint32_t var;
 
@@ -295,7 +296,7 @@ static void rtt_sample(struct rt *r, uint32_t rtt)
 }
 
 /* the first segment not SACKed and not retransmitted yet (-1: none) */
-static int first_hole(struct rt *r)
+WS_ISR_FN static int first_hole(struct rt *r)
 {
 	for (unsigned int i = 0; i < r->cnt; i++) {
 		if ((seg_at(r, i)->flags & (RTS_SACKED | RTS_RETX)) == 0U) {
@@ -305,7 +306,7 @@ static int first_hole(struct rt *r)
 	return -1;
 }
 
-static void enter_recovery(struct rt *r)
+WS_ISR_FN static void enter_recovery(struct rt *r)
 {
 	if (!r->in_recovery) {
 		r->in_recovery = true;
@@ -313,7 +314,7 @@ static void enter_recovery(struct rt *r)
 	}
 }
 
-static void sack_in(struct rt *r, const struct rt_ack *a)
+WS_ISR_FN static void sack_in(struct rt *r, const struct rt_ack *a)
 {
 	for (unsigned int b = 0; b < a->nsack && b < 4U; b++) {
 		const uint32_t l = a->sack[b][0], e = a->sack[b][1];
@@ -335,7 +336,7 @@ static void sack_in(struct rt *r, const struct rt_ack *a)
 }
 
 /* RFC 6675 IsLost: three SACKed segments above an unSACKed one */
-static void sack_lost(struct rt *r)
+WS_ISR_FN static void sack_lost(struct rt *r)
 {
 	unsigned int above = 0;
 
@@ -352,7 +353,7 @@ static void sack_lost(struct rt *r)
 	}
 }
 
-static void mark_hole(struct rt *r, uint32_t *counter)
+WS_ISR_FN static void mark_hole(struct rt *r, uint32_t *counter)
 {
 	const int h = first_hole(r);
 
@@ -362,7 +363,7 @@ static void mark_hole(struct rt *r, uint32_t *counter)
 	}
 }
 
-enum rt_ack_res rt_ack_in(struct rt *r, const struct rt_ack *a, uint32_t now_ms)
+WS_ISR_FN enum rt_ack_res rt_ack_in(struct rt *r, const struct rt_ack *a, uint32_t now_ms)
 {
 	bool dup, wupd = false;
 	enum rt_ack_res res = RT_ACK_NONE;

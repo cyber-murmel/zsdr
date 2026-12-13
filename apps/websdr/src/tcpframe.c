@@ -2,6 +2,7 @@
 #include <string.h>
 
 #include "tcpframe.h"
+#include "ws_isr.h"
 
 static void put16(uint8_t *p, uint16_t v)
 {
@@ -20,11 +21,32 @@ static uint32_t get32(const uint8_t *p)
 	return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3];
 }
 
-uint64_t cs_sum(const void *buf, size_t n)
+typedef uint16_t __attribute__((may_alias)) word_t;
+
+WS_ISR_FN uint64_t cs_sum(const void *buf, size_t n)
 {
 	const uint8_t *p = buf;
 	uint64_t s = 0;
 
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+	/* 2 aligned: native 16 bit loads (the ones' complement sum does not depend on the byte order of the words, only
+	 * the result is swapped); the 32 bit accumulator holds the 65536 words of 128 KB */
+	if (((uintptr_t)p & 1U) == 0U && n <= 131072U) {
+		const word_t *w = (const word_t *)(const void *)p;
+		uint32_t a = 0;
+
+		for (size_t k = n / 2U; k != 0U; k--) {
+			a += *w++;
+		}
+		a = (a & 0xffffU) + (a >> 16);
+		a = (a & 0xffffU) + (a >> 16);
+		s = (uint16_t)((a << 8) | (a >> 8));
+		if ((n & 1U) != 0U) {
+			s += (uint32_t)p[n - 1U] << 8;
+		}
+		return s;
+	}
+#endif
 	for (; n >= 2U; n -= 2U, p += 2) {
 		s += ((uint32_t)p[0] << 8) | p[1];
 	}
@@ -34,7 +56,7 @@ uint64_t cs_sum(const void *buf, size_t n)
 	return s;
 }
 
-uint16_t cs_fold(uint64_t sum)
+WS_ISR_FN uint16_t cs_fold(uint64_t sum)
 {
 	while ((sum >> 16) != 0U) {
 		sum = (sum & 0xffffU) + (sum >> 16);
@@ -42,7 +64,7 @@ uint16_t cs_fold(uint64_t sum)
 	return (uint16_t)sum;
 }
 
-uint16_t cs_finish(uint64_t sum)
+WS_ISR_FN uint16_t cs_finish(uint64_t sum)
 {
 	return (uint16_t)~cs_fold(sum);
 }
@@ -67,14 +89,14 @@ uint64_t cs_sum_replace32(uint64_t sum, uint32_t old, uint32_t now)
 	return (uint16_t)~cs_update32((uint16_t)~cs_fold(sum), old, now);
 }
 
-static uint64_t pseudo_sum(const uint8_t *src, const uint8_t *dst, bool v6)
+WS_ISR_FN static uint64_t pseudo_sum(const uint8_t *src, const uint8_t *dst, bool v6)
 {
 	const size_t n = v6 ? 16U : 4U;
 
 	return cs_sum(src, n) + cs_sum(dst, n) + 6U; /* the protocol; the length is added per segment */
 }
 
-uint16_t tf_tcp_checksum(const uint8_t *src_ip, const uint8_t *dst_ip, bool v6, const uint8_t *tcp, size_t len)
+WS_ISR_FN uint16_t tf_tcp_checksum(const uint8_t *src_ip, const uint8_t *dst_ip, bool v6, const uint8_t *tcp, size_t len)
 {
 	uint64_t s = pseudo_sum(src_ip, dst_ip, v6) + len + cs_sum(tcp, len);
 
