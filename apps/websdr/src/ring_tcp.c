@@ -282,15 +282,15 @@ bool rs_spill_pick(struct rs_pool *pool, const struct rt *window, struct rs_spil
 void rs_spill_commit(struct rs_pool *pool, const struct rs_spill *job)
 {
 	struct rs_slot *from = &pool->s[job->from];
-	struct rs_slot *to = &pool->s[job->to];
+	struct rs_slot *target = &pool->s[job->to];
 
-	to->len = from->len;
-	to->sum = from->sum;
-	to->gen = from->gen;
-	to->prod_seq = from->prod_seq;
-	to->tx_pending = 0;
-	to->state = RS_SENT;
-	/* the sender now names `to`: `from` is done for as soon as the last frame that reads it completes (the hold of
+	target->len = from->len;
+	target->sum = from->sum;
+	target->gen = from->gen;
+	target->prod_seq = from->prod_seq;
+	target->tx_pending = 0;
+	target->state = RS_SENT;
+	/* the sender now names `target`: `from` is done for as soon as the last frame that reads it completes (the hold of
 	 * rs_spill_pick() and a retransmission queued meanwhile), the state of an acknowledged slot says just that */
 	from->state = RS_ACKED;
 	pool->spilled++;
@@ -474,13 +474,13 @@ WS_ISR_FN static ALWAYS_INLINE void release_acked_segments(struct rt *sender, ui
 	}
 }
 
-bool rt_retarget(struct rt *sender, uint16_t from, uint16_t to)
+bool rt_retarget(struct rt *sender, uint16_t from, uint16_t target)
 {
 	for (unsigned int i = 0; i < sender->cnt; i++) {
 		struct rt_seg *seg = seg_at(sender, i);
 
 		if (seg->slot == from) {
-			seg->slot = to;
+			seg->slot = target;
 			return true;
 		}
 	}

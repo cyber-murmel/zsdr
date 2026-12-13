@@ -122,11 +122,11 @@ void rs_ready(struct rs_pool *pool, uint16_t id, uint16_t len, uint64_t sum, uin
 void rs_ready_node(struct rs_pool *pool, uint16_t id, uint16_t len, uint64_t sum, uint32_t gen, uint32_t prod_seq,
 		   bool more);
 
-/** The first byte of the WebSocket frame header of segment `k` of a node of `n` segments, sent as one message
+/** The first byte of the WebSocket frame header of segment `k` of a node of `node_segs` segments, sent as one message
  * fragmented by RFC 6455: binary (FIN=0), continuations (FIN=0), the last continuation (FIN=1). */
-static inline uint8_t rs_ws_byte0(unsigned int k, unsigned int n)
+static inline uint8_t rs_ws_byte0(unsigned int k, unsigned int node_segs)
 {
-	return (uint8_t)((k == 0U ? 0x02U : 0x00U) | (k + 1U == n ? 0x80U : 0x00U));
+	return (uint8_t)((k == 0U ? 0x02U : 0x00U) | (k + 1U == node_segs ? 0x80U : 0x00U));
 }
 
 /** A control slot, or -1. */
@@ -299,9 +299,9 @@ void rt_poll(struct rt *sender, uint32_t now_ms, struct rt_tx *out);
 /** Milliseconds until rt_poll() has something to do for a timer (0: now, UINT32_MAX: nothing armed). */
 uint32_t rt_wait_ms(const struct rt *sender, uint32_t now_ms);
 
-/** The window segment that sits in slot `from` goes on in slot `to` (a spilled copy): true when it is in flight and was
- * changed. Not in the window (acknowledged already): false, nothing changes. */
-bool rt_retarget(struct rt *sender, uint16_t from, uint16_t to);
+/** The window segment that sits in slot `from` goes on in slot `target` (a spilled copy): true when it is in flight and
+ * was changed. Not in the window (acknowledged already): false, nothing changes. */
+bool rt_retarget(struct rt *sender, uint16_t from, uint16_t target);
 
 /** Gives the slots of the acknowledged segments back to the pool. rt_ack_in() only counts them (it runs in the
  * interrupt, and the pool lives in PSRAM); rt_poll() and rt_flush() call this first. */
