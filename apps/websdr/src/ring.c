@@ -174,19 +174,6 @@ static inline uint8_t *seg_of(uint16_t id)
 	return &slot_buf[id - NCELL][TCP_OFF];
 }
 
-/* rs_pop() under the lock, before the segment's first transmission: byte 0 of its WebSocket header (binary or
- * continuation, FIN) is only known now. A PSRAM slot is written back; build_frame() trusts that (b2_flushed). */
-static void ws_patch_byte0(void *arg, uint16_t id, uint8_t byte0)
-{
-	uint8_t *seg = seg_of(id);
-
-	ARG_UNUSED(arg);
-	seg[0] = byte0;
-	if (!IS_ENABLED(CONFIG_WEBSDR_STAGING)) {
-		sys_cache_data_flush_range(seg, 1U);
-	}
-}
-
 /* ---- the peers' MACs, learned from the frames the MAC receives ---- */
 
 struct peer {
@@ -761,9 +748,7 @@ static ALWAYS_INLINE uint32_t close_round(unsigned int frame_count, bool *idle)
 	}
 	/* the slots of the ACKs that came since the last rt_poll(): back to the pool also when no frame could be built */
 	rt_reap(&rt);
-	/* an open message is not idle: a drain must not hand back a connection in the middle of a fragmented message */
-	*idle = rt.cnt == 0U && rt.done == 0U && pool.ctl_n == 0U && !pool.node_open && frame_count == 0U &&
-		atomic_get(&outstanding) == 0;
+	*idle = rt.cnt == 0U && rt.done == 0U && pool.ctl_n == 0U && frame_count == 0U && atomic_get(&outstanding) == 0;
 	clk_cyc = k_cycle_get_32();
 	clk_ms = k_uptime_get_32();
 	wait_ms = rt_wait_ms(&rt, clk_ms);
@@ -868,8 +853,6 @@ static int find_attachable_connection(int ws_sock)
 static void reset_attach_state(void)
 {
 	rs_init_spill(&pool, slot_meta, NPOOL, NSPILL, NCTL);
-	pool.msg_max = CONFIG_WEBSDR_WS_MSG_SEGMENTS;
-	pool.ws_patch = ws_patch_byte0;
 	rs_set_gen(&pool, radio_gen());
 	hdr_n = 0U;
 	for (unsigned int i = 0; i < NHDR; i++) {
@@ -1182,8 +1165,8 @@ void ring_node(const uint8_t *payload, uint64_t index, bool (*valid)(void *arg),
 	save = pack;
 	for (k = 0; k < PER_NODE; k++) {
 		uint8_t *seg = seg_of(id[k]);
-		/* each segment is a WebSocket frame with its own 0x7e + length header; rs_pop() rewrites byte 0 (ws_patch) */
-		const uint8_t wsh[4] = {RS_WS_PLACEHOLDER, 0x7eU, PKT_BYTES >> 8, PKT_BYTES & 0xffU};
+		/* a node is one WebSocket message of PER_NODE fragments, each with its own 0x7e + length header */
+		const uint8_t wsh[4] = {rs_ws_byte0(k, PER_NODE), 0x7eU, PKT_BYTES >> 8, PKT_BYTES & 0xffU};
 		size_t len = sizeof(wsh);
 		uint64_t psum = 0U;
 
@@ -1218,7 +1201,7 @@ void ring_node(const uint8_t *payload, uint64_t index, bool (*valid)(void *arg),
 	}
 	key = k_spin_lock(&lock);
 	for (k = 0; k < PER_NODE; k++) {
-		rs_ready(&pool, id[k], SEG_BYTES, sum[k], cur_gen, ++prod_seq);
+		rs_ready_node(&pool, id[k], SEG_BYTES, sum[k], cur_gen, ++prod_seq, k + 1U < PER_NODE);
 	}
 	k_spin_unlock(&lock, key);
 	k_sem_give(&wake);

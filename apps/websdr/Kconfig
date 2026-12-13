@@ -49,16 +49,6 @@ config WEBSDR_SPILL_SLOTS
 	help
 	  The sender keeps at most RT_MAX_INFLIGHT (64) segments in flight, so more than that is unused.
 
-config WEBSDR_WS_MSG_SEGMENTS
-	int "WebSocket segments per message"
-	default 12
-	range 1 64
-	depends on WEBSDR_RING
-	help
-	  The ring sends a WebSocket message of up to this many TCP segments (one VRT packet each): a message
-	  ends at the cap, or when no further segment is queued. The browser's cost is per message, so larger
-	  messages carry more bytes per second. 12 is four nodes, about 16.6 KB; 1 makes every segment a message.
-
 config WEBSDR_RING_ISR_ACK
 	bool "Claim the peer's pure ACKs in the MAC interrupt"
 	default y

@@ -356,199 +356,96 @@ ZTEST(websdr_ring, test_pool_generation_filter)
 	rs_pop(&pool);
 }
 
-/* ---- WebSocket messages over several segments ---- */
-
-static uint8_t ws0[NSLOT]; /* byte 0 of each slot's WebSocket header, as the glue's cell holds it */
-static unsigned int ws_patches;
-
-static void ws_patch_rec(void *arg, uint16_t id, uint8_t byte0)
-{
-	ARG_UNUSED(arg);
-	ws0[id] = byte0;
-	ws_patches++;
-}
-
-/* the sum a producer makes: the header's first word (byte 0 high) plus a payload part that is the slot id */
-static uint64_t ws_sum(uint16_t id)
-{
-	return ((uint64_t)ws0[id] << 8) + id;
-}
-
-static void msg_reset(unsigned int cap)
-{
-	pool_reset();
-	pool.msg_max = (uint8_t)cap;
-	pool.ws_patch = ws_patch_rec;
-	ws_patches = 0U;
-}
-
-/* `n` data slots of generation `gen`, byte 0 the placeholder like ring_node() writes it; returns the first id */
-static int msg_produce(unsigned int n, uint32_t gen)
+/* a node of three segments, `more` on all but the last; returns the first slot id */
+static int produce_node(uint32_t gen)
 {
 	int first = -1;
 
-	for (unsigned int k = 0; k < n; k++) {
+	for (unsigned int k = 0; k < 3U; k++) {
 		const int id = rs_take(&pool);
 
 		zassert_true(id >= 0);
 		first = first < 0 ? id : first;
-		ws0[id] = RS_WS_PLACEHOLDER;
-		rs_ready(&pool, (uint16_t)id, SEGLEN, ws_sum((uint16_t)id), gen, pseq++);
+		rs_ready_node(&pool, (uint16_t)id, SEGLEN, 0, gen, pseq++, k + 1U < 3U);
 	}
 	return first;
 }
 
-/* pops the head, checks that its sum matches the byte now in its header, returns the id */
-static int msg_pop(void)
+ZTEST(websdr_ring, test_node_ws_header_byte_per_segment)
+{
+	zassert_equal(rs_ws_byte0(0, 3), 0x02, "binary, FIN=0");
+	zassert_equal(rs_ws_byte0(1, 3), 0x00, "continuation, FIN=0");
+	zassert_equal(rs_ws_byte0(2, 3), 0x80, "continuation, FIN=1");
+	zassert_equal(rs_ws_byte0(0, 1), 0x82, "a single segment is a whole binary message");
+	zassert_equal(rs_ws_byte0(0, 2), 0x02);
+	zassert_equal(rs_ws_byte0(1, 2), 0x80);
+}
+
+ZTEST(websdr_ring, test_node_control_waits_for_the_last_segment)
 {
 	struct rs_item it;
+	int c0;
+	int first;
+
+	pool_reset();
+	first = produce_node(1);
 
 	zassert_true(rs_peek(&pool, &it));
-	rs_pop(&pool);
-	zassert_equal(slots[it.slot].sum, ws_sum(it.slot), "the sum follows the patched byte");
-	return it.slot;
-}
-
-ZTEST(websdr_ring, test_msg_spans_segments_up_to_the_cap)
-{
-	const uint8_t want[6] = {0x02, 0x00, 0x00, 0x80, 0x02, 0x80};
-	const int first = (msg_reset(4), msg_produce(6, 1));
-
-	for (unsigned int k = 0; k < 6U; k++) {
-		zassert_equal(msg_pop(), first + (int)k);
-		zassert_equal(ws0[first + k], want[k], "segment %u", k);
-		zassert_equal(pool.node_open, want[k] < 0x80U, "open after segment %u", k);
-	}
-}
-
-ZTEST(websdr_ring, test_msg_closes_when_the_fifo_runs_empty)
-{
-	int a;
-	int b;
-
-	msg_reset(12);
-	a = msg_produce(2, 1);
-	msg_pop();
-	msg_pop();
-	zassert_equal(ws0[a], 0x02);
-	zassert_equal(ws0[a + 1], 0x80, "no segment queued after it: FIN");
-	zassert_false(pool.node_open);
-	b = msg_produce(1, 1);
-	msg_pop();
-	zassert_equal(ws0[b], 0x82, "a lone segment is a whole message, no patch needed");
-	zassert_equal(ws_patches, 2U);
-}
-
-ZTEST(websdr_ring, test_msg_open_keeps_its_next_segment_from_the_drop_of_the_oldest)
-{
-	msg_reset(64);
-	msg_produce(pool.free_n[RS_DATA], 1);
-	while (pool.rd_n > 1U) {
-		msg_pop();
-	}
-	zassert_true(pool.node_open, "the last pop saw a next segment");
-	zassert_equal(rs_take(&pool), -1, "dropping the only queued segment would leave the message open for good");
-	zassert_equal(pool.rd_n, 1U);
-	msg_pop();
-	zassert_false(pool.node_open);
-}
-
-ZTEST(websdr_ring, test_msg_cap_one_is_a_message_per_segment)
-{
-	msg_reset(1);
-	msg_produce(5, 1);
-	for (unsigned int k = 0; k < 5U; k++) {
-		const int id = msg_pop();
-
-		zassert_equal(ws0[id], 0x82);
-		zassert_false(pool.node_open);
-	}
-	zassert_equal(ws_patches, 0U);
-}
-
-ZTEST(websdr_ring, test_msg_control_waits_until_the_message_closes)
-{
-	struct rs_item it;
-	int first;
-	int c0;
-
-	msg_reset(3);
-	first = msg_produce(3, 1);
-	msg_pop(); /* the message is open */
+	zassert_equal(it.slot, first);
+	rs_pop(&pool); /* segment 0 is out: the node is open */
 	c0 = rs_ctl_take(&pool);
 	zassert_true(c0 >= 0);
 	rs_ctl_ready(&pool, (uint16_t)c0, 100, 0);
-	zassert_equal(msg_pop(), first + 1, "the control frame must not split the message");
-	zassert_equal(msg_pop(), first + 2);
-	zassert_equal(ws0[first + 2], 0x80);
 	zassert_true(rs_peek(&pool, &it));
-	zassert_equal(it.slot, c0, "control goes out after the message");
+	zassert_equal(it.slot, first + 1, "the control frame must not split the message");
+	rs_pop(&pool);
+	zassert_true(rs_peek(&pool, &it));
+	zassert_equal(it.slot, first + 2);
+	rs_pop(&pool); /* the last segment: the node is closed */
+	zassert_true(rs_peek(&pool, &it));
+	zassert_equal(it.slot, c0, "control goes out after the node");
 	rs_pop(&pool);
 	zassert_false(rs_peek(&pool, &it));
 }
 
-ZTEST(websdr_ring, test_msg_next_slot_of_another_generation_ends_it)
-{
-	int a;
-
-	msg_reset(12);
-	a = msg_produce(1, 1);
-	msg_produce(1, 2); /* the producer already works for a newer run: the pool will drop this one */
-	msg_pop();
-	zassert_equal(ws0[a], 0x82, "the stale-to-be neighbour is not part of the message");
-	zassert_false(pool.node_open);
-}
-
-ZTEST(websdr_ring, test_msg_gen_change_mid_message_ends_it_before_the_stale_slot)
+ZTEST(websdr_ring, test_node_gen_change_mid_node_sends_the_rest)
 {
 	struct rs_item it;
 	int first;
 
-	msg_reset(3);
-	first = msg_produce(3, 1);
-	msg_pop();
-	rs_set_gen(&pool, 2); /* a setting changed while the message is half out */
-	zassert_equal(msg_pop(), first + 1, "the open message is served though its slot is stale");
-	zassert_equal(ws0[first + 1], 0x80, "the next slot is stale: FIN");
-	zassert_false(pool.node_open);
+	pool_reset();
+	first = produce_node(1);
+
+	zassert_true(rs_peek(&pool, &it));
+	rs_pop(&pool);
+	rs_set_gen(&pool, 2); /* a setting changed while the node is half out */
+	for (unsigned int k = 1; k < 3U; k++) {
+		zassert_true(rs_peek(&pool, &it));
+		zassert_equal(it.slot, first + (int)k, "the open node is finished");
+		rs_pop(&pool);
+	}
+	zassert_equal(pool.stale, 0U);
 	zassert_false(rs_peek(&pool, &it));
-	zassert_equal(pool.stale, 1U, "the stale slot behind the message is dropped");
 }
 
-ZTEST(websdr_ring, test_msg_stale_segment_ends_its_message_before_new_data)
-{
-	int old;
-	int fresh;
-
-	msg_reset(12);
-	old = msg_produce(2, 1);
-	fresh = msg_produce(2, 2);
-	msg_pop();
-	rs_set_gen(&pool, 2); /* the producer runs ahead: slots of the new settings already sit behind the open message */
-	zassert_equal(msg_pop(), old + 1);
-	zassert_equal(ws0[old + 1], 0x80, "the stale segment closes the message although new data follows");
-	zassert_false(pool.node_open, "the ack and context of the new settings may go first");
-	zassert_equal(msg_pop(), fresh);
-	zassert_equal(ws0[fresh], 0x02, "new settings start a new message");
-}
-
-ZTEST(websdr_ring, test_msg_stale_slots_before_a_message_are_dropped)
+ZTEST(websdr_ring, test_node_gen_change_before_node_drops_it_whole)
 {
 	struct rs_item it;
 	int next;
 
-	msg_reset(12);
-	msg_produce(3, 1);
+	pool_reset();
+
+	produce_node(1);
 	rs_set_gen(&pool, 2);
-	next = msg_produce(2, 2);
+	next = produce_node(2);
 	zassert_true(rs_peek(&pool, &it));
-	zassert_equal(it.slot, next);
+	zassert_equal(it.slot, next, "the stale node is gone as a whole");
 	zassert_equal(pool.stale, 3U);
-	msg_pop();
+	zassert_false(pool.node_open);
+	rs_pop(&pool);
 	zassert_true(pool.node_open);
 	rs_drop_unsent(&pool);
-	zassert_false(pool.node_open, "a dropped message does not block control");
-	zassert_equal(pool.msg_segs, 0U);
+	zassert_false(pool.node_open, "a dropped node does not block control");
 }
 
 ZTEST(websdr_ring, test_pool_control_first_and_reserved)

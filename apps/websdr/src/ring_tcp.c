@@ -43,7 +43,6 @@ void rs_init_spill(struct rs_pool *pool, struct rs_slot *slots, uint16_t slot_co
 {
 	assert(slot_count <= RS_MAX_SLOTS && nspill <= RS_MAX_SPILL && nctl + nspill <= slot_count);
 	memset(pool, 0, sizeof(*pool));
-	pool->msg_max = 1U;
 	pool->s = slots;
 	pool->n = slot_count;
 	pool->nctl = nctl;
@@ -70,8 +69,7 @@ int rs_take(struct rs_pool *pool)
 
 	if (pool->free_n[RS_DATA] != 0U) {
 		id = pool->free_[RS_DATA][--pool->free_n[RS_DATA]];
-	} else if (pool->rd_n > (pool->node_open ? 1U : 0U)) {
-		/* an open message keeps its next segment: without it the message could not be closed */
+	} else if (pool->rd_n != 0U) {
 		id = pool->rd[pool->rd_head];
 		pool->rd_head = (uint16_t)((pool->rd_head + 1U) % RS_MAX_SLOTS);
 		pool->rd_n--;
@@ -85,8 +83,15 @@ int rs_take(struct rs_pool *pool)
 
 void rs_ready(struct rs_pool *pool, uint16_t id, uint16_t len, uint64_t sum, uint32_t gen, uint32_t prod_seq)
 {
+	rs_ready_node(pool, id, len, sum, gen, prod_seq, false);
+}
+
+void rs_ready_node(struct rs_pool *pool, uint16_t id, uint16_t len, uint64_t sum, uint32_t gen, uint32_t prod_seq,
+		   bool more)
+{
 	struct rs_slot *slot = &pool->s[id];
 
+	slot->more = more;
 	slot->len = len;
 	slot->sum = sum;
 	slot->gen = gen;
@@ -159,33 +164,6 @@ bool rs_peek(struct rs_pool *pool, struct rs_item *item)
 	return false;
 }
 
-/* The data slot at the head goes out as the next segment of a message: the first byte of its WebSocket header says
- * binary or continuation and whether the message ends here. It ends unless the next ready slot is of the current
- * generation (it would go out next, so the message cannot dangle) and the message has room for it. */
-static void ws_decide(struct rs_pool *pool, uint16_t id)
-{
-	struct rs_slot *slot = &pool->s[id];
-	const bool first = !pool->node_open;
-	bool fin = true;
-	uint8_t byte0;
-
-	if (pool->rd_n >= 2U) {
-		const uint16_t next = pool->rd[(pool->rd_head + 1U) % RS_MAX_SLOTS];
-
-		/* a stale segment ends its message: data of new settings must not ride along ahead of their ack */
-		fin = slot->gen != pool->gen || pool->s[next].gen != pool->gen ||
-		      (unsigned int)pool->msg_segs + 1U >= pool->msg_max;
-	}
-	byte0 = (uint8_t)((first ? 0x02U : 0x00U) | (fin ? 0x80U : 0x00U));
-	pool->node_open = !fin;
-	pool->msg_segs = fin ? 0U : (uint8_t)(pool->msg_segs + 1U);
-	if (pool->ws_patch != NULL && byte0 != RS_WS_PLACEHOLDER) {
-		/* the sum holds the placeholder's word (byte 0 is the high byte); it was added, so no underflow */
-		slot->sum = slot->sum - ((uint64_t)RS_WS_PLACEHOLDER << 8) + ((uint64_t)byte0 << 8);
-		pool->ws_patch(pool->ws_patch_arg, id, byte0);
-	}
-}
-
 void rs_pop(struct rs_pool *pool)
 {
 	uint16_t id;
@@ -204,7 +182,7 @@ void rs_pop(struct rs_pool *pool)
 		}
 		pool->have_prod = true;
 		pool->last_prod = slot->prod_seq;
-		ws_decide(pool, id);
+		pool->node_open = slot->more;
 		pool->rd_head = (uint16_t)((pool->rd_head + 1U) % RS_MAX_SLOTS);
 		pool->rd_n--;
 	} else {
@@ -247,7 +225,6 @@ void rs_tx_done(struct rs_pool *pool, uint16_t id)
 void rs_drop_unsent(struct rs_pool *pool)
 {
 	pool->node_open = false;
-	pool->msg_segs = 0U;
 	while (pool->ctl_n != 0U) {
 		rs_free(pool, pool->ctl[pool->ctl_head]);
 		pool->ctl_head = (uint16_t)((pool->ctl_head + 1U) % RS_MAX_SLOTS);
