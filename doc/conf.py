@@ -15,7 +15,7 @@ project = "zsdr"
 author = "The zsdr contributors"
 copyright = author
 
-extensions = ["myst_parser", "sphinx.ext.intersphinx", "sphinx_design", "sphinxcontrib.mermaid"]
+extensions = ["sphinx_immaterial", "myst_parser", "sphinx.ext.intersphinx", "sphinx_design"]
 
 # ::: fences for directives such as tab-set: GitHub shows their Markdown content
 # (images, text) where it would show a ``` fence as code.
@@ -25,7 +25,17 @@ source_suffix = {".rst": "restructuredtext", ".md": "markdown"}
 # pages of their own (include-read below rewrites their links). html_extra_path is separate.
 exclude_patterns = ["_build*", "_doxygen", "Thumbs.db", ".DS_Store", "_*/**", "**/_*/**"]
 
-html_theme = "furo"
+html_theme = "sphinx_immaterial"
+# Material look with a light/dark toggle (the browser's preference first).
+html_theme_options = {
+    "palette": [
+        {"media": "(prefers-color-scheme: light)", "scheme": "default", "primary": "indigo", "accent": "indigo",
+         "toggle": {"icon": "material/weather-night", "name": "Switch to dark mode"}},
+        {"media": "(prefers-color-scheme: dark)", "scheme": "slate", "primary": "indigo", "accent": "indigo",
+         "toggle": {"icon": "material/weather-sunny", "name": "Switch to light mode"}},
+    ],
+    "features": ["navigation.sections", "navigation.top", "toc.follow"],
+}
 
 # The web flasher (doc/_extra/flasher), copied as it is to flasher/ in the site.
 html_extra_path = ["_extra"]
@@ -36,13 +46,14 @@ intersphinx_mapping = {"zephyr": ("https://docs.zephyrproject.org/latest/", None
 myst_heading_anchors = 4
 
 # ```mermaid fences (the guides' diagrams, the register pages' packet diagrams) render as
-# diagrams here, as they do on GitHub. Packet diagrams need mermaid 11.
+# diagrams here, as they do on GitHub: through the theme's md-mermaid directive (registered as
+# "mermaid" in setup() below), which brings its own mermaid (version 11, with packet diagrams).
 myst_fence_as_directive = ["mermaid"]
-mermaid_version = "11.4.1"
 
 DOC = Path(__file__).resolve().parent
 REPO = DOC.parent
 sys.path.insert(0, str(DOC))
+from sphinx_immaterial.mermaid_diagrams import MermaidDirective  # noqa: E402
 import nav  # noqa: E402  (doc/nav.py: the Previous/Up/Next links)
 sys.path.insert(0, str(DOC / "logo"))
 import logo  # noqa: E402  (doc/logo/logo.py: the logo's formats from doc/logo/logo.svg)
@@ -212,6 +223,7 @@ def copy_doxygen(app, exception):
 
 
 def setup(app):
+    app.add_directive("mermaid", MermaidDirective)
     app.connect("source-read", rewrite_source)
     app.connect("include-read", rewrite_include)
     app.connect("build-finished", copy_doxygen)

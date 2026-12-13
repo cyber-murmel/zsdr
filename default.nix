@@ -91,16 +91,31 @@ let
     ];
   };
 
+  # The Material theme of the Sphinx docs (doc/conf.py); not in nixpkgs, taken from its wheel on PyPI.
+  sphinx-immaterial = ps: ps.buildPythonPackage rec {
+    pname = "sphinx-immaterial";
+    version = "0.13.12";
+    format = "wheel";
+    src = ps.fetchPypi {
+      pname = "sphinx_immaterial";
+      inherit version format;
+      dist = "py3";
+      python = "py3";
+      sha256 = "9f72067941222b06b67ccef8ac3eadc8b54d5339d7329f790de40d572c11cbcd";
+    };
+    dependencies = with ps; [ sphinx markupsafe pydantic pydantic-extra-types typing-extensions appdirs requests ];
+    doCheck = false;
+  };
+
   python = zephyr-nix.pythonEnv.override {
     extraPackages = ps: with ps; [
       # The MCH2022 badge's FPGA gateware (gateware/).
       amaranth
       jsonschema
-      # Markdown pages in the Sphinx docs (doc/), their tabs and mermaid diagrams.
+      # Markdown pages in the Sphinx docs (doc/), their tabs.
       myst-parser
       sphinx-design
-      sphinxcontrib-mermaid
-      furo
+      (sphinx-immaterial ps)
       # nanopb's generator (Zephyr's esp-hosted-mcu driver, apps/c6_bootstrap).
       protobuf
       # The MCH2022 badge's console bridge for twister (tests/integration/zsdr_fpga/mch2022_pty.py).
