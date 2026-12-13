@@ -37,7 +37,7 @@ config ZSDR_FLRC_PIE
 	help
 	  The 2 samples per symbol receiver's matched filter sum (real taps) runs as lib/sdrdsp's
 	  sdr_pie_rs, bit for bit the scalar sum, with interrupts off for the few cycles of a call. It
-	also enables the Viterbi trellis kernel of the coding rates 1/2 and 3/4 (flrc_fec_pie.S).
+	  also enables the Viterbi trellis kernel of the coding rates 1/2 and 3/4 (flrc_fec_pie.S).
 
 config ZSDR_FLRC_PROF
 	bool "Soft FLRC: per-stage cycle profile"
