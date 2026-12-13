@@ -9,15 +9,11 @@ Zephyr Software Defined Radios
    :width: 240
    :align: center
 
-It runs on the Wi-Fi radio of the ESP32-S3, ESP32-C6, ESP32-C5, ESP32-S31 and
-the ESP32. It captures I/Q from the receiver, and loops I/Q out through the
-transmit DAC on all but the ESP32 (receive only).
+ZSDR aims to provide a common code base for developing multi-platform
+`software-defined radio <https://en.wikipedia.org/wiki/Software-defined_radio>`__ libraries and apps based on the
+`Zephyr RTOS <https://www.zephyrproject.org/learn-about/>`__, as well as supporting tools.
 
 .. term-ok
-
-Ported from `ESPARGOS esp-sdr <https://github.com/ESPARGOS/esp-sdr>`__ and extended. It is a
-west manifest repository and a Zephyr module, laid out like
-`example-application <https://github.com/zephyrproject-rtos/example-application>`__.
 
 Prior work
 **********
@@ -25,6 +21,76 @@ Prior work
 `ESPARGOS esp-sdr <https://github.com/ESPARGOS/esp-sdr>`__ and
 `h0m3us3r's eSpDR <https://github.com/h0m3us3r/eSpDR>`__ are the foundational prior work: they made
 the original discoveries and developments this project builds on.
+
+Goals
+*****
+
+While this project is driven by interest and passion, it still strives to achieve certain **goals** while avoiding **anti-goals**.
+
+Interoperability
+================
+
+There already are many established tools and protocols in the SDR community, which ZSDR shall slot into or make use of.
+
+Some examples are:
+
+- Protocols
+
+  - `VITA 49.2 Radio Transport <https://www.vita.com/page-1855484>`__
+
+    - basis for `Digital Intermediate Frequency Interoperability <https://www.vita.com/page-1855484>`__
+
+- Libraries
+
+  - `SoapySDR <https://wiki.gnuradio.org/index.php/Soapy>`__
+  - `osmosdr <https://osmocom.org/projects/gr-osmosdr/wiki/GrOsmoSDR>`__
+
+- Software
+
+  - `GNU Radio <https://www.gnuradio.org/>`__
+
+    - `GNU Radio World <https://gnuradioworld.com>`__
+
+Reusability
+===========
+
+Zephyr already provides reusable libraries and a build system to target a vast array of platforms.
+This project shall adhere to that structure, with platform agnostic code in the apps and library interfaces.
+The library implementation optimizes for the targeted platform, to achieve the required performance.
+
+The tools developed for this project also aim to be reusable by others. The `web flasher <https://zsdr.computer-in.love/flasher/>`__
+for example can also flash the images of other GitHub repositories that adhere to the
+`release format <https://zsdr.computer-in.love/apps/flasher.html#release-format>`__.
+
+Accessibility
+=============
+
+This project aims to provide a low barrier of entry for getting into the hobby or profession of software-defined radios.
+One might already own a board suitable for running some of the ZSDR apps, or obtain one relatively cheaply, with little to no
+extra hardware required.
+
+Developing apps is made easier through `MicroPython <https://zsdr.computer-in.love/apps/micropython.html>`__
+and `llext <https://docs.zephyrproject.org/latest/services/llext>`__ in the `multiapp <https://zsdr.computer-in.love/apps/multiapp.html>`__,
+which allow deploying code to a board without having to reflash it.
+
+The MicroPython implementation also provides a glue layer, that maps Qt to LVGL, which allows `running GNU Radio Companion flow graphs
+directly on the board <https://zsdr.computer-in.love/apps/micropython/grc-blocks.html>`__.
+
+Reproducibility
+===============
+
+The images and tools are packaged with the `Nix <https://nixos.org/>`__ build system through `west2nix <https://github.com/adisbladis/west2nix>`__.
+This pins the sources to their hashes and provides reproducible builds. The Nix build also runs as a GitHub action and provides the images as release artifacts.
+
+Anti-Goals
+==========
+
+- reinventing the wheel
+- code that is unmaintainable (for humans)
+- a closed-off ecosystem
+- abandonware
+- "works on my machine"
+- exotic hardware
 
 Safety
 ******
@@ -186,102 +252,8 @@ the headers.
 Repository layout
 *****************
 
-============  ====================================================================
-Path          What
-============  ====================================================================
-``lib/``      The libraries (below)
-``include/``  Their API headers (below)
-``apps/``     The apps (below)
-``tests/``    The test tiers (below)
-``boards/``   Boards defined in this repository (below)
-``doc/``      Guides, register pages, the Doxygen and Sphinx build (`Documentation`_)
-``scripts/``  ``west dfu`` (``west_commands/``), test runners
-``zephyr/``   ``module.yml`` and the ``librftest.a`` blobs
-``west.yml``  The workspace pins (`Dependencies <doc/overview-dependencies.md>`__)
-============  ====================================================================
-
-Libraries
-=========
-
-- ``zsdr`` (``CONFIG_ZSDR``): raw I/Q receive and transmit. `The radio <doc/radio/index.md>`__,
-  `Samples in and out <doc/samples/index.md>`__.
-- ``ieee802154`` (``CONFIG_ZSDR_IEEE802154``): software O-QPSK PHY and Zephyr radio driver.
-  `IEEE 802.15.4 <doc/modem/ieee802154.md>`__.
-- ``zigbee`` (``CONFIG_ZIGBEE_ZNP``): Zigbee coordinator stack with MAC, NWK, APS and security behind the
-  Z-Stack ZNP protocol, in portable C. `zstack <apps/zstack/README.rst>`__.
-- ``flrc`` (``CONFIG_ZSDR_FLRC``): soft FLRC and SX1280 GFSK framers. `FLRC <doc/apps/flrc.rst>`__.
-- ``gfsk`` (``CONFIG_ZSDR_GFSK``): software GFSK modem. `GFSK <doc/modem/gfsk.md>`__.
-- ``lora`` (``CONFIG_ZSDR_LORA``): soft LoRa receiver, the PHY core. `LoRa <doc/apps/lora.rst>`__.
-- ``dsp`` (``CONFIG_ZDSP``): generic int16 DSP of the soft radios. `Burst gating <doc/modem/burst-gating.md>`__.
-- ``bluetooth_le``: Bluetooth LE packet code vendored from Ubertooth. `ubertooth <doc/apps/ubertooth.rst>`__.
-- ``boot_select`` (``CONFIG_ZSDR_BOOT_SELECT``): MCUboot starts the image a flash sector asks for. `Multiapp <doc/apps/multiapp.rst>`__.
-- ``app_common``: what the apps share (DFU, watchdog, calibration store). `Apps <doc/apps/index.md>`__.
-
-API headers
-===========
-
-- ``include/zsdr/``: the API. The
-  `API reference <https://zsdr.computer-in.love/doxygen/index.html>`__ lists its
-  headers by group.
-- ``include/zigbee/``: the Zigbee stack's headers.
-
-Apps
-====
-
-Each app is a Zephyr application in ``apps/<name>``; ``lib/app_common`` holds what they share.
-`Apps <doc/apps/index.md>`__ lists them by group with the chips each runs on.
-
-Tests
-=====
-
-``tests/`` holds these tiers:
-
-- ``unit``: runs on the host.
-- ``host``: the Python tools, run with pytest.
-- ``integration``: needs one board.
-- ``regression``: needs two boards.
-
-The smoke tier is each app's ``sample.yaml``.
-`Testing <doc/dev/testing.md>`__ has what each tier covers, `CI <doc/dev/testing-ci.md>`__ what runs on a push.
-
-Boards
-======
-
-Three boards live in ``boards/``; the others are Zephyr boards from the fork in ``modules/zephyr``
-(`Dependencies <doc/overview-dependencies.md>`__). Each chip's radio is described in `The radio <doc/radio/index.md>`__.
-
-.. list-table::
-   :header-rows: 1
-   :widths: 35 35 30
-
-   * - Board
-     - Chip
-     - Defined in
-   * - ``waveshare/esp32c5_zero`` (Waveshare ESP32-C5-Zero)
-     - ESP32-C5
-     - ``boards/``
-   * - ``lilygo/t3_s3_sx1280pa`` (LILYGO T3-S3 SX1280 PA)
-     - ESP32-S3
-     - ``boards/``
-   * - ``badgeteam/mch2022_rp2040`` (the MCH2022 badge's RP2040,
-       `MCH2022 badge (RP2040 coprocessor) <boards/badgeteam/mch2022_rp2040/doc/index.rst>`__)
-     - RP2040
-     - ``boards/``
-   * - ``hackaday/communicator_badge`` (Hackaday Communicator)
-     - ESP32-S3
-     - Zephyr fork
-   * - ``why2025/why2025_badge`` (WHY2025)
-     - ESP32-P4 with an ESP32-C6
-     - Zephyr fork
-   * - ``badgeteam/mch2022`` (the MCH2022 badge's ESP32)
-     - ESP32
-     - Zephyr fork
-   * - ``espressif/esp32s31_function_coreboard``
-     - ESP32-S31
-     - Zephyr fork
-   * - ``viewe/ues31s043h800v480c_u``
-     - ESP32-S31
-     - Zephyr fork
+`Repository layout <doc/dev/repository-layout.md>`__ lists what each directory holds: the libraries,
+their API headers, the apps, the test tiers and the boards.
 
 Versioning
 **********

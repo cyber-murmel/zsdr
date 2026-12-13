@@ -102,6 +102,7 @@ KIND_TABLE = {
     "doc/dev/code-placement.md": "design",
     "doc/dev/dsp-library.md": "design",
     "doc/dev/s31-rx80.md": "design",
+    "doc/dev/repository-layout.md": "lookup",
     "doc/dev/chips.md": "lookup",
     "doc/dev/flash-layout.md": "lookup",
     "doc/dev/transceiver-registers.md": "lookup",

@@ -42,6 +42,7 @@ Do not mix the two: "measured" on a register page is a confidence level, "measur
 
 ### Look-up
 
+- [Repository layout](repository-layout.md): the top-level directories, the libraries, API headers, apps, test tiers and boards.
 - [Chip notes](chips.md): CPU and toolchain costs, reset and boot quirks, board files and the VIEWE display, per chip.
 - [Flash layout](flash-layout.md): flash offsets and partitions per chip, one source per row.
 - [Transceiver registers](transceiver-registers.md): the analog and digital registers, addresses and bench numbers behind the Transceiver guide.
@@ -93,6 +94,7 @@ writing
 code-style
 dsp-library
 code-placement
+repository-layout
 chips
 flash-layout
 transceiver-registers

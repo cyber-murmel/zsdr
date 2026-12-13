@@ -1,7 +1,7 @@
 # Chip notes
 
 <!-- nav-start -->
-Previous: [Code placement](code-placement.md) · Up: [Reference](index.md) · Next: [Flash layout](flash-layout.md)
+Previous: [Repository layout](repository-layout.md) · Up: [Reference](index.md) · Next: [Flash layout](flash-layout.md)
 <!-- nav-end -->
 
 This page lists chip and board behavior that Parts 1 and 2 do not cover: CPU and toolchain costs, reset and boot quirks, board files and displays. Each entry says what happens, how it shows up and how the code deals with it. Read it when a board does something the guides do not explain.
@@ -58,5 +58,5 @@ S31's PIE is described against the P4's.
 - [Building and flashing](../apps/build-and-flash.md): the badges' other quirks.
 
 <!-- nav-start -->
-Previous: [Code placement](code-placement.md) · Up: [Reference](index.md) · Next: [Flash layout](flash-layout.md)
+Previous: [Repository layout](repository-layout.md) · Up: [Reference](index.md) · Next: [Flash layout](flash-layout.md)
 <!-- nav-end -->
