@@ -189,9 +189,10 @@ static int32_t ramp_weight(const struct gfsk_modx *mod, uint32_t i)
  * cos and sin, 2 multiplies for the amplitude, and the symbol clock (2 adds, a compare; a 64-bit
  * division and a bit fetch once per symbol).
  *
- * Placement: not marked with ZSDR_CODE(): that macro stops the build of an app whose place.h has
- * no rule for the category, and the apps that use this modulator are not known yet. Mark it
- * ZSDR_CODE(PACED_CHUNK, gfsk_modx_render) once an app that has such a rule places it (phase 6).
+ * Placement: not marked with ZSDR_CODE(), which stops the build of an app whose place.h has no
+ * rule for its category. It does not need a place: the apps that use it (apps/flrc) render every
+ * frame ahead of the transmission, so it runs from flash and its speed only sets the time to
+ * prepare a frame, not the pacing of the DAC.
  */
 size_t gfsk_modx_render(struct gfsk_modx *mod, struct zsdr_iq16 *out, size_t want)
 {

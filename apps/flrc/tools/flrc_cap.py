@@ -522,6 +522,9 @@ SXRXN_LINE = re.compile(r"^SXRXN\s+n=(\d+)\s+ok=(\d+)\s+crc_bad=(\d+)\s+hdr_err=
 TXPER_COLUMNS = ["mode", "rate_kbps", "bt", "h", "white", "hdr", "len", "sent", "ok", "crc_bad", "missing", "per",
                  "hdr_err", "wrong", "dup", "late", "rssi_dbm", "status"]
 SXRXN_IDLE_MS = 1000  # the SX1280 gives up after this long without a frame
+SXRXN_FIRST_MS = 15000  # ... and before the first one, which waits for the S3's radio and stream to start
+TX_BT_Q8 = {"off": 0, "0.5": 128, "1.0": 256}  # the transmit filter of `sflrc tx show` (bt * 256)
+TX_PRE_BITS = 16
 GFSK_H_Q12 = {"0.5": 2048, "1.0": 4096}  # the modulation index of `sflrc tx show` (h * 4096)
 TX_CRC = {"flrc": 1, "gfsk": 2}
 
@@ -553,7 +556,8 @@ def tx_cfg_line(c, freq_mhz=FREQ_MHZ):
     else:
         head = "sflrc tx cfg gfsk %d %s %s%s" % (c["rate_kbps"], c["h"], c["bt"], " white" if c["white"] else "")
         sync = GFSK_SYNC
-    line = "%s sync=%s hdr=%s crc=%d pre=16 freq=%d" % (head, sync, c["hdr"], TX_CRC[c["mode"]], freq_mhz)
+    line = "%s sync=%s hdr=%s crc=%d pre=%d freq=%d" % (head, sync, c["hdr"], TX_CRC[c["mode"]], TX_PRE_BITS,
+                                                      freq_mhz)
     return line + (" len=%d" % c["len"] if c["hdr"] == "fixed" else "")
 
 
@@ -561,8 +565,13 @@ def tx_readback_matches(show, c):
     """True when the `sflrc tx show` lines are the configuration c (a refused `tx cfg` keeps the old one)."""
     kv = shell.parse_kv(show, "tx:")
     want_h = GFSK_H_Q12.get(c["h"], 0) if c["mode"] == "gfsk" else 0
+    fixed = c["hdr"] == "fixed"
+    sync = int(FLRC_SYNC if c["mode"] == "flrc" else GFSK_SYNC, 16)
     return (kv.get("mode") == c["mode"] and kv.get("rate_hz") == c["rate_kbps"] * 1000 and
-            kv.get("h_q12") == want_h and kv.get("hdr") == (1 if c["hdr"] == "var" else 0) and
+            kv.get("h_q12") == want_h and kv.get("bt_q8") == TX_BT_Q8[c["bt"]] and
+            kv.get("hdr") == (0 if fixed else 1) and (not fixed or kv.get("len") == c["len"]) and
+            kv.get("crc") == TX_CRC[c["mode"]] and kv.get("pre") == TX_PRE_BITS and
+            kv.get("sync") == sync and kv.get("sync_len") == len(FLRC_SYNC) // 2 and
             kv.get("white") == (1 if c["white"] else 0) and kv.get("valid") == 1)
 
 
@@ -571,6 +580,21 @@ def txper_matrix():
     extra = [{"mode": "flrc", "rate_kbps": r, "bt": "off", "h": None, "white": False, "hdr": "var", "len": 64}
              for r in FLRC_RATES]
     return per_matrix() + extra
+
+
+def txper_status(txn, rx):
+    """"ok", or what went wrong with a run, joined by "+": a transmit or receive error, no frame at all, TX
+    underruns (late), the receiver giving up on idle before every sent frame was counted (frames lost)."""
+    problems = []
+    if txn["ret"] != 0 or rx["ret"] != 0:
+        problems.append("tx ret=%d sx ret=%d" % (txn["ret"], rx["ret"]))
+    if rx["ok"] + rx["crc_bad"] + rx["hdr_err"] + rx["wrong"] + rx["dup"] == 0:
+        problems.append("no frames")
+    if txn["late"] != 0:
+        problems.append("late")
+    if rx["timeout"] == 1 and rx["ok"] + rx["crc_bad"] < txn["sent"]:
+        problems.append("timeout")
+    return "+".join(problems) or "ok"
 
 
 def txper_row(c, txn, rx, status="ok"):
@@ -588,12 +612,13 @@ def txper_row(c, txn, rx, status="ok"):
 
 def format_txper_row(r, header=False):
     if header:
-        return "%-4s %6s %4s %4s %5s %5s %4s %5s %5s %7s %6s %7s %s" % (
-            "mode", "kb/s", "bt", "h", "white", "hdr", "len", "sent", "ok", "CRCbad", "PER", "rssi_dBm", "status")
-    return "%-4s %6d %4s %4s %5s %5s %4d %5d %5d %7d %5.1f%% %7s %s" % (
+        return "%-4s %6s %4s %4s %5s %5s %4s %5s %5s %7s %6s %4s %7s %s" % (
+            "mode", "kb/s", "bt", "h", "white", "hdr", "len", "sent", "ok", "CRCbad", "PER", "late", "rssi_dBm",
+            "status")
+    return "%-4s %6d %4s %4s %5s %5s %4d %5d %5d %7d %5.1f%% %4d %7s %s" % (
         r["mode"], r["rate_kbps"], r["bt"], r["h"] if r["h"] is not None else "-",
         r["white"] if r["white"] is not None else "-", r["hdr"], r["len"], r["sent"], r["ok"], r["crc_bad"],
-        100.0 * r["per"], "-" if r["rssi_dbm"] is None else r["rssi_dbm"], r["status"])
+        100.0 * r["per"], r["late"], "-" if r["rssi_dbm"] is None else r["rssi_dbm"], r["status"])
 
 
 def txper_one(tx, sx, a, c, log=print):
@@ -601,25 +626,24 @@ def txper_one(tx, sx, a, c, log=print):
     frames and the SX1280 counts them. Returns the row; a configuration the S3 refuses gets its reason."""
     cfg_out = tx.command(tx_cfg_line(c))
     if not tx_readback_matches(tx.command("sflrc tx show"), c):
-        return txper_row(c, None, None, "tx refused: " + " ".join(cfg_out)[:80])
+        return txper_row(c, None, None, "cfgfail: " + " ".join(cfg_out)[:80])
     tx.verified = True
     out = sx.command(sx_cfg_line(c))
     if any(w in x for x in out for w in ("rror", "bad ", "failed", "refused")):
         raise ToolError("the SX1280 refused the configuration: %r" % out)
     sx.command("sflrc sx show")
-    line = "sflrc sx rxn %d %d %d" % (a.n, SXRXN_IDLE_MS, c["len"])
+    line = "sflrc sx rxn %d %d %d %d" % (a.n, SXRXN_IDLE_MS, c["len"], SXRXN_FIRST_MS)
     sx.start(line)
     time.sleep(SETTLE_S)
     send_s = a.n * (a.gap + airtime_ms(c) + 20) / 1000.0
     try:
         sent = tx.command("sflrc tx sendn %d %d %d" % (a.n, a.gap, c["len"]), timeout=send_s + 20)
     finally:
-        got = sx.finish(line, timeout=SXRXN_IDLE_MS / 1000.0 + 10)
+        got = sx.finish(line, timeout=SXRXN_FIRST_MS / 1000.0 + 10)
     txn, rxn = parse_txn(sent), parse_sxrxn(got)
     if txn is None or rxn is None:
         raise ToolError("no result line: tx %r, sx %r" % (sent, got))
-    return txper_row(c, txn, rxn, "ok" if txn["ret"] == 0 and rxn["ret"] == 0 else
-                     "tx ret=%d sx ret=%d" % (txn["ret"], rxn["ret"]))
+    return txper_row(c, txn, rxn, txper_status(txn, rxn))
 
 
 def open_txper_boards(a):

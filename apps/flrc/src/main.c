@@ -5,7 +5,8 @@
  * as a reference transmitter and receiver, and the ESP32-S3's own Wi-Fi receiver as a raw IQ
  * recorder of what the SX1280 sends. The shell root is `sflrc`. The SX1280 commands exist only
  * on a board with the lora0 alias (the T3-S3); the receiver commands run on any ESP32-S3.
- * The S3 never transmits here, and the SX1280's power is the fixed CONFIG_APP_SX_POWER_DBM.
+ * The S3 transmits only through `sflrc tx` (s3tx.c); the SX1280's power is the fixed
+ * CONFIG_APP_SX_POWER_DBM.
  */
 
 #include <errno.h>
@@ -840,27 +841,35 @@ static void rxn_account(struct rxn_count *cnt, uint8_t *seen, long count, size_t
 /*
  * sflrc sx rxn <n> <idle_ms> <len>: receive in a loop and count, for `flrc_cap.py txper`: frames
  * with a good CRC and the counting payload of a sequence number below n (once), bad CRC, header
- * errors, anything else. Ends when sequence n-1 or n frames came, or nothing came for idle_ms.
+ * errors, anything else. Ends when sequence n-1 came, when n frames with our sync and length
+ * (ok + crc_bad) came, or when nothing came for idle_ms (first_ms before the first frame, default
+ * idle_ms: the transmitter needs a moment to start). Noise (hdr_err, wrong, dup) is counted and
+ * reported but does not end it.
  */
 static int cmd_sx_rxn(const struct shell *sh, size_t argc, char **argv)
 {
 	uint8_t seen[(RXN_MAX + 7U) / 8U] = {0};
 	struct rxn_count cnt = {0};
-	long count, idle, want;
+	long count, idle, want, first_wait;
 	bool timed_out = false;
 	int len = 0;
 
-	ARG_UNUSED(argc);
 	if (sx_need_ready(sh) != 0 || app_shell_long(sh, argv[1], 1, RXN_MAX, &count) != 0 ||
 	    app_shell_long(sh, argv[2], 1, RX_WAIT_MAX_MS, &idle) != 0 ||
 	    app_shell_long(sh, argv[3], 2, SX128X_MODE_FIFO_SIZE, &want) != 0) {
 		return -EINVAL;
 	}
-	while (cnt.ok + cnt.crc_bad + cnt.hdr_err + cnt.wrong + cnt.dup < (uint32_t)count &&
+	first_wait = idle;
+	if (argc > 4U && app_shell_long(sh, argv[4], 1, RX_WAIT_MAX_MS, &first_wait) != 0) {
+		return -EINVAL;
+	}
+	while (cnt.ok + cnt.crc_bad < (uint32_t)count &&
 	       (seen[(count - 1) / 8] & BIT((count - 1) % 8)) == 0U) {
 		struct sx128x_rx_info info = {0};
+		const bool first = cnt.ok + cnt.crc_bad + cnt.hdr_err + cnt.wrong + cnt.dup == 0U;
 
-		len = sx128x_mode_rx(lora, frame, sizeof(frame), (uint32_t)idle, &info);
+		len = sx128x_mode_rx(lora, frame, sizeof(frame), (uint32_t)(first ? first_wait : idle),
+				     &info);
 		if (len == -EAGAIN) {
 			timed_out = true;
 			break;
@@ -891,7 +900,8 @@ SHELL_STATIC_SUBCMD_SET_CREATE(
 	SHELL_CMD_ARG(send, NULL, "<hex>|len=<n>: one frame", cmd_sx_send, 2, 0),
 	SHELL_CMD_ARG(sendn, NULL, "<n> <len> <interval_ms>: counting frames", cmd_sx_sendn, 4, 0),
 	SHELL_CMD_ARG(rx, NULL, "<timeout_ms>: receive one frame", cmd_sx_rx, 2, 0),
-	SHELL_CMD_ARG(rxn, NULL, "<n> <idle_ms> <len>: count the counting frames of n", cmd_sx_rxn, 4, 0),
+	SHELL_CMD_ARG(rxn, NULL, "<n> <idle_ms> <len> [first_ms]: count the counting frames of n", cmd_sx_rxn,
+		      4, 1),
 	SHELL_SUBCMD_SET_END);
 #endif /* HAS_SX */
 

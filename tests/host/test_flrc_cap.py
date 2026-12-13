@@ -148,13 +148,22 @@ def test_tx_cfg_line_matches_the_sx_side():
 
 
 def test_tx_readback_matches():
-    show = ["tx: mode=flrc rate_hz=650000 h_q12=0 bt_q8=128 hdr=1 len=0 crc=1 white=0",
+    show = ["tx: mode=flrc rate_hz=650000 h_q12=0 bt_q8=128 hdr=1 len=6 crc=1 white=0 pre=16 "
+            "sync=0x8c432e8c sync_len=4 ch_khz=2475000 cfo=0",
             "tx: lo_mhz=2474 if_hz=1000000 valid=1 residual_hz=none"]
     assert fc.tx_readback_matches(show, TCFG)
+    for key, bad in (("bt", "off"), ("hdr", "fixed")):
+        assert not fc.tx_readback_matches(show, dict(TCFG, **{key: bad}))
+    for field in ("bt_q8=128", "crc=1", "pre=16", "sync=0x8c432e8c"):
+        assert not fc.tx_readback_matches([show[0].replace(field, field[:-1] + "9"), show[1]], TCFG)
+    fixed = [show[0].replace("hdr=1", "hdr=0").replace("len=6", "len=64"), show[1]]
+    assert fc.tx_readback_matches(fixed, dict(TCFG, hdr="fixed", len=64))
+    assert not fc.tx_readback_matches(fixed, dict(TCFG, hdr="fixed", len=20))
     assert not fc.tx_readback_matches(show, dict(TCFG, rate_kbps=260))
     assert not fc.tx_readback_matches(show, dict(TCFG, hdr="fixed"))
     assert not fc.tx_readback_matches(["tx: not configured"], TCFG)
-    gfsk = ["tx: mode=gfsk rate_hz=250000 h_q12=4096 hdr=0 white=1", "tx: valid=1"]
+    gfsk = ["tx: mode=gfsk rate_hz=250000 h_q12=4096 bt_q8=128 hdr=0 len=20 crc=2 white=1 pre=16 "
+            "sync=0x2dd42dd4 sync_len=4", "tx: valid=1"]
     assert fc.tx_readback_matches(gfsk, TGFSK)
     assert not fc.tx_readback_matches(gfsk, dict(TGFSK, h="0.5"))
 
@@ -164,8 +173,8 @@ def test_txper_row_counts_and_refusal(tmp_path):
     assert (row["sent"], row["ok"], row["crc_bad"], row["missing"]) == (100, 97, 2, 1)
     assert row["per"] == pytest.approx(0.03) and row["rssi_dbm"] == -61
     assert "3.0%" in fc.format_txper_row(row)
-    refused = fc.txper_row(TGFSK, None, None, "tx refused: too wide")
-    assert refused["sent"] == 0 and refused["per"] == 1.0 and refused["status"].startswith("tx refused")
+    refused = fc.txper_row(TGFSK, None, None, "cfgfail: too wide")
+    assert refused["sent"] == 0 and refused["per"] == 1.0 and refused["status"].startswith("cfgfail")
     path = tmp_path / "txper.csv"
     fc.capture.write_csv(str(path), [row, refused], fc.TXPER_COLUMNS)
     assert path.read_text().splitlines()[0].startswith("mode,rate_kbps")
@@ -210,13 +219,29 @@ class FakeShell:
 def test_txper_one_runs_and_refuses(monkeypatch):
     monkeypatch.setattr(fc.time, "sleep", lambda s: None)
     a = fc.build_parser().parse_args(["txper"])
-    show = ["tx: mode=flrc rate_hz=650000 h_q12=0 hdr=1 white=0", "tx: valid=1"]
+    show = ["tx: mode=flrc rate_hz=650000 h_q12=0 bt_q8=128 hdr=1 len=6 crc=1 white=0 pre=16 "
+            "sync=0x8c432e8c sync_len=4", "tx: valid=1"]
     tx = FakeShell([("sflrc tx show", show), ("sflrc tx sendn", [TXN])])
     sx = FakeShell([])
     row = fc.txper_one(tx, sx, a, TCFG)
     assert tx.verified and row["ok"] == 97 and row["status"] == "ok"
-    assert tx.sent[-1] == "sflrc tx sendn 100 30 64" and sx.sent[-1] == "start sflrc sx rxn 100 1000 64"
+    assert tx.sent[-1] == "sflrc tx sendn 100 30 64" and sx.sent[-1] == "start sflrc sx rxn 100 1000 64 15000"
     tx2 = FakeShell([("sflrc tx cfg", ["tx: signal too wide"]), ("sflrc tx show", show)])
     row = fc.txper_one(tx2, FakeShell([]), a, dict(TCFG, rate_kbps=1300))
-    assert row["status"].startswith("tx refused") and not tx2.verified
+    assert row["status"].startswith("cfgfail") and not tx2.verified
     assert not any("sendn" in s for s in tx2.sent)
+
+
+def test_txper_status_flags_timeouts_late_and_silence():
+    txn = {"sent": 100, "count": 100, "len": 64, "late": 0, "ret": 0}
+    rxn = fc.parse_sxrxn([SXRXN])
+    assert fc.txper_status(txn, dict(rxn, ok=98, timeout=0)) == "ok"
+    assert fc.txper_status(txn, dict(rxn, timeout=1)) == "timeout"
+    assert fc.txper_status(txn, dict(rxn, ok=100, crc_bad=0, timeout=1)) == "ok"
+    assert fc.txper_status(dict(txn, late=3), dict(rxn, timeout=0)) == "late"
+    silent = dict(rxn, ok=0, crc_bad=0, hdr_err=0, wrong=0, dup=0, timeout=1)
+    assert fc.txper_status(txn, silent) == "no frames+timeout"
+    assert fc.txper_status(txn, dict(silent, wrong=5)) == "timeout"
+    assert fc.txper_status(dict(txn, ret=-5), dict(rxn, timeout=0)).startswith("tx ret=-5")
+    row = fc.txper_row(TCFG, dict(txn, late=3), rxn, "late")
+    assert row["late"] == 3 and " 3 " in fc.format_txper_row(row)

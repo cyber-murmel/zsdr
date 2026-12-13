@@ -575,3 +575,5 @@
 25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	#include <zsdr/flrc_tx.h>	S3 FLRC and GFSK transmitter (apps/flrc/src/s3tx.c, modecfg.c, `sflrc tx`, `sflrc sx rxn`): new text and headers of new code; no behaviour of existing code changes
 25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	#include <zsdr/zsdr_tx.h>	S3 FLRC and GFSK transmitter (apps/flrc/src/s3tx.c, modecfg.c, `sflrc tx`, `sflrc sx rxn`): new text and headers of new code; no behaviour of existing code changes
 25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	"%d"	S3 FLRC and GFSK transmitter (apps/flrc/src/s3tx.c, modecfg.c, `sflrc tx`, `sflrc sx rxn`): new text and headers of new code; no behaviour of existing code changes
+25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	"<gain> <cfo_hz> <amp 1..511>: the knobs outside the packet"	Phase 6 review fixes: new help text of `sflrc tx opt` and the optional first_ms of `sx rxn`; not a refactor
+25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	"<n> <idle_ms> <len> [first_ms]: count the counting frames of n"	Phase 6 review fixes: new help text of `sflrc tx opt` and the optional first_ms of `sx rxn`; not a refactor

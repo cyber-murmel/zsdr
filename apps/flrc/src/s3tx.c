@@ -377,6 +377,34 @@ static int s3tx_need_cfg(const struct shell *sh)
 	return 0;
 }
 
+/* sflrc tx opt <gain> <cfo_hz> <amp 1..511>: the knobs that are not part of the packet, after `tx cfg` */
+static int cmd_opt(const struct shell *sh, size_t argc, char **argv)
+{
+	struct s3tx_settings next = s3tx;
+	struct s3tx_plan plan;
+	long gain, cfo_hz, dac_peak;
+
+	ARG_UNUSED(argc);
+	if (s3tx_need_cfg(sh) != 0 || app_shell_long(sh, argv[1], 0, 255, &gain) != 0 ||
+	    app_shell_long(sh, argv[2], -CFO_MAX_HZ, CFO_MAX_HZ, &cfo_hz) != 0 ||
+	    app_shell_long(sh, argv[3], 1, DAC_PEAK_MAX, &dac_peak) != 0) {
+		return -EINVAL;
+	}
+	if (gain > CONFIG_APP_FLRC_TX_GAIN_MAX) {
+		shell_error(sh, "tx gain %ld above the limit %d (CONFIG_APP_FLRC_TX_GAIN_MAX)", gain,
+			    CONFIG_APP_FLRC_TX_GAIN_MAX);
+		return -EPERM;
+	}
+	next.gain = (int)gain;
+	next.cfo_hz = (int32_t)cfo_hz;
+	next.dac_peak = (int)dac_peak;
+	if (s3tx_make_plan(sh, &next, &plan) != 0) {
+		return -EINVAL;
+	}
+	s3tx = next;
+	return 0;
+}
+
 /* residual_hz: the TX LO's offset from the whole MHz asked for, latched at the end of the last
  * transmission (`none` before the first one or after a failed one). */
 static int cmd_show(const struct shell *sh, size_t argc, char **argv)
@@ -520,6 +548,9 @@ static int cmd_bench(const struct shell *sh, size_t argc, char **argv)
 	struct flrc_tx_cfg cfg;
 	const size_t len = s3tx_default_len(&s3tx);
 	uint64_t cycles = 0, samples = 0;
+	/* zsdr_cycles() is CCOUNT, in CPU cycles. On the Xtensa S3 the kernel clock is CCOUNT too
+	 * (CONFIG_SYS_CLOCK_HW_CYCLES_PER_SEC is the cpu@0 clock-frequency), so one budget serves.
+	 */
 	uint32_t budget_cycles = sys_clock_hw_cycles_per_sec() / TX_RATE_HZ;
 	uint32_t frames = 0;
 	int ret;
@@ -553,6 +584,8 @@ static const struct shell_static_entry s3tx_entries[] = {
 		      "flrc <kb/s> <bt off|0.5..> [opt..] | gfsk <kb/s> <h> <bt> [white] [opt..]: "
 		      "opt sync= nosync hdr=var|fixed crc= len= pre= freq= gain= amp= cfo=",
 		      cmd_cfg, 4, 14),
+	SHELL_CMD_ARG(opt, NULL, "<gain> <cfo_hz> <amp 1..511>: the knobs outside the packet", cmd_opt,
+		      4, 0),
 	SHELL_CMD(show, NULL, "The transmitter's settings", cmd_show),
 	SHELL_CMD_ARG(send, NULL, "<hex>|len=<n>: one frame", cmd_send, 2, 0),
 	SHELL_CMD_ARG(sendn, NULL, "<n> <gap_ms> [len]: n frames, bytes 0 and 1 are the sequence",

@@ -26,6 +26,7 @@
 #define IQ_TOL_LSB 64
 
 #define MAXN 70000U
+#define PI_D 3.14159265358979323846
 
 static struct flrc_tx tx;
 static struct zsdr_iq16 frame[MAXN];
@@ -130,6 +131,67 @@ ZTEST(flrc_tx, test_iq_vs_reference)
 			     r->frame, r->out_hz, r->bt_q8, worst);
 	}
 	printk("IQ vs model: largest difference %d LSB (tolerance %d)\n", worst_all, IQ_TOL_LSB);
+}
+
+static double envelope(const struct zsdr_iq16 *s)
+{
+	return sqrt((double)s->i * s->i + (double)s->q * s->q);
+}
+
+/* The phase step of sample k to k + 1, in rad (-pi to pi). */
+static double phase_step(const struct zsdr_iq16 *s, size_t k)
+{
+	double step = atan2((double)s[k + 1U].q, s[k + 1U].i) - atan2((double)s[k].q, s[k].i);
+
+	return step > PI_D ? step - 2.0 * PI_D : (step < -PI_D ? step + 2.0 * PI_D : step);
+}
+
+/* The burst's shape from first principles, not from the model of flrc_tx_vectors.py: the sample
+ * count from the time on air (bits plus a lead and tail of the ramp's whole symbols), zero at the
+ * first and last sample, a raised cosine rise and fall, a constant envelope in between and a phase
+ * that runs on through the ramp's end.
+ */
+ZTEST(flrc_tx, test_burst_shape)
+{
+	const struct tx_frame *v = &tx_frames[2];
+	const uint32_t ramp = 40U;
+	struct flrc_tx_cfg c = cfg_of(v);
+	const double amp = 16000.0, tol = amp / 100.0;
+	uint64_t pad_syms, expect;
+	size_t n;
+
+	c.bt_q8 = FLRC_TX_BT_0_5;
+	c.if_hz = 0;
+	c.ramp_samples = ramp;
+	c.amp = (int16_t)amp;
+	n = render_all(&c, v, frame);
+	pad_syms = ((uint64_t)ramp * v->rate + c.out_hz - 1U) / c.out_hz;
+	expect = ((uint64_t)(tx.nbits + 2U * pad_syms) * c.out_hz + v->rate - 1U) / v->rate;
+	zassert_equal(n, expect, "%zu samples, the time on air makes %llu", n, (unsigned long long)expect);
+	zassert_equal(frame[0].i, 0, "first sample i");
+	zassert_equal(frame[0].q, 0, "first sample q");
+	zassert_equal(frame[n - 1U].i, 0, "last sample i");
+	zassert_equal(frame[n - 1U].q, 0, "last sample q");
+	for (uint32_t k = 0; k < ramp; k++) {
+		double want = amp * 0.5 * (1.0 - cos(PI_D * k / ramp));
+
+		zassert_within(envelope(&frame[k]), want, tol, "rise %u", k);
+		zassert_within(envelope(&frame[n - 1U - k]), want, tol, "fall %u", k);
+		if (k > 0U) {
+			zassert_true(envelope(&frame[k]) >= envelope(&frame[k - 1U]) - 2.0, "rise not monotonic at %u", k);
+			zassert_true(envelope(&frame[n - 1U - k]) >= envelope(&frame[n - k]) - 2.0,
+				     "fall not monotonic at %u", k);
+		}
+	}
+	for (size_t k = ramp; k < n - ramp; k++) {
+		zassert_within(envelope(&frame[k]), amp, tol, "body %zu", k);
+	}
+	/* Across the end of the rise, where the envelope is large enough to read the phase and the
+	 * carrier lead (43 samples, no data yet) still holds the frequency constant.
+	 */
+	for (uint32_t k = ramp / 2U; k < ramp + 2U; k++) {
+		zassert_within(phase_step(frame, k), phase_step(frame, k + 1U), 0.06, "phase jump at %u", k);
+	}
 }
 
 ZTEST(flrc_tx, test_chunk_invariance)
