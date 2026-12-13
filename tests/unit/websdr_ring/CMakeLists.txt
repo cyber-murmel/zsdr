@@ -17,10 +17,12 @@ target_sources(app PRIVATE
 target_include_directories(app PRIVATE ${WEBSDR})
 
 # The variant of the shipped pool (testcase.yaml, SHIPPED_POOL=1): the pool is sized by the firmware's symbols, so that
-# RS_MAX_SLOTS is 128 and the 128 entry stacks and FIFOs run with 36 cells, 64 spill slots and 4 control slots.
+# RS_MAX_SLOTS is 240 and the stacks and FIFOs run with 36 cells, 156 spill slots and 4 control slots. The data stacks
+# are the 252 entries of the PSRAM build (RS_MAX_DATA), not the 36 of the firmware: the sender tests fill the whole
+# ring with data slots.
 if(SHIPPED_POOL)
   target_compile_definitions(app PRIVATE
-    CONFIG_WEBSDR_STAGING=1 CONFIG_WEBSDR_SPILL=1 CONFIG_WEBSDR_STAGING_CELLS=36 CONFIG_WEBSDR_SPILL_SLOTS=64)
+    CONFIG_WEBSDR_STAGING=1 CONFIG_WEBSDR_SPILL=1 CONFIG_WEBSDR_STAGING_CELLS=36 CONFIG_WEBSDR_SPILL_SLOTS=156 RS_MAX_DATA=252U)
 else()
-  target_compile_definitions(app PRIVATE RS_MAX_SPILL=64)
+  target_compile_definitions(app PRIVATE RS_MAX_SPILL=192)
 endif()
