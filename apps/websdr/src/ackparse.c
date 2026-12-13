@@ -5,24 +5,24 @@
 #include "tcpframe.h"
 #include "ws_isr.h"
 
-WS_ISR_FN static uint16_t be16(const uint8_t *p)
+WS_ISR_FN static uint16_t be16(const uint8_t *bytes)
 {
-	return (uint16_t)(((uint16_t)p[0] << 8) | p[1]);
+	return (uint16_t)(((uint16_t)bytes[0] << 8) | bytes[1]);
 }
 
-WS_ISR_FN static uint32_t be32(const uint8_t *p)
+WS_ISR_FN static uint32_t be32(const uint8_t *bytes)
 {
-	return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3];
+	return ((uint32_t)bytes[0] << 24) | ((uint32_t)bytes[1] << 16) | ((uint32_t)bytes[2] << 8) | bytes[3];
 }
 
 /* the options: false if anything but NOP, EOL and a well formed SACK is there */
-WS_ISR_FN static bool options(const uint8_t *o, unsigned int n, struct rt_ack *out)
+WS_ISR_FN static bool options(const uint8_t *option_bytes, unsigned int option_len_bytes, struct rt_ack *out)
 {
 	unsigned int i = 0;
 
 	out->nsack = 0;
-	while (i < n) {
-		const uint8_t kind = o[i];
+	while (i < option_len_bytes) {
+		const uint8_t kind = option_bytes[i];
 
 		if (kind == 0U) {
 			break;
@@ -31,32 +31,34 @@ WS_ISR_FN static bool options(const uint8_t *o, unsigned int n, struct rt_ack *o
 			i++;
 			continue;
 		}
-		if (i + 2U > n || o[i + 1] < 2U || i + o[i + 1] > n) {
+		if (i + 2U > option_len_bytes || option_bytes[i + 1] < 2U ||
+		    i + option_bytes[i + 1] > option_len_bytes) {
 			return false;
 		}
 		if (kind == 5U) {
-			const unsigned int blocks = (unsigned int)(o[i + 1] - 2U) / 8U;
+			const unsigned int blocks = (unsigned int)(option_bytes[i + 1] - 2U) / 8U;
 
-			if ((o[i + 1] - 2U) % 8U != 0U || blocks == 0U || blocks > 4U || out->nsack != 0U) {
+			if ((option_bytes[i + 1] - 2U) % 8U != 0U || blocks == 0U || blocks > 4U || out->nsack != 0U) {
 				return false;
 			}
-			for (unsigned int b = 0; b < blocks; b++) {
-				out->sack[b][0] = be32(o + i + 2U + 8U * b);
-				out->sack[b][1] = be32(o + i + 6U + 8U * b);
+			for (unsigned int block_index = 0; block_index < blocks; block_index++) {
+				out->sack[block_index][0] = be32(option_bytes + i + 2U + 8U * block_index);
+				out->sack[block_index][1] = be32(option_bytes + i + 6U + 8U * block_index);
 			}
 			out->nsack = (uint8_t)blocks;
 		} else {
 			return false;
 		}
-		i += o[i + 1];
+		i += option_bytes[i + 1];
 	}
 	return true;
 }
 
-WS_ISR_FN enum ap_res ap_parse(const uint8_t *frame, uint16_t len, const struct ap_conn *c, struct rt_ack *out)
+WS_ISR_FN enum ap_res ap_parse(const uint8_t *frame, uint16_t len, const struct ap_conn *conn,
+			       struct rt_ack *out)
 {
-	const uint8_t *ip, *tcp;
-	const size_t an = c->v6 ? 16U : 4U;
+	const uint8_t *ip_header, *tcp;
+	const size_t address_bytes = conn->v6 ? 16U : 4U;
 	uint16_t tcplen, ethertype;
 	unsigned int doff;
 
@@ -64,33 +66,36 @@ WS_ISR_FN enum ap_res ap_parse(const uint8_t *frame, uint16_t len, const struct 
 		return AP_PASS;
 	}
 	ethertype = be16(frame + 12);
-	ip = frame + TF_ETH_LEN;
-	if (c->v6) {
-		if (ethertype != 0x86ddU || len < TF_ETH_LEN + TF_IP6_LEN + TF_TCP_LEN || (ip[0] >> 4) != 6 ||
-		    ip[6] != 6) {
+	ip_header = frame + TF_ETH_LEN;
+	if (conn->v6) {
+		if (ethertype != 0x86ddU || len < TF_ETH_LEN + TF_IP6_LEN + TF_TCP_LEN || (ip_header[0] >> 4) != 6 ||
+		    ip_header[6] != 6) {
 			return AP_PASS;
 		}
-		tcplen = be16(ip + 4);
+		tcplen = be16(ip_header + 4);
 		if (tcplen < TF_TCP_LEN || (size_t)tcplen + TF_ETH_LEN + TF_IP6_LEN > len ||
-		    memcmp(ip + 8, c->remote_ip, an) != 0 || memcmp(ip + 24, c->local_ip, an) != 0) {
+		    memcmp(ip_header + 8, conn->remote_ip, address_bytes) != 0 ||
+		    memcmp(ip_header + 24, conn->local_ip, address_bytes) != 0) {
 			return AP_PASS;
 		}
-		tcp = ip + TF_IP6_LEN;
+		tcp = ip_header + TF_IP6_LEN;
 	} else {
 		uint16_t total;
 
-		if (ethertype != 0x0800U || ip[0] != 0x45 || ip[9] != 6 || (be16(ip + 6) & 0x3fffU) != 0U) {
+		if (ethertype != 0x0800U || ip_header[0] != 0x45 || ip_header[9] != 6 ||
+		    (be16(ip_header + 6) & 0x3fffU) != 0U) {
 			return AP_PASS;
 		}
-		total = be16(ip + 2);
+		total = be16(ip_header + 2);
 		if (total < TF_IP4_LEN + TF_TCP_LEN || (size_t)total + TF_ETH_LEN > len ||
-		    memcmp(ip + 12, c->remote_ip, an) != 0 || memcmp(ip + 16, c->local_ip, an) != 0) {
+		    memcmp(ip_header + 12, conn->remote_ip, address_bytes) != 0 ||
+		    memcmp(ip_header + 16, conn->local_ip, address_bytes) != 0) {
 			return AP_PASS;
 		}
 		tcplen = (uint16_t)(total - TF_IP4_LEN);
-		tcp = ip + TF_IP4_LEN;
+		tcp = ip_header + TF_IP4_LEN;
 	}
-	if (be16(tcp) != c->remote_port || be16(tcp + 2) != c->local_port) {
+	if (be16(tcp) != conn->remote_port || be16(tcp + 2) != conn->local_port) {
 		return AP_PASS;
 	}
 	doff = (unsigned int)(tcp[12] >> 4) * 4U;
@@ -98,13 +103,13 @@ WS_ISR_FN enum ap_res ap_parse(const uint8_t *frame, uint16_t len, const struct 
 	if (doff < TF_TCP_LEN || doff != tcplen || tcp[13] != TF_ACK) {
 		return AP_FLAGS;
 	}
-	if (be32(tcp + 4) != c->rcv_nxt) {
+	if (be32(tcp + 4) != conn->rcv_nxt) {
 		return AP_SEQ;
 	}
 	if (!options(tcp + TF_TCP_LEN, doff - TF_TCP_LEN, out)) {
 		return AP_FLAGS;
 	}
-	if (tf_tcp_checksum(c->remote_ip, c->local_ip, c->v6, tcp, tcplen) != 0U) {
+	if (tf_tcp_checksum(conn->remote_ip, conn->local_ip, conn->v6, tcp, tcplen) != 0U) {
 		return AP_BADSUM;
 	}
 	out->seq = be32(tcp + 4);
