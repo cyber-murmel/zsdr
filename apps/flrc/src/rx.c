@@ -126,6 +126,7 @@ static volatile bool phy_run_flag;
 static struct {
 	int ret;
 	uint32_t runs, units, abandoned, lost_pairs, late_max, stalls;
+	uint64_t idle_cycles, elapsed_us;
 } ring_tot;
 
 /* The receive loop's counters (PHY thread writes, the shell reads). */
@@ -193,6 +194,8 @@ static void ring_fn(void *p1, void *p2, void *p3)
 			ring_tot.lost_pairs += ring_stats.lost_pairs;
 			ring_tot.late_max = MAX(ring_tot.late_max, ring_stats.late_max);
 			ring_tot.stalls += ring_stats.stalls;
+			ring_tot.idle_cycles += ring_stats.idle_cycles;
+			ring_tot.elapsed_us += ring_stats.elapsed_us;
 			/* -EIO is a late bank switch: start over (a hole the receiver handles). */
 			if (ret != -EIO) {
 				break;
@@ -603,6 +606,7 @@ static int cmd_stop(const struct shell *sh, size_t argc, char **argv)
  *         ring_late_max= ring_stalls= ring_ended= err=
  *  stats: samples= cyc_per_sample_x100= drain_cyc_per_sample_x100= rt_pct_x10= work_max=
  *         cfo_hz= rssi_cdb=
+ *  stats: ring_idle_pct_x10= (the ring CPU's spare time in the runs that ended: after rx stop)
  */
 static int cmd_stats(const struct shell *sh, size_t argc, char **argv)
 {
@@ -639,6 +643,9 @@ static int cmd_stats(const struct shell *sh, size_t argc, char **argv)
 			"rt_pct_x10=%u work_max=%u cfo_hz=%d rssi_cdb=%d",
 		    U((uint32_t)samples), U((uint32_t)cps_x100), U((uint32_t)dps_x100),
 		    U((uint32_t)rt_x10), U(rx.work_max), (int)rx.cfo_hz, (int)rx.rssi_cdb);
+	shell_print(sh, "stats: ring_idle_pct_x10=%u",
+		    U(ring_tot.elapsed_us == 0U ? 0U : (uint32_t)(ring_tot.idle_cycles * 10U * 100U /
+			(ring_tot.elapsed_us * (sys_clock_hw_cycles_per_sec() / 1000000U)))));
 	return 0;
 }
 
