@@ -75,6 +75,19 @@ config MULTIAPP_STOP_TIMEOUT_MS
 	default 5000
 	depends on MULTIAPP_UNLOAD
 
+config MULTIAPP_WEB_TEST
+	bool "Test apps in the web build (hello, webtest and failtest)"
+	depends on MULTIAPP_WEB
+	help
+	  For tests of switching in place and of the web callbacks (sysbuild: SB_CONFIG_MULTIAPP_WEB_TEST).
+	  failtest never starts (its stack does not fit): it shows how the page tells a failed start.
+	  Off in every image that ships.
+
+config MULTIAPP_WORKER_STACK_SIZE
+	int "Stack of the thread that starts, stops and switches apps (web build)"
+	default 4096
+	depends on MULTIAPP_WEB
+
 config MULTIAPP_STAGES
 	bool "Hot-swap a DSP stage of the running app (development)"
 	default y if SOC_SERIES_ESP32S3 || SOC_SERIES_ESP32S31

@@ -47,10 +47,12 @@
 
 #include "app_crash.h"
 #include "app_usb.h"
+#include "app_cpu.h"
 #include "apps.h"
 #include "bank2.h"
 #include "extsig.h"
 #include "gitver.h"
+#include "jobtable.h"
 #include "profile.h"
 #include "runguard.h"
 
@@ -189,6 +191,8 @@ extern char _ext_ram_start[], _ext_ram_heap_start[];
 #define FILE_BUF      ((uint8_t *)(PSRAM_TOP - FILE_BUF_SIZE))
 static const struct shell_static_entry *roots[ROOTS_MAX];
 static size_t root_count;
+/* The shell's thread reads the roots while the worker of the web build drops them at an unload. */
+static struct k_spinlock roots_lock;
 
 /* The app for the next boot and how far its boot got; survives a software reset. */
 static RTC_NOINIT_ATTR struct {
@@ -226,6 +230,15 @@ static uint32_t modules_ms, app_ms;
 static uint32_t profile_of(const struct multiapp_embedded *app)
 {
 	return multiapp_usb_profile(app->usb, IS_ENABLED(CONFIG_USBD_MSC_CLASS));
+}
+
+/*
+ * Whether @p app can run in a boot that registered the classes of usb_profile. The web build registers no USB
+ * device at all (the stick is a host port), so every app fits and the first start needs no reboot.
+ */
+static bool usb_profile_fits(const struct multiapp_embedded *app)
+{
+	return IS_ENABLED(CONFIG_MULTIAPP_WEB) || profile_of(app) == usb_profile;
 }
 
 /*
@@ -270,13 +283,19 @@ static int area_check(const char *name, const struct llext *ext)
 	}
 	return 0;
 }
-/* The boot's app, if it has bank 2 for the modules (BANK2). */
-static const struct multiapp_embedded *bank2_app;
+/*
+ * Whether this boot keeps bank 2 for the modules (BANK2): the boot's app has it, or the web build
+ * (every app there has it, so the first start needs no reboot and no app can take the bank away).
+ */
+static bool bank2_held;
+
+/* In the web build the bank is the host's at every boot, so switching never changes who holds it. */
+#define BANK2_FIXED IS_ENABLED(CONFIG_MULTIAPP_WEB)
 
 /* Whether this boot keeps the SDR off dump bank 2 (ext/sdr_up.c asks). */
 bool multiapp_bank2_reserved(void)
 {
-	return bank2_app != NULL;
+	return bank2_held;
 }
 
 #if defined(CONFIG_ZSDR_IEEE802154_HIGH_RAM_APP)
@@ -322,7 +341,7 @@ static int boot_pick(void)
 	app = multiapp_embedded_find(boot_name);
 	usb_profile = app != NULL ? profile_of(app) : MULTIAPP_USB_MSC;
 	area_app = app != NULL && app->area ? app : NULL;
-	bank2_app = app != NULL && app->bank2 ? app : NULL;
+	bank2_held = BANK2_FIXED || (app != NULL && app->bank2);
 	return 0;
 }
 SYS_INIT(boot_pick, PRE_KERNEL_1, 0);
@@ -332,7 +351,7 @@ static int heaps_init(void)
 	k_heap_init(&module_heap, module_heap_mem, sizeof(module_heap_mem));
 	k_heap_init(&module_high_heap, module_high_mem, sizeof(module_high_mem));
 #if defined(MULTIAPP_BANK2)
-	if (bank2_app != NULL) {
+	if (bank2_held) {
 		k_heap_init(&bank2_heap, BANK2_START,
 			    BANK2_SIZE);
 	}
@@ -385,31 +404,25 @@ void app_usb_classes(struct usbd_context *ctx)
 
 void multiapp_shell_register(const struct shell_static_entry *root)
 {
-	if (root_count == ARRAY_SIZE(roots)) {
-		LOG_ERR("no room for root command %s", root->syntax);
-		return;
+	K_SPINLOCK(&roots_lock) {
+		if (root_count == ARRAY_SIZE(roots)) {
+			LOG_ERR("no room for root command %s", root->syntax);
+		} else {
+			roots[root_count++] = root;
+		}
 	}
-	roots[root_count++] = root;
 }
 
 void multiapp_shell_unregister(const struct shell_static_entry *root)
 {
-	for (size_t i = 0; i < root_count; i++) {
-		if (roots[i] == root) {
-			roots[i] = roots[--root_count];
-			return;
+	K_SPINLOCK(&roots_lock) {
+		for (size_t i = 0; i < root_count; i++) {
+			if (roots[i] == root) {
+				roots[i] = roots[--root_count];
+				break;
+			}
 		}
 	}
-}
-
-static const struct shell_static_entry *root_find(const char *name)
-{
-	for (size_t i = 0; i < root_count; i++) {
-		if (strcmp(roots[i]->syntax, name) == 0) {
-			return roots[i];
-		}
-	}
-	return NULL;
 }
 
 const struct multiapp_embedded *multiapp_embedded_find(const char *name)
@@ -631,7 +644,7 @@ static int load_extension(const struct multiapp_embedded *app, struct llext **ex
 		param.text_alt_section = ".module_fast";
 #if defined(CONFIG_SOC_SERIES_ESP32S31)
 		/* The app that does not capture lives in group 3; the radio module stays in group 0 */
-		if (bank2_app == app && !app->module) {
+		if (bank2_held && app->bank2 && !app->module) {
 			param.region_heaps = region_heaps_bank2[app->place];
 		}
 #endif
@@ -643,7 +656,7 @@ static int load_extension(const struct multiapp_embedded *app, struct llext **ex
 	loader = (struct llext_buf_loader)LLEXT_TEMPORARY_BUF_LOADER(data, elf_size);
 	ret = llext_load(&loader.loader, app->name, ext, &param);
 #if defined(CONFIG_SOC_SERIES_ESP32S3)
-	if (ret == -ENOMEM && bank2_app != NULL && app->module &&
+	if (ret == -ENOMEM && bank2_held && app->module &&
 	    app->place != MULTIAPP_PLACE_PSRAM) {
 		/* module_heap is full: llext freed what it took, the module goes into bank 2. */
 		LOG_INF("%s: module_heap is full, loading into dump bank 2", app->name);
@@ -760,6 +773,7 @@ static void *ext_hook(const struct llext *ext, const char *name)
 
 #if defined(CONFIG_THREAD_MONITOR)
 #define SWEEP_MAX 16
+#define SWEEP_ROUNDS_MAX 8
 
 struct sweep {
 	const struct llext *ext;
@@ -787,37 +801,157 @@ static void sweep_one(const struct k_thread *thread, void *data)
  * running: a thread in its regions is aborted. It is the last resort: such a thread may hold a lock
  * of the host's, so the extensions end theirs cleanly first and this logs what it finds.
  */
-static void threads_sweep(const char *name, const struct llext *ext)
+static int threads_sweep(const char *name, const struct llext *ext)
 {
-	struct sweep sweep_state = {.ext = ext};
+	for (int round = 0; round < SWEEP_ROUNDS_MAX; round++) {
+		struct sweep sweep_state = {.ext = ext};
 
-	k_thread_foreach_unlocked(sweep_one, &sweep_state);
-	for (size_t i = 0; i < sweep_state.count; i++) {
-		LOG_WRN("%s: thread %s still runs, aborted", name,
-			k_thread_name_get(sweep_state.found[i]) != NULL ? k_thread_name_get(sweep_state.found[i])
-							       : "(unnamed)");
-		k_thread_abort(sweep_state.found[i]);
+		k_thread_foreach_unlocked(sweep_one, &sweep_state);
+		if (sweep_state.count == 0U) {
+			return 0;
+		}
+		for (size_t i = 0; i < sweep_state.count; i++) {
+			const char *thread_name = k_thread_name_get(sweep_state.found[i]);
+
+			LOG_WRN("%s: thread %s still runs, aborted", name,
+				thread_name != NULL ? thread_name : "(unnamed)");
+			/* Synchronous: on SMP it returns once a thread on the other core has stopped. */
+			k_thread_abort(sweep_state.found[i]);
+		}
 	}
+	/* A thread that keeps being started again: the memory must not be freed under it. */
+	LOG_ERR("%s: threads keep appearing, not unloaded", name);
+	return -EBUSY;
 }
 #else
-static void threads_sweep(const char *name, const struct llext *ext)
+static int threads_sweep(const char *name, const struct llext *ext)
 {
 	ARG_UNUSED(name);
 	ARG_UNUSED(ext);
+	return 0;
 }
 #endif /* CONFIG_THREAD_MONITOR */
+
+static void work_barrier_handler(struct k_work *work)
+{
+	ARG_UNUSED(work);
+}
+
+/*
+ * A work item of the extension may be running on the system queue (pinned to the other core
+ * when the app runs on this one): a work item queued behind it returns once it is done.
+ */
+static void work_barrier(void)
+{
+	struct k_work barrier;
+	struct k_work_sync sync;
+
+	k_work_init(&barrier, work_barrier_handler);
+	(void)k_work_submit(&barrier);
+	(void)k_work_flush(&barrier, &sync);
+}
 
 /* Shell roots in @p ext's regions: its destructors took theirs off, a failed start's did not. */
 static void roots_drop(const struct llext *ext)
 {
-	for (size_t i = 0; i < root_count;) {
-		if (ext_has(ext, (uintptr_t)roots[i])) {
-			roots[i] = roots[--root_count];
-		} else {
-			i++;
+	K_SPINLOCK(&roots_lock) {
+		for (size_t i = 0; i < root_count;) {
+			if (ext_has(ext, (uintptr_t)roots[i])) {
+				roots[i] = roots[--root_count];
+			} else {
+				i++;
+			}
 		}
 	}
 }
+
+static bool web_in_ext(const void *obj, void *ext)
+{
+	return ext_has(ext, (uintptr_t)obj);
+}
+
+#if defined(CONFIG_MULTIAPP_WEB)
+/* Shell commands of the loaded app that run now (proxy_run()): an unload waits for them like for a web callback. */
+static atomic_t proxy_active;
+#define PROXY_WAIT_MS 3000
+
+static int proxy_wait_idle(void)
+{
+	int64_t deadline_ms = k_uptime_get() + PROXY_WAIT_MS;
+
+	while (atomic_get(&proxy_active) != 0) {
+		if (k_uptime_get() > deadline_ms) {
+			LOG_ERR("a shell command of the app does not return");
+			return -EBUSY;
+		}
+		k_msleep(1);
+	}
+	return 0;
+}
+
+/* Threads that are inside a callback or shell command of an app: a stop or run they ask for would wait for itself. */
+#define CALLERS_MAX 8
+static struct caller {
+	k_tid_t tid;
+	unsigned int depth;
+} callers[CALLERS_MAX];
+static struct k_spinlock callers_lock;
+
+static void caller_find(k_tid_t tid, struct caller **match, struct caller **empty)
+{
+	*match = NULL;
+	*empty = NULL;
+	for (size_t i = 0; i < ARRAY_SIZE(callers); i++) {
+		if (callers[i].depth != 0U && callers[i].tid == tid) {
+			*match = &callers[i];
+		} else if (callers[i].depth == 0U) {
+			*empty = &callers[i];
+		}
+	}
+}
+
+void multiapp_call_enter(void)
+{
+	struct caller *match, *empty;
+
+	K_SPINLOCK(&callers_lock) {
+		caller_find(k_current_get(), &match, &empty);
+		if (match != NULL) {
+			match->depth++;
+		} else if (empty != NULL) {
+			empty->tid = k_current_get();
+			empty->depth = 1U;
+		}
+	}
+}
+
+void multiapp_call_leave(void)
+{
+	struct caller *match, *empty;
+
+	K_SPINLOCK(&callers_lock) {
+		caller_find(k_current_get(), &match, &empty);
+		if (match != NULL) {
+			match->depth--;
+		}
+	}
+}
+
+static bool in_app_call(void)
+{
+	struct caller *match, *empty;
+
+	K_SPINLOCK(&callers_lock) {
+		caller_find(k_current_get(), &match, &empty);
+	}
+	return match != NULL;
+}
+#else
+static int proxy_wait_idle(void)
+{
+	return 0;
+}
+#endif /* CONFIG_MULTIAPP_WEB */
 
 #if defined(CONFIG_MULTIAPP_STAGES)
 static bool stage_in_ext(const void *obj, void *ext)
@@ -848,15 +982,33 @@ static void stages_drop(const struct llext *ext)
 static int ext_unload(const char *name, struct llext **ext, bool constructors_ran)
 {
 	struct llext *target = *ext;
+	int ret;
 
 	if (target->use_count != 1U) {
 		LOG_ERR("%s: %u users, not unloaded", name, target->use_count - 1U);
 		return -EBUSY;
 	}
+	/* First the shell's way in: the root commands go, then the ones that run end. */
+	roots_drop(target);
+	ret = proxy_wait_idle();
+	if (ret != 0) {
+		return ret;
+	}
 	if (constructors_ran) {
 		(void)llext_teardown(target);
 	}
-	threads_sweep(name, target);
+	if (IS_ENABLED(CONFIG_MULTIAPP_WEB)) {
+		/* An app that did not unregister its web callbacks. */
+		ret = multiapp_web_drop(name, web_in_ext, target);
+		if (ret != 0) {
+			return ret;
+		}
+	}
+	ret = threads_sweep(name, target);
+	if (ret != 0) {
+		return ret;
+	}
+	work_barrier();
 	roots_drop(target);
 	stages_drop(target);
 	return llext_unload(ext);
@@ -1166,6 +1318,29 @@ static int entry_find(const char *name, uint32_t stack_need, size_t stack_bytes,
 	return 0;
 }
 
+/*
+ * A start that failed after the file was loaded: nothing of the app has run yet but its constructors, so it can
+ * go, once the host's callbacks (the USB class may have looked up a handler since loaded_info was set) have
+ * left it. @p start_ret is the error that ends the start; the unload's own failure replaces it, as in
+ * app_unload(): what is left of the app stays.
+ */
+static int start_unload(const struct multiapp_embedded *app, bool constructors_ran, int start_ret)
+{
+	int unload_ret;
+
+	if (app_cutoff(app) != 0) {
+		return -EBUSY;
+	}
+	loaded_def = NULL;
+	unload_ret = ext_unload(app->name, &loaded, constructors_ran);
+	loaded = NULL;
+	if (unload_ret != 0) {
+		LOG_ERR("%s: the failed start could not be unloaded (%d)", app->name, unload_ret);
+		return unload_ret;
+	}
+	return start_ret;
+}
+
 int multiapp_start(const char *name)
 {
 	const struct multiapp_embedded *app = multiapp_embedded_find(name);
@@ -1236,17 +1411,7 @@ int multiapp_start(const char *name)
 	return 0;
 
 unload:
-	/*
-	 * Nothing of it has run yet but its constructors, so it can go, once the host's callbacks
-	 * (the USB class may have looked up a handler since loaded_info was set) have left it.
-	 */
-	if (app_cutoff(app) != 0) {
-		return -EBUSY;
-	}
-	loaded_def = NULL;
-	ext_unload(app->name, &loaded, constructors_ran);
-	loaded = NULL;
-	return ret;
+	return start_unload(app, constructors_ran, ret);
 }
 
 #if defined(CONFIG_APP_USB_DFU)
@@ -1275,8 +1440,32 @@ static void reboot_handler(struct k_work *work)
 }
 static K_WORK_DELAYABLE_DEFINE(reboot_work, reboot_handler);
 
+/*
+ * What the start and stop jobs mean for each app (jobtable.h): which are queued, what runs, how the last one ended.
+ * Apps are numbered by their place in multiapp_embedded[].
+ */
+#define JOB_QUEUE_DEPTH 4
+static struct jobs_table jobs;
+static struct k_spinlock jobs_lock;
+
+static int jobs_setup(void)
+{
+	jobs_init(&jobs, multiapp_embedded_count, JOB_QUEUE_DEPTH);
+	return 0;
+}
+SYS_INIT(jobs_setup, POST_KERNEL, 0);
+
+/* A reboot is scheduled: it decides what runs next, a job taken now would be lost or fight it. */
+static void jobs_shut(void)
+{
+	K_SPINLOCK(&jobs_lock) {
+		jobs_close(&jobs);
+	}
+}
+
 static void reboot_into(const char *name)
 {
+	jobs_shut();
 	request.magic = REQUEST_MAGIC;
 	strncpy(request.name, name, sizeof(request.name) - 1);
 	request.name[sizeof(request.name) - 1] = '\0';
@@ -1328,7 +1517,10 @@ static int app_unload(void)
 	 * itself would after (a hook that cannot end its threads returns -EBUSY and the stop fails).
 	 */
 	if (multiapp_stage_has_kernels()) {
-		threads_sweep(def->name, loaded);
+		ret = threads_sweep(def->name, loaded);
+		if (ret != 0) {
+			return ret;
+		}
 	}
 	ret = multiapp_stage_drop_kernels();
 	if (ret != 0) {
@@ -1444,7 +1636,7 @@ static int closure(const struct multiapp_embedded *app, const struct multiapp_em
 static int multiapp_switch(const struct multiapp_embedded *app)
 {
 	const struct multiapp_embedded *want[MODULES_MAX];
-	bool bank2_flip = (bank2_app != NULL) != app->bank2;
+	bool bank2_flip = !BANK2_FIXED && bank2_held != app->bank2;
 	size_t keep = 0;
 	int closure_count, ret;
 
@@ -1472,13 +1664,13 @@ static int multiapp_switch(const struct multiapp_embedded *app)
 		struct sys_memory_stats heap_stats;
 
 		/* Nothing is loaded now: what is left in the bank-2 heap is a leak. */
-		if (bank2_app != NULL &&
+		if (bank2_held &&
 		    sys_heap_runtime_stats_get(&bank2_heap.heap, &heap_stats) == 0 &&
 		    heap_stats.allocated_bytes != 0U) {
 			LOG_WRN("bank 2: %zu bytes still allocated", heap_stats.allocated_bytes);
 		}
-		bank2_app = app->bank2 ? app : NULL;
-		if (bank2_app != NULL) {
+		bank2_held = app->bank2;
+		if (bank2_held) {
 			k_heap_init(&bank2_heap, BANK2_START,
 				    BANK2_SIZE);
 		}
@@ -1503,7 +1695,7 @@ static int multiapp_switch(const struct multiapp_embedded *app)
  */
 static bool switch_ok(const struct multiapp_embedded *app)
 {
-	if (app->console || profile_of(app) != usb_profile) {
+	if (app->console || !usb_profile_fits(app)) {
 		return false;
 	}
 #if defined(CONFIG_SOC_SERIES_ESP32S31)
@@ -1514,7 +1706,7 @@ static bool switch_ok(const struct multiapp_embedded *app)
 	 * osmosdr has BANK2 and it has USB classes the others lack, so the profile test above
 	 * decides the same; this keeps it so if an app with the same classes gets the flag.
 	 */
-	if ((bank2_app != NULL) != app->bank2) {
+	if (!BANK2_FIXED && bank2_held != app->bank2) {
 		return false;
 	}
 #endif
@@ -1527,7 +1719,7 @@ static bool switch_ok(const struct multiapp_embedded *app)
 }
 #endif /* CONFIG_MULTIAPP_UNLOAD */
 
-int multiapp_request(const char *name)
+static int request_now(const char *name)
 {
 	const struct multiapp_embedded *app = multiapp_embedded_find(name);
 
@@ -1556,8 +1748,8 @@ int multiapp_request(const char *name)
 		LOG_ERR("%s: switching in place failed (%d), rebooting into it", name, ret);
 	}
 #else
-	if (loaded == NULL && profile_of(app) == usb_profile && (!app->area || area_app == app) &&
-	    (!app->bank2 || bank2_app == app) && !app->console) {
+	if (loaded == NULL && usb_profile_fits(app) && (!app->area || area_app == app) &&
+	    (!app->bank2 || bank2_held) && !app->console) {
 		return multiapp_start(name);
 	}
 #endif
@@ -1570,7 +1762,300 @@ int multiapp_request(const char *name)
 	return 1;
 }
 
-bool multiapp_boot(void)
+#if defined(CONFIG_MULTIAPP_UNLOAD)
+/* A plain stop that failed leaves a half-unloaded app: only a reboot (into no app) clears it. */
+static void reboot_into_none(void)
+{
+	jobs_shut();
+	request.magic = 0;
+	k_work_schedule(&reboot_work, K_MSEC(REBOOT_DELAY_MS));
+}
+
+static int stop_now(void)
+{
+	int ret;
+
+	if (loaded == NULL) {
+		return 0;
+	}
+	ret = loaded_def != NULL ? app_unload() : -EFAULT;
+	if (ret == 0) {
+		/* A fault from here on resets into no app. */
+		request.magic = 0;
+		boot_name[0] = '\0';
+		return 0;
+	}
+	LOG_ERR("stop failed (%d), rebooting into no app", ret);
+	reboot_into_none();
+	return 1;
+}
+#else
+static int stop_now(void)
+{
+	return loaded == NULL ? 0 : -ENOTSUP;
+}
+#endif /* CONFIG_MULTIAPP_UNLOAD */
+
+/*
+ * Every start, stop and switch runs through one place, run_job(): in the web build on one worker
+ * thread (the shell, the HTTP server and the boot only queue a job and, if they want the answer,
+ * wait for it), so two of them never overlap and the HTTP thread never loads or unloads.
+ */
+enum job_op {
+	JOB_RUN,
+	JOB_STOP,
+	JOB_BOOT,
+	/* A function of the host that reads what the worker changes (multiapp_exec()). */
+	JOB_CALL,
+};
+
+struct job {
+	enum job_op operation;
+	/* The app a run or stop means: empty for the stop of whatever runs. */
+	char name[MULTIAPP_NAME_MAX];
+	/* Go on although the app has a client now. */
+	bool force;
+	/* A run of the app that runs loads it again (the shell); a web request finds it done. */
+	bool restart;
+	struct k_sem *done;
+	int *result;
+	int (*call)(void *arg);
+	void *call_arg;
+};
+
+static int app_index(const struct multiapp_embedded *def)
+{
+	return def == NULL ? JOBS_NONE : (int)(def - multiapp_embedded);
+}
+
+static int job_app(const struct job *job)
+{
+	return job->name[0] == '\0' ? JOBS_NONE : app_index(multiapp_embedded_find(job->name));
+}
+
+static bool job_is_app_change(const struct job *job)
+{
+	return job->operation == JOB_RUN || job->operation == JOB_STOP;
+}
+
+static enum jobs_op job_jobs_op(const struct job *job)
+{
+	return job->operation == JOB_RUN ? JOBS_OP_RUN : JOBS_OP_STOP;
+}
+
+enum multiapp_state multiapp_state_of(const char *name, int *last_error)
+{
+	int app = app_index(multiapp_embedded_find(name));
+	int state;
+
+	K_SPINLOCK(&jobs_lock) {
+		state = jobs_state(&jobs, app, app_index(loaded_def));
+		if (last_error != NULL) {
+			*last_error = jobs_error(&jobs, app);
+		}
+	}
+	return (enum multiapp_state)state;
+}
+
+/* The state shows "starting" or "stopping" from the moment the job is queued, not when it begins. */
+static int job_announce(const struct job *job)
+{
+	int ret = 0;
+
+	if (!job_is_app_change(job)) {
+		return 0;
+	}
+	K_SPINLOCK(&jobs_lock) {
+		ret = jobs_announce(&jobs, job_jobs_op(job), job_app(job), app_index(loaded_def));
+	}
+	return ret;
+}
+
+static enum jobs_plan job_begin(const struct job *job, bool in_use)
+{
+	enum jobs_plan plan;
+
+	K_SPINLOCK(&jobs_lock) {
+		plan = jobs_begin(&jobs, job_jobs_op(job), job_app(job), app_index(loaded_def), in_use, job->force,
+				 job->restart);
+	}
+	return plan;
+}
+
+static void job_end(int app, int result)
+{
+	K_SPINLOCK(&jobs_lock) {
+		jobs_finish(&jobs, app, result);
+	}
+}
+
+static bool boot_now(void);
+
+/* A run or a stop at its turn: what it meant may be done, or no longer be what is wanted (jobtable.h). */
+static int run_app_job(const struct job *job)
+{
+	char who[MULTIAPP_WEB_WHO_BYTES];
+	/* The app a stop names, or the one that runs when it names none (the worker alone changes it). */
+	int target = job->operation == JOB_STOP && job->name[0] == '\0' ? app_index(loaded_def) : job_app(job);
+	bool in_use = loaded_def != NULL && multiapp_web_app_in_use(loaded_def->name, who, sizeof(who));
+	enum jobs_plan plan = job_begin(job, in_use);
+	int ret;
+
+	if (plan == JOBS_PLAN_DONE_RUNNING || plan == JOBS_PLAN_DONE_NOT_LOADED) {
+		return 0;
+	}
+	if (plan == JOBS_PLAN_REFUSE_IN_USE) {
+		/* The table recorded it for the page. */
+		return -EADDRINUSE;
+	}
+	if (plan == JOBS_PLAN_REFUSE_CLOSED) {
+		return -ESHUTDOWN;
+	}
+	ret = plan == JOBS_PLAN_RUN ? request_now(job->name) : stop_now();
+	/* 1: a reboot was scheduled, the app stays "starting" or "stopping" until the board is gone. */
+	if (ret != 1) {
+		job_end(target, ret);
+	}
+	return ret;
+}
+
+static int run_job(const struct job *job)
+{
+	switch (job->operation) {
+	case JOB_BOOT:
+		return boot_now() ? 0 : -EIO;
+	case JOB_CALL:
+		return job->call(job->call_arg);
+	default:
+		return run_app_job(job);
+	}
+}
+
+#if defined(CONFIG_MULTIAPP_WEB)
+K_MSGQ_DEFINE(job_queue, sizeof(struct job), JOB_QUEUE_DEPTH, 4);
+
+static void worker_main(void *p1, void *p2, void *p3)
+{
+	struct job job;
+
+	ARG_UNUSED(p1);
+	ARG_UNUSED(p2);
+	ARG_UNUSED(p3);
+	/* Where main() runs: CPU 1 is the radio's (src/main.c). */
+	app_cpu_pin_self(0);
+	for (;;) {
+		int ret;
+
+		(void)k_msgq_get(&job_queue, &job, K_FOREVER);
+		ret = run_job(&job);
+		if (job.result != NULL) {
+			*job.result = ret;
+		}
+		if (job.done != NULL) {
+			k_sem_give(job.done);
+		}
+	}
+}
+
+K_THREAD_DEFINE(multiapp_worker, CONFIG_MULTIAPP_WORKER_STACK_SIZE, worker_main, NULL, NULL, NULL, 5, 0, 0);
+
+static void job_withdraw(const struct job *job)
+{
+	if (!job_is_app_change(job)) {
+		return;
+	}
+	K_SPINLOCK(&jobs_lock) {
+		jobs_withdraw(&jobs, job_jobs_op(job), job_app(job), app_index(loaded_def));
+	}
+}
+
+/*
+ * -EDEADLK for the worker itself (a stop hook) and for a thread inside an app's callback or shell command: the
+ * unload they would start waits for them, and they would wait for it.
+ */
+static int job_submit(struct job *job, bool wait)
+{
+	struct k_sem done;
+	int result = 0;
+	int ret;
+
+	if (k_current_get() == multiapp_worker || in_app_call()) {
+		return -EDEADLK;
+	}
+	k_sem_init(&done, 0, 1);
+	/* An async job must not point into this frame: the worker would write to it after we returned. */
+	job->done = wait ? &done : NULL;
+	job->result = wait ? &result : NULL;
+	ret = job_announce(job);
+	if (ret != 0) {
+		return ret;
+	}
+	if (k_msgq_put(&job_queue, job, K_NO_WAIT) != 0) {
+		job_withdraw(job);
+		return -EBUSY;
+	}
+	if (!wait) {
+		return 0;
+	}
+	(void)k_sem_take(&done, K_FOREVER);
+	return result;
+}
+#else
+static int job_submit(struct job *job, bool wait)
+{
+	int ret = job_announce(job);
+
+	ARG_UNUSED(wait);
+	return ret != 0 ? ret : run_job(job);
+}
+#endif /* CONFIG_MULTIAPP_WEB */
+
+static int job_make_submit(enum job_op operation, const char *name, bool force, bool wait, bool restart)
+{
+	struct job job = {.operation = operation, .force = force, .restart = restart};
+
+	if (name != NULL) {
+		if (strlen(name) >= sizeof(job.name)) {
+			return -ENOENT;
+		}
+		strcpy(job.name, name);
+	}
+	return job_submit(&job, wait);
+}
+
+int multiapp_request(const char *name)
+{
+	return job_make_submit(JOB_RUN, name, true, true, true);
+}
+
+int multiapp_stop(const char *name)
+{
+	return job_make_submit(JOB_STOP, name, true, true, false);
+}
+
+int multiapp_request_async(const char *name, bool force)
+{
+	return job_make_submit(JOB_RUN, name, force, false, false);
+}
+
+int multiapp_stop_async(const char *name, bool force)
+{
+	return job_make_submit(JOB_STOP, name, force, false, false);
+}
+
+int multiapp_exec(int (*call)(void *arg), void *arg)
+{
+#if defined(CONFIG_MULTIAPP_WEB)
+	struct job job = {.operation = JOB_CALL, .call = call, .call_arg = arg};
+
+	return job_submit(&job, true);
+#else
+	/* Nothing runs beside the caller here: no job on its stack (MicroPython's worker stack is sized to its peak). */
+	return call(arg);
+#endif
+}
+
+static bool boot_now(void)
 {
 	int ret;
 
@@ -1588,7 +2073,16 @@ bool multiapp_boot(void)
 	}
 	/* Before the shell is open: "multiapp info" tells. */
 	boot_ret = ret;
+	/* The list of apps shows why the app the reboot was for does not run. */
+	K_SPINLOCK(&jobs_lock) {
+		jobs_note_boot(&jobs, app_index(multiapp_embedded_find(boot_name)), ret);
+	}
 	return ret == 0;
+}
+
+bool multiapp_boot(void)
+{
+	return job_make_submit(JOB_BOOT, NULL, true, true, false) == 0;
 }
 
 #if defined(CONFIG_APP_USB_MSG_HOOK)
@@ -1678,33 +2172,165 @@ int multiapp_ext_usb_init(void)
  * Proxy roots: the apps' root commands by name, so the shell looks the same
  * as in the standalone app. The subcommands come from the loaded app's table.
  */
-static void proxy_get(const char *name, size_t idx, struct shell_static_entry *entry)
-{
-	const struct shell_static_entry *root = root_find(name);
-	const struct shell_static_entry *sub;
+#if defined(CONFIG_MULTIAPP_WEB)
+/*
+ * The shell holds the strings of an entry (syntax, help) after proxy_get() returned: they are copied out of the
+ * app's memory, in turn, so that an unload that comes between the parsing of a line and its help does not leave
+ * the shell with a pointer into freed memory. Deeper levels of subcommands are not copied.
+ */
+#define PROXY_TEXTS       4
+#define PROXY_SYNTAX_BYTES 24
+#define PROXY_HELP_BYTES   80
+static struct {
+	char syntax[PROXY_SYNTAX_BYTES];
+	char help[PROXY_HELP_BYTES];
+} proxy_text[PROXY_TEXTS];
+static unsigned int proxy_text_next;
 
-	entry->syntax = NULL;
-	if (root == NULL || root->subcmd == NULL) {
-		return;
+static void proxy_own_text(struct shell_static_entry *entry, shell_cmd_handler handler)
+{
+	unsigned int slot = proxy_text_next++ % PROXY_TEXTS;
+
+	(void)strncpy(proxy_text[slot].syntax, entry->syntax, sizeof(proxy_text[slot].syntax) - 1);
+	proxy_text[slot].help[0] = '\0';
+	if (entry->help != NULL) {
+		(void)strncpy(proxy_text[slot].help, entry->help, sizeof(proxy_text[slot].help) - 1);
 	}
-	sub = root->subcmd->entry;
-	for (size_t i = 0; i <= idx; i++) {
-		if (sub[i].syntax == NULL) {
-			return;
+	entry->syntax = proxy_text[slot].syntax;
+	entry->help = proxy_text[slot].help;
+	if (entry->handler != NULL) {
+		entry->handler = handler;
+	}
+}
+#endif
+
+/* The first level subcommand of @p root called @p sub_name, or (@p sub_name NULL) the number @p index. */
+static bool sub_copy(const struct shell_static_entry *root, const char *sub_name, size_t index,
+		     struct shell_static_entry *copy)
+{
+	if (root->subcmd == NULL) {
+		return false;
+	}
+	for (size_t pos = 0; root->subcmd->entry[pos].syntax != NULL; pos++) {
+		const struct shell_static_entry *sub = &root->subcmd->entry[pos];
+
+		if (sub_name != NULL ? strcmp(sub->syntax, sub_name) == 0 : pos == index) {
+			*copy = *sub;
+			return true;
 		}
 	}
-	*entry = sub[idx];
+	return false;
+}
+
+/* With the roots lock held: SIZE_MAX as @p index and no @p sub_name mean the root itself. */
+static bool root_copy(const char *name, const char *sub_name, size_t index, struct shell_static_entry *copy)
+{
+	for (size_t i = 0; i < root_count; i++) {
+		if (strcmp(roots[i]->syntax, name) != 0) {
+			continue;
+		}
+		if (sub_name == NULL && index == SIZE_MAX) {
+			*copy = *roots[i];
+			return true;
+		}
+		return sub_copy(roots[i], sub_name, index, copy);
+	}
+	return false;
+}
+
+/*
+ * The entry of the loaded app's root @p name (or its subcommand, root_copy()), copied out under the roots lock.
+ * @p running: in the web build the command counts as running until proxy_run() or the caller ends it.
+ */
+static bool proxy_lookup(const char *name, const char *sub_name, size_t index, bool running,
+			 struct shell_static_entry *copy)
+{
+	bool found;
+
+	K_SPINLOCK(&roots_lock) {
+		found = root_copy(name, sub_name, index, copy);
+#if defined(CONFIG_MULTIAPP_WEB)
+		if (found && running) {
+			atomic_inc(&proxy_active);
+		}
+#else
+		ARG_UNUSED(running);
+#endif
+	}
+	return found;
+}
+
+/* The count of a proxy_lookup() that found something and will not run it. */
+static void proxy_release(void)
+{
+#if defined(CONFIG_MULTIAPP_WEB)
+	atomic_dec(&proxy_active);
+#endif
+}
+
+/* Run the handler of @p entry (counted by proxy_lookup()), then let an unload that waits go on. */
+static int proxy_run(const struct shell_static_entry *entry, const struct shell *sh, size_t argc, char **argv)
+{
+	int ret;
+
+	multiapp_call_enter();
+	ret = entry->handler(sh, argc, argv);
+	multiapp_call_leave();
+#if defined(CONFIG_MULTIAPP_WEB)
+	atomic_dec(&proxy_active);
+#endif
+	return ret;
+}
+
+static void proxy_get(const char *name, size_t idx, struct shell_static_entry *entry,
+		      shell_cmd_handler sub_handler)
+{
+	struct shell_static_entry copy;
+	bool found;
+
+	entry->syntax = NULL;
+	/* The strings are copied out of the app's memory under the lock that its unload takes first (roots_drop()). */
+	K_SPINLOCK(&roots_lock) {
+		found = root_copy(name, NULL, idx, &copy);
+		if (found) {
+			*entry = copy;
+#if defined(CONFIG_MULTIAPP_WEB)
+			proxy_own_text(entry, sub_handler);
+#endif
+		}
+	}
+#if !defined(CONFIG_MULTIAPP_WEB)
+	ARG_UNUSED(sub_handler);
+#endif
+}
+
+/* A first level subcommand: the shell calls its handler directly, so this counts it and finds it again. */
+static int proxy_sub(const char *name, const struct shell *sh, size_t argc, char **argv)
+{
+	struct shell_static_entry sub;
+
+	if (!proxy_lookup(name, argv[0], SIZE_MAX, true, &sub)) {
+		shell_error(sh, "%s: the app that had this command is gone", name);
+		return -ENOEXEC;
+	}
+	if (sub.handler == NULL) {
+		proxy_release();
+		shell_error(sh, "%s: the app that had this command is gone", name);
+		return -ENOEXEC;
+	}
+	return proxy_run(&sub, sh, argc, argv);
 }
 
 static int proxy_cmd(const char *name, const struct shell *sh, size_t argc, char **argv)
 {
-	const struct shell_static_entry *root = root_find(name);
+	struct shell_static_entry root;
 
-	if (root == NULL) {
+	if (!proxy_lookup(name, NULL, SIZE_MAX, true, &root)) {
 		shell_error(sh, "%s: no loaded app has this command (multiapp list)", name);
 		return -ENOEXEC;
 	}
-	if (root->handler == NULL) {
+	if (root.handler == NULL) {
+		proxy_release();
 		if (argc > 1) {
 			shell_error(sh, "%s: unknown parameter: %s", name, argv[1]);
 		}
@@ -1712,20 +2338,26 @@ static int proxy_cmd(const char *name, const struct shell *sh, size_t argc, char
 		return argc > 1 ? -EINVAL : SHELL_CMD_HELP_PRINTED;
 	}
 	/* As the shell checks a static root: mandatory counts the command, 0 checks nothing. */
-	if (root->args.mandatory != 0 &&
-	    (argc < root->args.mandatory ||
-	     (root->args.optional != SHELL_OPT_ARG_CHECK_SKIP &&
-	      argc > (size_t)root->args.mandatory + root->args.optional))) {
+	if (root.args.mandatory != 0 &&
+	    (argc < root.args.mandatory ||
+	     (root.args.optional != SHELL_OPT_ARG_CHECK_SKIP &&
+	      argc > (size_t)root.args.mandatory + root.args.optional))) {
+		proxy_release();
 		shell_error(sh, "%s: wrong parameter count", name);
 		return -EINVAL;
 	}
-	return root->handler(sh, argc, argv);
+	return proxy_run(&root, sh, argc, argv);
 }
 
 #define PROXY(_name)                                                                               \
+	static int UTIL_CAT(proxy_subcmd_, _name)(const struct shell *sh, size_t argc, char **argv) \
+	{                                                                                          \
+		return proxy_sub(STRINGIFY(_name), sh, argc, argv);                                \
+	}                                                                                          \
 	static void UTIL_CAT(proxy_get_, _name)(size_t idx, struct shell_static_entry *entry)      \
 	{                                                                                          \
-		proxy_get(STRINGIFY(_name), idx, entry);                                           \
+		proxy_get(STRINGIFY(_name), idx, entry,                                            \
+			  IS_ENABLED(CONFIG_MULTIAPP_WEB) ? UTIL_CAT(proxy_subcmd_, _name) : NULL);       \
 	}                                                                                          \
 	SHELL_DYNAMIC_CMD_CREATE(UTIL_CAT(proxy_sub_, _name), UTIL_CAT(proxy_get_, _name));        \
 	static int UTIL_CAT(proxy_cmd_, _name)(const struct shell *sh, size_t argc, char **argv)  \
@@ -1750,6 +2382,9 @@ PROXY(ofdm);
 #endif
 #if defined(CONFIG_MULTIAPP_WEB)
 PROXY(vrt);
+#endif
+#if defined(CONFIG_MULTIAPP_WEB_TEST)
+PROXY(webtest);
 #endif
 #if defined(CONFIG_MULTIAPP_WIFI)
 PROXY(wifi);
@@ -1781,9 +2416,7 @@ static int cmd_list(const struct shell *sh, size_t argc, char **argv)
 		}
 		shell_print(sh, "%-12s %s%s%s%s", app->name, built_in, file,
 			    app->module ? ", module" : "",
-			    loaded_info != NULL && strcmp(loaded_info->name, app->name) == 0
-				    ? ", running"
-				    : "");
+			    multiapp_state_of(app->name, NULL) == MULTIAPP_RUNNING ? ", running" : "");
 	}
 	if (multiapp_drive_status() != 0) {
 		shell_print(sh, "no FAT volume (%d)", multiapp_drive_status());
@@ -1806,6 +2439,10 @@ static int cmd_run(const struct shell *sh, size_t argc, char **argv)
 				    ? " (unmount the drive on the PC first, if it wrote to it)"
 				    : "");
 		ret = 0;
+	} else if (ret == -ESHUTDOWN) {
+		shell_error(sh, "%s: the board is about to reboot, try again after it", argv[1]);
+	} else if (ret == -EBUSY) {
+		shell_error(sh, "%s: busy with another change, try again", argv[1]);
 	} else if (ret != 0) {
 		shell_error(sh, "%s: failed (%d)", argv[1], ret);
 	} else {
@@ -1863,10 +2500,10 @@ extern struct k_heap llext_heap;
 extern struct k_heap _system_heap;
 #endif
 
-static int cmd_info(const struct shell *sh, size_t argc, char **argv)
+/* On the worker (multiapp_exec()): loaded, modules[] and roots[] are what a start or stop changes. */
+static int info_print(void *arg)
 {
-	ARG_UNUSED(argc);
-	ARG_UNUSED(argv);
+	const struct shell *sh = arg;
 	char ver[48];
 
 	gitver_text(ver, sizeof(ver));
@@ -1896,7 +2533,7 @@ static int cmd_info(const struct shell *sh, size_t argc, char **argv)
 	heap_line(sh, "module_heap", &module_heap);
 	heap_line(sh, "module_high_heap", &module_high_heap);
 #if defined(MULTIAPP_BANK2)
-	if (bank2_app != NULL) {
+	if (bank2_held) {
 		heap_line(sh, "bank2_heap", &bank2_heap);
 	}
 #endif
@@ -1926,10 +2563,23 @@ static int cmd_info(const struct shell *sh, size_t argc, char **argv)
 		    (void *)((uintptr_t)loaded->mem[LLEXT_MEM_TEXT] + IBUS_DBUS_OFFSET),
 		    loaded->mem_size[LLEXT_MEM_DATA], loaded->mem_size[LLEXT_MEM_BSS],
 		    loaded->mem_size[LLEXT_MEM_RODATA], loaded->alloc_size);
+	/* No lock: only the worker changes the roots, and this runs on it. */
 	for (size_t i = 0; i < root_count; i++) {
 		shell_print(sh, "  command %s", roots[i]->syntax);
 	}
 	return 0;
+}
+
+static int cmd_info(const struct shell *sh, size_t argc, char **argv)
+{
+	ARG_UNUSED(argc);
+	ARG_UNUSED(argv);
+	int ret = multiapp_exec(info_print, (void *)sh);
+
+	if (ret == -EBUSY) {
+		shell_error(sh, "busy with another change, try again");
+	}
+	return ret < 0 ? ret : 0;
 }
 
 /* What ended the previous boot, if it ended badly (lib/app_common app_crash.h). */

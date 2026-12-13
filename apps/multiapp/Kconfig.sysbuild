@@ -8,4 +8,10 @@ config MULTIAPP_WEB
 	help
 	  ESP32-S31 CoreBoard only (web.conf, web.overlay): the app's CONFIG_MULTIAPP_WEB.
 
+config MULTIAPP_WEB_TEST
+	bool "Test apps in the web build: hello, webtest and failtest (tests only)"
+	depends on MULTIAPP_WEB
+	help
+	  Adds the app's CONFIG_MULTIAPP_WEB_TEST (web_test.conf).
+
 source "share/sysbuild/Kconfig"

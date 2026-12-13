@@ -66,6 +66,66 @@ static struct fs_mount_t fat_mount = {
 	.flags = FS_MOUNT_FLAG_READ_ONLY | FS_MOUNT_FLAG_NO_FORMAT,
 };
 
+#if defined(CONFIG_MULTIAPP_WEB)
+/*
+ * The web build keeps the volume mounted for its HTTP server (apps/zsdr-web/src/usb_disk.c), whose mount is read-write:
+ * while it holds the volume, the reads and the file system sessions here use that mount as it is, a second mount of
+ * the same point would fail. Who mounts is decided under volume_lock: usb_disk takes it (multiapp_drive_claim()) before
+ * it mounts or formats and gives it back with the outcome (multiapp_drive_hold()), and a host read holds it from its
+ * mount to its unmount when it mounts itself. So the shell's `multiapp list` and the worker's reads cannot mount while
+ * the server's mount is in progress, and see the held volume or the failure afterwards.
+ */
+#define CLAIM_TIMEOUT_MS 10000
+
+static bool volume_held;
+static K_MUTEX_DEFINE(volume_lock);
+
+int multiapp_drive_claim(void)
+{
+	return k_mutex_lock(&volume_lock, K_MSEC(CLAIM_TIMEOUT_MS));
+}
+
+void multiapp_drive_hold(bool held)
+{
+	volume_held = held;
+	(void)k_mutex_unlock(&volume_lock);
+}
+
+static int volume_mount(struct fs_mount_t *mount)
+{
+	int ret = k_mutex_lock(&volume_lock, K_MSEC(CLAIM_TIMEOUT_MS));
+
+	if (ret != 0) {
+		return -EBUSY;
+	}
+	if (volume_held) {
+		/* The lock is not kept: the server's mount does not go away while the volume is held. */
+		(void)k_mutex_unlock(&volume_lock);
+		return 0;
+	}
+	ret = fs_mount(mount);
+	if (ret != 0) {
+		(void)k_mutex_unlock(&volume_lock);
+	}
+	return ret;
+}
+
+static int volume_unmount(struct fs_mount_t *mount)
+{
+	int ret;
+
+	if (volume_held) {
+		return 0;
+	}
+	ret = fs_unmount(mount);
+	(void)k_mutex_unlock(&volume_lock);
+	return ret;
+}
+#else
+#define volume_mount   fs_mount
+#define volume_unmount fs_unmount
+#endif /* CONFIG_MULTIAPP_WEB */
+
 /* What the boot's scan found: per built-in app, its file's size or -errno. */
 static int drive_ret = -EAGAIN;
 static ssize_t file_size[MAX_APPS];
@@ -375,7 +435,7 @@ static ssize_t read_path(const char *path, uint8_t *buf, size_t max)
 	if (ret != 0) {
 		return ret == -EAGAIN ? -EBUSY : ret;
 	}
-	ret = fs_mount(&fat_mount);
+	ret = volume_mount(&fat_mount);
 	if (ret == 0) {
 		fs_file_t_init(&file);
 		ret = fs_open(&file, path, FS_O_READ);
@@ -383,7 +443,7 @@ static ssize_t read_path(const char *path, uint8_t *buf, size_t max)
 			ret = read_file(&file, buf, max, NULL, NULL);
 			(void)fs_close(&file);
 		}
-		(void)fs_unmount(&fat_mount);
+		(void)volume_unmount(&fat_mount);
 	}
 	drive_give(&px);
 	return ret;
@@ -406,7 +466,7 @@ int multiapp_drive_fs_begin(bool write, bool hide, uint32_t timeout_ms)
 		return ret;
 	}
 	/* A writer mounts read-write (the others are read-only: the PC may have the volume) */
-	ret = fs_mount(write ? &fat_mount_wr : &fat_mount);
+	ret = volume_mount(write ? &fat_mount_wr : &fat_mount);
 	if (ret != 0) {
 		LOG_ERR("volume claimed but fs_mount(%s) failed (%d)", write ? "rw" : "ro", ret);
 		hide ? multiapp_drive_write_end() : multiapp_drive_read_end();
@@ -416,7 +476,7 @@ int multiapp_drive_fs_begin(bool write, bool hide, uint32_t timeout_ms)
 
 void multiapp_drive_fs_end(bool write, bool hide)
 {
-	int ret = fs_unmount(write ? &fat_mount_wr : &fat_mount);
+	int ret = volume_unmount(write ? &fat_mount_wr : &fat_mount);
 
 	if (ret != 0) {
 		LOG_ERR("fs_unmount(%s) failed (%d)", write ? "rw" : "ro", ret);

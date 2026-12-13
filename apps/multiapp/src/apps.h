@@ -138,7 +138,8 @@ struct multiapp_stage_result {
 /* The stages: a snapshot of one for "multiapp stage list". */
 struct multiapp_stage_view {
 	char name[24];
-	const char *sig_text;
+	/* Copied: the text lives in the app's memory, which an unload frees once the stage lock is released. */
+	char sig_text[64];
 	uint32_t sig;
 	void *dflt, *cur;
 	uint32_t abi;
@@ -180,9 +181,83 @@ void multiapp_web_start(void);
 
 /*
  * Start @p name now, or (returns 1) reboot into it: when an app is loaded or
- * USB runs another profile.
+ * USB runs another profile. An app that runs already is started again (the shell's "multiapp run": it loads a
+ * newly copied file); the web's multiapp_request_async() finds that done.
  */
 int multiapp_request(const char *name);
+
+/*
+ * End the app @p name, or (NULL) whichever runs. 0: done, or nothing to do (@p name does not run: the app that runs is left
+ * alone); 1: the stop failed, rebooting into no app; negative errno otherwise. Like multiapp_request(), it runs on the one
+ * worker thread of the web build and waits for it.
+ */
+int multiapp_stop(const char *name);
+
+/*
+ * The same, queued: 0 queued (the state tells how it went), -EBUSY if the queue is full, -ESHUTDOWN once a reboot is
+ * scheduled. Without @p force the job does nothing, and ends with -EADDRINUSE (the state's error), if the app has a client
+ * when its turn comes. -EDEADLK from a thread inside an app's callback, shell command or stop hook: the unload would wait
+ * for the caller, so a request from there is refused (include/multiapp/web.h).
+ */
+int multiapp_request_async(const char *name, bool force);
+int multiapp_stop_async(const char *name, bool force);
+
+/*
+ * Run @p call on the worker thread (inline without the web build) and return its result: for host code that reads
+ * what a start or stop changes (the loaded app, its regions, the shell roots) and so must not overlap one.
+ * -EBUSY if the queue is full, -EDEADLK as above.
+ */
+int multiapp_exec(int (*call)(void *arg), void *arg);
+
+/* The longest app name, with its terminator. */
+#define MULTIAPP_NAME_MAX 24
+
+enum multiapp_state {
+	MULTIAPP_STOPPED,
+	MULTIAPP_STARTING,
+	MULTIAPP_RUNNING,
+	MULTIAPP_STOPPING,
+};
+
+/* What the app is doing now, and (if @p last_error) the error its last start or stop ended with, or 0. */
+enum multiapp_state multiapp_state_of(const char *name, int *last_error);
+
+/* The bytes of the address of a client that uses an app (multiapp_web_app.in_use). */
+#define MULTIAPP_WEB_WHO_BYTES 48
+
+#if defined(CONFIG_MULTIAPP_WEB)
+/* Whether the running app @p name has a client now; who in @p who (src/web.c). */
+bool multiapp_web_app_in_use(const char *name, char *who, size_t who_size);
+/* Remove the web callbacks that lie in an extension (@p in_ext tells), and wait for the ones that run. */
+int multiapp_web_drop(const char *app_name, bool (*in_ext)(const void *obj, void *ctx), void *ctx);
+/* The calling thread is inside an app's callback or shell command, or leaves it (nested requests are refused). */
+void multiapp_call_enter(void);
+void multiapp_call_leave(void);
+#else
+static inline bool multiapp_web_app_in_use(const char *name, char *who, size_t who_size)
+{
+	(void)name;
+	(void)who;
+	(void)who_size;
+	return false;
+}
+
+static inline int multiapp_web_drop(const char *app_name, bool (*in_ext)(const void *obj, void *ctx), void *ctx)
+{
+	(void)app_name;
+	(void)in_ext;
+	(void)ctx;
+	return 0;
+}
+
+static inline void multiapp_call_enter(void)
+{
+}
+
+static inline void multiapp_call_leave(void)
+{
+}
+#endif
 
 /* At boot: start the app a request or CONFIG_MULTIAPP_AUTOSTART names; true if one runs. */
 bool multiapp_boot(void);
@@ -215,6 +290,16 @@ void multiapp_note_main_stack(void);
 int multiapp_drive_scan(void);
 /* The scan's result: 0, or why there is no volume. */
 int multiapp_drive_status(void);
+
+#if defined(CONFIG_MULTIAPP_WEB)
+/*
+ * The HTTP server (apps/zsdr-web/src/usb_disk.c) mounts or formats the volume between multiapp_drive_claim() and
+ * multiapp_drive_hold(): the host does not mount it meanwhile. hold(true): the server keeps it mounted, the host's reads
+ * skip the mount; hold(false): the host mounts it itself for each read. claim() fails (-EBUSY) after 10 s.
+ */
+int multiapp_drive_claim(void);
+void multiapp_drive_hold(bool held);
+#endif
 /* What the scan found for @p name: its size (or -errno) and whether it equals the built-in one. */
 int multiapp_drive_file(const char *name, ssize_t *size, bool *same);
 /*

@@ -25,6 +25,14 @@
 #include "usb_disk.h"
 #include "usb_root.h"
 
+#if defined(CONFIG_MULTIAPP_WEB)
+/* In the multiapp host the page's files are www/zsdr-web/..., and the host's own reads share this mount. */
+#include "apps.h"
+#define PAGE_DIR "/zsdr-web"
+#else
+#define PAGE_DIR ""
+#endif
+
 LOG_MODULE_REGISTER(usb_disk, LOG_LEVEL_INF);
 
 #define FLASH_DISK_NAME "FLASH"
@@ -106,7 +114,7 @@ static bool file_exists(const char *path)
 /* the page's entry point, plain or compressed (the server looks for both) */
 static bool stick_has_page(void)
 {
-	return file_exists(USB_ROOT "/index.html") || file_exists(USB_ROOT "/index.html.gz");
+	return file_exists(USB_ROOT PAGE_DIR "/index.html") || file_exists(USB_ROOT PAGE_DIR "/index.html.gz");
 }
 
 /* The root changes only here, in one store: the stick when it is mounted with a page on it, else the flash. */
@@ -197,15 +205,45 @@ static void usb_entry(void *p1, void *p2, void *p3)
 	}
 }
 
+/*
+ * In the multiapp host the host's own reads share the volume: they wait while it is mounted or formatted here and
+ * skip their mount while this one holds it (apps.h). flash_release() tells what is true afterwards.
+ */
+#if defined(CONFIG_MULTIAPP_WEB)
+static int flash_claim(void)
+{
+	return multiapp_drive_claim();
+}
+
+static void flash_release(void)
+{
+	multiapp_drive_hold(flash_mounted);
+}
+#else
+static int flash_claim(void)
+{
+	return 0;
+}
+
+static void flash_release(void)
+{
+}
+#endif
+
 /* Mounts the flash volume and makes its www directory (MCUmgr's file put creates files, not directories). */
 static int mount_flash(void)
 {
-	int ret = fs_mount(&flash_mnt);
+	int ret = flash_claim();
 
+	if (ret == 0) {
+		ret = fs_mount(&flash_mnt);
+	}
 	if (ret != 0) {
+		flash_release();
 		return ret;
 	}
 	flash_mounted = true;
+	flash_release();
 	if (dir_exists("/FLASH:/www")) {
 		return 0;
 	}
@@ -300,6 +338,11 @@ static int format_flash(const struct shell *sh)
 	int ret;
 
 	k_mutex_lock(&disk_lock, K_FOREVER);
+	if (flash_claim() != 0) {
+		k_mutex_unlock(&disk_lock);
+		shell_error(sh, "the volume is in use by the host, try again");
+		return -EBUSY;
+	}
 	flash_mounted = fs_unmount(&flash_mnt) != 0 && flash_mounted;
 	(void)disk_access_ioctl(FLASH_DISK_NAME, DISK_IOCTL_GET_SECTOR_COUNT, &sector_count);
 	shell_print(sh, "formatting %s: %u sectors...", FLASH_DISK_NAME, (unsigned int)sector_count);
@@ -308,6 +351,8 @@ static int format_flash(const struct shell *sh)
 	ret = res == FR_OK ? mount_flash() : -EIO;
 	shell_print(sh, "mount %s and create %s: %d", flash_mnt.mnt_point, FLASH_ROOT, ret);
 	select_root(disk_access_status(CONFIG_USBH_MSC_DISK_NAME) == DISK_STATUS_OK);
+	/* After a failed mkfs or mount the volume is not held: the host then mounts it for each read. */
+	flash_release();
 	k_mutex_unlock(&disk_lock);
 	return ret;
 }

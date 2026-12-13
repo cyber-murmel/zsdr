@@ -119,7 +119,8 @@ def test_host_calls_app_hooks_only_inside_the_extension():
 
 def test_a_switch_asks_for_the_app_before_it_unloads():
     apps = (MULTIAPP / "src/apps.c").read_text()
-    body = apps[apps.index("int multiapp_request"):]
+    # request_now() is the one place a start happens: the worker (web build) or the caller runs it.
+    body = apps[apps.index("static int request_now"):]
     body = body[:body.index("\n}\n")]
     assert body.index("REQUEST_MAGIC") < body.index("multiapp_switch(app)")
 
@@ -225,14 +226,14 @@ def test_s31_apps_that_switch_in_place_share_a_usb_profile():
     # and no app that brought disks of its own for the drive (the PC may hold the drive, which the
     # host's own proxy keeps up through a switch).
     switch = body((MULTIAPP / "src/apps.c").read_text(), r"^static bool switch_ok")
-    assert "profile_of(app) != usb_profile" in switch
+    assert "usb_profile_fits(app)" in switch
     assert "console" in switch and "MULTIAPP_USB_OWN_DISKS" in switch
 
 
 def test_s31_takes_the_in_place_branch_of_a_request():
     # Without CONFIG_MULTIAPP_UNLOAD an app started in place only when none was loaded: with it,
     # the S31 goes through multiapp_switch() like the S3 (the SoC is not named in the branch).
-    request = body((MULTIAPP / "src/apps.c").read_text(), r"^int multiapp_request")
+    request = body((MULTIAPP / "src/apps.c").read_text(), r"^static int request_now")
     unload_branch = request[request.index("#if defined(CONFIG_MULTIAPP_UNLOAD)"):
                             request.index("#else")]
     assert "multiapp_switch(app)" in unload_branch
@@ -247,7 +248,13 @@ def test_an_app_start_does_not_mount_the_volume():
     start = (MULTIAPP / "src/apps.c").read_text()
     assert "mount_rw" not in start
     read = body(drive, r"^static ssize_t read_path")
-    assert read.index("claim(false") < read.index("fs_mount(") < read.index("fs_unmount(")
+    assert read.index("claim(false") < read.index("volume_mount(") < read.index("volume_unmount(")
+    # volume_mount() is fs_mount() unless the web host holds the stick's volume mounted for the page:
+    # the hold, its lock and the claim exist only in the web build.
+    assert re.search(r"#define volume_mount\s+fs_mount", drive) and re.search(r"#define volume_unmount\s+fs_unmount", drive)
+    web_part = drive[drive.index("#if defined(CONFIG_MULTIAPP_WEB)"):drive.index("#else", drive.index("#if defined(CONFIG_MULTIAPP_WEB)"))]
+    assert "volume_held" in web_part and "multiapp_drive_hold" in web_part and "volume_lock" in web_part
+    assert "volume_held" not in drive[drive.index("#else", drive.index("#if defined(CONFIG_MULTIAPP_WEB)")):].split("#endif")[0]
 
 
 def test_osmosdr_forwarders_drop_the_handlers_of_an_unloaded_app():
@@ -291,12 +298,12 @@ def test_an_unload_cuts_the_app_off_before_it_drops_the_handlers():
     unload = body(apps, r"^static int app_unload")
     assert unload.index("app_cutoff(def)") < unload.index("loaded_def = NULL") < unload.index(
         "ext_unload(")
-    start = body(apps, r"^int multiapp_start")
-    tail = start[start.index("\nunload:"):]
+    assert "return start_unload(" in body(apps, r"^int multiapp_start")
+    tail = body(apps, r"^static int start_unload")
     assert tail.index("app_cutoff(app)") < tail.index("ext_unload(")
     # An app that could not be cut off stays: neither a switch nor "multiapp info" may trip on it.
     assert "loaded_def == NULL" in body(apps, r"^static bool switch_ok")
-    info = body(apps, r"^static int cmd_info")
+    info = body(apps, r"^static int info_print")
     assert info.index("loaded_info == NULL") < info.index("loaded_info->name")
     # The message hook's pointer is read and written with the atomics.
     assert "__atomic_load_n(&app_msg_cb" in body(apps, r"^void app_usb_msg")
@@ -648,7 +655,7 @@ def test_a_stage_in_internal_ram_takes_only_internal_kernels():
     assert "stage_internal_${KERN_STAGE} AND NOT KERN_INTERNAL" in kernel and "FATAL_ERROR" in kernel
     # ... and the host refuses one whose function is not in the region the loader made internal.
     stage = (MULTIAPP / "src/stage.c").read_text()
-    install = function_body(stage, "int multiapp_stage_install")
+    install = function_body(stage, "static int stage_install_now")
     assert "slot->st->internal && !kernel_in_internal_ram(k)" in install
     inside = function_body(stage, "static bool kernel_in_internal_ram")
     assert "k->fast_size" in inside and "k->fast" in inside
@@ -667,3 +674,71 @@ def test_the_drop_of_a_stages_kernels_closes_the_stage_and_waits_for_its_owner()
     unload = function_body(apps, "static int app_unload")
     after = unload[unload.index("multiapp_stage_drop_kernels()"):]
     assert after.index("if (ret != 0)") < after.index("return ret") < after.index("app_cutoff(def)")
+
+
+def test_usb_profile_fits_compares_profiles_outside_the_web_build_only():
+    apps = (MULTIAPP / "src/apps.c").read_text()
+    fits = body(apps, r"^static bool usb_profile_fits")
+    assert "IS_ENABLED(CONFIG_MULTIAPP_WEB) || profile_of(app) == usb_profile" in fits
+    # The web build has no USB device (Kconfig), so there is no profile to differ from: the same build
+    # without it must keep the comparison for every app that registers classes.
+    kconfig = (MULTIAPP / "Kconfig").read_text()
+    assert "MULTIAPP_WEB" in kconfig
+
+
+def test_the_web_build_registers_no_usb_device_so_every_app_fits():
+    sysbuild = (MULTIAPP / "Kconfig.sysbuild").read_text()
+    web_conf = (MULTIAPP / "web.conf").read_text()
+    assert "CONFIG_USB_DEVICE_STACK_NEXT=n" in web_conf or "USB_DEVICE" in web_conf
+    assert "MULTIAPP_WEB" in sysbuild
+
+
+def test_every_hello_of_the_s31_block_declares_no_usb_class():
+    # The dict of extensions() keeps one entry per name: the web test build's hello (inside
+    # if(CONFIG_MULTIAPP_WEB_TEST)) hides the default one there, so look at every call.
+    block = s31_block()
+    calls = re.findall(r"multiapp_extension\(hello([^)]*)\)", block)
+    assert len(calls) == 2, "the default hello and the web test build's"
+    for args in calls:
+        assert not re.search(r"\b(USB|CONSOLE|AREA)\b", args)
+    assert block.index("if(NOT CONFIG_MULTIAPP_WEB)") < block.index("multiapp_extension(hello") < block.index(
+        "if(CONFIG_MULTIAPP_WEB_TEST)") < block.rindex("multiapp_extension(hello")
+
+
+def function_body(text, signature):
+    start = text.index(signature)
+    return text[start:text.index("\n}\n", start)]
+
+
+def test_the_shell_text_of_a_root_is_copied_under_the_lock_that_the_unload_takes_first():
+    apps = (MULTIAPP / "src/apps.c").read_text()
+    body = function_body(apps, "static void proxy_get(")
+    assert body.index("K_SPINLOCK(&roots_lock)") < body.index("root_copy(") < body.index("proxy_own_text(")
+    assert "proxy_lookup(" not in body
+    assert "roots_drop(target)" in function_body(apps, "static int ext_unload(")
+
+
+def test_a_command_that_is_found_but_not_run_gives_its_count_back():
+    body = function_body((MULTIAPP / "src/apps.c").read_text(), "static int proxy_sub(")
+    assert body.count("proxy_release()") == 1
+
+
+def test_the_list_of_apps_does_not_read_the_loaded_apps_memory():
+    body = function_body((MULTIAPP / "src/apps.c").read_text(), "static int cmd_list(")
+    assert "loaded_info" not in body
+
+
+def test_the_stage_view_owns_its_signature_text():
+    assert "char sig_text[" in (MULTIAPP / "src/apps.h").read_text()
+    assert "strncpy(view->sig_text" in (MULTIAPP / "src/stage.c").read_text()
+
+
+def test_the_drop_of_web_callbacks_waits_for_the_slot_of_the_app_though_its_pointer_is_gone():
+    body = function_body((MULTIAPP / "src/web.c").read_text(), "int multiapp_web_drop(")
+    assert "strcmp(slot->name, app_name) == 0" in body and "slot_wait_idle" in body
+
+
+def test_a_failed_start_that_cannot_be_unloaded_says_so():
+    apps = (MULTIAPP / "src/apps.c").read_text()
+    assert "unload_ret = ext_unload(" in function_body(apps, "static int start_unload(")
+    assert "return start_unload(" in function_body(apps, "int multiapp_start(")

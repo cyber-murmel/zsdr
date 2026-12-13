@@ -319,8 +319,8 @@ static bool kernel_in_internal_ram(const struct multiapp_kernel *k)
 	       function_address - fast_start < k->fast_size;
 }
 
-int multiapp_stage_install(const char *stage, const char *name, const uint8_t *file, size_t len,
-			   const char *source, uint32_t timeout_ms, struct multiapp_stage_result *res)
+static int stage_install_now(const char *stage, const char *name, const uint8_t *file, size_t len,
+			     const char *source, uint32_t timeout_ms, struct multiapp_stage_result *res)
 {
 	struct multiapp_kernel *k = &newk;
 	struct slot *slot;
@@ -392,7 +392,7 @@ out:
 	return ret;
 }
 
-int multiapp_stage_revert(const char *stage, uint32_t timeout_ms, struct multiapp_stage_result *res)
+static int stage_revert_now(const char *stage, uint32_t timeout_ms, struct multiapp_stage_result *res)
 {
 	struct slot *slot;
 	int ret;
@@ -570,7 +570,7 @@ bool multiapp_stage_view(size_t i, struct multiapp_stage_view *view)
 		}
 		memset(view, 0, sizeof(*view));
 		(void)strncpy(view->name, slot->st->name, sizeof(view->name) - 1);
-		view->sig_text = slot->st->sig_text;
+		(void)strncpy(view->sig_text, slot->st->sig_text, sizeof(view->sig_text) - 1);
 		view->sig = slot->sig;
 		view->dflt = slot->st->dflt;
 		key = k_spin_lock(&slot->lock);
@@ -588,4 +588,45 @@ bool multiapp_stage_view(size_t i, struct multiapp_stage_view *view)
 	}
 	k_mutex_unlock(&stage_lock);
 	return found;
+}
+
+/*
+ * Both read the loaded app and its regions, which a start or stop on the worker changes: they run on the worker
+ * too (multiapp_exec()).
+ */
+struct stage_call {
+	const char *stage;
+	const char *name;
+	const uint8_t *file;
+	size_t len;
+	const char *source;
+	uint32_t timeout_ms;
+	struct multiapp_stage_result *res;
+	bool install;
+};
+
+static int stage_call_run(void *arg)
+{
+	struct stage_call *call = arg;
+
+	if (call->install) {
+		return stage_install_now(call->stage, call->name, call->file, call->len, call->source,
+					 call->timeout_ms, call->res);
+	}
+	return stage_revert_now(call->stage, call->timeout_ms, call->res);
+}
+
+int multiapp_stage_install(const char *stage, const char *name, const uint8_t *file, size_t len,
+			   const char *source, uint32_t timeout_ms, struct multiapp_stage_result *res)
+{
+	struct stage_call call = {stage, name, file, len, source, timeout_ms, res, true};
+
+	return multiapp_exec(stage_call_run, &call);
+}
+
+int multiapp_stage_revert(const char *stage, uint32_t timeout_ms, struct multiapp_stage_result *res)
+{
+	struct stage_call call = {.stage = stage, .timeout_ms = timeout_ms, .res = res};
+
+	return multiapp_exec(stage_call_run, &call);
 }

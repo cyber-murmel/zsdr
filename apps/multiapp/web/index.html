@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>zsdr apps</title>
+<style>
+body { font: 1rem/1.4 system-ui, sans-serif; margin: 0 auto; max-width: 40rem; padding: 1rem; color: #111; background: #fff; }
+h1 { font-size: 1.4rem; margin: 0 0 .5rem; }
+.banner { border: 2px solid #b00020; padding: .5rem .75rem; margin: .5rem 0; font-weight: bold; }
+.banner[hidden] { display: none; }
+.note { border: 2px solid #555; padding: .5rem .75rem; margin: .5rem 0; }
+.note[hidden] { display: none; }
+ul { list-style: none; padding: 0; margin: 0; }
+li { border: 1px solid #555; border-radius: .4rem; padding: .75rem; margin: .75rem 0; }
+h2 { font-size: 1.15rem; margin: 0; }
+.state { display: inline-block; border: 2px solid #111; border-radius: .3rem; padding: 0 .4rem; margin: .25rem 0; font-weight: bold; }
+.state.running { background: #d7f5dc; }
+.state.starting, .state.stopping { background: #fff2c2; }
+.state.stopped { background: #eee; }
+.detail { margin: .25rem 0; }
+.error { color: #b00020; font-weight: bold; margin: .25rem 0; }
+button { font: inherit; min-height: 2.75rem; min-width: 5.5rem; padding: 0 1rem; margin: .25rem .5rem .25rem 0; }
+button:focus-visible { outline: 3px solid #0050d0; outline-offset: 2px; }
+button[aria-disabled="true"] { opacity: .5; }
+button[hidden] { display: none; }
+.error[hidden] { display: none; }
+</style>
+</head>
+<body>
+<h1>Apps on this board</h1>
+<div id="lost" class="banner" role="alert" hidden>Cannot reach the board. It may be restarting. This page keeps trying.</div>
+<div id="note" class="note" role="status" hidden></div>
+<ul id="apps" aria-label="Apps"></ul>
+<script>
+"use strict";
+var POLL_MS = 1500;
+var BUSY_RETRIES = 3;     // a bare 409: another client holds the request a moment, try again
+var BUSY_WAIT_MS = 400;
+var GIVE_UP_POLLS = 20;   // answers of "stopped" with no error after which the wait for a start ends
+var GET_LIMIT_MS = 3000;  // a request the board does not answer by then is given up: it restarts under the connection
+var POST_LIMIT_MS = 8000;
+var wantOpen = null;      // the app whose page opens once it runs
+var wantStop = null;      // the app whose "Stopping" note ends once it stopped, or showed why it did not
+var stoppedPolls = 0;
+var lastApps = [];
+var rows = {};            // app name -> the elements of its row: updated in place, so a click is never lost to a rebuild
+var busy = false;
+
+function $(id) { return document.getElementById(id); }
+
+function say(text) {
+  var note = $("note");
+  note.textContent = text;
+  note.hidden = text === "";
+}
+
+function request(method, path, body) {
+  var options = { method: method, cache: "no-store" };
+  if (body) {
+    options.headers = { "X-Zsdr-Request": "1", "Content-Type": "application/json" };
+    options.body = JSON.stringify(body);
+  }
+  var abort = new AbortController();
+  var timer = setTimeout(function () { abort.abort(); }, body ? POST_LIMIT_MS : GET_LIMIT_MS);
+  options.signal = abort.signal;
+  return fetch(path, options).then(function (response) {
+    return response.text().then(function (text) {
+      var data = null;
+      try { data = text ? JSON.parse(text) : null; } catch (e) { data = null; }
+      return { status: response.status, data: data };
+    });
+  }).then(function (result) { clearTimeout(timer); return result; },
+          function (error) { clearTimeout(timer); throw error; });
+}
+
+function stateWords(app) {
+  var words = app.state.charAt(0).toUpperCase() + app.state.slice(1);
+  return app.state === "running" && app.in_use ? words + ", in use by " + app.user : words;
+}
+
+function findApp(name) {
+  for (var i = 0; i < lastApps.length; i++) {
+    if (lastApps[i].name === name) { return lastApps[i]; }
+  }
+  return null;
+}
+
+function runningApp() {
+  for (var i = 0; i < lastApps.length; i++) {
+    if (lastApps[i].state !== "stopped") { return lastApps[i]; }
+  }
+  return null;
+}
+
+// aria-disabled and not disabled: a disabled button loses the keyboard focus, this one keeps it and ignores the click.
+function button(handler) {
+  var element = document.createElement("button");
+  element.type = "button";
+  element.addEventListener("click", function () {
+    if (element.getAttribute("aria-disabled") !== "true") { handler(); }
+  });
+  return element;
+}
+
+function paragraph(className) {
+  var element = document.createElement("p");
+  element.className = className;
+  return element;
+}
+
+function makeRow(name) {
+  var row = { item: document.createElement("li"), title: document.createElement("h2"),
+              detail: paragraph("detail"), state: document.createElement("span"), error: paragraph("error"),
+              open: button(function () { openApp(name); }), stop: button(function () { stopApp(name); }) };
+  row.title.textContent = name;
+  [row.title, row.detail, row.state, row.error, row.open, row.stop].forEach(function (part) { row.item.appendChild(part); });
+  $("apps").appendChild(row.item);
+  return row;
+}
+
+function setLabel(element, label, name) {
+  element.textContent = label;
+  element.setAttribute("aria-label", label + " " + name);
+}
+
+function updateRow(row, app) {
+  var inMotion = busy || app.state === "starting" || app.state === "stopping";
+  row.detail.textContent = app.description;
+  row.state.className = "state " + app.state;
+  row.state.textContent = stateWords(app);
+  row.error.hidden = !app.error;
+  row.error.textContent = app.error ? "Last attempt failed: " + app.error + "." : "";
+  setLabel(row.open, app.url ? "Open" : "Start", app.name);
+  setLabel(row.stop, "Stop", app.name);
+  row.open.setAttribute("aria-disabled", String(inMotion));
+  row.stop.setAttribute("aria-disabled", String(inMotion));
+  row.stop.hidden = app.state !== "running";
+}
+
+function render(apps) {
+  apps.forEach(function (app) {
+    if (!rows[app.name]) { rows[app.name] = makeRow(app.name); }
+    updateRow(rows[app.name], app);
+  });
+}
+
+function explain(result, what) {
+  var reason = result.data && result.data.error ? result.data.error : "the board answered " + result.status;
+  say("Could not " + what + ": " + reason + ".");
+}
+
+function wait(ms) { return new Promise(function (resolve) { setTimeout(resolve, ms); }); }
+
+// The board's own 409 says "in use" (and by whom); the HTTP server's, when another client holds the request, has no words.
+function inUse(result) { return result.status === 409 && result.data && result.data.error === "in use"; }
+
+// Ask for a start or stop; when the app is in use ask the person once, then repeat with force.
+function act(path, name, what) {
+  function send(force, triesLeft) {
+    return request("POST", path, { app: name, force: force }).then(function (result) {
+      if (inUse(result) && !force) {
+        var who = result.data.user ? result.data.user : "someone";
+        if (window.confirm("The app is in use by " + who + ". " + what + " anyway?")) { return send(true, BUSY_RETRIES); }
+        say("Left as it was.");
+        return false;
+      }
+      if (result.status === 409) {
+        if (triesLeft > 0) { return wait(BUSY_WAIT_MS).then(function () { return send(force, triesLeft - 1); }); }
+        say("The board is busy with another request. Try again.");
+        return false;
+      }
+      if (result.status === 200 || result.status === 202) { return true; }
+      explain(result, what.toLowerCase());
+      return false;
+    });
+  }
+  busy = true;
+  render(lastApps);
+  return send(false, BUSY_RETRIES).then(function (accepted) { busy = false; return accepted; },
+                                        function () { busy = false; say("Could not reach the board."); return false; });
+}
+
+function openApp(name) {
+  var app = findApp(name);
+  say("");
+  if (app && app.state === "running") { goTo(app); return; }
+  var other = runningApp();
+  var what = other && other.name !== name ? "Switch away from " + other.name + " and start " + name : "Start " + name;
+  wantOpen = null;
+  act("/apps/run", name, what).then(function (accepted) {
+    if (accepted) { wantOpen = name; stoppedPolls = 0; say("Starting " + name + ". This page follows when it runs."); }
+    poll();
+  });
+}
+
+function stopApp(name) {
+  say("");
+  wantOpen = null;
+  wantStop = null;
+  act("/apps/stop", name, "Stop " + name).then(function (accepted) {
+    if (accepted) { wantStop = name; say("Stopping " + name + "."); }
+    poll();
+  });
+}
+
+function goTo(app) {
+  if (app.url) { window.location.href = app.url; } else { say(app.name + " runs. It has no page."); }
+}
+
+// The wait for a start ends when the app runs (go to its page), or shows an error, or stays stopped without one for
+// GIVE_UP_POLLS answers (a restart that did not come to it).
+function follow() {
+  if (!wantOpen) { return; }
+  var app = findApp(wantOpen);
+  if (!app) { return; }
+  if (app.error) { wantOpen = null; say(""); return; }
+  if (app.state === "running") { wantOpen = null; say(""); goTo(app); return; }
+  stoppedPolls = app.state === "stopped" ? stoppedPolls + 1 : 0;
+  if (stoppedPolls >= GIVE_UP_POLLS) { say(wantOpen + " did not start."); wantOpen = null; }
+}
+
+// The note "Stopping A." ends when A is stopped, or when the board says why it stays (a client came meanwhile).
+function followStop() {
+  var app = wantStop ? findApp(wantStop) : null;
+  if (!app) { return; }
+  if (app.state === "stopped" || (app.error && app.state !== "stopping")) { wantStop = null; say(""); }
+}
+
+function poll() {
+  return request("GET", "/apps").then(function (result) {
+    if (result.status !== 200 || !result.data) { throw new Error("bad answer"); }
+    $("lost").hidden = true;
+    lastApps = result.data.apps;
+    render(lastApps);
+    follow();
+    followStop();
+  }).catch(function () {
+    $("lost").hidden = false;
+  });
+}
+
+function tick() { poll().then(function () { setTimeout(tick, POLL_MS); }); }
+tick();
+</script>
+</body>
+</html>

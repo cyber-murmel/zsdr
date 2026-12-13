@@ -181,6 +181,12 @@ MULTIAPP_STAGE_DEFINE_INTERNAL(fastx, demo_fn_t, fn0);
 static struct multiapp_kernel_desc descs[NFN];
 static int tokens[NFN], loaded_count, unloads, unload_with_call_inside, load_calls;
 
+/* The worker of the host: the test is the only thread, so a call runs where it is. */
+int multiapp_exec(int (*call)(void *arg), void *arg)
+{
+	return call(arg);
+}
+
 int multiapp_kernel_load(const char *name, const uint8_t *file, size_t len, const char *source, struct multiapp_kernel *k)
 {
 	int i = file[0];

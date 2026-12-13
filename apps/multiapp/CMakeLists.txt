@@ -726,7 +726,21 @@ multiapp_extension(vrt_49_2 APP ${apps_dir}/vrt_49_2 APP_KCONFIG ${apps_dir}/vrt
           ${vrt}/sum_pie.c ${vrt_sum_o} ${CMAKE_CURRENT_LIST_DIR}/ext/vrt_stop.c)
 # -O2 as the standalone image (apps/vrt_49_2/sources.cmake), not the -Os of the extensions: the hot code is its own
 llext_compile_options(vrt_49_2_ext -O2)
-target_sources(app PRIVATE src/osmosdr_none.c src/web.c)
+# The list page, gzipped into the image; usb_disk.c is zsdr-web's drive code (the flash and the stick), shared.
+generate_inc_file_for_target(app ${CMAKE_CURRENT_LIST_DIR}/web/index.html
+  ${ZEPHYR_BINARY_DIR}/include/generated/multiapp_index.html.gz.inc --gzip)
+target_sources(app PRIVATE src/osmosdr_none.c src/web.c ${apps_dir}/zsdr-web/src/usb_disk.c)
+set_source_files_properties(src/web.c ${apps_dir}/zsdr-web/src/usb_disk.c PROPERTIES
+  INCLUDE_DIRECTORIES "${apps_dir}/zsdr-web/src;${CMAKE_CURRENT_LIST_DIR}/src;${apps_dir}/../include;${apps_dir}/../lib/app_common/include")
+if(CONFIG_MULTIAPP_WEB_TEST)
+  # Test apps (the option is off by default): hello, and webtest, which registers web callbacks and runs threads
+  # on both cores, so that switching in place can be tested without vrt_49_2 (which cannot stop before its step).
+  multiapp_extension(hello REQUIRES sdr INTERNAL BANK2 DEFINES MULTIAPP_STAGE_ABI_hello_op=${stage_abi_hello_op}
+    SOURCES ${CMAKE_CURRENT_LIST_DIR}/ext/hello.c)
+  multiapp_extension(webtest REQUIRES sdr INTERNAL BANK2 STACK 2048
+    SOURCES ${CMAKE_CURRENT_LIST_DIR}/ext/webtest.c)
+  multiapp_extension(failtest STACK 262144 SOURCES ${CMAKE_CURRENT_LIST_DIR}/ext/failtest.c)
+endif()
 # the service's resources (HTTP_RESOURCE_DEFINE) are an iterable section of their own
 zephyr_linker_sources(SECTIONS web_sections.ld)
 zephyr_linker_section(NAME http_resource_desc_web_service KVMA RAM_REGION GROUP RODATA_REGION)
