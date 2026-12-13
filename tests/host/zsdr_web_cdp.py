@@ -86,11 +86,16 @@ class CdpPage:
 
 
 class CdpContext:
-    def __init__(self, browser):
+    def __init__(self, browser, viewport=None):
         self.browser = browser
+        self.viewport = viewport
 
     def new_page(self):
-        return self.browser.new_page()
+        page = self.browser.new_page()
+        if self.viewport:
+            page.call("Emulation.setDeviceMetricsOverride", width=self.viewport["width"],
+                      height=self.viewport["height"], deviceScaleFactor=1, mobile=False)
+        return page
 
     def close(self):
         self.browser.close_pages()
@@ -117,8 +122,8 @@ class CdpBrowser:
         self.kill()
         raise TimeoutError("the browser did not publish its DevTools port")
 
-    def new_context(self):
-        return CdpContext(self)
+    def new_context(self, viewport=None):
+        return CdpContext(self, viewport)
 
     def new_page(self):
         request = urllib.request.Request(f"http://127.0.0.1:{self.port}/json/new?about:blank", method="PUT")
