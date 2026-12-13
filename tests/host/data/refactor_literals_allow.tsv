@@ -605,6 +605,9 @@
 25f7c167	apps/flrc	"prof: gate_slices=%llu gated=%llu"	New shell line of the idle gate profile counters, not a refactor
 25f7c167	apps/flrc	"BURST"	New trace event name of the long-burst trace (EV_BURST), not a refactor
 25f7c167	apps/flrc	"stats: idle_cyc_per_sample_x100=%u burst_cyc_per_sample_x100=%u burst_samples=%u"	New shell line of the idle and burst cycle counters, not a refactor
+25f7c167	apps/flrc	"LAST n=%u len=%u data=%s"	New command rx last: shell text of new code, not a refactor
+25f7c167	apps/flrc	"LAST n=none len=0 data="	New command rx last: shell text of new code, not a refactor
+25f7c167	apps/flrc	"The whole payload of the newest frame"	New command rx last: shell text of new code, not a refactor
 25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	"-"	New text of the burst gate path (sflrc rx gate, FIFO statistics, FPOS trace event), not a refactor
 25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	"FPOS"	New text of the burst gate path (sflrc rx gate, FIFO statistics, FPOS trace event), not a refactor
 25f7c167bd8878c2453559e6fe7dffbefbfb4339	apps/flrc	"capture buffer, transmitter, burst FIFO and PSRAM heap do not fit the PSRAM"	BUILD_ASSERT text extended by the burst FIFO, not a refactor
