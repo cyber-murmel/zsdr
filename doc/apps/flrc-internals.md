@@ -1,7 +1,7 @@
 # flrc internals
 
 <!-- nav-start -->
-Previous: [lora internals](lora-internals.md) · Up: [Apps](index.md) · Next: [usb_bulk_iq](../../samples/usb_bulk_iq/README.rst)
+Previous: [flrc](../../apps/flrc/README.rst) · Up: [Apps](index.md) · Next: [usb_bulk_iq](../../samples/usb_bulk_iq/README.rst)
 <!-- nav-end -->
 
 The framing of the SX1280's FLRC and GFSK packet modes as measured on air for the [flrc](../../apps/flrc/README.rst) app, and the host reference that implements it. The reference is `apps/flrc/tools/flrc_ref.py`, the capture tool is `apps/flrc/tools/flrc_cap.py`, the tests are `tests/host/test_flrc_ref.py`.
@@ -82,7 +82,34 @@ Whitening is optional. It is applied after the CRC, over header, payload and CRC
 - Timing: whole packet clock recovery. The edges of the discriminator output form a pulse train, the peak of its zero padded FFT near the nominal rate gives the exact rate of that burst and its angle gives the clock phase. The old search (nominal rate, the phase with the largest mean |f|) is the fallback when the peak is weak and can be chosen with `timing="search"`.
 - Sync search: the marker (21 bit preamble and sync, or the last preamble bits and sync for GFSK) is correlated against the decoded stream with a number of tolerated bit errors; the result carries the CRC verdict, payload, header, marker position, CFO and deviation.
 
-Recordings: 8 FLRC and 6 GFSK bursts in `tests/host/data/flrc` and `tests/host/data/gfsk`, each a 16 MS/s capture mixed to baseband, averaged by 4 (4 MS/s) and trimmed to the burst plus 50 us, as interleaved int16 in `.npy` files. A `manifest.json` per directory gives the configuration and the expected payload. WPCR and the phase search both decode every recording; WPCR is the more robust of the two: with a transmitter clock 1 percent off the nominal rate the search fails on a 50 byte frame while WPCR decodes it (a test checks this). The tool's `per` subcommand (packet error rate of the live receiver) is not part of this phase: it moves to Phase 5, because it needs the live receiver in C.
+Recordings: 8 FLRC and 6 GFSK bursts in `tests/host/data/flrc` and `tests/host/data/gfsk`, each a 16 MS/s capture mixed to baseband, averaged by 4 (4 MS/s) and trimmed to the burst plus 50 us, as interleaved int16 in `.npy` files. A `manifest.json` per directory gives the configuration and the expected payload. WPCR and the phase search both decode every recording; WPCR is the more robust of the two: with a transmitter clock 1 percent off the nominal rate the search fails on a 50 byte frame while WPCR decodes it (a test checks this). The tool's `per` and `txper` subcommands measure the packet error rate of the live receiver and of the transmitter.
+
+## Soft receiver and transmitter
+
+The C framers are `lib/flrc/flrc_phy.c` (`include/zsdr/flrc_phy.h`). They put the framing above on the 2 samples per symbol receiver `gfsk_d2` and the sync search `gfsk_sync` of [lib/gfsk](../modem/gfsk.md). `flrc_ref.py` is their executable twin, and the unit vectors come from it. A frame leaves the receiver with its CRC verdict, payload, header, rate found and carrier offset.
+
+- The receiver locks its timing loop on the alternating AGC preamble and follows the clock through the frame.
+- The sync search runs in the precoded stream for FLRC and in the raw stream for GFSK, with a tolerance of bit errors.
+- Several sync candidates are tried when the first one fails its CRC: a near sync word can match at a wrong position.
+- The coding rates 1/2 and 3/4 return an error, because their layout is not measured.
+
+Receiver cost (cycles per sample, per stage) and the live packet error rate are not on this page yet. They are measured with the profile build of the app (`prof.conf`, `sflrc rx prof`) and will be documented here.
+
+### Transmitter
+
+The S3 sends the same frames. `lib/flrc/flrc_tx.c` (`include/zsdr/flrc_tx.h`) encodes the bits with the framers' own code (`flrc_phy_air_bits()`: AGC preamble, sync word, header, payload, CRC, whitening, MSK precoding) and modulates them with `gfsk_modx` from [lib/gfsk](../modem/gfsk.md). Burst ramps and the carrier offset are options of the modulator.
+
+- The transmit engine is shared with the LoRa app: `lib/app_common/src/app_s3tx.c` claims the radio, checks the gain, streams into the gapless ring and plays out. `apps/flrc/src/s3tx.c` holds the settings and the `sflrc tx` shell.
+- The stream runs at 5 MS/s. A signal that does not fit it is refused with the reason, so GFSK at 2 Mb/s cannot be sent.
+- A frame is rendered whole into PSRAM before the radio is on, because the modulator is not in IRAM. A frame that does not fit `CONFIG_APP_FLRC_TX_PRERENDER_KB` is refused.
+- Gain is capped by `CONFIG_APP_FLRC_TX_GAIN_MAX`, default the weakest step. Every frame sets the step, reads it back and stops if it differs.
+- The renderer is chunk invariant: any chunk size gives the same samples.
+
+Measured on air with `flrc_cap.py txper` (the S3 sends at -18 dBm gain step 0, the SX1280 receives at about -43 dBm, 50 frames per row):
+
+- 650 kb/s, BT 0.5, 64 bytes: 50 of 50 frames, no CRC error (M).
+- The matrix of 86 rows (FLRC six rates, BT off, 0.5 and 1.0, header, 6, 64 and 117 bytes; GFSK 250, 1000 and 2000 kb/s) sent 4300 frames; 4249 arrived (M). Four rows (GFSK at 2 Mb/s) were refused.
+- Every GFSK row was clean (M). The FLRC rows lost one to three frames each. The cause is SX1280 false syncs on noise at -89 to -101 dBm, with about 50 percent bit errors, which a fixed-length receive counted as a CRC error. The app counts them as a separate noise class now. The real frames were bit-exact, 148 of 148 at 1.3 Mb/s with BT 0.5 (M).
 
 ## Open items
 
@@ -98,5 +125,5 @@ Recordings: 8 FLRC and 6 GFSK bursts in `tests/host/data/flrc` and `tests/host/d
 - The BLE mode.
 
 <!-- nav-start -->
-Previous: [lora internals](lora-internals.md) · Up: [Apps](index.md) · Next: [usb_bulk_iq](../../samples/usb_bulk_iq/README.rst)
+Previous: [flrc](../../apps/flrc/README.rst) · Up: [Apps](index.md) · Next: [usb_bulk_iq](../../samples/usb_bulk_iq/README.rst)
 <!-- nav-end -->

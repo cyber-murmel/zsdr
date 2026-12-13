@@ -1,7 +1,7 @@
 # lora internals
 
 <!-- nav-start -->
-Previous: [lora](../../apps/lora/README.rst) · Up: [Apps](index.md) · Next: [flrc internals](flrc-internals.md)
+Previous: [lora](../../apps/lora/README.rst) · Up: [Apps](index.md) · Next: [flrc](../../apps/flrc/README.rst)
 <!-- nav-end -->
 
 The mechanisms and measurements behind the [lora](../../apps/lora/README.rst) app: boards and build options, the capture path, memory use, the dump frame, the live receiver, the packet error rate tool and the SX1280's air interface quirks. Addresses, dates and bench setups stand here, not in the README.
@@ -296,5 +296,5 @@ header, CRC on, sync word 0x12, preamble 12.
   that recording).
 
 <!-- nav-start -->
-Previous: [lora](../../apps/lora/README.rst) · Up: [Apps](index.md) · Next: [flrc internals](flrc-internals.md)
+Previous: [lora](../../apps/lora/README.rst) · Up: [Apps](index.md) · Next: [flrc](../../apps/flrc/README.rst)
 <!-- nav-end -->

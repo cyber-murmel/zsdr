@@ -6,20 +6,29 @@
 flrc
 ####
 
-The SX1280 on the LILYGO T3-S3 SX1280 PA sends and receives FLRC, GFSK and BLE packets from a shell.
-The ESP32-S3's own Wi-Fi receiver records raw I/Q of what it sends. This is the skeleton of the FLRC
-work: the framing is measured on air before any soft receiver is built.
+.. nav-start
+
+Previous: `lora internals <../../doc/apps/lora-internals.md>`__ · Up: `Apps <../../doc/apps/index.md>`__ · Next: `flrc internals <../../doc/apps/flrc-internals.md>`__
+
+.. nav-end
+
+FLRC and GFSK packets of the SX1280, from a shell, with an ESP32-S3 as a soft receiver and transmitter.
+The S3 decodes and sends the SX1280's FLRC and GFSK frames in software. Read Overview first. The
+measured framing is in `flrc internals <../../doc/apps/flrc-internals.md>`__.
 
 Overview
 ********
 
-- The T3-S3 has the SX1280 and can also record.
+- The T3-S3 has the SX1280 and can also record. The SX1280 sends and receives FLRC, GFSK and BLE.
 - A XIAO ESP32S3 or an ESP32-S3-DevKitC has no SX1280. It is a receiver of the bench.
-- The S3 never transmits. The SX1280 sends only when a shell command says so.
+- The DevKitC is also a soft transmitter and a soft receiver, with the shell commands ``tx`` and ``rx``.
+  Both take FLRC at coding rate 1 and the SX1280 GFSK packet mode.
+- Nothing transmits unless a shell command says so. The S3 sends at its weakest gain step.
 - The SX1280 power is fixed by ``CONFIG_APP_SX_POWER_DBM``, default -18 dBm. No shell argument sets it.
 - The T3-S3 overlay clamps the power to -18 dBm. The board's own limit is 3 dBm.
 - Crystal calibration, USB shell and DFU come from ``lib/app_common``, as in the lora app.
 - The driver is ``drivers/lora/sx128x`` with the API in ``include/zsdr/sx128x_modes.h``.
+- The soft framers are ``lib/flrc`` on the modem of ``lib/gfsk``, see `GFSK and Bluetooth LE <../../doc/modem/gfsk.md>`__.
 
 Hardware
 ********
@@ -74,6 +83,14 @@ Shell
      - receive one frame, print rssi, sync slot and error flags
    * - ``sflrc sx rxn <n> <idle_ms> <len>``
      - receive up to ``n`` frames, print ``SXRXN`` with the frames that hold the counting payload
+   * - ``sflrc rx start flrc <kb/s> <bt|auto> [opt]``
+     - start the live receiver on the S3 (``CONFIG_APP_RX``) for FLRC at coding rate 1
+   * - ``sflrc rx start gfsk <kb/s> <h> <bt|auto> [white] [opt]``
+     - the same for the SX1280 GFSK packet signal
+   * - ``sflrc rx stop|stats|frames|trace``
+     - stop it; counters; the queued frames, one line each; the event trace
+   * - ``sflrc rx prof``
+     - cycles per receiver stage (``prof.conf`` build)
    * - ``sflrc tx cfg gfsk <kb/s> <h> <bt> [white] [opt]``
      - as ``tx cfg flrc``, for the SX1280 GFSK packet signal
    * - ``sflrc tx cfg flrc <kb/s> <bt> [opt]``
@@ -168,15 +185,63 @@ The Kconfig options are ``APP_SX_POWER_DBM`` and ``APP_SX_FREQ_MHZ``. Also ``APP
 builds the DevKitC as a receiver only: no transmitter, no DAC ring, about 12 KB more DRAM for the receiver's
 hot code and state. ``prof.conf`` adds the per-stage cycle profile (``sflrc rx prof``).
 
-Not built yet
-*************
+Host tools
+**********
 
-- A soft FLRC or GFSK receiver and a soft transmitter on the S3.
-- The host tool and the Python twin that measure the framing.
-- ``cal run``, which needs a live receiver to read a carrier offset from.
+``tools/flrc_cap.py`` drives the shells of both boards over their CDC-ACM ports. It needs ``pyserial``
+and ``numpy``, which the nix shell has.
+
+.. list-table::
+   :header-rows: 1
+
+   * - Subcommand
+     - Does
+   * - ``cap``
+     - the SX1280 sends, the S3 records 16 MS/s, optional decode
+   * - ``decode``, ``bits``
+     - decode a recording, or print the slicer bits before the MSK decoding
+   * - ``toa``, ``pack``
+     - burst duration matrix; trim a capture to the compact form the host tests store
+   * - ``per``
+     - packet error rate of the live receiver: SX1280 sends, the S3 receives
+   * - ``txper``
+     - the reverse: the S3 sends, the SX1280 receives; ``--matrix`` runs rates, BT and lengths
+
+``tools/flrc_ref.py`` is the host reference of the framing, and the unit tests are made from it.
+
+Results
+*******
+
+The transmitter results are measured on air, with the DevKitC sending to the T3-S3's SX1280 at
+-18 dBm and about -43 dBm received, 50 frames a row. Details are in
+`flrc internals <../../doc/apps/flrc-internals.md>`__.
+
+- First run, 650 kb/s, BT 0.5, 64 bytes: 50 of 50 frames, no CRC error (M).
+- A matrix of 86 rows over rate, BT, header and length: 4249 of 4300 frames arrived (M).
+- Every GFSK row is clean (M). Four GFSK rows at 2 Mb/s are refused, the stream is 5 MS/s.
+- The FLRC rows lose one to three frames. They are false syncs of the SX1280 on noise, not S3 frames:
+  the real frames are bit-exact (148 of 148 at 1.3 Mb/s, BT 0.5, M).
+
+In progress: the live receiver's CPU load and its packet error rate are being measured, and this page
+has no numbers for them yet.
+
+Limitations
+***********
+
+- FLRC coding rates 1/2 and 3/4 are not built: the coded layout is not measured.
+- GFSK at 2 Mb/s cannot be sent, the transmit stream is 5 MS/s. The receiver does not take 2 Mb/s at h 1.0 from 4 MS/s.
+- ``cal run`` is not built.
+- The BLE mode is the SX1280's only.
 
 See also
 ********
 
+- `flrc internals <../../doc/apps/flrc-internals.md>`__: the measured framing, the transmitter and the host reference.
 - `lora <../lora/README.rst>`__: the LoRa app this one is built like.
 - `Gapless receive <../../doc/samples/rings.md>`__: the ring behind the lora captures.
+
+.. nav-start
+
+Previous: `lora internals <../../doc/apps/lora-internals.md>`__ · Up: `Apps <../../doc/apps/index.md>`__ · Next: `flrc internals <../../doc/apps/flrc-internals.md>`__
+
+.. nav-end
