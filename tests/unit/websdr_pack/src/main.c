@@ -204,6 +204,22 @@ ZTEST(websdr_pack, test_tcp_segment_packet_of_1360_bytes)
 	zassert_equal(vrt_trailer_word(false, false, true) & TF_TRAILER_LOSS, TF_TRAILER_LOSS);
 }
 
+/* the lines written back after a loss mark hold exactly the trailer, wherever the segment ends */
+ZTEST(websdr_pack, test_trailer_lines_cover_the_trailer)
+{
+	for (uintptr_t end = 128U; end < 128U + 130U; end += 2U) {
+		uintptr_t first;
+		size_t bytes;
+		const uintptr_t base = end - 1388U;
+
+		tf_trailer_lines(base, 1388U, 64U, &first, &bytes);
+		zassert_equal(first % 64U, 0U, "start on a line at end %lu", (unsigned long)end);
+		zassert_equal(bytes % 64U, 0U, "whole lines at end %lu", (unsigned long)end);
+		zassert_true(first <= end - 4U && first + bytes >= end, "covers the trailer at end %lu", (unsigned long)end);
+		zassert_true(bytes <= 128U && end - 4U - first < 64U, "no line more than needed at end %lu", (unsigned long)end);
+	}
+}
+
 static uint32_t lcg_state = 12345U;
 
 static uint8_t lcg_byte(void)

@@ -195,3 +195,12 @@ bool tf_mark_loss(uint8_t *payload, uint16_t payload_bytes, uint64_t *sum)
 	*sum = cs_sum_replace32(*sum, old, old | TF_TRAILER_LOSS);
 	return true;
 }
+
+void tf_trailer_lines(uintptr_t payload, uint16_t payload_bytes, uintptr_t line_bytes, uintptr_t *first, size_t *bytes)
+{
+	const uintptr_t trailer = payload + payload_bytes - 4U;
+	const uintptr_t end = trailer + 4U;
+
+	*first = trailer & ~(line_bytes - 1U);
+	*bytes = ((end + line_bytes - 1U) & ~(line_bytes - 1U)) - *first;
+}

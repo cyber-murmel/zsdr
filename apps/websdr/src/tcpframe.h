@@ -88,4 +88,11 @@ size_t tf_stamp(const struct tf_tmpl *tmpl, uint8_t *out, uint32_t seq, uint32_t
  */
 bool tf_mark_loss(uint8_t *payload, uint16_t payload_bytes, uint64_t *sum);
 
+/**
+ * The cache lines of `line_bytes` (a power of two) that hold the trailer tf_mark_loss() writes: they start at
+ * `*first` and are `*bytes` long. A sender that sets the loss bit in the cache writes exactly this range back
+ * before the MAC reads the segment.
+ */
+void tf_trailer_lines(uintptr_t payload, uint16_t payload_bytes, uintptr_t line_bytes, uintptr_t *first, size_t *bytes);
+
 #endif
