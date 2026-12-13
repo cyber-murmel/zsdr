@@ -23,7 +23,11 @@ CAPABILITY_FILE = "lib/dsp/Kconfig.caps"
 CHIP_WORDS = re.compile(r"CONFIG_SOC_|__XTENSA__|__riscv|esp32", re.I)
 BACKEND_NAME = re.compile(r"(?:^|_)(?:s3pie|p4pie|s31pie|cordic|gdma)\.\w+$")
 SAT16_XTENSA_BRANCH = re.compile(r"#if defined\(__XTENSA__\)\n(?:(?!#endif).)*?\bzdsp_sat16\s*\(.*?\n#endif", re.S)
-ASM_GLOBAL = re.compile(r"^\s*\.glob(?:a)?l\s+(\w+)", re.M)
+# .global fn, or .global ZDSP_KERN(fn) where the CPU policy's wrapper (zdsp_asm.h) is the public fn
+ASM_GLOBAL = re.compile(r"^\s*\.glob(?:a)?l\s+(?:ZDSP_KERN\(\s*(\w+)\s*\)|(\w+))", re.M)
+# a CONFIG_ or ZDSP_ identifier with a chip as one of its underscore separated words (ZDSP_X_S31_Y, not S31PIE)
+CHIP_IDENTIFIER = re.compile(r"\b(?:CONFIG_|ZDSP_)\w*?(?<![A-Za-z0-9])(?:S3|S31|P4|C3|C5|C6|C61|H2)(?![A-Za-z0-9])\w*")
+CAPABILITY_SYMBOL = re.compile(r"^\s*config\s+(\w+)", re.M)
 PLACEMENT_TAG = re.compile(r"\bZSDR_(?:CODE|HOT\w*)\s*(?:\([^)]*\))?[ \t]*")
 C_DEFINITION = re.compile(r"^(?!static\b|inline\b)[A-Za-z_][^\n(){};#]*?\b(zdsp_\w+)\s*\([^;{}]*\)\s*\{", re.M)
 COMMENTS = re.compile(r"/\*.*?\*/|//[^\n]*", re.S)
@@ -72,6 +76,28 @@ def chip_findings(root):
     return findings
 
 
+def capability_symbols(root):
+    """The symbols Kconfig.caps defines, which may name a chip: the build's vocabulary of the hardware."""
+    path = root / CAPABILITY_FILE
+    return set(CAPABILITY_SYMBOL.findall(path.read_text())) if path.is_file() else set()
+
+
+def identifier_findings(root):
+    """CONFIG_ and ZDSP_ identifiers that name a chip, outside Kconfig.caps, the backend files and the
+    capability symbols (the policy Kconfig and the macros say 'the core with the unit', not a chip)."""
+    allowed = capability_symbols(root)
+    findings = []
+    for path in library_files(root):
+        name = relative(root, path)
+        if name == CAPABILITY_FILE or BACKEND_NAME.search(path.name):
+            continue
+        for number, line in enumerate(path.read_text().splitlines(), 1):
+            for match in CHIP_IDENTIFIER.finditer(line):
+                if match.group(0).removeprefix("CONFIG_") not in allowed:
+                    findings.append(f"{name}:{number}: {match.group(0)}")
+    return findings
+
+
 def folder_findings(root):
     findings = []
     for path in backend_files(root):
@@ -85,7 +111,7 @@ def folder_findings(root):
 def backend_functions(path):
     text = strip_comments(path.read_text())
     if path.suffix in (".S", ".s", ".inc"):
-        return ASM_GLOBAL.findall(text)
+        return [kernel or plain for kernel, plain in ASM_GLOBAL.findall(text)]
     found = C_DEFINITION.findall(PLACEMENT_TAG.sub("", text))
     return [name for name in found if not name.endswith("_c")]
 
@@ -107,6 +133,10 @@ def function_findings(root):
 
 def test_no_chip_name_outside_capabilities_and_backends():
     assert not chip_findings(REPO), "chip names outside lib/dsp/Kconfig.caps and backend files:\n" + "\n".join(chip_findings(REPO))
+
+
+def test_no_chip_in_an_identifier_outside_capabilities_and_backends():
+    assert not identifier_findings(REPO), "chip names in identifiers outside lib/dsp/Kconfig.caps and backend files:\n" + "\n".join(identifier_findings(REPO))
 
 
 def test_backend_folders_have_a_c_model_and_a_cmake_file():
@@ -192,6 +222,11 @@ def test_backend_functions_come_from_the_backend_files(tmp_path):
     assert backend_functions(tmp_path / "lib/dsp/b/b_cordic.c") == ["zdsp_b_run", "zdsp_b_two"]
 
 
+def test_a_kernel_behind_the_cpu_policy_wrapper_counts_as_the_public_function(tmp_path):
+    plant(tmp_path, {"lib/dsp/a/a_s31pie.S": "\t.global\tZDSP_KERN(zdsp_a_run)\n\t.global zdsp_a_plain\n"})
+    assert backend_functions(tmp_path / "lib/dsp/a/a_s31pie.S") == ["zdsp_a_run", "zdsp_a_plain"]
+
+
 def planted_module(tmp_path, header, bench):
     return plant(tmp_path, {"lib/dsp/a/a_s3pie.S": ".global zdsp_a_run\n", "include/zdsp/a.h": header,
                             f"{BENCH_DIR}/main.c": bench})
@@ -214,3 +249,15 @@ def test_the_model_declaration_and_bench_call_in_comments_do_not_count(tmp_path)
 def test_the_bench_call_of_the_model_is_not_a_call_of_the_kernel(tmp_path):
     planted_module(tmp_path, "void zdsp_a_run_c(void);\n", "void t(void) { zdsp_a_run_c(); }\n")
     assert len(function_findings(tmp_path)) == 1
+
+
+def test_a_chip_word_in_an_identifier_is_found_unless_it_is_a_capability_symbol(tmp_path):
+    plant(tmp_path, {"lib/dsp/Kconfig.caps": "config ZDSP_CAP_PIE_S3\n",
+                     "lib/dsp/rs/rs.cmake": "CAP ZDSP_CAP_PIE_S3 and CONFIG_ZDSP_CAP_PIE_S3\n",
+                     "include/zdsp/x.h": "#if defined(CONFIG_ZDSP_S31_PIE_ASSERT) && ZDSP_OFF_P4\n#endif\n"})
+    assert [finding.split(": ")[1] for finding in identifier_findings(tmp_path)] == ["CONFIG_ZDSP_S31_PIE_ASSERT", "ZDSP_OFF_P4"]
+
+
+def test_a_backend_name_and_a_version_are_not_a_chip_word(tmp_path):
+    plant(tmp_path, {"lib/dsp/rs/rs.c": "#if defined(ZDSP_RS_BACKEND_S3PIE) || CONFIG_ZDSP_CAP_PIE_V2P2\n"})
+    assert identifier_findings(tmp_path) == []

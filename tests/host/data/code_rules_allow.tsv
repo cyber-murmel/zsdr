@@ -341,3 +341,5 @@ C5	lib/zsdr/src/zsdr_tx_dac.c	ramp	Debt: error unwind by goto, present before th
 C5	lib/gfsk/gfsk_attr.h	GFSK_HOT	ZSDR_CODE(cat, fn) plus noinline (no O3, which ZSDR_HOT adds), and empty in a non-Zephyr host build; ZSDR_HOT_WITH(cat, fn, noinline) would still tag the host build; moved from apps/ubertooth/src/ubt_attr.h (UBT_HOT), same expansion
 C5	lib/gfsk/gfsk_d2.c	D2_HOT	ZSDR_CODE(NOCACHE, fn) plus noinline when CONFIG_ZSDR_FLRC_IRAM defines GFSK_D2_IRAM, else empty (the d2 receiver is also built on the host and in apps that keep it in flash); debt: move into ZSDR_HOT_WITH users
 C5	lib/gfsk/gfsk_sync.c	SYNC_HOT	Kconfig switch: ZSDR_CODE(NOCACHE) only where lib/flrc defines GFSK_D2_IRAM; the Ubertooth app builds this file with its own placement and must stay unchanged
+C5	include/zdsp/zdsp.h	ZDSP_VEC_WRAP	Deliberate: the macro defines a function (the CPU policy wrapper), not a statement, so a do-while block does not apply
+C5	include/zdsp/zdsp.h	ZDSP_VEC_WRAP_VOID	Deliberate: the macro defines a function (the CPU policy wrapper), not a statement, so a do-while block does not apply

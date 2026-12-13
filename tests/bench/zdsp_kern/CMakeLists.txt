@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 # The vector kernels of lib/dsp with a non-C backend (core, rs, fe, copy, pow, fft16, pack, fs4) against their C
-# models: bit equality on fixed-seed random data, and the cycles of both. On native_sim the public
-# names are aliases of the models and the test runs; on the ESP32-S3 it is built (build only), the
-# kernels there are the PIE assembly.
+# models: bit equality on fixed-seed random data, and the cycles of both, and the self test of the
+# vector unit (core's smoke kernel, CONFIG_ZDSP_CORE_SMOKE). On native_sim the public names are aliases
+# of the models and the test runs. On a chip with a vector unit (the S3's, the P4's, the S31's) the
+# board scenarios run it; there the core's backend is required, so that a build without the assembler
+# (the RISC-V PIE needs Espressif's) fails instead of testing the model against itself.
 
 cmake_minimum_required(VERSION 3.20.0)
 
@@ -16,4 +18,12 @@ include(${CMAKE_CURRENT_LIST_DIR}/../../../lib/dsp/zdsp.cmake)
 
 target_sources(app PRIVATE src/main.c)
 target_include_directories(app PRIVATE ${CMAKE_CURRENT_LIST_DIR}/../../../include)
-zdsp_add(app MODULES core rs fe copy pow fft16 pack fs4)
+set(vector_backends "")
+if(CONFIG_ZDSP_CAP_PIE_S3)
+  list(APPEND vector_backends core:S3PIE)
+elseif(CONFIG_ZDSP_CAP_PIE_V2P1)
+  list(APPEND vector_backends core:P4PIE)
+elseif(CONFIG_ZDSP_CAP_PIE_V2P2)
+  list(APPEND vector_backends core:S31PIE)
+endif()
+zdsp_add(app MODULES core rs fe copy pow fft16 pack fs4 REQUIRE ${vector_backends})

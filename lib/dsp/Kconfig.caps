@@ -23,8 +23,22 @@ config ZDSP_CAP_PIE_V2P2
 	bool
 	default y if SOC_SERIES_ESP32S31 && SMP
 	help
-	  The ESP32-S31's vector unit (PIE v2.2). Its registers are not saved either: the kernels run on
-	  CPU 1 only, which no other thread uses.
+	  The ESP32-S31's vector unit (PIE v2.2). Its registers are not saved either. It is CPU 1's only
+	  (ZDSP_CAP_VEC_PARTIAL_CORES): CPU 0 raises an illegal instruction on it.
+
+config ZDSP_CAP_VEC_PARTIAL_CORES
+	bool
+	default y if ZDSP_CAP_PIE_V2P2
+	help
+	  The vector unit is not on every core: only on CPU ZDSP_CAP_VEC_CORE. The vector backends then
+	  have a CPU policy (ZDSP_VEC_OFF_CORE).
+
+config ZDSP_CAP_VEC_CORE
+	int
+	default 1
+	depends on ZDSP_CAP_VEC_PARTIAL_CORES
+	help
+	  The CPU that has the vector unit where it is not on every core.
 
 config ZDSP_CAP_CORDIC
 	bool

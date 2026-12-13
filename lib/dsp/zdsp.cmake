@@ -131,23 +131,60 @@ function(zdsp_backend_buildable out mod backend cap)
   endif()
 endfunction()
 
-# The RISC-V PIE sources as objects of Espressif's assembler, no relaxation (the hardware loops' ends
-# are words the assembler resolves itself), as lib/zsdr/zsdr_pfbq.cmake does for the P4.
-function(zdsp_assemble_riscv target cap)
+# The RISC-V PIE sources (.S) of a backend as objects: preprocessed by Zephyr's compiler (-imacros
+# autoconf.h: the Kconfig values and the placement macros ZSDR_ASM_SECTION of include/zsdr/zsdr_place.h,
+# the include directories and compile definitions of the target (ZSDR_PLACE_SCOPE of an app), the
+# module's backend define and the backend's include directories; a depfile rebuilds the object when a
+# header changes), then assembled by Espressif's assembler, as
+# apps/vrt_49_2/sources.cmake does it. No relaxation (the hardware loops' ends are words the assembler
+# resolves itself). Both chips' march has xesploop: the P4 and the S31 have the hardware loops
+# (esp.lp.setup). The object is named after module, backend and path, so that two backends or modules
+# with a file of the same name do not meet.
+function(zdsp_assemble_riscv target mod backend cap)
   if(cap STREQUAL "ZDSP_CAP_PIE_V2P1")
-    set(arch rv32imafc_zicsr_zifencei_xespv2p1)
+    set(arch rv32imafc_zicsr_zifencei_xesploop_xespv2p1)
   else()
-    set(arch rv32imafc_zicsr_zifencei_xespv2p2)
+    set(arch rv32imafc_zicsr_zifencei_xesploop_xespv2p2)
+  endif()
+  set(generated ${ZEPHYR_BINARY_DIR}/include/generated)
+  set(autoconf ${generated}/zephyr/autoconf.h)
+  set(rules ${generated}/zsdr_place_rules.h)
+  string(TOUPPER ${mod} MOD)
+  get_property(backend_includes GLOBAL PROPERTY ZDSP_${mod}_${backend}_INCLUDES)
+  set(target_includes "$<TARGET_PROPERTY:${target},INCLUDE_DIRECTORIES>")
+  set(target_defines "$<TARGET_PROPERTY:${target},COMPILE_DEFINITIONS>")
+  set(backend_include_flags "")
+  foreach(include IN LISTS backend_includes)
+    list(APPEND backend_include_flags -I${include})
+  endforeach()
+  set(extra_deps ${autoconf})
+  if(EXISTS ${rules})
+    list(APPEND extra_deps ${rules})
   endif()
   foreach(src IN LISTS ARGN)
-    get_filename_component(base ${src} NAME_WE)
-    set(obj ${CMAKE_CURRENT_BINARY_DIR}/zdsp_${base}.o)
-    add_custom_command(OUTPUT ${obj}
-      COMMAND ${ZDSP_ESP_RISCV_AS} -march=${arch} -mabi=ilp32f -mno-relax ${src} -o ${obj}
-      DEPENDS ${src}
-      COMMENT "Assembling ${base}.S (PIE)")
-    target_sources(${target} PRIVATE ${obj})
-    set_source_files_properties(${obj} PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
+    file(RELATIVE_PATH relative ${ZDSP_DIR} ${src})
+    string(MAKE_C_IDENTIFIER ${relative} path_id)
+    set(stem ${CMAKE_CURRENT_BINARY_DIR}/zdsp_${mod}_${backend}_${path_id})
+    add_custom_command(OUTPUT ${stem}.o
+      COMMAND ${CMAKE_C_COMPILER} -E -P -x assembler-with-cpp -imacros ${autoconf}
+              -I${generated} -I${ZDSP_DIR}/../../include
+              "$<$<BOOL:${target_includes}>:-I$<JOIN:${target_includes},;-I>>"
+              "$<$<BOOL:${target_defines}>:-D$<JOIN:${target_defines},;-D>>"
+              -DZDSP_${MOD}_BACKEND_${backend} ${backend_include_flags}
+              -MD -MF ${stem}.d -MT ${stem}.o
+              -o ${stem}.s ${src}
+      COMMAND ${ZDSP_ESP_RISCV_AS} -march=${arch} -mabi=ilp32f -mno-relax ${stem}.s -o ${stem}.o
+      DEPENDS ${src} ${extra_deps}
+      DEPFILE ${stem}.d
+      COMMAND_EXPAND_LISTS VERBATIM
+      COMMENT "Assembling ${relative} (PIE)")
+    # The rule belongs to the directory that runs this, which has no target that uses the object when the
+    # target is the library (filled at the end of the app's CMakeLists.txt): a target of its own carries it.
+    add_custom_target(zdsp_${mod}_${backend}_${path_id} DEPENDS ${stem}.o)
+    add_dependencies(${target} zdsp_${mod}_${backend}_${path_id})
+    target_sources(${target} PRIVATE ${stem}.o)
+    # the target may be in another directory than the one that runs this (the library, filled at the end of the app's)
+    set_source_files_properties(${stem}.o TARGET_DIRECTORY ${target} PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
   endforeach()
 endfunction()
 
@@ -195,10 +232,13 @@ function(zdsp_attach target mod)
     get_property(cap GLOBAL PROPERTY ZDSP_${mod}_${backend}_CAP)
     get_property(backend_sources GLOBAL PROPERTY ZDSP_${mod}_${backend}_SOURCES)
     if(cap MATCHES "^ZDSP_CAP_PIE_V2P[12]$")
-      zdsp_assemble_riscv(${target} ${cap} ${backend_sources})
-    else()
-      list(APPEND sources ${backend_sources})
+      # the .S files go through Espressif's assembler, the C files of the backend through Zephyr's compiler
+      set(riscv_asm ${backend_sources})
+      list(FILTER riscv_asm INCLUDE REGEX "\\.S$")
+      list(FILTER backend_sources EXCLUDE REGEX "\\.S$")
+      zdsp_assemble_riscv(${target} ${mod} ${backend} ${cap} ${riscv_asm})
     endif()
+    list(APPEND sources ${backend_sources})
   endif()
   target_sources(${target} PRIVATE ${sources})
   if(NOT backend STREQUAL "C")

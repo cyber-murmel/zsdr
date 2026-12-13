@@ -114,9 +114,65 @@ static void report(const char *name, const struct cost *cost)
 	       cost->model_cycles / samples, cost->model_cycles * 100U / samples % 100U);
 }
 
+/*
+ * The vector unit of a chip may be one core's only (the policy of zdsp_vec_begin(), lib/dsp/Kconfig): the
+ * tests pin their thread to the core that has it, and one test moves to the other. A running thread
+ * cannot be pinned, so it suspends itself and a helper thread pins it and resumes it.
+ */
+#define PIE_CPU 1
+#define HAS_CPU_PIN (IS_ENABLED(CONFIG_ZDSP_CAP_PIE_V2P2) && IS_ENABLED(CONFIG_SCHED_CPU_MASK))
+
+#if HAS_CPU_PIN
+static K_THREAD_STACK_DEFINE(pinner_stack, 1024);
+static struct k_thread pinner_thread;
+static K_SEM_DEFINE(pin_request, 0, 1);
+static k_tid_t pin_target;
+static int pin_cpu;
+
+static void pinner_entry(void *unused1, void *unused2, void *unused3)
+{
+	ARG_UNUSED(unused1);
+	ARG_UNUSED(unused2);
+	ARG_UNUSED(unused3);
+	for (;;) {
+		k_sem_take(&pin_request, K_FOREVER);
+		/* refused (-EINVAL) until the target is suspended */
+		while (k_thread_cpu_pin(pin_target, pin_cpu) != 0) {
+			k_usleep(100);
+		}
+		k_thread_resume(pin_target);
+	}
+}
+
+static void pin_current_thread(int cpu)
+{
+	pin_target = k_current_get();
+	pin_cpu = cpu;
+	k_sem_give(&pin_request);
+	k_thread_suspend(pin_target);
+	zassert_equal(arch_curr_cpu()->id, (unsigned int)cpu, "thread is not on CPU %d after the pin", cpu);
+}
+
+static void start_pinner(void)
+{
+	k_thread_create(&pinner_thread, pinner_stack, K_THREAD_STACK_SIZEOF(pinner_stack), pinner_entry,
+			NULL, NULL, NULL, K_PRIO_PREEMPT(5), 0, K_NO_WAIT);
+}
+
+static void before_each(void *fixture)
+{
+	ARG_UNUSED(fixture);
+	pin_current_thread(PIE_CPU);
+}
+#else
+#define start_pinner()
+#define before_each NULL
+#endif
+
 static void *suite_setup(void)
 {
 	zsdr_cycles_enable();
+	start_pinner();
 	rng_state = 0xC0FFEEU;
 	fill(plane_i, PLANE_SAMPLES, 16383, true);
 	fill(plane_q, PLANE_SAMPLES, 16383, true);
@@ -139,8 +195,6 @@ static void after_each(void *fixture)
 	assert_interrupts_on();
 }
 
-ZTEST_SUITE(zdsp_kern, NULL, suite_setup, NULL, after_each, NULL);
-
 ZTEST(zdsp_kern, test_core_begin_end)
 {
 	unsigned int key = zdsp_vec_begin();
@@ -154,6 +208,61 @@ ZTEST(zdsp_kern, test_core_begin_end)
 	zdsp_vec_end(key);
 	assert_interrupts_on();
 }
+
+ZTEST_SUITE(zdsp_kern, NULL, suite_setup, before_each, after_each, NULL);
+
+#define HAS_PIE (IS_ENABLED(CONFIG_ZDSP_CAP_PIE_S3) || IS_ENABLED(CONFIG_ZDSP_CAP_PIE_V2P1) || \
+		 IS_ENABLED(CONFIG_ZDSP_CAP_PIE_V2P2))
+
+/* One vector instruction through zdsp_vec_begin()/end(): the self test's value comes back unchanged. */
+ZTEST(zdsp_kern, test_core_smoke)
+{
+	static ZDSP_ALIGN int16_t in[8] = {1, -2, 32767, -32768, 300, -400, 5000, -6000};
+	static ZDSP_ALIGN int16_t out[8], model[8];
+	unsigned int key;
+
+	if (!HAS_PIE) {
+		ztest_test_skip();
+	}
+	zdsp_core_smoke_c(model, in);
+	zassert_mem_equal(model, in, sizeof(in), "the model is not a copy");
+	key = zdsp_vec_begin();
+	zdsp_core_smoke(out, in);
+	zdsp_vec_end(key);
+	zassert_mem_equal(out, in, sizeof(in), "the vector unit changed the value");
+	assert_interrupts_on();
+}
+
+/* The CPU policy: usable on the core that has the unit, and where the policy lets the others run the model, not there. */
+ZTEST(zdsp_kern, test_core_vec_usable_where_the_unit_is)
+{
+	if (!HAS_CPU_PIN) {
+		ztest_test_skip();
+	}
+	zassert_true(zdsp_vec_usable(), "not usable on the core with the unit");
+}
+
+#if HAS_CPU_PIN
+ZTEST(zdsp_kern, test_core_other_core_runs_the_model)
+{
+	static ZDSP_ALIGN int16_t in[8] = {7, -8, 9, -10, 11, -12, 13, -14};
+	static ZDSP_ALIGN int16_t out[8];
+	unsigned int key;
+
+	if (!IS_ENABLED(CONFIG_ZDSP_VEC_OFF_CORE_FALLBACK_C)) {
+		ztest_test_skip();
+	}
+	pin_current_thread(0);
+	key = zdsp_vec_begin();
+	zassert_false(zdsp_vec_usable(), "usable on the core without the unit");
+	zdsp_core_smoke(out, in);
+	zdsp_vec_end(key);
+	zassert_mem_equal(out, in, sizeof(in), "the model's value is wrong on the other core");
+	assert_interrupts_on();
+	pin_current_thread(PIE_CPU);
+	zassert_true(zdsp_vec_usable(), "not usable after the move back");
+}
+#endif
 
 ZTEST(zdsp_kern, test_rs_vec)
 {

@@ -11,10 +11,53 @@ config ZDSP
 	  soft modems select the library and the modules they use. The helpers are inline in the header
 	  and need no object code.
 
-	  The modules have a FORCE_C option each, except some on purpose: core has none, because
-	  zdsp_vec_begin() and zdsp_vec_end() must match the vector backend of any other module in the
-	  build (the C model would leave the vector unit off); gate, atan2 and cic have none because they are plain C.
+	  The modules have a FORCE_C option each, except some on purpose: gate, atan2 and cic have none
+	  because they are plain C. The core's FORCE_C needs care: zdsp_vec_begin() and zdsp_vec_end() must
+	  match the vector backend of any other module in the build (the C model leaves the vector unit
+	  off), so set it only with the FORCE_C of every module the build uses (an app that cannot pin its
+	  threads to the core that has the unit).
 	  A FORCE_C beats a REQUIRE of zdsp_add() (a warning, not an error).
+
+choice ZDSP_VEC_OFF_CORE
+	prompt "DSP library: vector unit on the cores without it"
+	default ZDSP_VEC_OFF_CORE_ASSERT
+	depends on ZDSP_CAP_VEC_PARTIAL_CORES
+	help
+	  The vector unit of this chip is on one core only; the other core raises an illegal instruction
+	  on it. What a vector call does when it runs there, chosen at build time (no function pointer,
+	  include/zdsp/zdsp.h). In both policies zdsp_vec_begin() never runs a vector instruction on a
+	  core without the unit.
+
+config ZDSP_VEC_OFF_CORE_ASSERT
+	bool "Callers pin to the core with the unit"
+	help
+	  The threads that use the vector backends are pinned to that core (k_thread_cpu_pin()), and
+	  zdsp_vec_begin() asserts that it runs there. The backends are the plain kernels, no check, no
+	  cost. A call from the other core is a bug of the caller: with CONFIG_ASSERT begin stops, without
+	  it begin skips the enable and the first kernel faults. An app that cannot pin sets
+	  ZDSP_CORE_FORCE_C and the FORCE_C of every module it uses.
+
+config ZDSP_VEC_OFF_CORE_FALLBACK_C
+	bool "The other core runs the C model"
+	help
+	  Every vector backend checks the CPU it runs on and calls its C model on the core without the
+	  unit (the bits are the same, only slower), so that threads of both cores may use the library at
+	  once. Costs a compare per call. zdsp_vec_usable() tells which core does what.
+
+endchoice
+
+config ZDSP_CORE_SMOKE
+	bool "DSP library: the vector unit's self test kernel (bench)"
+	help
+	  zdsp_core_smoke(), a kernel and its C model that only the bench of the vector unit
+	  (tests/bench/zdsp_kern) calls. Off in every app, so that it is not linked in, nor into the extensions.
+
+config ZDSP_CORE_FORCE_C
+	bool "DSP library: vector begin and end as the C model"
+	depends on ZDSP
+	help
+	  Use the C model in place of the chip's vector begin and end: no vector unit is enabled. Only
+	  with the FORCE_C of every other module that has a vector kernel (see ZDSP).
 
 config ZDSP_RS
 	bool

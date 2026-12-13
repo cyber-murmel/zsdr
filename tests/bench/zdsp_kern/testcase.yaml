@@ -16,6 +16,23 @@ tests:
     platform_allow:
       - xiao_esp32s3/esp32s3/procpu
       - esp32s3_devkitc/esp32s3/procpu
+  # The ESP32-P4's and the ESP32-S31's vector units (RISC-V PIE, Espressif's assembler): the self test of the core
+  # backend now, the kernels of the modules as they come. The S31's unit is CPU 1's: the tests pin there
+  # (boards/esp32s31_function_coreboard_esp32s31_hpcore.conf), and the second scenario takes the other CPU policy.
+  bench.zsdr.zdsp_kern.p4:
+    tags: hardware
+    platform_allow:
+      - why2025_badge/esp32p4/hpcore
+  bench.zsdr.zdsp_kern.s31:
+    tags: hardware
+    platform_allow:
+      - esp32s31_function_coreboard/esp32s31/hpcore
+  bench.zsdr.zdsp_kern.s31.fallback_c:
+    tags: hardware
+    platform_allow:
+      - esp32s31_function_coreboard/esp32s31/hpcore
+    extra_configs:
+      - CONFIG_ZDSP_VEC_OFF_CORE_FALLBACK_C=y
   bench.zsdr.zdsp_kern.c6:
     build_only: true
     platform_allow:

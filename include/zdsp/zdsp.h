@@ -25,7 +25,14 @@
 #include <zephyr/toolchain.h>
 #endif
 
+#include <zdsp/zdsp_asm.h>
 #include <zsdr/zsdr_dsp.h>
+#include <zsdr/zsdr_place.h>
+
+/* arch_curr_cpu() for zdsp_vec_usable() of the CPU policy "the C model on the other core". */
+#if defined(CONFIG_ZDSP_VEC_OFF_CORE_FALLBACK_C)
+#include <zephyr/kernel.h>
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -50,14 +57,83 @@ typedef struct {
 #define ZDSP_COS_N 1024U
 
 /*
- * The vector unit for a run of kernel calls: begin takes the unit (interrupts off, unit enabled on the
- * chips whose registers are not part of the thread context), end gives the key back. The C backend does
- * nothing and returns 0.
+ * The vector unit for a run of kernel calls: begin takes the unit, end gives the key back. The C backend
+ * does nothing and returns 0.
+ *
+ * The preemption rule. The vector registers (and the unit's enable) are per core and no chip's thread
+ * context saves them, so a run holds the interrupt lock of its core from begin to end: nothing else, no
+ * thread, no interrupt, runs there meanwhile and the registers stay the run's own. The run must not
+ * block or sleep, and is short. Every backend's begin does so, as the older users of the unit
+ * do (lib/zsdr/src/zsdr_dumpring.c, txs/txs_pie.S). A thread
+ * that migrates between two runs is fine: begin enables the unit on the core it runs on.
+ *
+ * A chip whose unit is not on every core (ZDSP_CAP_VEC_PARTIAL_CORES) has a CPU policy, chosen by
+ * Kconfig (ZDSP_VEC_OFF_CORE): the callers pin their threads to the core that has it (begin asserts it),
+ * or the backends run their C model on the other core, zdsp_vec_usable() says which. In both, begin on
+ * a core without the unit runs no vector instruction.
  */
 unsigned int zdsp_vec_begin(void);
 void zdsp_vec_end(unsigned int key);
 unsigned int zdsp_vec_begin_c(void);
 void zdsp_vec_end_c(unsigned int key);
+
+/*
+ * A self test of the vector unit for the bench: out = in + 0 for 8 int16 values, through a vector
+ * register (loaded, added to a zeroed one, stored). Both pointers 16 byte aligned, a call inside begin and
+ * end. The C backend copies. Built only with CONFIG_ZDSP_CORE_SMOKE (the bench).
+ */
+void zdsp_core_smoke(int16_t *out, const int16_t *input);
+void zdsp_core_smoke_c(int16_t *out, const int16_t *input);
+
+/*
+ * Whether the kernels of the vector backends may run on this CPU now. Always true where the unit is on
+ * every core (and with the policy "callers pin"); false on the cores without it under the policy "C
+ * model on the other core". Valid while the thread cannot migrate (inside begin and end).
+ */
+#if defined(CONFIG_ZDSP_VEC_OFF_CORE_FALLBACK_C)
+static inline bool zdsp_vec_usable(void)
+{
+	return arch_curr_cpu()->id == CONFIG_ZDSP_CAP_VEC_CORE;
+}
+
+/*
+ * The public symbol of a vector kernel under the policy "C model on the other core" as a thin C wrapper,
+ * written in the backend's C file after the kernel's declaration; the .S names the kernel
+ * ZDSP_KERN(name) (zdsp_asm.h). A function with a result: ZDSP_VEC_WRAP(ret, name, (params), (args)),
+ * without: ZDSP_VEC_WRAP_VOID. Under the policy "callers pin" they expand to nothing, name is the kernel.
+ * Example, for void zdsp_x_run(int16_t *buf, unsigned n):
+ *
+ *	ZDSP_VEC_WRAP_VOID(zdsp_x_run, (int16_t *buf, unsigned n), (buf, n))
+ */
+#define ZDSP_VEC_WRAP(ret, name, params, args)                                                     \
+	ret name##_kern params;                                                                    \
+	ZSDR_CODE(PACED_SAMPLE, name) ret name params                                              \
+	{                                                                                          \
+		if (zdsp_vec_usable()) {                                                           \
+			return name##_kern args;                                                   \
+		}                                                                                  \
+		return name##_c args;                                                              \
+	}
+
+#define ZDSP_VEC_WRAP_VOID(name, params, args)                                                     \
+	void name##_kern params;                                                                   \
+	ZSDR_CODE(PACED_SAMPLE, name) void name params                                             \
+	{                                                                                          \
+		if (zdsp_vec_usable()) {                                                           \
+			name##_kern args;                                                          \
+		} else {                                                                           \
+			name##_c args;                                                             \
+		}                                                                                  \
+	}
+#else
+static inline bool zdsp_vec_usable(void)
+{
+	return true;
+}
+
+#define ZDSP_VEC_WRAP(ret, name, params, args)
+#define ZDSP_VEC_WRAP_VOID(name, params, args)
+#endif
 
 /* Round half away from zero with the float unit, no library call (|x| < 2^31). */
 static inline float zdsp_roundf(float value)
