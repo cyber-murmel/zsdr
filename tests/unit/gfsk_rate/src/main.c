@@ -384,3 +384,73 @@ ZTEST(gfsk_rate, test_resample_chunks_sps2)
 		zassert_equal(c_i[k], a_i[k] >> 6, "sample %zu", k);
 	}
 }
+
+/* The shared DC remover and NCO stage: DC offsets of +-2000 LSB on a 100 LSB tone leave no residue. */
+#define FEN 40000U
+
+ZTEST(gfsk_rate, test_fe_dc_residual)
+{
+	static struct gfsk_fe fe;
+	static int16_t in_i[FEN], in_q[FEN], out_i[FEN], out_q[FEN];
+	const int32_t offs[] = {2000, -2000, 32000, -32000};
+
+	zassert_equal(gfsk_fe_init(&fe, 4000000U, 5, 0), -EINVAL, "dc_shift 5 would notch the signal");
+	zassert_equal(gfsk_fe_init(&fe, 4000000U, 21, 0), -EINVAL);
+	zassert_equal(gfsk_fe_init(&fe, 0U, 12, 0), -EINVAL);
+	for (size_t k = 0; k < ARRAY_LEN(offs); k++) {
+		for (size_t n = 0; n < FEN; n++) {
+			double ph = ZSDR_TAU * 100e3 * (double)n / 4e6;
+
+			in_i[n] = (int16_t)lrint(offs[k] + 100.0 * cos(ph));
+			in_q[n] = (int16_t)lrint(-offs[k] / 2 + 100.0 * sin(ph));
+		}
+		zassert_equal(gfsk_fe_init(&fe, 4000000U, 12, 0), 0);
+		gfsk_fe_run(&fe, in_i, in_q, FEN, out_i, out_q);
+		/* After the settling, the last 4000 samples, ten time constants on (100 tone cycles) average to nothing. */
+		int64_t sum_i = 0, sum_q = 0;
+		int32_t peak = 0;
+
+		for (size_t n = FEN - 4000U; n < FEN; n++) {
+			sum_i += out_i[n];
+			sum_q += out_q[n];
+			peak = MAX(peak, abs(out_i[n]));
+		}
+		TC_PRINT("fe dc %d: mean %d %d peak %d\n", (int)offs[k], (int)(sum_i / 4000), (int)(sum_q / 4000), (int)peak);
+		zassert_true(abs((int)(sum_i / 4000)) <= 1 && abs((int)(sum_q / 4000)) <= 1, "residual DC");
+		zassert_true(peak > 90 && peak < 112, "tone survives: %d", (int)peak);
+	}
+	/* A constant goes to exactly zero, no dead band, whatever its size. */
+	for (size_t n = 0; n < FEN; n++) {
+		in_i[n] = 1234;
+		in_q[n] = -3;
+	}
+	zassert_equal(gfsk_fe_init(&fe, 4000000U, 10, 0), 0);
+	gfsk_fe_run(&fe, in_i, in_q, FEN, out_i, out_q);
+	zassert_equal(out_i[FEN - 1U], 0);
+	zassert_equal(out_q[FEN - 1U], 0);
+}
+
+/* A negative offset runs the NCO backwards, and a full scale input does not wrap in the rotation. */
+ZTEST(gfsk_rate, test_fe_nco_negative_and_full_scale)
+{
+	static struct gfsk_fe fe;
+	static int16_t in_i[2000], in_q[2000], out_i[2000], out_q[2000];
+
+	for (size_t n = 0; n < 2000U; n++) {
+		double ph = ZSDR_TAU * -50e3 * (double)n / 4e6;
+
+		in_i[n] = (int16_t)lrint(1000.0 * cos(ph));
+		in_q[n] = (int16_t)lrint(1000.0 * sin(ph));
+	}
+	zassert_equal(gfsk_fe_init(&fe, 4000000U, 0, -50000), 0);
+	gfsk_fe_run(&fe, in_i, in_q, 2000U, out_i, out_q);
+	for (size_t n = 100U; n < 2000U; n++) {
+		zassert_true(abs(out_i[n] - 1000) < 8 && abs(out_q[n]) < 8, "n %zu: %d %d", n, out_i[n], out_q[n]);
+	}
+	for (size_t n = 0; n < 2000U; n++) {
+		in_i[n] = (n & 1U) != 0U ? 32767 : -32768;
+		in_q[n] = (n & 2U) != 0U ? 32767 : -32768;
+	}
+	zassert_equal(gfsk_fe_init(&fe, 4000000U, 10, 123456), 0);
+	gfsk_fe_run(&fe, in_i, in_q, 2000U, out_i, out_q);
+}

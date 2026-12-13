@@ -40,6 +40,40 @@
 #define GFSK_RATE_RATE_MIN 125000U /* bit rates accepted */
 #define GFSK_RATE_RATE_MAX 2600000U
 
+/*
+ * The DC remover and NCO stage on its own, shared with the other receive paths: int16 planar IQ
+ * in, int16 planar IQ out (in place is fine). The DC remover is a single pole whose estimate is an
+ * exact Q(dc_shift) accumulator with rounding (a constant input is removed to the last LSB, no dead
+ * band): dc_shift 0 switches it off, otherwise it is GFSK_FE_DC_MIN..GFSK_FE_DC_MAX (time constant
+ * 2^dc_shift samples; below 2^10 the notch eats the signal). The NCO takes the carrier offset out,
+ * exp(-j 2 pi cfo t), phase continuous over set_cfo(); the DC-removed sample is saturated to 16 bit
+ * before the Q15 rotation, so nothing overflows.
+ */
+#define GFSK_FE_DC_MIN 10U
+#define GFSK_FE_DC_MAX 20U
+
+struct gfsk_fe {
+	uint32_t in_rate_hz;
+	int32_t cfo_hz;
+	uint32_t ph, ph_step; /* NCO phase and step, turns in Q32 */
+	int64_t dc_i, dc_q;   /* DC estimates, Q(dc_shift) */
+	uint8_t dc_shift, dc_seeded, mix;
+	int16_t cos_tab[SDR_COS_N];
+};
+
+/** 0, or -EINVAL for in_rate_hz 0 or a dc_shift outside 0 and GFSK_FE_DC_MIN..GFSK_FE_DC_MAX. */
+int gfsk_fe_init(struct gfsk_fe *front, uint32_t in_rate_hz, uint8_t dc_shift, int32_t cfo_hz);
+
+/** Forget the stream (DC estimate, NCO phase); the configuration is kept. */
+void gfsk_fe_reset(struct gfsk_fe *front);
+
+/** Change the carrier offset taken out, effective from the next sample, phase continuous. */
+void gfsk_fe_set_cfo(struct gfsk_fe *front, int32_t cfo_hz);
+
+/** @p count samples through DC remover and NCO; @p out_i may be @p in_i (likewise q). */
+void gfsk_fe_run(struct gfsk_fe *front, const int16_t *in_i, const int16_t *in_q, size_t count,
+		 int16_t *out_i, int16_t *out_q);
+
 struct gfsk_rate_cfg {
 	uint32_t in_rate_hz;  /* sample rate of the input, Hz */
 	uint32_t bit_rate_hz; /* symbol rate, Hz */
@@ -48,7 +82,7 @@ struct gfsk_rate_cfg {
 	uint8_t sps;          /* output samples per symbol: 4 (default, 0) feeds the demodulator, 2 only
 			       * through gfsk_rate_resample16() / 8() */
 	uint16_t gain_q8;     /* gain before the >> 6 to int8, Q8 (0: 256, unity: int16 = int8 << 6) */
-	uint8_t dc_shift;     /* DC remover time constant 2^dc_shift samples (0: off), at most 20 */
+	uint8_t dc_shift;     /* DC remover: 0 (off) or GFSK_FE_DC_MIN..GFSK_FE_DC_MAX, see gfsk_fe */
 };
 
 struct gfsk_rate {
@@ -56,12 +90,10 @@ struct gfsk_rate {
 	uint64_t step;     /* input samples per output sample, Q32 */
 	uint64_t next;     /* position of the next output in input samples, Q32 (absolute) */
 	uint64_t nin;      /* input samples consumed */
-	uint32_t ph, ph_step; /* NCO phase and step, turns in Q32 */
-	int32_t dc_i, dc_q;   /* DC estimate, Q8 */
-	uint8_t dc_seeded, mix, w;
+	struct gfsk_fe fe;
+	uint8_t w;
 	uint16_t fill;     /* output samples in the staging planes */
 	struct gfsk_demod demod;
-	int16_t cos_tab[SDR_COS_N];
 	int16_t taps[(GFSK_RATE_PH + 1U) * GFSK_RATE_NT];
 	/* Resampler history, each plane mirrored so that the window is contiguous. */
 	int16_t hi[2U * GFSK_RATE_NT], hq[2U * GFSK_RATE_NT];
