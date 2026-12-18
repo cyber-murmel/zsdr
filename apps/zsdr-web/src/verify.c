@@ -33,7 +33,12 @@ LOG_MODULE_DECLARE(radio);
 #define QUIT_JOIN_MS (WAIT_MS + 1000U)
 
 ZSDR_STACK_DEFINE(zsdr_web_verify_stack, STACK_BYTES);
+#if defined(MULTIAPP_NAME) && defined(CONFIG_ZSDR_DIAG16_WIDE4)
+/* the thread object of the bursts' caller is outside TCM group 3 (the host defines it), as its stack (place.h) */
+ZSDR_RAM_BUF_DEFINE(struct k_thread, helper, , __alignof__(struct k_thread));
+#else
 static struct k_thread helper;
+#endif
 ZSDR_BUF_DEFINE(BULK, uint8_t, zsdr_web_verify_scratch, [ZSDR_DIAG16_VERIFY_SCRATCH], 4, NOINIT);
 static K_SEM_DEFINE(request, 0, 1);
 
@@ -99,6 +104,8 @@ int ws_verify_start(void)
 	atomic_clear(&quit);
 	atomic_clear(&helper_busy);
 	atomic_set(&state, OFF);
+	/* a host object: it outlives an unload, so the thread of the last load is still in it */
+	memset(&helper, 0, sizeof(helper));
 	k_thread_create(&helper, zsdr_web_verify_stack, K_THREAD_STACK_SIZEOF(zsdr_web_verify_stack), helper_main, NULL, NULL,
 			NULL, PRIO, 0, K_FOREVER);
 	k_thread_name_set(&helper, "ws_verify");

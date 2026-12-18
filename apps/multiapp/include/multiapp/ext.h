@@ -95,6 +95,10 @@
 		__asm__(Z_MULTIAPP_HOST_NAME(name));                                               \
 	Z_MULTIAPP_HOST_DESC(name, MULTIAPP_HOST_AREA, sizeof(name), Z_KERNEL_STACK_OBJ_ALIGN)
 
+#define ZSDR_RAM_BUF_DEFINE(type, name, dims, align)                                           \
+	extern type name dims __asm__(Z_MULTIAPP_HOST_NAME(name));                                \
+	Z_MULTIAPP_HOST_DESC(name, MULTIAPP_HOST_RAM, sizeof(name), align)
+
 #define ZSDR_PSRAM_BUF_DEFINE(type, name, dims, align)                                         \
 	extern type name dims __asm__(Z_MULTIAPP_HOST_NAME(name));                                \
 	Z_MULTIAPP_HOST_DESC(name, MULTIAPP_HOST_PSRAM, sizeof(name), align)

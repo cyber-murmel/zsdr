@@ -122,6 +122,16 @@ def test_psram_object(tmp_path, run_main, lib, monkeypatch):
     assert "EXPORT_GROUP_SYMBOL(MULTIAPP, demo_ring);" in out["objects"]
 
 
+def test_internal_ram_object(tmp_path, run_main, lib, monkeypatch):
+    # kind 4: a thread object, in the host's internal bss (no PSRAM attribute: the kernel reads it with the lock held)
+    monkeypatch.setattr(exports, "host_objects",
+                        lambda path: iter([("demo_thread", 4, [256, 8, 0])]))
+    out = generate(tmp_path, run_main, lib)["objects"]
+    assert "uint8_t demo_thread[256] __aligned(8);" in out
+    assert "EXT_RAM_BSS_ATTR uint8_t demo_thread" not in out
+    assert "EXPORT_GROUP_SYMBOL(MULTIAPP, demo_thread);" in out
+
+
 def test_unknown_kind(tmp_path, run_main, lib, monkeypatch):
     monkeypatch.setattr(exports, "host_objects", lambda path: iter([("odd", 7, [0, 0, 0])]))
     with pytest.raises(SystemExit):

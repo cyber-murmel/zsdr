@@ -31,6 +31,7 @@ HOST_OBJECT = struct.Struct("<56sI3I")
 HOST_POOL = 1
 HOST_AREA = 2
 HOST_PSRAM = 3
+HOST_RAM = 4
 
 # From multiapp_extension(<name> ...): lib<name>_ext_llext_lib.so, a shared library (Xtensa), or
 # <name>_ext_llext_lib.obj, a relocatable object (RISC-V).
@@ -313,6 +314,10 @@ def main():
                 continue
             if kind == HOST_PSRAM:
                 out.write(f"{psram_attr} uint8_t {name}[{arg[0]}] __aligned({arg[1]});\n")
+                out.write(f"EXPORT_GROUP_SYMBOL(MULTIAPP, {name});\n")
+                continue
+            if kind == HOST_RAM:
+                out.write(f"uint8_t {name}[{arg[0]}] __aligned({arg[1]});\n")
                 out.write(f"EXPORT_GROUP_SYMBOL(MULTIAPP, {name});\n")
                 continue
             if kind != HOST_POOL:

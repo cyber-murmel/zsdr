@@ -57,7 +57,7 @@ void ring_kick(void);
  * are there. true: no frame goes to the MAC from now on, and the ones it had are sent and done; 0, or -EBUSY when it did not
  * finish in RING_HOLD_MAX_MS (nothing held then). false: the held frames go. The signature is the hook's.
  */
-int ring_hold(bool on, void *user);
+int ring_hold(bool engage, void *user);
 
 #else
 
@@ -80,9 +80,9 @@ static inline void ring_node(const uint8_t *payload, uint64_t index, bool (*vali
 }
 static inline void ring_run_end(void) {}
 static inline void ring_kick(void) {}
-static inline int ring_hold(bool on, void *user)
+static inline int ring_hold(bool engage, void *user)
 {
-	(void)on;
+	(void)engage;
 	(void)user;
 	return 0;
 }

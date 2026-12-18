@@ -140,6 +140,8 @@ def lost_fraction(summary):
 
 def vrt_loss_verdict(rate_sps, summary):
     """The empty string when the run is within the limit of its rate, else what is wrong."""
+    if summary["samples"] == 0:
+        return "no samples received: the stream never started"
     fraction = lost_fraction(summary)
     if rate_sps <= LOSSLESS_UP_TO_SPS:
         limit = 0.0

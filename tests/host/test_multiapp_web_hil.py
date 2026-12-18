@@ -71,6 +71,13 @@ def test_loss_limits_by_rate():
     assert hil.vrt_loss_verdict(80_000_000, summary) != ""
 
 
+def test_a_run_without_samples_fails():
+    summary = hil.parse_vrt_udp_summary(VRT_SUMMARY)
+    summary["samples"] = 0
+    summary["board_dropped_samples"] = 0
+    assert "no samples" in hil.vrt_loss_verdict(80_000_000, summary)
+
+
 def test_web_stream_verdict_at_80_mss_needs_the_delivery_of_one_byte_samples():
     clean = hil.parse_probe_summary(PROBE_SUMMARY.replace("rate 20.000", "rate 79.900").replace("lossflags 2", "lossflags 0"))
     assert hil.web_stream_verdict(80_000_000, clean, min_delivery=hil.WEB_RX80_MIN_DELIVERY) == ""

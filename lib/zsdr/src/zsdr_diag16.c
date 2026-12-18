@@ -1108,13 +1108,22 @@ static ALWAYS_INLINE bool stack_in_burst_group(void)
 	return false;
 }
 #else
-/* A burst owns the capture bank's whole group: a caller whose stack is in it would lose the stack (dump_run() stores to it). */
-static ALWAYS_INLINE bool stack_in_burst_group(void)
+static ALWAYS_INLINE bool in_burst_group(uintptr_t addr)
 {
-	const uintptr_t stack_ptr = (uintptr_t)__builtin_frame_address(0);
 	const uintptr_t bank = (uintptr_t)__zsdr_bank_start;
 
-	return stack_ptr >= bank && stack_ptr < bank + DUMP_BANK_SIZE;
+	return addr >= bank && addr < bank + DUMP_BANK_SIZE;
+}
+
+/*
+ * A burst owns the capture bank's whole group: a caller whose stack is in it would lose the stack (dump_run() stores
+ * to it), and one whose thread object is in it the kernel's global lock (irq_unlock() reads the lock count there, gets
+ * what the group's bus gives while the engine owns it, and leaves the lock held: the next irq_lock() spins for ever).
+ */
+static ALWAYS_INLINE bool stack_in_burst_group(void)
+{
+	return in_burst_group((uintptr_t)__builtin_frame_address(0)) ||
+	       in_burst_group((uintptr_t)k_current_get());
 }
 #endif
 
@@ -1122,12 +1131,12 @@ static ALWAYS_INLINE bool stack_in_burst_group(void)
  * cfg.hold of the start in progress: called around each burst of the start (a window, the level's burst) so that
  * what a DMA reads or writes in the burst's group (a frame's header in a lent capture bank) is still. One start at a time.
  */
-static int (*w4_hold_fn)(bool on, void *user);
+static int (*w4_hold_fn)(bool engage, void *user);
 static void *w4_hold_user;
 
-static int w4_hold(bool on)
+static int w4_hold(bool engage)
 {
-	return w4_hold_fn != NULL ? w4_hold_fn(on, w4_hold_user) : 0;
+	return w4_hold_fn != NULL ? w4_hold_fn(engage, w4_hold_user) : 0;
 }
 
 static int w4_window_run(const int8_t *pins, unsigned int edge, bool falling, struct w4_win *window);

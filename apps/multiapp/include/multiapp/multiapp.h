@@ -89,6 +89,9 @@ struct multiapp_host_object {
 /* A buffer in PSRAM (ZSDR_PSRAM_BUF_DEFINE()): arg = size, alignment. */
 #define MULTIAPP_HOST_PSRAM 3U
 
+/* A buffer in the host's own internal RAM (ZSDR_RAM_BUF_DEFINE()): arg = size, alignment. */
+#define MULTIAPP_HOST_RAM 4U
+
 /* A module's devices and SYS_INIT entries (ext/module_devices.c), which the host runs. */
 struct init_entry;
 

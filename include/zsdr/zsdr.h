@@ -84,6 +84,17 @@ extern "C" {
 	static type name dims __aligned(align) EXT_RAM_BSS_ATTR
 #endif
 
+/**
+ * `static type name dims __aligned(align)` in the host's own internal RAM. An extension's bss is
+ * the host's heap, which may be TCM group 3 (BANK2, the group a burst of the dump engine owns): an
+ * object that a thread uses between group_take() and group_give() of the library (its own
+ * k_thread) must be somewhere else, and is an object the host defines (apps/multiapp).
+ */
+#ifndef ZSDR_RAM_BUF_DEFINE
+#define ZSDR_RAM_BUF_DEFINE(type, name, dims, align)                                           \
+	static type name dims __aligned(align)
+#endif
+
 /** A kernel thread stack of an app in the high region, as ZSDR_HIGH_BUF_DEFINE(). */
 #ifndef ZSDR_HIGH_STACK_DEFINE
 #define ZSDR_HIGH_STACK_DEFINE(name, size)                                                     \

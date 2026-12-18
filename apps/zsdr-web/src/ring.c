@@ -871,10 +871,10 @@ static void ring_entry(void *p1, void *p2, void *p3)
 
 /* ---- attach and detach ---- */
 
-int ring_hold(bool on, void *user)
+int ring_hold(bool engage, void *user)
 {
 	ARG_UNUSED(user);
-	if (!on) {
+	if (!engage) {
 		if (atomic_dec(&hold) == 1) {
 			k_sem_give(&wake);
 		}

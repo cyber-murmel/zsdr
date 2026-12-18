@@ -148,7 +148,7 @@ struct zsdr_diag16_cfg {
 	 * reads in it meanwhile (a frame's header) is garbage: the hook is to stop and drain those, as the verify's
 	 * hold (zsdr_diag16_ring_verify()). A non-zero return from on true makes that burst fail (a lost window).
 	 */
-	int (*hold)(bool on, void *user);
+	int (*hold)(bool engage, void *user);
 	void *hold_user;
 	/** Called from the thread that called zsdr_diag16_run(). */
 	zsdr_diag16_sink_t sink;
@@ -420,7 +420,7 @@ struct zsdr_diag16_verify {
  *         caller whose stack is in the receive mode's data; or the error of a burst (zsdr_diag16_ring_burst()), which
  *         says nothing of the run. -ENOTSUP without CONFIG_ZSDR_DIAG16_RING_BURST.
  */
-int zsdr_diag16_ring_verify(void *scratch, size_t size, int (*hold)(bool on, void *user), void *user,
+int zsdr_diag16_ring_verify(void *scratch, size_t size, int (*hold)(bool engage, void *user), void *user,
 			       struct zsdr_diag16_verify *result);
 
 /**

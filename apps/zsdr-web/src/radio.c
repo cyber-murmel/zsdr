@@ -53,7 +53,12 @@ ZSDR_STACK_DEFINE(zsdr_web_radio_stack, STACK_SIZE);
 #else
 static K_THREAD_STACK_DEFINE(zsdr_web_radio_stack, STACK_SIZE);
 #endif
+#if defined(MULTIAPP_NAME) && defined(CONFIG_ZSDR_DIAG16_WIDE4)
+/* the thread object of the bursts' caller is outside TCM group 3 (the host defines it), as its stack (place.h) */
+ZSDR_RAM_BUF_DEFINE(struct k_thread, radio_thread, , __alignof__(struct k_thread));
+#else
 static struct k_thread radio_thread;
+#endif
 static K_SEM_DEFINE(kick, 0, 1);
 static struct k_spinlock lock;
 static atomic_t quit;
@@ -486,6 +491,8 @@ int radio_init(void)
 	}
 	gain_max = zsdr_rx_gain_max();
 	LOG_INF("radio up, gain 0 to %d", gain_max);
+	/* a host object: it outlives an unload, so the thread of the last load is still in it */
+	memset(&radio_thread, 0, sizeof(radio_thread));
 	k_thread_create(&radio_thread, zsdr_web_radio_stack, K_THREAD_STACK_SIZEOF(zsdr_web_radio_stack), radio_entry, NULL, NULL,
 			NULL, PRIO, 0, K_FOREVER);
 	k_thread_name_set(&radio_thread, "ws_radio");

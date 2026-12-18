@@ -130,7 +130,15 @@ BUILD_ASSERT(IS_POWER_OF_TWO(CONFIG_APP_VRT_CELLS), "the cell counters wrap at 2
 static uint8_t cell_mem[CONFIG_APP_VRT_CELLS][CELL_STRIDE] __aligned(64) ZSDR_DATA_F(RXMODE, cell_mem, NOINIT);
 static struct vrt_cell_meta cell_meta[CONFIG_APP_VRT_CELLS] ZSDR_DATA_F(RXMODE, cell_meta, NOINIT);
 ZSDR_STACK_DEFINE_C(RXMODE, radio_stack, 4096);
+#ifdef MULTIAPP_NAME
+/*
+ * An extension's bss is TCM group 3 (BANK2), which the 80 MS/s start's bursts take from everything: the thread object
+ * of a thread that calls them is read and written there (the kernel's global lock count) and is lost. The host defines it.
+ */
+ZSDR_RAM_BUF_DEFINE(struct k_thread, radio_thread, , __alignof__(struct k_thread));
+#else
 static struct k_thread radio_thread ZSDR_DATA_F2(RXMODE, radio_thread, NOINIT, ATOMIC);
+#endif
 struct vrt_cells cells;
 
 static uint64_t boot_index(uint32_t rate)
@@ -672,10 +680,10 @@ static void run_note_settings(const struct radio_state *state, bool wide)
  * Each burst of the 80 MS/s start owns the whole of group 3, the web host's BANK2 heap with the frames' headers (and the
  * control frames' slots) in it: the MAC stands still for it, as for the verify's (vfy_hold()).
  */
-static int start_hold(bool on, void *user)
+static int start_hold(bool engage, void *user)
 {
 	ARG_UNUSED(user);
-	return rxs_hold(on);
+	return rxs_hold(engage);
 }
 #endif
 

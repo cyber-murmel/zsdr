@@ -59,7 +59,12 @@ LOG_MODULE_DECLARE(vrt, LOG_LEVEL_INF);
 	 (ZSDR_DIAG16_VERIFY_ATTEMPTS - ZSDR_DIAG16_VERIFY_TRIES) * VFY_SPOILT_MS)
 
 ZSDR_STACK_DEFINE(vfy_stack, VFY_STACK);
+#ifdef MULTIAPP_NAME
+/* the thread object of the bursts' caller is outside TCM group 3, as its stack (rx_radio.c) */
+ZSDR_RAM_BUF_DEFINE(struct k_thread, vfy_thread, , __alignof__(struct k_thread));
+#else
 static struct k_thread vfy_thread ZSDR_DATA_F(STATE, vfy_thread, NOINIT);
+#endif
 ZSDR_BUF_DEFINE(BULK, uint8_t, vfy_scratch, [ZSDR_DIAG16_VERIFY_SCRATCH], 4, NOINIT);
 static K_SEM_DEFINE(vfy_req, 0, 1);
 
