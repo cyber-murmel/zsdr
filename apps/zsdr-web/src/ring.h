@@ -48,6 +48,17 @@ void ring_run_end(void);
 /** The control path has something to send (a context is due): wake the thread. */
 void ring_kick(void);
 
+/** How long ring_hold(true) waits for the MAC to finish its frames, in ms. */
+#define RING_HOLD_MAX_MS 20U
+
+/**
+ * For the library's bursts at the 80 MS/s start and the run's verify (zsdr_diag16_cfg::hold, the hook of
+ * zsdr_diag16_ring_verify()), which own TCM group 3 for some 40 us: the headers and cells the MAC reads for a frame
+ * are there. true: no frame goes to the MAC from now on, and the ones it had are sent and done; 0, or -EBUSY when it did not
+ * finish in RING_HOLD_MAX_MS (nothing held then). false: the held frames go. The signature is the hook's.
+ */
+int ring_hold(bool on, void *user);
+
 #else
 
 static inline int ring_attach(int ws_sock) { (void)ws_sock; return -ENOTSUP; }
@@ -69,6 +80,12 @@ static inline void ring_node(const uint8_t *payload, uint64_t index, bool (*vali
 }
 static inline void ring_run_end(void) {}
 static inline void ring_kick(void) {}
+static inline int ring_hold(bool on, void *user)
+{
+	(void)on;
+	(void)user;
+	return 0;
+}
 
 #endif
 

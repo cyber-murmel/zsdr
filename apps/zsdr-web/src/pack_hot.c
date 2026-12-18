@@ -264,7 +264,8 @@ uint32_t ws_pack_pie_packets(void)
 	return 0U;
 }
 
-bool ws_pack_copy_sum_pie(uint8_t *dst, const uint8_t *src, size_t length_bytes, uint64_t *sum, bool *clipped)
+/* weak: the unit test of the packer stands in for the PIE unit (tests/unit/zsdr_web_pack) */
+__weak bool ws_pack_copy_sum_pie(uint8_t *dst, const uint8_t *src, size_t length_bytes, uint64_t *sum, bool *clipped)
 {
 	ARG_UNUSED(dst);
 	ARG_UNUSED(src);

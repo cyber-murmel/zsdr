@@ -12,8 +12,10 @@ Working command (NixOS, from the repository root; the toolchain is for the wasm 
 import ctypes
 import os
 import shutil
+import struct
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -27,12 +29,15 @@ import vrt_build  # noqa: E402
 
 SIZES = [256, 512, 1024, 2048, 4096, 8192]
 RATE_HZ = 1_000_000
+RATE_4BIT_HZ = 80_000_000
+FORMAT_I8, FORMAT_I4 = 0xA00001C7, 0xA00000C3
+FORMAT_ODD = 0xA0000145    # items of 6 bits: neither the 8+8 nor the 4+4 of the board
 ROWS_PER_S = 1000          # one frame per row at 1 MS/s and 1024 points
 FREQ_HZ = 2_437_000_000
 WINDOW_HANN = 1
 STAT = {name: i for i, name in enumerate(
     "packets bytes samples gaps loss parse_errors frames_analysed frames_dropped rows rows_lost samples_gated "
-    "epoch freq_hz rate_hz gain_db failed contexts samples_discarded stream_time_s".split())}
+    "epoch freq_hz rate_hz gain_db failed contexts samples_discarded stream_time_s item_bits format_errors".split())}
 MAX_PACKET_SAMPLES = 340   # keeps a packet inside the 8 word prefix handling and below one MTU
 
 
@@ -48,6 +53,9 @@ def load_core(path):
     core.zsdr_row_max_db.restype = core.zsdr_row_mean_db.restype = ctypes.POINTER(ctypes.c_float)
     core.zsdr_stats.restype = ctypes.POINTER(ctypes.c_double)
     core.zsdr_frames_per_row.restype = ctypes.c_uint32
+    core.zsdr_set_lsb.argtypes = [ctypes.c_int32]
+    core.zsdr_full_scale_counts.argtypes = [ctypes.c_uint32, ctypes.c_int32]
+    core.zsdr_full_scale_counts.restype = ctypes.c_float
     return core
 
 
@@ -80,6 +88,8 @@ class Core:
 
     def __init__(self, lib, size=1024, window=0, rows_per_s=ROWS_PER_S, rate=RATE_HZ):
         self.lib, self.size = lib, size
+        lib.zsdr_reset_stream()   # the format and the lsb of the last test's connection are not this one's
+        lib.zsdr_set_lsb(0)
         assert lib.zsdr_configure(size, window, rows_per_s, rate) == 0
         self.data_count = self.context_count = 0
         self.address = lib.zsdr_input_buffer()
@@ -100,19 +110,33 @@ class Core:
         return [(np.ctypeslib.as_array(self.lib.zsdr_row_max_db(i), (self.size,)).copy(),
                  np.ctypeslib.as_array(self.lib.zsdr_row_mean_db(i), (self.size,)).copy()) for i in range(count)]
 
-    def data(self, iq, lost=False):
-        """VRT data packets for int8 samples iq of shape (n, 2), split to packets of at most 340 samples."""
+    def data(self, iq, lost=False, bytes_per_sample=2):
+        """VRT data packets for int8 samples iq of shape (n, 2), split to packets of at most 340 samples. With
+        bytes_per_sample 1 only the first column is sent (the packed bytes of data4)."""
         out = b""
         for start in range(0, len(iq), MAX_PACKET_SAMPLES):
-            chunk = iq[start:start + MAX_PACKET_SAMPLES]
+            chunk = iq[start:start + MAX_PACKET_SAMPLES, :bytes_per_sample]
             out += vrt_build.data_packet(self.data_count, 1, 0, chunk.astype(np.int8).tobytes(), lost)
             self.data_count = (self.data_count + 1) & 15
         return out
 
-    def context(self, epoch, rate=RATE_HZ, changed=True, failed=False):
+    def data4(self, nibbles, lost=False):
+        """VRT data packets for 4+4 samples of shape (n, 2), values -8..7: one byte each, I high, Q low."""
+        return self.data(pack_nibbles(nibbles).view(np.int8)[:, None].repeat(2, axis=1), lost=lost, bytes_per_sample=1)
+
+    def context(self, epoch, rate=RATE_HZ, changed=True, failed=False, payload_format=None):
         pkt = vrt_build.context_packet(self.context_count, FREQ_HZ, rate, 20, 1, 0, changed, epoch, failed)
         self.context_count = (self.context_count + 1) & 15
+        if payload_format is not None:
+            default = FORMAT_I4 if rate == RATE_4BIT_HZ else FORMAT_I8
+            assert pkt.count(struct.pack(">I", default)) == 1
+            pkt = pkt.replace(struct.pack(">I", default), struct.pack(">I", payload_format))
         return pkt
+
+
+def pack_nibbles(nibbles):
+    """(n, 2) signed values in -8..7 to the bytes of the 4+4 format: I high nibble, Q low, two's complement."""
+    return ((nibbles[:, 0] & 15) << 4 | (nibbles[:, 1] & 15)).astype(np.uint8)
 
 
 def random_iq(count, seed=1, amplitude=60):
@@ -459,3 +483,159 @@ def test_wasm_has_no_imports_and_the_api_exports(wasm):
 
 def test_wasm_is_small(wasm):
     assert len(wasm) < 50 * 1024
+
+
+# 4+4 bit items (the 80 MS/s mode of the board)
+
+def tone4(size, bin_offset, amplitude):
+    """A complex tone of the given amplitude in 4 bit counts, rounded to the nibbles, shape (size, 2)."""
+    n = np.arange(size)
+    tone = amplitude * np.exp(2j * np.pi * bin_offset * n / size)
+    return np.stack([tone.real, tone.imag], axis=1).round().astype(np.int8)
+
+
+def test_nibble_decode_all_values(lib):
+    """Every I,Q pair of nibbles decodes to its signed values: compare with the numpy FFT of the same values."""
+    size = 256
+    core = Core(lib, size, rows_per_s=RATE_4BIT_HZ // size, rate=RATE_4BIT_HZ)
+    core.send(core.context(epoch=1, rate=RATE_4BIT_HZ))
+    values = np.stack(np.meshgrid(np.arange(-8, 8), np.arange(-8, 8)), axis=-1).reshape(-1, 2)   # 256 pairs
+    (row_max, _), = core.send(core.data4(values))
+    x = (values[:, 0] + 1j * values[:, 1]) / 8.0
+    expected = 10 * np.log10(np.abs(np.fft.fftshift(np.fft.fft(x))) ** 2 / size ** 2 + 1e-12)
+    assert np.max(np.abs(row_max - expected)) < 0.01
+
+
+def test_context_sets_the_format_and_a_4bit_tone_reads_in_its_bin_at_its_level(lib):
+    size, bin_offset = 1024, -60
+    core = Core(lib, size, rate=RATE_4BIT_HZ, rows_per_s=RATE_4BIT_HZ // size)
+    core.send(core.context(epoch=1, rate=RATE_4BIT_HZ))
+    assert core.stat("item_bits") == 4 and core.stat("format_errors") == 0
+    (row_max, _), = core.send(core.data4(tone4(size, bin_offset, 7)))
+    assert np.argmax(row_max) == size // 2 + bin_offset
+    assert row_max.max() == pytest.approx(20 * np.log10(7 / 8), abs=0.2)   # rounding of the nibbles costs a little
+    assert core.stat("samples") == size and core.books() == 0
+
+
+def test_full_scale_reads_0_dbfs_in_both_formats(lib):
+    """A constant I of the most negative value is a full scale tone at bin 0 (display bin size / 2)."""
+    size = 512
+    core = Core(lib, size, rows_per_s=RATE_4BIT_HZ // size, rate=size * 1000)
+    core.send(core.context(epoch=1, rate=RATE_HZ))
+    (row8, _), = core.send(core.data(np.tile([-128, 0], (size, 1))))
+    core.send(core.context(epoch=2, rate=RATE_4BIT_HZ))
+    (row4, _), = core.send(core.data4(np.tile([-8, 0], (size, 1))))
+    for row in (row8, row4):
+        assert np.argmax(row) == size // 2
+        assert row.max() == pytest.approx(0, abs=0.01)
+
+
+@pytest.mark.parametrize("lsb", [2, 3, 4, 5, 6])
+def test_lsb_puts_4bit_levels_on_the_8bit_scale(lib, lsb):
+    """The same tone, once as 8+8 counts and once as the 4 bit window [lsb+3:lsb] of the same ADC values, reads the
+    same level (the 4 bit window is 2^(lsb-2) coarser than the 8 bit counts, which carry bits [9:2])."""
+    size, scale = 512, 2 ** (lsb - 2)
+    amplitude4 = 6
+    core = Core(lib, size, rows_per_s=RATE_4BIT_HZ // size, rate=size * 1000)
+    lib.zsdr_set_lsb(lsb)
+    core.send(core.context(epoch=1, rate=RATE_4BIT_HZ))
+    nibbles = tone4(size, 20, amplitude4)
+    (row4, _), = core.send(core.data4(nibbles))
+    core.send(core.context(epoch=2, rate=RATE_HZ))
+    (row8, _), = core.send(core.data(nibbles * scale))   # the same values, as the 8+8 counts of the same ADC values
+    assert row4.max() == pytest.approx(row8.max(), abs=0.01)
+    assert row4.max() == pytest.approx(20 * np.log10(amplitude4 * scale / 128), abs=0.5)   # nibble rounding of the tone
+    lib.zsdr_set_lsb(0)
+
+
+def test_without_lsb_4bit_levels_are_dbfs_of_the_4bit_scale(lib):
+    assert lib.zsdr_full_scale_counts(4, 0) == 8 == lib.zsdr_full_scale_counts(4, 6)
+    assert lib.zsdr_full_scale_counts(4, 2) == 128 == lib.zsdr_full_scale_counts(8, 0)
+    assert lib.zsdr_full_scale_counts(4, 7) == 8      # outside 2..6: not told
+    assert lib.zsdr_full_scale_counts(8, 3) == 128    # the 8+8 scale does not move
+
+
+def test_rate_switch_40_80_40_changes_the_format_and_back(lib):
+    size = 256
+    core = Core(lib, size, rows_per_s=RATE_4BIT_HZ // size, rate=size * 1000)
+    assert core.stat("item_bits") == 8
+    core.send(core.context(epoch=1, rate=40_000_000))
+    assert core.stat("item_bits") == 8
+    core.send(core.context(epoch=2, rate=RATE_4BIT_HZ))
+    assert core.stat("item_bits") == 4
+    core.send(core.data4(tone4(size, 5, 5)))
+    assert core.stat("samples") == size
+    core.send(core.context(epoch=3, rate=40_000_000))
+    assert core.stat("item_bits") == 8
+    core.send(core.data(random_iq(size)))
+    assert core.stat("samples") == 2 * size and core.stat("format_errors") == 0
+    assert core.books() == 0
+
+
+def test_a_format_change_ends_the_row_and_a_new_connection_restores_8bit(lib):
+    size = 256
+    core = Core(lib, size, rows_per_s=1000, rate=size * 1000)
+    core.send(core.context(epoch=1, rate=RATE_4BIT_HZ))
+    core.send(core.data4(tone4(size + 100, 5, 5)))     # 100 samples in a partial frame
+    core.send(core.context(epoch=1, rate=RATE_HZ))
+    assert core.stat("samples_discarded") == 100 and core.books() == 0
+    lib.zsdr_reset_stream()
+    core.send(core.context(epoch=1, rate=RATE_4BIT_HZ))
+    assert core.stat("item_bits") == 4
+    lib.zsdr_reset_stream()
+    assert core.stat("item_bits") == 8
+
+
+def test_unreadable_payload_format_is_counted_and_its_data_is_not_analysed(lib):
+    size = 256
+    core = Core(lib, size, rate=size * 1000)
+    core.send(core.context(epoch=1, rate=RATE_HZ, payload_format=FORMAT_ODD))
+    assert core.stat("format_errors") == 1 and core.stat("item_bits") == 0
+    core.send(core.data(random_iq(size)))
+    assert core.stat("format_errors") == 2 and core.stat("samples") == 0 and core.stat("parse_errors") == 0
+    core.send(core.context(epoch=2, rate=RATE_HZ))     # the next good context reads again
+    core.send(core.data(random_iq(size)))
+    assert core.stat("item_bits") == 8 and core.stat("samples") == size
+
+
+def test_4bit_packets_hold_twice_the_samples_of_8bit_in_the_same_bytes(lib):
+    size = 256
+    core = Core(lib, size, rate=size * 1000)
+    core.send(core.context(epoch=1, rate=RATE_4BIT_HZ))
+    core.send(core.data4(tone4(680, 5, 3)))            # 680 bytes: 680 samples; at 8+8 the same bytes are 340
+    assert core.stat("samples") == 680
+    assert core.stat("frames_analysed") == 2 and core.books() == 168
+
+
+def test_4bit_drop_counts_frames_by_sample(lib):
+    size = 256
+    core = Core(lib, size, rate=size * 1000)
+    core.send(core.context(epoch=1, rate=RATE_4BIT_HZ))
+    core.send(core.data4(tone4(size * 3, 5, 3)), drop=True)
+    assert core.stat("frames_dropped") == 3 and core.stat("samples") == size * 3
+
+
+def test_decode_cost_of_4bit_at_80_msps_against_8bit_at_40(lib, capsys):
+    """Not a pass/fail on speed: prints ns per sample and the share of real time for the decode and FFT of 1024 point
+    frames."""
+    size, seconds = 1024, 0.5
+    results = {}
+    for name, rate, message in (("8+8 at 40 MS/s", 40_000_000, None), ("4+4 at 80 MS/s", RATE_4BIT_HZ, None)):
+        core = Core(lib, size, rows_per_s=100, rate=rate)
+        core.send(core.context(epoch=1, rate=rate))
+        samples = 340 * 100   # 100 packets: under the 128 KB input buffer
+        if rate == RATE_4BIT_HZ:
+            message = core.data4(random_iq(samples, amplitude=7))
+        else:
+            message = core.data(random_iq(samples))
+        core.data_count = 0
+        count, start = 0, time.perf_counter()
+        while time.perf_counter() - start < seconds:
+            core.send(message)
+            count += samples
+        elapsed = time.perf_counter() - start
+        results[name] = (elapsed / count * 1e9, elapsed / count * rate)
+    with capsys.disabled():
+        for name, (ns, share) in results.items():
+            print(f"\n{name}: {ns:.2f} ns/sample, {share * 100:.1f} % of one core in real time", end="")
+    assert all(ns > 0 for ns, _ in results.values())

@@ -81,8 +81,7 @@ int ws_pack_add_sum(struct ws_pack *pack, uint8_t *msg, size_t *msg_bytes, const
 
 	bool over = false;
 
-	if (sum == NULL || bytes_per_sample != 2U ||
-	    !ws_pack_copy_sum_pie(pkt + VRT_DATA_HDR_BYTES, payload, payload_bytes, sum, &over)) {
+	if (sum == NULL || !ws_pack_copy_sum_pie(pkt + VRT_DATA_HDR_BYTES, payload, payload_bytes, sum, &over)) {
 		if (sum != NULL) {
 			*sum = ws_pack_copy_sum(pkt + VRT_DATA_HDR_BYTES, payload, payload_bytes);
 		} else {
@@ -90,6 +89,8 @@ int ws_pack_add_sum(struct ws_pack *pack, uint8_t *msg, size_t *msg_bytes, const
 		}
 		over = over_range(pack->rate, pkt + VRT_DATA_HDR_BYTES, payload, payload_bytes);
 	}
+	/* the PIE pass flags a 0x7f or 0x80 byte of any payload: in 4+4 bit items a byte is two samples, no clip */
+	over = over && bytes_per_sample == 2U;
 	vrt_put_trailer(pkt + VRT_DATA_HDR_BYTES + payload_bytes, vrt_trailer_word(false, over, pack->loss));
 	vrt_data_header(pkt, pack->stream_id, pack->count & 0xfU, vrt_packet_words(payload_bytes), pack->clk.sec,
 			vrt_clock_ps(&pack->clk));

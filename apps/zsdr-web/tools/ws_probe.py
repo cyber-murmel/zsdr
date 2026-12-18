@@ -18,6 +18,11 @@ import sys
 import time
 
 MAX_EVENTS = 10
+RATE_4BIT_SPS = 80_000_000  # the rate of the 4+4 bit items: one byte a sample, the others have two
+
+
+def bytes_per_sample(rate):
+    return 1 if rate == RATE_4BIT_SPS else 2
 
 
 def vrt_packets(msg):
@@ -82,7 +87,7 @@ async def probe_async(url, secs=10, rate=2000000, hz=2437000000, log=None, recv_
                     r["lost"] += 1
                     if len(r["loss_at"]) < MAX_EVENTS:
                         r["loss_at"].append([idx, sec])
-                r["samples"] += (len(p) - 24) // 2
+                r["samples"] += (len(p) - 24) // bytes_per_sample(rate)
         r["dt"] = time.time() - t0
         r["msps"] = r["samples"] / r["dt"] / 1e6
     return r

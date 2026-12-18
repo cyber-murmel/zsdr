@@ -13,6 +13,7 @@
 #ifndef VRT_VRT_PKT_H_
 #define VRT_VRT_PKT_H_
 
+#include <errno.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -83,6 +84,48 @@ static inline enum vrt_lsb_src vrt_lsb_policy(bool agc, int pin, int agc_lsb, in
 	*lsb = VRT_LSB_AUTO;
 	*margin = VRT_LSB_MARGIN;
 	return VRT_LSB_FROM_LEVEL;
+}
+
+/**
+ * Whether an 80 MS/s start that was refused (@p ret, the library's -errno) is not tried again: the configuration's refusals
+ * (-EINVAL, -ENOTSUP) never succeed, any other (no clean synchronizer edge, -EIO) is retried until @p tries starts in all
+ * were refused in a row (@p refused_run counts this one). Shared by vrt_49_2 and zsdr-web, which retry alike.
+ */
+static inline bool vrt_rx80_giveup(int ret, unsigned int refused_run, unsigned int tries)
+{
+	return ret == -EINVAL || ret == -ENOTSUP || refused_run >= tries;
+}
+
+/**
+ * The starts of an 80 MS/s ring that were refused in a row for one settings generation. Shared by vrt_49_2 and
+ * zsdr-web so that their counting cannot drift: a refusal of another generation starts the count again, and so does a
+ * run that flows (its first node came).
+ */
+struct vrt_refusals {
+	int64_t gen; /* the generation the count is for, -1: none yet */
+	unsigned int run;
+};
+
+static inline void vrt_refusals_init(struct vrt_refusals *refusals)
+{
+	refusals->gen = -1;
+	refusals->run = 0U;
+}
+
+/** A start flowed: the refusals before it are over. */
+static inline void vrt_refusals_flowed(struct vrt_refusals *refusals)
+{
+	refusals->run = 0U;
+}
+
+/** A start of generation @p gen was refused: the refusals in a row, this one counted. */
+static inline unsigned int vrt_refusals_add(struct vrt_refusals *refusals, int64_t gen)
+{
+	if (refusals->gen != gen) {
+		refusals->gen = gen;
+		refusals->run = 0U;
+	}
+	return ++refusals->run;
 }
 
 /** Time of the next sample, from the sample index and the exact sample rate. */

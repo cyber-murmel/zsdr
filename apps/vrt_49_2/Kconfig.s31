@@ -17,9 +17,12 @@ config APP_VRT_RATE_HZ
 config APP_VRT_RX80
 	bool "Receive at 80 MS/s, 4+4 bit items"
 	default y
-	depends on ZSDR_DIAG16 && SOC_SERIES_ESP32S31 && ZSDR_S31_HDX
+	depends on ZSDR_DIAG16 && SOC_SERIES_ESP32S31 && ZSDR_S31_WIDE4_START
 	select ZSDR_DIAG16_WIDE4
 	help
+	  Needs the layout to allow the start's bursts: the half duplex one (ZSDR_S31_HDX), or the multiapp web host,
+	  which lends the capture bank out as a heap but keeps a region of it for them (ZSDR_S31_BURST_KEEP). The host
+	  must set ZSDR_DIAG16_WIDE4 (and ZSDR_DIAG16_RING_BURST for the verify) itself.
 	  Offers 80 MS/s as a receive rate: one byte a sample (I in the high nibble, Q in the low one, four of the
 	  ten bits), sent as VITA 49.2 4 bit items (payload format word 0xa00000c3, item sizes 3/3), and answers a
 	  host's dry run for it (a probe for 80e6 with that format, from any host). Every other rate keeps 8+8 bit
@@ -62,8 +65,8 @@ config APP_VRT_RX80_VERIFY
 	depends on APP_VRT_RX80 && ESP_SPIRAM
 	select ZSDR_DIAG16_RING_BURST
 	help
-	  The half duplex layout has no capture bank, so the library's start of the ring takes a clean edge of the GPIO
-	  synchronizer by its windows alone: on marginal boots (about 6 of 90) that accepted an edge with 402 of 768
+	  The half duplex layout and the web host have no capture bank for the library's own check of the run, so its start
+	  takes a clean edge of the GPIO synchronizer by its windows alone: on marginal boots (about 6 of 90) that accepted an edge with 402 of 768
 	  samples wrong. With this, a thread of the application (its stack and scratch of 36 KB in PSRAM, on CPU 0)
 	  calls zsdr_diag16_ring_verify() at the first node of every 80 MS/s run, before a sample goes to the host: a snapshot
 	  of the engine beside the ring, taken with the MAC held still (rxs_hold()), looked for in the stream bit for bit.

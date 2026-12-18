@@ -655,6 +655,10 @@ zephyr_linker_sources(RAM_SECTIONS multiapp_lpram_s31.ld)
 set(placement_web)
 if(CONFIG_MULTIAPP_WEB)
   set(placement_web --web)
+  # the region of the 80 MS/s start's bursts at the foot of group 3 (web.conf): free of the image, or the link fails
+  if(CONFIG_ZSDR_S31_BURST_KEEP)
+    list(APPEND placement_web --burst-keep ${CONFIG_ZSDR_S31_BURST_KEEP})
+  endif()
 endif()
 add_custom_target(multiapp_placement ALL
   COMMAND ${CMAKE_COMMAND} -E env READELF=${CMAKE_READELF}
@@ -722,7 +726,7 @@ multiapp_extension(vrt_49_2 APP ${apps_dir}/vrt_49_2 APP_KCONFIG ${apps_dir}/vrt
   INCLUDES ${vrt} ${apps_dir}/../include ${apps_dir}/../lib/zsdr/src/txs ${apps_dir}/../lib/app_common/include
   SOURCES ${vrt}/main.c ${vrt}/mode.c ${vrt}/vrt_mode.c ${vrt}/net.c ${vrt}/vrt_disp.c ${vrt}/vrt_cmd.c
           ${vrt}/ctlproto.c ${vrt}/netframe.c ${vrt}/vrt_pkt.c ${vrt}/vrt_cells.c ${vrt}/rx_radio.c
-          ${vrt}/rx_send.c ${vrt}/rx_ctl.c ${vrt}/shell.c ${vrt}/tx_sess.c
+          ${vrt}/rx_send.c ${vrt}/rx_ctl.c ${vrt}/rx_verify.c ${vrt}/shell.c ${vrt}/tx_sess.c
           ${vrt}/sum_pie.c ${vrt_sum_o} ${CMAKE_CURRENT_LIST_DIR}/ext/vrt_ext.c)
 # -O2 as the standalone image (apps/vrt_49_2/sources.cmake), not the -Os of the extensions: the hot code is its own
 llext_compile_options(vrt_49_2_ext -O2)
@@ -746,7 +750,7 @@ multiapp_extension(zsdr_web APP ${apps_dir}/zsdr-web APP_KCONFIG ${apps_dir}/zsd
   INTERNAL BANK2 REQUIRES sdr
   INCLUDES ${zweb} ${vrt} ${apps_dir}/../include ${apps_dir}/../lib/app_common/include
            ${ZEPHYR_BASE}/subsys/net/lib/websocket
-  SOURCES ${zweb}/app.c ${zweb}/ext_main.c ${zweb}/radio.c ${zweb}/stream.c ${zweb}/slot.c ${zweb}/ctl.c
+  SOURCES ${zweb}/app.c ${zweb}/ext_main.c ${zweb}/radio.c ${zweb}/verify.c ${zweb}/stream.c ${zweb}/slot.c ${zweb}/ctl.c
           ${zweb}/pack.c ${zweb}/pack_hot.c ${zweb}/ring.c ${zweb}/ring_tcp.c ${zweb}/tcpframe.c
           ${zweb}/ackparse.c ${zweb}/macdiag.c ${vrt}/vrt_pkt.c ${vrt}/vrt_cmd.c ${zweb_pie_o})
 llext_compile_options(zsdr_web_ext -O2 -falign-functions=16)

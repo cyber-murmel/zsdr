@@ -74,7 +74,24 @@
 #define ZSDR_PIN_DATA_ctl_stack ZSDR_PSRAM_NOINIT
 #define ZSDR_PIN_DATA_owner_stack ZSDR_PSRAM_NOINIT
 /* the check of an 80 MS/s run (rx_verify.c): its thread runs on CPU 0, and the stack and the 36 KB of scratch are touched by it alone */
+#if !defined(CONFIG_MULTIAPP_WEB)
 #define ZSDR_PIN_DATA_vfy_stack ZSDR_PSRAM_NOINIT
+#endif
+#endif
+
+#if defined(CONFIG_MULTIAPP_WEB) && defined(CONFIG_ESP_SPIRAM)
+/*
+ * The radio thread runs the 80 MS/s start's bursts and the ring's consumer (rx_radio.c), the check thread the ring's
+ * live bursts (rx_verify.c), and a burst owns the whole of TCM group 3 (the web host's BANK2 heap, where an
+ * extension's bss is): a stack in it would be lost with the group (the library refuses, zsdr_diag16.c
+ * stack_in_burst_group()). So both stacks, and the check's 36 KB of scratch, are objects the host defines in PSRAM
+ * (multiapp/ext.h) and the extension finds by name. The half duplex image has the stacks in group 1. The consumer's
+ * sink touches the stack lightly; the 40 MS/s loss limit is checked again at the board
+ * (apps/multiapp/pytest/test_multiapp_web.py). The host's objects are not cleared when the extension loads.
+ */
+#define ZSDR_PIN_DATA_radio_stack ZSDR_PSRAM
+#define ZSDR_PIN_DATA_vfy_stack ZSDR_PSRAM
+#define ZSDR_PIN_DATA_vfy_scratch ZSDR_PSRAM
 #endif
 
 #endif /* CONFIG_VRT_49_2_S31 || CONFIG_MULTIAPP_WEB */

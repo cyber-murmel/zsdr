@@ -141,6 +141,15 @@ struct zsdr_diag16_cfg {
 	uint8_t lsb_margin;
 	/** Return -EIO rather than run on with stats.phase_bad set. */
 	bool phase_required;
+	/**
+	 * wide4, or NULL: called with on true before each burst of the start (the edge test's windows, the level's
+	 * burst) and with false after it, from the thread that called zsdr_diag16_run(). Where the capture bank is
+	 * lent out as a heap (ZSDR_S31_BURST_KEEP) the engine owns its whole group for the burst, and what a DMA
+	 * reads in it meanwhile (a frame's header) is garbage: the hook is to stop and drain those, as the verify's
+	 * hold (zsdr_diag16_ring_verify()). A non-zero return from on true makes that burst fail (a lost window).
+	 */
+	int (*hold)(bool on, void *user);
+	void *hold_user;
 	/** Called from the thread that called zsdr_diag16_run(). */
 	zsdr_diag16_sink_t sink;
 	void *user;

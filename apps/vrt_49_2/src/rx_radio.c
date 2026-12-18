@@ -119,8 +119,9 @@ struct radio_prof prof;
  * -EIO, which on some boots goes away on its own); radio_run() then tries again.
  */
 static struct radio_start st;
-/* the settings generation the refusals in st.refused_run were counted for, and the one a give-up is for */
-static atomic_val_t refused_gen = -1, failed_gen = -1;
+/* the refusals in a row (the settings generation they were counted for), and the generation a give-up is for */
+static atomic_val_t failed_gen = -1;
+static struct vrt_refusals refusals = {.gen = -1};
 
 #define CELL_STRIDE 1472U
 BUILD_ASSERT(CELL_STRIDE % 16U == 0U, "PIE loads 16 byte blocks of a cell (sum_pie.S)");
@@ -407,7 +408,7 @@ static uint32_t isqrt32(uint32_t value)
  * (-8 and 7), in the window's steps, and the same times 2^lsb in the receiver's 10 bit counts. A window that is too
  * low shows as many samples at the ends (a value beyond wraps, so the spread of a window that is too small is not
  * the signal's), one that is too high as a small spread. From the data of the run itself: it takes no burst and
- * owns no memory (zsdr_diag16_ring_burst() cannot run on this thread, whose stack is in group 1).
+ * owns no memory (zsdr_diag16_ring_burst() cannot run on this thread: its stack is in group 1 of the half duplex layout, and in group 3 of the web host's extension unless it is the PSRAM object radio_stack).
  */
 static atomic_t level_on;
 
@@ -482,6 +483,7 @@ static void start_flowing(const uint8_t *node)
 
 	st.flowing = true;
 	st.failed = false;
+	vrt_refusals_flowed(&refusals);
 	st.refused_run = 0U;
 	st.wide4 = wide;
 	st.md = mode;
@@ -665,6 +667,18 @@ static void run_note_settings(const struct radio_state *state, bool wide)
 	run_first = true;
 }
 
+#if defined(CONFIG_MULTIAPP_WEB) && defined(CONFIG_APP_VRT_RX80)
+/*
+ * Each burst of the 80 MS/s start owns the whole of group 3, the web host's BANK2 heap with the frames' headers (and the
+ * control frames' slots) in it: the MAC stands still for it, as for the verify's (vfy_hold()).
+ */
+static int start_hold(bool on, void *user)
+{
+	ARG_UNUSED(user);
+	return rxs_hold(on);
+}
+#endif
+
 /* One start of the ring at the wanted rate, and its run: the library's result. */
 static int stream_run(const struct radio_state *state, bool *flowed)
 {
@@ -683,6 +697,9 @@ static int stream_run(const struct radio_state *state, bool *flowed)
 #if defined(CONFIG_APP_VRT_RX80)
 	/* diagnosis (`vrt edge`): the edge taken without the test, 0 looks for the clean one */
 	cfg.force_edge = wide ? (uint8_t)atomic_get(&force_edge) : 0U;
+#if defined(CONFIG_MULTIAPP_WEB)
+	cfg.hold = wide ? start_hold : NULL;
+#endif
 	if (wide) {
 		/*
 		 * 80 MS/s, 4+4 bit: the window of the 4 bits by the policy (vrt_pkt.h): fixed with the AGC, the level's choice
@@ -753,7 +770,8 @@ int radio_threads_start(void)
 	have.valid = false;
 	atomic_set(&want_gen, 0);
 	run_gen = 0;
-	refused_gen = failed_gen = -1;
+	vrt_refusals_init(&refusals);
+	failed_gen = -1;
 	{
 		k_spinlock_key_t key = k_spin_lock(&lock);
 
@@ -801,17 +819,13 @@ static uint32_t refused_start(const struct radio_state *state, atomic_val_t gen,
 	uint32_t wait = 50U;
 	bool giveup = false;
 
-	if (refused_gen != gen) {
-		refused_gen = gen;
-		st.refused_run = 0U;
-	}
 	st.refused++;
-	st.refused_run++;
+	st.refused_run = vrt_refusals_add(&refusals, gen);
 	st.refused_max = MAX(st.refused_max, st.refused_run);
 #if defined(CONFIG_APP_VRT_RX80)
 	if (state->rate_hz == VRT_RATE_4BIT_HZ) {
 		wait = CONFIG_APP_VRT_RX80_RETRY_MS;
-		giveup = ret == -EINVAL || ret == -ENOTSUP || st.refused_run >= CONFIG_APP_VRT_RX80_TRIES;
+		giveup = vrt_rx80_giveup(ret, st.refused_run, CONFIG_APP_VRT_RX80_TRIES);
 	}
 #endif
 	if (giveup) {

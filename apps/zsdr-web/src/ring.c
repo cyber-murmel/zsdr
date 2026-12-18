@@ -123,6 +123,13 @@ static bool pend_valid;
 static bool detached; /* the stack took the transmit side back (peer FIN, close): never advance snd_nxt (under lock) */
 static bool ctl_blocked; /* ops->queue answered -EAGAIN (under lock) */
 static atomic_t is_active, closed, stop, drain, outstanding;
+/*
+ * ring_hold(): no frame goes to the MAC while hold is not 0; submitting is set across the hand over to the MAC. hold counts the
+ * holds in force: the library's edge window and the verify thread's snapshot are not ordered, and a verify thread that
+ * lives on past the wait of ws_verify_settle() releases its hold while the next window's is in force (a flag would be cleared
+ * by the first release).
+ */
+static atomic_t hold, submitting;
 static int64_t drain_until;
 static uint16_t ip_id;
 
@@ -704,6 +711,12 @@ static ALWAYS_INLINE int send_frames(struct dwmac_tx_frame *frames, unsigned int
 {
 	int sent;
 
+	/* set submitting, then look at hold: ring_hold() sets hold, then looks at submitting, so one of the two sees the other */
+	atomic_set(&submitting, 1);
+	if (atomic_get(&hold) != 0) {
+		atomic_clear(&submitting);
+		return 0;
+	}
 	atomic_add(&outstanding, (atomic_val_t)*frame_count);
 	*frame_count = drop_filter(frames, *frame_count);
 	sent = *frame_count != 0U ? dwmac_send_frames(eth, frames, *frame_count) : 0;
@@ -714,6 +727,7 @@ static ALWAYS_INLINE int send_frames(struct dwmac_tx_frame *frames, unsigned int
 	}
 	*frame_count -= (unsigned int)sent;
 	st.frames += (unsigned int)sent;
+	atomic_clear(&submitting);
 	return sent;
 }
 
@@ -856,6 +870,30 @@ static void ring_entry(void *p1, void *p2, void *p3)
 }
 
 /* ---- attach and detach ---- */
+
+int ring_hold(bool on, void *user)
+{
+	ARG_UNUSED(user);
+	if (!on) {
+		if (atomic_dec(&hold) == 1) {
+			k_sem_give(&wake);
+		}
+		return 0;
+	}
+	/* count first, then look at submitting; send_frames() sets submitting, then looks at hold: one sees the other */
+	atomic_inc(&hold);
+	for (unsigned int microseconds = 0U; microseconds < RING_HOLD_MAX_MS * 1000U; microseconds += 50U) {
+		if (atomic_get(&submitting) == 0 && atomic_get(&outstanding) == 0) {
+			return 0;
+		}
+		k_usleep(50);
+	}
+	/* not held: the caller does not release it (the library never calls ring_hold(false) after a failure) */
+	if (atomic_dec(&hold) == 1) {
+		k_sem_give(&wake);
+	}
+	return -EBUSY;
+}
 
 bool ring_active(void)
 {

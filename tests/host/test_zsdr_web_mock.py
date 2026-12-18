@@ -80,7 +80,8 @@ def test_static_and_info(mock, www):
     with pytest.raises(urllib.error.HTTPError):
         get(mock, "/../../etc/passwd")
     info = json.load(get(mock, "/info"))
-    assert info["proto"] == "1.0" and info["formats"] == ["8+8"]
+    assert info["proto"] == "1.0" and info["formats"] == ["8+8", "4+4"]
+    assert 40000000 in info["rates"] and 80000000 in info["rates"] and info["lsb"] == 6
     assert 2000000 in info["rates"] and info["freq_min_hz"] == 2200000000 and info["freq_max_hz"] == 2900000000
     assert "auto" in info["gains"]
     assert info["tone_hz"] == 125000.0 and info["burst_hz"] == -200000.0
@@ -143,6 +144,56 @@ def test_data_packets(mock):
             assert count == (last_count + 1) & 15
             assert abs(t - last_t - 680 * 10**12 // RATE) <= 1
         last_count, last_t = count, t
+
+
+FORMAT_I8, FORMAT_I4 = 0xA00001C7, 0xA00000C3
+
+
+def test_80_msps_sends_4bit_items_and_says_so(mock):
+    """The rate 80 MS/s: the ack carries the lsb, the context the 4 bit payload format, the data one byte a sample."""
+    import numpy as np
+    with connect(f"ws://127.0.0.1:{mock}/iq") as ws:
+        ws.send(json.dumps({"op": "rate", "sps": 80000000}))
+        while not isinstance(ack := ws.recv(timeout=5), str):
+            pass
+        assert json.loads(ack)["lsb"] == 6
+        context = packets(ws.recv(timeout=5))[0][2]
+        assert context_fields(context)[1] == 80000000
+        assert FORMAT_I4 in struct.unpack(f">{len(context) // 4}I", context)
+        ws.send(json.dumps({"op": "start"}))
+        while not isinstance(ack := ws.recv(timeout=5), str):
+            pass
+        assert json.loads(ack)["lsb"] == 6
+        while not (pk := [p for p in packets(m)] if isinstance(m := ws.recv(timeout=5), bytes) else [])\
+                or pk[0][0] != 1:
+            pass
+        payload = np.frombuffer(pk[0][2][20:-4], dtype=np.uint8)
+        assert len(payload) == 1360                                  # 1360 samples of one byte
+        i_nibbles = (payload >> 4).astype(np.int8)
+        i_values = np.where(i_nibbles > 7, i_nibbles - 16, i_nibbles)
+        assert i_values.max() <= 7 and i_values.min() >= -8
+        # the tone is half of full scale, 64 of 128 counts: 4 of 8 in a 4 bit window at lsb 6
+        assert 3 <= i_values.max() <= 6 and -6 <= i_values.min() <= -3
+        ws.send(json.dumps({"op": "rate", "sps": 40000000}))
+        while not isinstance(ack := ws.recv(timeout=5), str):
+            pass
+        assert "lsb" not in json.loads(ack)
+        context = packets(ws.recv(timeout=5))[0][2]
+        assert FORMAT_I8 in struct.unpack(f">{len(context) // 4}I", context)
+
+
+def test_80_msps_ack_names_the_window_only_with_the_automatic_gain(mock):
+    """A fixed gain: the ack omits the lsb (the page then reads dB of full scale, not the window of an earlier ack)."""
+    with connect(f"ws://127.0.0.1:{mock}/iq") as ws:
+        def ack_of(command):
+            ws.send(json.dumps(command))
+            while not isinstance(ack := ws.recv(timeout=5), str):
+                pass
+            return json.loads(ack)
+
+        assert ack_of({"op": "rate", "sps": 80000000})["lsb"] == 6
+        assert "lsb" not in ack_of({"op": "gain", "db": 3})
+        assert ack_of({"op": "gain", "db": "auto"})["lsb"] == 6
 
 
 def read_samples_after_start(ws, count):

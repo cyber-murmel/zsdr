@@ -15,26 +15,44 @@
 
 #include <zsdr/zsdr.h>
 #include <zsdr/zsdr_diag16.h>
+#include <zsdr/zsdr_place.h>
 #include <zsdr/zsdr_rx.h>
 
 #include "pack.h"
 #include "radio.h"
+#include "ring.h"
 #include "stream.h"
+#include "verify.h"
 
 LOG_MODULE_REGISTER(radio, LOG_LEVEL_INF);
 
 extern bool zsdr_ready;
 
+/* 80 MS/s: the start's bursts run on this stack (the library's calls under zsdr_diag16_run(), as vrt_49_2's 4096) */
+#ifdef CONFIG_ZSDR_DIAG16_WIDE4
+#define STACK_SIZE 4096
+#else
 #define STACK_SIZE 1920
+#endif
 #define PRIO       K_PRIO_PREEMPT(2)
 #define WAKE_NODES 4U
 /* the bandwidth the filter gets is the rate in MHz, not below this */
 #define BW_MIN_MHZ 13U
 #define POLL_MS    200U
+/* the wait after a start of an 8+8 bit rate that gave no node: no clean phase, no data, not a busy loop of attempts */
+#define NODELESS_RETRY_MS 50U
 /* the run ends at the next node, the loops poll POLL_MS and the retry waits are shorter than this */
 #define STOP_JOIN_MS 3000
 
-static K_THREAD_STACK_DEFINE(radio_stack, STACK_SIZE);
+/*
+ * With the 80 MS/s start the stack is not in the extension's bss (TCM group 3 as the host's BANK2 heap, which a burst owns):
+ * place.h puts it in PSRAM, as an object the host defines.
+ */
+#ifdef CONFIG_ZSDR_DIAG16_WIDE4
+ZSDR_STACK_DEFINE(zsdr_web_radio_stack, STACK_SIZE);
+#else
+static K_THREAD_STACK_DEFINE(zsdr_web_radio_stack, STACK_SIZE);
+#endif
 static struct k_thread radio_thread;
 static K_SEM_DEFINE(kick, 0, 1);
 static struct k_spinlock lock;
@@ -57,6 +75,46 @@ static uint32_t run_gen;
 static bool run_first;
 static uint32_t run_rate_sps;
 static struct radio_state run_state;
+/* log2 of the bytes of a sample (8+8 bit: 1, 4+4 bit: 0): the ring's byte index to the sample index */
+static unsigned int run_shift;
+/* the run is an 80 MS/s one: its first nodes wait for the check (verify.h) */
+static bool run_wide;
+/* the generation whose start gave up, and the starts refused in a row */
+static uint32_t failed_gen;
+#ifdef CONFIG_ZSDR_DIAG16_WIDE4
+static struct vrt_refusals refusals = {.gen = -1};
+
+/* The run's first node came: the refusals before it are over. */
+static void note_run_flowing(void)
+{
+	vrt_refusals_flowed(&refusals);
+}
+#else
+static inline void note_run_flowing(void)
+{
+}
+#endif
+
+int radio_lsb_window(bool agc_gain)
+{
+#ifdef CONFIG_ZSDR_DIAG16_WIDE4
+	unsigned int margin;
+	int lsb;
+
+	return vrt_lsb_policy(agc_gain, 0, CONFIG_ZSDR_WEB_RX80_LSB_AGC, &lsb, &margin) == VRT_LSB_FROM_LEVEL ? 0 : lsb;
+#else
+	ARG_UNUSED(agc_gain);
+	return 0;
+#endif
+}
+
+int radio_ack_lsb(void)
+{
+	struct radio_state state;
+
+	radio_get(&state);
+	return state.rate_sps == VRT_RATE_4BIT_HZ ? radio_lsb_window(state.gain == ZSDR_RX_GAIN_AUTO) : 0;
+}
 
 uint64_t radio_boot_index(uint32_t rate_sps)
 {
@@ -188,6 +246,26 @@ static bool node_valid(void *arg)
 	return zsdr_diag16_node_valid(*(uint64_t *)arg);
 }
 
+/*
+ * The first node of an 80 MS/s run waits for the check of the run (verify.h): its nodes are dropped until the answer, and a
+ * run that is not the engine's is ended here (radio_entry() says so). False: this node goes no further.
+ */
+static bool verify_allows_first_node(void)
+{
+	if (!run_wide) {
+		return true;
+	}
+	switch (ws_verify_step()) {
+	case WS_VERIFY_WAIT:
+		return false;
+	case WS_VERIFY_STOP:
+		zsdr_diag16_stop();
+		return false;
+	default:
+		return true;
+	}
+}
+
 static void ring_sink(void *user, uint8_t *node, uint64_t index_bytes)
 {
 	uint64_t node_index_bytes;
@@ -198,17 +276,148 @@ static void ring_sink(void *user, uint8_t *node, uint64_t index_bytes)
 		zsdr_diag16_stop();
 		return;
 	}
-	/* index_bytes counts bytes, two to a sample (8+8 bit) */
+	if (run_first && !verify_allows_first_node()) {
+		return;
+	}
+	/* index_bytes counts bytes: two to a sample (8+8 bit), one at 80 MS/s (4+4 bit) */
 	if (run_first) {
 		run_first = false;
-		stream_run_start(&run_state, radio_boot_index(run_rate_sps), index_bytes >> 1);
+		note_run_flowing();
+		stream_run_start(&run_state, radio_boot_index(run_rate_sps), index_bytes >> run_shift);
 	}
 	node_index_bytes = index_bytes;
-	stream_node(node + ZSDR_DIAG16_HOLE, node_index_bytes >> 1, node_valid, &node_index_bytes);
+	stream_node(node + ZSDR_DIAG16_HOLE, node_index_bytes >> run_shift, node_valid, &node_index_bytes);
 }
 
 BUILD_ASSERT(!IS_ENABLED(CONFIG_ZSDR_WEB_PIE) || ZSDR_DIAG16_HOLE % 16U == 0U,
 	     "the PIE copy needs 16 byte aligned nodes");
+
+#ifdef CONFIG_ZSDR_DIAG16_WIDE4
+
+static bool is_wide(const struct radio_state *state)
+{
+	return state->rate_sps == VRT_RATE_4BIT_HZ;
+}
+
+/*
+ * 80 MS/s, 4+4 bit items as vrt_49_2 starts them: the window of the 4 bits by vrt_lsb_policy() (fixed with the automatic
+ * gain, the level's choice plus a step with a fixed gain), no DC servo, the bursts of the start with the sender held still.
+ */
+static void configure_wide4(struct zsdr_diag16_cfg *cfg, const struct radio_state *state)
+{
+	unsigned int margin;
+	int lsb;
+
+	(void)vrt_lsb_policy(state->gain == ZSDR_RX_GAIN_AUTO, 0, CONFIG_ZSDR_WEB_RX80_LSB_AGC, &lsb, &margin);
+	cfg->wide4 = true;
+	cfg->dc_correct = false;
+	cfg->lsb = (int8_t)lsb;
+	cfg->lsb_margin = (uint8_t)margin;
+	cfg->hold = ring_hold;
+}
+
+/*
+ * A start of the 80 MS/s ring that gave no node: the wait before the next one (ms), or 0 for "gives up until a setting
+ * changes". At about 6 of 90 boots the library finds no clean synchronizer edge (-EIO) up to 7 starts in a row and then
+ * finds one: ZSDR_WEB_RX80_TRIES starts in all, as vrt_49_2.
+ */
+static uint32_t refused_wide_wait_ms(const struct radio_state *state, int ret)
+{
+	const unsigned int refused_run = vrt_refusals_add(&refusals, state->gen);
+
+	if (vrt_rx80_giveup(ret, refused_run, CONFIG_ZSDR_WEB_RX80_TRIES)) {
+		failed_gen = state->gen;
+		LOG_ERR("ring: %u S/s did not start after %u tries (%d): off until a setting changes", state->rate_sps,
+			refused_run, ret);
+		return 0U;
+	}
+	return CONFIG_ZSDR_WEB_RX80_RETRY_MS;
+}
+
+/* The check found the run wrong: the next start tries the other edge first, and this one counts as refused. */
+static int apply_verify_verdict(int ret)
+{
+	unsigned int edge;
+
+	if (!ws_verify_take_wrong(&edge)) {
+		return ret;
+	}
+	zsdr_diag16_edge_first(edge == ZSDR_DIAG16_SYNC_POS ? ZSDR_DIAG16_SYNC_NEG : ZSDR_DIAG16_SYNC_POS);
+	return ret == 0 ? -EIO : ret;
+}
+
+#else
+
+static inline bool is_wide(const struct radio_state *state)
+{
+	ARG_UNUSED(state);
+	return false;
+}
+
+static inline void configure_wide4(struct zsdr_diag16_cfg *cfg, const struct radio_state *state)
+{
+	ARG_UNUSED(cfg);
+	ARG_UNUSED(state);
+}
+
+static inline uint32_t refused_wide_wait_ms(const struct radio_state *state, int ret)
+{
+	ARG_UNUSED(state);
+	ARG_UNUSED(ret);
+	return 0U;
+}
+
+static inline int apply_verify_verdict(int ret)
+{
+	return ret;
+}
+
+#endif
+
+/* The wait before the next start after one that gave no node (0: none, wait for a new setting). */
+static uint32_t refused_wait_ms(const struct radio_state *state, int ret)
+{
+	return is_wide(state) ? refused_wide_wait_ms(state, ret) : NODELESS_RETRY_MS;
+}
+
+/* One start of the ring for `state` and its run: the library's result; *flowed is whether a node reached the stream. */
+static int run_ring(const struct radio_state *state, bool *flowed)
+{
+	struct zsdr_diag16_cfg cfg = {
+		.rate_hz = state->rate_sps,
+		.wake_nodes = WAKE_NODES,
+		/* Only a fixed gain has the one setting of the DC DACs to find. */
+		.dc_correct = state->gain != ZSDR_RX_GAIN_AUTO,
+		.phase_required = true,
+		.sink = ring_sink,
+		.lsb = ZSDR_DIAG16_LSB_AUTO,
+	};
+	struct zsdr_diag16_stats stats = {0};
+	int ret;
+
+	run_wide = is_wide(state);
+	run_shift = vrt_bytes_per_sample(state->rate_sps) - 1U;
+	if (run_wide) {
+		configure_wide4(&cfg, state);
+	}
+	ws_verify_arm(run_wide);
+	ret = zsdr_diag16_run(&cfg, &stats);
+	ws_verify_settle();
+	ret = apply_verify_verdict(ret);
+	*flowed = !run_first;
+	return ret;
+}
+
+/* After a refused start: the log line and the wait before the next one (none when the start gave up). */
+static void wait_after_refusal(const struct radio_state *state, int ret, bool flowed)
+{
+	const uint32_t wait_ms = flowed ? NODELESS_RETRY_MS : refused_wait_ms(state, ret);
+
+	LOG_WRN("ring: %u S/s refused (%d)", state->rate_sps, ret);
+	if (wait_ms != 0U) {
+		(void)k_sem_take(&kick, K_MSEC(wait_ms));
+	}
+}
 
 static void radio_entry(void *p1, void *p2, void *p3)
 {
@@ -221,14 +430,14 @@ static void radio_entry(void *p1, void *p2, void *p3)
 	LOG_INF("radio: PIE %s", ws_pack_pie_active() ? "on (self-check passed)" : "off");
 	while (atomic_get(&quit) == 0) {
 		struct radio_state state;
-		struct zsdr_diag16_cfg cfg = {0};
-		struct zsdr_diag16_stats stats = {0};
 		uint64_t centre_hz;
+		bool flowed;
 		int ret;
 
 		k_sem_reset(&kick);
 		radio_get(&state);
-		if (!state.on) {
+		if (!state.on || state.gen == failed_gen) {
+			/* off, or the start gave up for these settings: nothing changes until a request does */
 			(void)k_sem_take(&kick, K_MSEC(POLL_MS));
 			continue;
 		}
@@ -253,19 +462,10 @@ static void radio_entry(void *p1, void *p2, void *p3)
 		run_gen = state.gen;
 		run_rate_sps = state.rate_sps;
 		run_first = true;
-		cfg.rate_hz = state.rate_sps;
-		cfg.wake_nodes = WAKE_NODES;
-		/* Only a fixed gain has the one setting of the DC DACs to find. */
-		cfg.dc_correct = state.gain != ZSDR_RX_GAIN_AUTO;
-		cfg.phase_required = true;
-		cfg.sink = ring_sink;
-		cfg.lsb = ZSDR_DIAG16_LSB_AUTO;
-		ret = zsdr_diag16_run(&cfg, &stats);
+		ret = run_ring(&state, &flowed);
 		stream_run_end();
 		if (ret != 0) {
-			LOG_WRN("ring: %u S/s refused (%d)", state.rate_sps, ret);
-			/* no clean phase, no data: not a busy loop of attempts */
-			(void)k_sem_take(&kick, K_MSEC(50));
+			wait_after_refusal(&state, ret, flowed);
 		}
 	}
 }
@@ -279,9 +479,14 @@ int radio_init(void)
 		return ret;
 	}
 	atomic_set(&quit, 0);
+	ret = ws_verify_start();
+	if (ret != 0) {
+		LOG_ERR("radio: the check of 80 MS/s runs: %d", ret);
+		return ret;
+	}
 	gain_max = zsdr_rx_gain_max();
 	LOG_INF("radio up, gain 0 to %d", gain_max);
-	k_thread_create(&radio_thread, radio_stack, K_THREAD_STACK_SIZEOF(radio_stack), radio_entry, NULL, NULL,
+	k_thread_create(&radio_thread, zsdr_web_radio_stack, K_THREAD_STACK_SIZEOF(zsdr_web_radio_stack), radio_entry, NULL, NULL,
 			NULL, PRIO, 0, K_FOREVER);
 	k_thread_name_set(&radio_thread, "ws_radio");
 #if IS_ENABLED(CONFIG_SCHED_CPU_MASK)
@@ -315,5 +520,5 @@ int radio_stop(void)
 		return ret;
 	}
 	thread_started = false;
-	return 0;
+	return ws_verify_end();
 }

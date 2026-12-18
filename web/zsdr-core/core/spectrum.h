@@ -21,7 +21,19 @@ void spectrum_set_sample_rate(double sample_rate_hz);
  * partial frame as discarded. */
 void spectrum_discard_partial(void);
 
-/* Interleaved int8 I,Q. Runs a frame every fft_size samples; finished rows go to the row queue. */
+/* The format of the samples that follow: 8 (int8 I,Q pairs, the default) or 4 (one byte a sample, signed nibbles, I
+ * high). The row in progress ends first, as the scale of the levels changes. Other values are ignored. */
+void spectrum_set_item_bits(uint32_t item_bits);
+
+/* Bits [lsb+3:lsb] of the receiver's 10 bit values are the 4 bit items (2 to 6; 0 or another value: not told).
+ * With it the levels of 4 bit data are on the scale of the 8 bit data, without it dB of the 4 bit full scale. */
+void spectrum_set_lsb(int lsb);
+
+/* Counts that read 0 dB: 128 for 8 bit items; for 4 bit 8 / 2^(lsb - 6), or 8 when lsb is not told. */
+float spectrum_full_scale_counts(uint32_t item_bits, int lsb);
+
+/* The samples in the current format (bytes_per_sample of them each). Runs a frame every fft_size samples; finished
+ * rows go to the row queue. */
 void spectrum_analyse_samples(const int8_t *iq, uint32_t sample_count);
 
 /* The same samples, not analysed: counts the frames that did not run. A partial frame at the end is kept and

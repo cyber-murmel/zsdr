@@ -66,7 +66,7 @@ bool ws_pack_pie_active(void);
 uint32_t ws_pack_pie_packets(void);
 
 /**
- * ws_pack_copy_sum() and the over-range flag of 8+8 bit items in one pass of the PIE vector unit (16 byte aligned
+ * ws_pack_copy_sum() and the over-range flag (meaningful for 8+8 bit items only; the caller ignores it for 4+4) in one pass of the PIE vector unit (16 byte aligned
  * buffers and a length up to 256 KB): false, and nothing done, where that does not apply or PIE is not active. The
  * flag covers every byte of the payload, where ws_pack_clipped() on the C path looks at every WS_CLIP_STRIDE-th word.
  */

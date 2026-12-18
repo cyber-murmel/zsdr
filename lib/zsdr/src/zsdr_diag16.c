@@ -712,6 +712,13 @@ static void pad_prepare(uint32_t pad)
 #define W4_NODES       3U /* the stream of one test: 12240 bytes, 153 us */
 #define W4_REF         2048U
 #define W4_LEAD        768U /* words of the burst before the reference, after the engine's settling */
+/* A lent bank's kept region holds the longest burst of the start, the engine's settling and its guard words. */
+#if defined(CONFIG_SOC_SERIES_ESP32S31) && !defined(CONFIG_ZSDR_S31_GROUP2)
+BUILD_ASSERT(CONFIG_ZSDR_S31_BURST_KEEP == 0 ||
+		     CONFIG_ZSDR_S31_BURST_KEEP >=
+			     (DUMP_FIRST_WORD + W4_LEAD + W4_REF + DUMP_GUARD_WORDS + 64U) * 4U,
+	     "ZSDR_S31_BURST_KEEP too small for the 80 MS/s start's burst");
+#endif
 #define W4_PROBE       128U
 #define W4_FOUND_PCT   20U
 #define W4_MIN_TOGGLES 64U
@@ -1095,11 +1102,55 @@ static void w4_compare(const uint8_t *win, size_t win_len, const uint8_t *ref, s
 	}
 }
 
+#if defined(CONFIG_ZSDR_S31_HDX)
+static ALWAYS_INLINE bool stack_in_burst_group(void)
+{
+	return false;
+}
+#else
+/* A burst owns the capture bank's whole group: a caller whose stack is in it would lose the stack (dump_run() stores to it). */
+static ALWAYS_INLINE bool stack_in_burst_group(void)
+{
+	const uintptr_t stack_ptr = (uintptr_t)__builtin_frame_address(0);
+	const uintptr_t bank = (uintptr_t)__zsdr_bank_start;
+
+	return stack_ptr >= bank && stack_ptr < bank + DUMP_BANK_SIZE;
+}
+#endif
+
 /*
- * One test of an edge. 0, or a burst's error (the window says nothing then). It leaves the pads, the
- * synchronizers and the clocks routed (w4_find() releases them, unless it keeps them for the run).
+ * cfg.hold of the start in progress: called around each burst of the start (a window, the level's burst) so that
+ * what a DMA reads or writes in the burst's group (a frame's header in a lent capture bank) is still. One start at a time.
+ */
+static int (*w4_hold_fn)(bool on, void *user);
+static void *w4_hold_user;
+
+static int w4_hold(bool on)
+{
+	return w4_hold_fn != NULL ? w4_hold_fn(on, w4_hold_user) : 0;
+}
+
+static int w4_window_run(const int8_t *pins, unsigned int edge, bool falling, struct w4_win *window);
+
+/*
+ * One test of an edge. 0, or a burst's error (the window says nothing then): a hold that fails is one. It
+ * leaves the pads, the synchronizers and the clocks routed (w4_find() releases them, unless it keeps them
+ * for the run).
  */
 static int w4_window(const int8_t *pins, unsigned int edge, bool falling, struct w4_win *window)
+{
+	int ret = w4_hold(true);
+
+	if (ret != 0) {
+		*window = (struct w4_win){0};
+		return ret;
+	}
+	ret = w4_window_run(pins, edge, falling, window);
+	(void)w4_hold(false);
+	return ret;
+}
+
+static int w4_window_run(const int8_t *pins, unsigned int edge, bool falling, struct w4_win *window)
 {
 	uint8_t *mem = w4_memory();
 	uint8_t *ref = mem + W4_NODES * W4_NODE;
@@ -1168,9 +1219,14 @@ static int w4_level(unsigned int *lsb)
 {
 	const uint32_t *words = ZSDR_S31_BURST_BANK + DUMP_FIRST_WORD;
 	uint32_t over[4] = {0};
-	int ret = zsdr_s31_diag_burst(W4_REF, NULL, NULL, NULL);
 	unsigned int level = ZSDR_DIAG16_LSB_MIN;
+	int ret = w4_hold(true);
 
+	if (ret != 0) {
+		return ret;
+	}
+	ret = zsdr_s31_diag_burst(W4_REF, NULL, NULL, NULL);
+	(void)w4_hold(false);
 	if (ret != 0) {
 		return ret;
 	}
@@ -1563,6 +1619,11 @@ static int w4_verify(struct zsdr_diag16_mode *mode)
 	mode->verified = false;
 	return 0;
 #else
+	if (zsdr_bank2_reserved) {
+		/* the bank is the host's heap, the kept region too small for the scratch: zsdr_diag16_ring_verify() */
+		mode->verified = false;
+		return 0;
+	}
 	uint8_t *win = (uint8_t *)ZSDR_S31_BURST_BANK_LIVE + W4_VSCRATCH;
 	uint8_t *ref = win + W4_VNODES * ZSDR_DIAG16_PAYLOAD;
 	const struct w4_vsrc src = {.burst = w4_bank_burst};
@@ -1600,8 +1661,16 @@ static int wide4_find_edge(struct diag16_run *run)
 	if (!cfg->wide4) {
 		return 0;
 	}
+	if (stack_in_burst_group()) {
+		/* The start's bursts take the group the stack is in. */
+		return -EINVAL;
+	}
+	w4_hold_fn = cfg->hold;
+	w4_hold_user = cfg->hold_user;
 	ret = w4_find(run->pins, cfg->falling_edge, cfg->lsb, cfg->lsb_margin, &run->stats.mode,
 		      cfg->force_edge);
+	w4_hold_fn = NULL;
+	w4_hold_user = NULL;
 	if (ret != 0) {
 		LOG_ERR("diag16: no clean synchronizer edge (%d)", ret);
 		return ret;
@@ -2159,7 +2228,7 @@ static int ring_burst_take(size_t count)
 #else
 static ALWAYS_INLINE bool stack_in_receive_data(void)
 {
-	return false;
+	return stack_in_burst_group();
 }
 
 /* One burst of the running ring into the bank, checked; 0 or an errno. */

@@ -253,7 +253,7 @@ function start_workers(info) {
   rx_worker.postMessage({ cmd: "init", url: socket_url.href, port: channel.port1 },
     [channel.port1]);
   dsp_worker.postMessage({ cmd: "init", wasm_url: "zsdr_core.wasm", port: channel.port2,
-    settings: DEFAULT_SETTINGS, rate_hz }, [channel.port2]);
+    settings: DEFAULT_SETTINGS, rate_hz, info: { lsb: info.lsb } }, [channel.port2]);
 }
 
 // Qt's scene graph does not rebuild its GL resources when the browser takes the context away (a GPU reset, a tab

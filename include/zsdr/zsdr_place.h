@@ -253,6 +253,9 @@
  * script keeps .ext_ram_noinit.* there, but its EXT_RAM_NOINIT_ATTR is internal .noinit. A prelude
  * defines these first for code built otherwise (multiapp/ext.h, for extensions).
  */
+#ifndef ZSDR_PSRAM_STACK_DEFINE
+#define ZSDR_PSRAM_STACK_DEFINE(nm, size) static Z_KERNEL_STACK_DEFINE_IN(nm, size, EXT_RAM_BSS_ATTR)
+#endif
 #ifndef ZSDR_PSRAM_FILE_ATTR
 #define ZSDR_PSRAM_FILE_ATTR __attribute__((section(".ext_ram.bss")))
 #endif
@@ -433,8 +436,7 @@
 #define Z_PL_STACK_ZSDR_HIGH(nm, size)    ZSDR_HIGH_STACK_DEFINE(nm, size)
 #define Z_PL_STACK_ZSDR_NOINIT(nm, size)  static K_KERNEL_STACK_DEFINE(nm, size)
 #define Z_PL_STACK_ZSDR_DEFAULT(nm, size) static K_KERNEL_STACK_DEFINE(nm, size)
-#define Z_PL_STACK_ZSDR_PSRAM(nm, size)                                                         \
-	static Z_KERNEL_STACK_DEFINE_IN(nm, size, EXT_RAM_BSS_ATTR)
+#define Z_PL_STACK_ZSDR_PSRAM(nm, size) ZSDR_PSRAM_STACK_DEFINE(nm, size)
 #define Z_PL_STACK_ZSDR_PSRAM_FILE(nm, size)                                                    \
 	static Z_KERNEL_STACK_DEFINE_IN(nm, size, Z_PL_DA_ZSDR_PSRAM_FILE)
 #define Z_PL_STACK_ZSDR_PSRAM_NOINIT(nm, size)                                                  \

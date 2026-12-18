@@ -65,8 +65,25 @@ def test_loss_limits_by_rate():
     summary = hil.parse_vrt_udp_summary(VRT_SUMMARY)
     assert hil.vrt_loss_verdict(20_000_000, summary) != ""
     assert hil.vrt_loss_verdict(40_000_000, summary) == ""
+    assert hil.vrt_loss_verdict(80_000_000, summary) == "", "80 MS/s has the 40 MS/s limit"
     summary["board_dropped_samples"] = 20_000_000
     assert hil.vrt_loss_verdict(40_000_000, summary) != ""
+    assert hil.vrt_loss_verdict(80_000_000, summary) != ""
+
+
+def test_web_stream_verdict_at_80_mss_needs_the_delivery_of_one_byte_samples():
+    clean = hil.parse_probe_summary(PROBE_SUMMARY.replace("rate 20.000", "rate 79.900").replace("lossflags 2", "lossflags 0"))
+    assert hil.web_stream_verdict(80_000_000, clean, min_delivery=hil.WEB_RX80_MIN_DELIVERY) == ""
+    slow = hil.parse_probe_summary(PROBE_SUMMARY.replace("rate 20.000", "rate 78.000").replace("lossflags 2", "lossflags 0"))
+    assert "delivered" in hil.web_stream_verdict(80_000_000, slow, min_delivery=hil.WEB_RX80_MIN_DELIVERY)
+
+
+def test_ws_probe_counts_a_byte_a_sample_at_80_mss():
+    probe_spec = importlib.util.spec_from_file_location("ws_probe", hil.WS_PROBE)
+    ws_probe = importlib.util.module_from_spec(probe_spec)
+    probe_spec.loader.exec_module(ws_probe)
+    assert ws_probe.bytes_per_sample(80_000_000) == 1
+    assert ws_probe.bytes_per_sample(40_000_000) == 2
 
 
 def test_web_stream_verdict_counts_flags_and_delivery():

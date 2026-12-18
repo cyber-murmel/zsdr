@@ -25,6 +25,8 @@ enum zsdr_stat {
 	ZSDR_STAT_SAMPLES_DISCARDED, /* samples of a partial frame thrown away by a change of settings or a reconnect */
 	ZSDR_STAT_STREAM_TIME_S,   /* time stamp of the last data packet that passed the epoch gate: the stream's own
 				    * clock (the board stamps sample time), 0 before the first */
+	ZSDR_STAT_ITEM_BITS,       /* bits of an I or Q item in the data packets, from the last context: 8 or 4 (8 before one) */
+	ZSDR_STAT_FORMAT_ERRORS,   /* contexts with a payload format the core cannot read, and data packets under one */
 	ZSDR_STAT_COUNT
 };
 

@@ -27,6 +27,7 @@
 #include <esp_mp_stall.h>
 #endif
 
+#include "zsdr_burst_region.h"
 #include "zsdr_priv.h"
 
 /* phy_param: the PHY's calibration state word. */
@@ -71,7 +72,6 @@
  * engine settling; the guard words above the aperture stay sentinels as long as it wrapped there.
  */
 #define DUMP_CAPACITY    26624U
-#define DUMP_GUARD_WORDS 4U
 BUILD_ASSERT(DUMP_FIRST_WORD + ZSDR_SAMPLES_MAX < DUMP_CAPACITY, "burst past the aperture");
 BUILD_ASSERT((DUMP_CAPACITY + DUMP_GUARD_WORDS) * 4U <= 0x1A010U, "aperture past the bank");
 
@@ -627,6 +627,28 @@ BUILD_ASSERT((BURST_CAPACITY + DUMP_GUARD_WORDS) * 4U <= 0x20000U, "aperture pas
 #define BURST_CAPACITY DUMP_CAPACITY
 #endif
 BUILD_ASSERT(BURST_CAPACITY <= DUMP_CTRL_COUNT, "aperture past the count field");
+
+/* The bytes of a lent bank the host keeps for bursts (group 2 has no lent bank: 0). */
+#if defined(CONFIG_ZSDR_S31_GROUP2)
+#define BURST_KEEP 0U
+#else
+#define BURST_KEEP CONFIG_ZSDR_S31_BURST_KEEP
+#endif
+BUILD_ASSERT(BURST_KEEP % 4U == 0U && BURST_KEEP <= (BURST_CAPACITY + DUMP_GUARD_WORDS) * 4U,
+	     "kept region past the aperture");
+
+/* The aperture of the next burst in words: the bank's, or the kept region's while the host has lent the bank out. */
+static uint32_t burst_capacity(void)
+{
+	return zsdr_burst_capacity(BURST_CAPACITY, BURST_KEEP, zsdr_bank2_reserved, DUMP_GUARD_WORDS);
+}
+
+/* Whether a burst of count words past DUMP_FIRST_WORD may run now (zsdr_burst_admit()). */
+static int burst_admit(size_t count)
+{
+	return zsdr_burst_admit(BURST_CAPACITY, BURST_KEEP, zsdr_bank2_reserved, DUMP_GUARD_WORDS,
+				DUMP_FIRST_WORD, (uint32_t)count);
+}
 /* A burst beside the diag16 ring: where the ring runs (group 2 in the half duplex layout) it cannot go. */
 #if defined(CONFIG_ZSDR_S31_HDX)
 #define BURST_USAGE_LIVE DUMP_USAGE_G1
@@ -650,12 +672,12 @@ BUILD_ASSERT(BURST_CAPACITY <= DUMP_CTRL_COUNT, "aperture past the count field")
  * before the group is taken, where it is the engine's. t_trigger: the cycle counter at the trigger.
  */
 ZSDR_CODE(PACED_EVENT, dump_run)
-static __noinline int dump_run(size_t words, unsigned int rate_field,
+static __noinline int dump_run(size_t words, uint32_t capacity, unsigned int rate_field,
 					 uint32_t cycles_per_word, void (*hook)(void *user),
 					 void *user, uint32_t usage, bool hook_first, bool restore_diag,
 					 uint32_t *cycles, uint32_t *end, uint32_t *t_trigger)
 {
-	uint32_t ctrl = dump_reset_ctrl | BURST_CAPACITY | DUMP_CTRL_CIRCULAR;
+	uint32_t ctrl = dump_reset_ctrl | capacity | DUMP_CTRL_CIRCULAR;
 	uint32_t write_index = 0U;
 	unsigned int key = BURST_PARK ? group_take() : irq_lock();
 	uint32_t start;
@@ -718,7 +740,7 @@ static __noinline int dump_run(size_t words, unsigned int rate_field,
 	} else {
 		irq_unlock(key);
 	}
-	if (ret == 0 && (write_index < words || write_index >= BURST_CAPACITY)) {
+	if (ret == 0 && (write_index < words || write_index >= capacity)) {
 		ret = -ETIMEDOUT;
 	}
 	return ret;
@@ -731,8 +753,11 @@ static __noinline int dump_run(size_t words, unsigned int rate_field,
 static __maybe_unused int capture_run(enum zsdr_rate rate, size_t count, void (*hook)(void *user), void *user,
 		       bool hook_first, uint32_t *elapsed_us, uint32_t *past, uint32_t *t_trigger)
 {
-	if (zsdr_bank2_reserved) {
-		return -EBUSY;
+	uint32_t capacity = burst_capacity();
+	int admit = burst_admit(count);
+
+	if (admit != 0) {
+		return admit;
 	}
 	/* Measured by upstream from capture lengths: 80, 40, 20, 10, 8, 4 MS/s. */
 	static const uint8_t rate_field[] = {0, 1, 3, 5, 7, 9};
@@ -754,21 +779,21 @@ static __maybe_unused int capture_run(enum zsdr_rate rate, size_t count, void (*
 	bank[DUMP_FIRST_WORD] = SENTINEL;
 	bank[last] = SENTINEL;
 	for (unsigned int j = 0; j < DUMP_GUARD_WORDS; j++) {
-		bank[BURST_CAPACITY + j] = SENTINEL;
+		bank[capacity + j] = SENTINEL;
 	}
 	zsdr_s31_rx_on();
 	/* In the ROM data's group nothing runs during the burst: the hook comes first. */
 	if (BURST_PARK && !hook_first && hook != NULL) {
 		hook(user);
 	}
-	ret = dump_run(DUMP_FIRST_WORD + count, rate_field[rate],
+	ret = dump_run(DUMP_FIRST_WORD + count, capacity, rate_field[rate],
 		       (uint32_t)esp_clk_cpu_freq() / zsdr_rx_rate_hz(rate), hook, user, BURST_USAGE,
 		       hook_first, false, &cycles, &end, t_trigger);
 	if (ret != 0) {
 		return ret;
 	}
 	for (unsigned int j = 0; j < DUMP_GUARD_WORDS; j++) {
-		if (bank[BURST_CAPACITY + j] != SENTINEL) {
+		if (bank[capacity + j] != SENTINEL) {
 			return -EOVERFLOW;
 		}
 	}
@@ -829,7 +854,12 @@ int zsdr_s31_live_prep(size_t count)
 {
 	volatile uint32_t *bank = ZSDR_S31_BURST_BANK_LIVE;
 
-	if (zsdr_bank2_reserved || dac_on || ring_on) {
+	int admit = burst_admit(count);
+
+	if (admit != 0) {
+		return admit;
+	}
+	if (dac_on || ring_on) {
 		return -EBUSY;
 	}
 	if (!dump_ready) {
@@ -844,7 +874,7 @@ ZSDR_CODE(NOCACHE, zsdr_s31_live_burst)
 int zsdr_s31_live_burst(size_t count, uint32_t *t_trigger, uint32_t *t_end)
 {
 	uint32_t cycles, end;
-	int ret = dump_run(DUMP_FIRST_WORD + count, 0U, 1U, NULL, NULL, BURST_USAGE_LIVE, true, true, &cycles,
+	int ret = dump_run(DUMP_FIRST_WORD + count, burst_capacity(), 0U, 1U, NULL, NULL, BURST_USAGE_LIVE, true, true, &cycles,
 			   &end, t_trigger);
 
 	/* Ownership ends in dump_run's last words, a few cycles after this count (also when it timed out). */

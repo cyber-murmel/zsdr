@@ -10,8 +10,8 @@ The web build turns the ESP32-S31 CoreBoard into a network host that runs one ap
 
 It is the release image `multiapp-web`, the front runner of the CoreBoard. The board has an HTTP server on port 80 and runs one of two apps at a time:
 
-- `vrt_49_2`, receive only, as an extension. It gives gapless I/Q up to 40 MS/s over UDP port 4992, as the standalone app does. A loss of up to 0.5 % at 40 MS/s is accepted. Transmit and 80 MS/s need the standalone `vrt_49_2` image (`apps/multiapp/vrt_web.conf` leaves them out).
-- `zsdr_web`, as an extension: the browser SDR of [zsdr-web](../../dev/zsdr-web.md).
+- `vrt_49_2`, receive only, as an extension. It gives gapless I/Q up to 40 MS/s (80 MS/s with 4+4 bit items, a loss of up to 0.5 % accepted) over UDP port 4992, as the standalone app does. A loss of up to 0.5 % at 40 MS/s is accepted. Transmit needs the standalone `vrt_49_2` image (`apps/multiapp/vrt_web.conf` leaves it out). 80 MS/s with 4+4 bit items it has too (`CONFIG_APP_VRT_RX80`).
+- `zsdr_web`, as an extension: the browser SDR of [zsdr-web](../../dev/zsdr-web.md). It offers 80 MS/s with 4+4 bit items as well (`/info` lists the format `4+4` and the rate), by the same start as `vrt_49_2`: the edge search, the verify thread and the window of the 4 bits. Its radio and verify stacks and the verify scratch are PSRAM objects of the host (`zsdr_web_radio_stack`, `zsdr_web_verify_stack`, `zsdr_web_verify_scratch`), because the start's bursts own the kept region of TCM group 3.
 
 The build leaves out the USB device stack, so there is no shell on CDC-ACM and no `west dfu` over USB: J4 is a USB host for a stick. It has no SSH, no MicroPython and no `osmosdr`. The shell is on UART0. Both CPUs run, and the network and the devices stay on CPU 0.
 

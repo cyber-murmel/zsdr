@@ -17,8 +17,8 @@
  *   in .multiapp_host, from which exports.py defines them in the host
  *   (net_buf finds a pool by its index in a host section; internal RAM
  *   comes from the host's area).
- * - ZSDR_PSRAM_BUF_DEFINE(): the same for a buffer in PSRAM, whichever heap
- *   holds the module's bss.
+ * - ZSDR_PSRAM_BUF_DEFINE() and ZSDR_PSRAM_STACK_DEFINE(): the same for a buffer or
+ *   a thread stack in PSRAM, whichever heap holds the module's bss.
  * - Every constructor below has its destructor, which llext_teardown() runs when the host unloads
  *   the extension (doc/apps/multiapp-internals.md, "Unloading"): the shell root, the settings handler
  *   and the thread are given back. SYS_INIT() and the slabs have nothing to give back that the
@@ -98,6 +98,12 @@
 #define ZSDR_PSRAM_BUF_DEFINE(type, name, dims, align)                                         \
 	extern type name dims __asm__(Z_MULTIAPP_HOST_NAME(name));                                \
 	Z_MULTIAPP_HOST_DESC(name, MULTIAPP_HOST_PSRAM, sizeof(name), align)
+
+/* A thread stack in PSRAM, outside the extension's bss (zsdr_place.h, the ZSDR_PSRAM region of a stack). */
+#define ZSDR_PSRAM_STACK_DEFINE(name, size)                                                    \
+	extern k_thread_stack_t name[K_KERNEL_STACK_LEN(size)]                                    \
+		__asm__(Z_MULTIAPP_HOST_NAME(name));                                               \
+	Z_MULTIAPP_HOST_DESC(name, MULTIAPP_HOST_PSRAM, sizeof(name), Z_KERNEL_STACK_OBJ_ALIGN)
 
 #undef NET_BUF_POOL_FIXED_DEFINE
 #define NET_BUF_POOL_FIXED_DEFINE(_name, _count, _data_size, _ud_size, _destroy)                 \

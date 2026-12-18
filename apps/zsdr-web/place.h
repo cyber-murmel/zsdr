@@ -19,3 +19,17 @@
 #define ZSDR_PIN_DATA_bufs     ZSDR_PSRAM_NOINIT
 #define ZSDR_PIN_DATA_slot_buf ZSDR_PSRAM_NOINIT
 #endif
+
+/*
+ * An extension's bss is TCM group 3 of the host (BANK2), which the 80 MS/s start's bursts take from everything (the
+ * library refuses a caller whose stack is there, stack_in_burst_group()): the radio thread's and the verify thread's
+ * stacks and the verify's scratch are objects the host defines in PSRAM (multiapp/ext.h).
+ */
+#if defined(MULTIAPP_NAME) && defined(CONFIG_ZSDR_DIAG16_WIDE4)
+#define ZSDR_PIN_DATA_zsdr_web_radio_stack   ZSDR_PSRAM
+#define ZSDR_PIN_DATA_zsdr_web_verify_stack  ZSDR_PSRAM
+#define ZSDR_PIN_DATA_zsdr_web_verify_scratch ZSDR_PSRAM
+#elif defined(CONFIG_ZSDR_DIAG16_WIDE4)
+#define ZSDR_PIN_DATA_zsdr_web_verify_stack  ZSDR_PSRAM_NOINIT
+#define ZSDR_PIN_DATA_zsdr_web_verify_scratch ZSDR_PSRAM_NOINIT
+#endif

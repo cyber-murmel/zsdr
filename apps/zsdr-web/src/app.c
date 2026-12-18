@@ -33,7 +33,7 @@ int zsdr_web_start(void)
 	if (ret != 0) {
 		LOG_ERR("no radio (%d): the page is served without one", ret);
 	}
-	len = ctl_info(info_json, sizeof(info_json), BOARD_NAME, APP_VERSION_STRING, radio_gain_max());
+	len = ctl_info(info_json, sizeof(info_json), BOARD_NAME, APP_VERSION_STRING, radio_gain_max(), radio_lsb_window(true));
 	info_len = len > 0 ? (size_t)len : 0U;
 	return ret;
 }

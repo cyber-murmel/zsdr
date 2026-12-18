@@ -266,6 +266,8 @@
 #define DUMP_CONFIG_IQ     (24U | (25U << 6) | (26U << 12) | (27U << 18) | BIT(24))
 /* The first words of a burst are the engine settling. */
 #define DUMP_FIRST_WORD    256U
+/* Words past a burst's aperture that stay sentinels as long as the engine wrapped there. */
+#define DUMP_GUARD_WORDS   4U
 
 /* One bank: the TCM's upper 128 KiB group, the engine's while DUMP_USAGE_REG says so. */
 #define DUMP_BANK0_ADDR 0x2f060000U

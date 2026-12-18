@@ -103,7 +103,7 @@ static atomic_t mac_inflight;
  * rxs_hold(): the check of an 80 MS/s run owns the memory the MAC reads these frames from (group 1) for a burst. hold is set for
  * it, and submitting counts the calls that are between their look at it and the end of their dwmac_send_frames().
  */
-static atomic_t hold, submitting;
+static atomic_t hold, submitting; /* hold: the holds in force (a count) */
 static struct rx_stats stats;
 
 static K_SEM_DEFINE(work, 0, 1);
@@ -317,17 +317,18 @@ int rxs_send_ctl(const struct peer *destination, const void *payload, size_t len
 int rxs_hold(bool enabled)
 {
 	if (!enabled) {
-		atomic_clear(&hold);
+		atomic_dec(&hold);
 		return 0;
 	}
-	atomic_set(&hold, 1);
+	/* a count: the check's snapshot and the library's edge window are not ordered (see ring_hold() of zsdr-web) */
+	atomic_inc(&hold);
 	for (unsigned int microseconds = 0; microseconds < RXS_HOLD_MAX_MS * 1000U; microseconds += 50U) {
 		if (atomic_get(&submitting) == 0 && atomic_get(&mac_inflight) == 0 && rxs_slots_busy() == 0U) {
 			return 0;
 		}
 		k_usleep(50);
 	}
-	atomic_clear(&hold);
+	atomic_dec(&hold);
 	return -EBUSY;
 }
 

@@ -29,6 +29,11 @@ PSRAM, no slab or interrupt/idle stack in LP RAM, no stack of a thread that touc
 threads (app, USB device, UDC, CDC-ACM) internal, and that each pattern of the two linker snippets still hits the
 object it names (they match counter-suffixed sections). osmosdr's USB batch buffers are in the module heap, not
 checked here.
+--burst-keep BYTES (with --multiapp --web, CONFIG_ZSDR_S31_BURST_KEEP of web.conf): the region at the foot of group 3 that the
+host keeps out of the BANK2 heap for the library's bursts (zsdr_burst_region.h). It must be a whole number of words, hold the
+80 MS/s start's longest burst (BURST_KEEP_MIN: the engine's 256 settling words, 768 lead, 2048 reference, 4 guard words and a
+margin of 64) and leave room below the ROM boot stack, and no section of the image may be in it: the engine owns all of group 3
+for each burst, and what the CPU keeps there is lost.
 readelf comes from $READELF or the PATH (riscv64-zephyr-elf-readelf, or any readelf).
 """
 
@@ -290,6 +295,30 @@ def check_multiapp(allsyms, usb_device=True):
     return bad
 
 
+BURST_KEEP_MIN = (256 + 768 + 2048 + 4 + 64) * 4
+GRP3 = BASE + 3 * GROUP
+
+
+def check_burst_keep(secs, keep):
+    """Problems of the kept burst region (CONFIG_ZSDR_S31_BURST_KEEP bytes at the foot of group 3); 0 keeps none."""
+    bad = []
+    if keep == 0:
+        return bad
+    if keep % 4:
+        bad.append(f"the kept region of {keep} B is not a whole number of words")
+    if keep < BURST_KEEP_MIN:
+        bad.append(f"the kept region of {keep} B is under {BURST_KEEP_MIN} B, the 80 MS/s start's longest burst with its guard words")
+    if GRP3 + keep >= LIMIT:
+        bad.append(f"the kept region {GRP3:#x}..{GRP3 + keep:#x} reaches the ROM boot stack {LIMIT:#x}")
+    for name, addr, size in secs:
+        if name == ".zsdr_bank":
+            continue  # the placeholder that spans the whole bank, the BANK2 heap's own section
+        if addr < GRP3 + keep and addr + size > GRP3:
+            bad.append(f"section {name} {addr:#x}..{addr + size:#x} is in the kept burst region "
+                       f"{GRP3:#x}..{GRP3 + keep:#x}")
+    return bad
+
+
 def check(secs, syms):
     """Problems of the transmit layout, as strings."""
     bad = []
@@ -484,6 +513,18 @@ def selftest():
     assert check_multiapp(dns), "default build: every pool of the name must be in PSRAM"
     assert check_multiapp({**ma, "net_buf_data_dns_msg_pool": [(0x2F060000, 64)]}, usb_device=False), "web: none in PSRAM"
     assert module_heap_slack.__doc__
+    web = [s for s in secs if s[0] != ".zsdr_grp3"]
+    assert check_burst_keep(web, 0) == [], "no kept region"
+    assert check_burst_keep(web, 13312) == [], check_burst_keep(web, 13312)
+    assert check_burst_keep(web, BURST_KEEP_MIN) == [], "the least that holds the burst"
+    assert check_burst_keep(web, BURST_KEEP_MIN - 4), "under the longest burst"
+    assert check_burst_keep(web, 13314), "not whole words"
+    assert check_burst_keep(web, LIMIT - GRP3), "reaches the ROM stack"
+    assert check_burst_keep(secs, 13312), "the transmit layout's group 3 section is in the region"
+    assert check_burst_keep([(".dram0.bss", GRP3 + 0x100, 64)], 13312), "an image section in the region"
+    assert check_burst_keep([(".dram0.bss", GRP3 + 13312, 64)], 13312) == [], "a section just above it"
+    assert check_burst_keep([(".zsdr_bank", GRP3, 0x1a010)], 13312) == [], "the bank placeholder spans the region"
+    assert check_burst_keep([(".dram0.bss", GRP3 - 64, 64)], 13312) == [], "a section just below group 3"
     mcumgr = {"smp_work_queue_stack": [(0x2E001000, 3072)], "net_buf_data_pkt_pool": [(0x2E002000, 2900)]}
     assert check_multiapp({**ma, **mcumgr}) == [], check_multiapp({**ma, **mcumgr})
     assert check_multiapp({**ma, **mcumgr, "smp_work_queue_stack": [(0x50000100, 3072)]}), "MCUmgr stack in PSRAM"
@@ -521,6 +562,8 @@ def main():
                     help="with --hdx: an object that must be in the receive mode's section (repeatable)")
     ap.add_argument("--multiapp", action="store_true")
     ap.add_argument("--web", action="store_true", help="with --multiapp: the web build, no USB device stack")
+    ap.add_argument("--burst-keep", type=int, default=0, metavar="BYTES",
+                    help="with --multiapp --web: CONFIG_ZSDR_S31_BURST_KEEP, the bytes of group 3 kept for bursts")
     ap.add_argument("--module-heap", metavar="SIZE:LLEXT[:LLEXT...]",
                     help="the module heap's size and the INTERNAL modules that load into it in a boot of "
                          "an app without BANK2 (rfprobe, capture): fails below 1536 bytes of slack")
@@ -561,6 +604,13 @@ def main():
             return 1
         print("PASS: net_buf pools and MAC descriptors internal, no k_heap or slab in PSRAM, no flash thread "
               "stack in PSRAM, the stream's stacks internal, the snippets' patterns hit their objects")
+    if a.multiapp and a.burst_keep:
+        bad = check_burst_keep(secs, a.burst_keep)
+        if bad:
+            print("FAIL: " + "; ".join(bad))
+            return 1
+        print(f"PASS: the kept burst region {GRP3:#x}..{GRP3 + a.burst_keep:#x} ({a.burst_keep} B) is free of the image; "
+              f"the BANK2 heap is {LIMIT - GRP3 - a.burst_keep} B")
     if a.mp_ext:
         bad = check_mp_ext(parse_objects(run("-sW", a.mp_ext)))
         if a.arena_min is not None:

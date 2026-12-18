@@ -12,7 +12,15 @@
 #define DB_PER_OCTAVE 3.0102999566398120f
 /* Power floor, -120 dB below full scale: keeps log2 finite on an exactly silent bin. */
 #define POWER_FLOOR 1e-12f
-#define INT8_FULL_SCALE 128.0f
+#define FULL_SCALE_8BIT 128.0f
+#define FULL_SCALE_4BIT_NO_LSB 8.0f
+#define NIBBLE_SHIFT 4
+/* The 8+8 data are bits [9:2] of the receiver's 10 bit values, the 4+4 data bits [lsb+3:lsb]. */
+#define ITEM_BITS_8 8u
+#define ITEM_BITS_4 4u
+#define LSB_8BIT_WINDOW 2
+#define LSB_MIN 2
+#define LSB_MAX 6
 
 struct spectrum {
 	struct fft_plan plan;
@@ -20,8 +28,11 @@ struct spectrum {
 	uint32_t rows_per_s;
 	uint32_t frames_per_row;
 	double sample_rate_hz;
-	float *window;               /* includes the 1/128 of the int8 full scale */
-	float scale_power;           /* 1 / (sum of window)^2, so a full scale tone reads 0 dB */
+	float *window;
+	float scale_power;           /* 1 / ((sum of window) * full scale)^2, so a full scale tone reads 0 dB */
+	double window_sum;
+	uint32_t item_bits;          /* 8: int8 I,Q pairs; 4: one byte of two signed nibbles, I high */
+	int lsb;                     /* 0: not told */
 	float *re;
 	float *im;
 	float *max_power;            /* in FFT output order, over the frames of the row */
@@ -55,6 +66,26 @@ static double window_value(enum spectrum_window kind, uint32_t index, uint32_t s
 	}
 }
 
+float spectrum_full_scale_counts(uint32_t item_bits, int lsb)
+{
+	if (item_bits == ITEM_BITS_8) {
+		return FULL_SCALE_8BIT;
+	}
+	if (lsb < LSB_MIN || lsb > LSB_MAX) {
+		return FULL_SCALE_4BIT_NO_LSB;
+	}
+	/* A 4 bit count at lsb is 2^(lsb - 2) counts of the 8+8 data, whose full scale is 128. */
+	return FULL_SCALE_8BIT / (float)(1 << (lsb - LSB_8BIT_WINDOW));
+}
+
+static void update_scale(void)
+{
+	float full_scale = spectrum_full_scale_counts(state.item_bits, state.lsb);
+	double amplitude = state.window_sum * (double)full_scale;
+
+	state.scale_power = (float)(1.0 / (amplitude * amplitude));
+}
+
 static void fill_window(enum spectrum_window kind)
 {
 	double sum = 0;
@@ -63,9 +94,10 @@ static void fill_window(enum spectrum_window kind)
 		double value = window_value(kind, i, state.fft_size);
 
 		sum += value;
-		state.window[i] = (float)(value / INT8_FULL_SCALE);
+		state.window[i] = (float)value;
 	}
-	state.scale_power = (float)(1.0 / (sum * sum));
+	state.window_sum = sum;
+	update_scale();
 }
 
 static int allocate_buffers(void)
@@ -112,8 +144,12 @@ static void update_frames_per_row(void)
 	state.frames_per_row = frames < 1.0 ? 1u : (uint32_t)(frames + 0.5);
 }
 
+/* The sample format outlives a reconfiguration: the board's stream goes on in it. */
 static int build_state(uint32_t fft_size, enum spectrum_window window, uint32_t rows_per_s, double sample_rate_hz)
 {
+	uint32_t item_bits = state.item_bits ? state.item_bits : ITEM_BITS_8;
+	int lsb = state.lsb;
+
 	int error;
 
 	rt_reset_arena();
@@ -125,6 +161,8 @@ static int build_state(uint32_t fft_size, enum spectrum_window window, uint32_t 
 	state.fft_size = fft_size;
 	state.rows_per_s = rows_per_s;
 	state.sample_rate_hz = sample_rate_hz;
+	state.item_bits = item_bits;
+	state.lsb = lsb;
 	error = allocate_buffers();
 	if (error) {
 		return error;
@@ -278,7 +316,7 @@ static void run_frame(void)
 	finish_rows_when_full();
 }
 
-static void load_samples(const int8_t *iq, uint32_t sample_count)
+static void load_samples_8bit(const int8_t *iq, uint32_t sample_count)
 {
 	float *re = &state.re[state.fill_samples];
 	float *im = &state.im[state.fill_samples];
@@ -288,7 +326,60 @@ static void load_samples(const int8_t *iq, uint32_t sample_count)
 		re[i] = (float)iq[2 * i] * window[i];
 		im[i] = (float)iq[2 * i + 1] * window[i];
 	}
+}
+
+/* One byte a sample: I in the high nibble, Q in the low one, two's complement. The arithmetic shifts sign extend. */
+static void load_samples_4bit(const int8_t *bytes, uint32_t sample_count)
+{
+	float *re = &state.re[state.fill_samples];
+	float *im = &state.im[state.fill_samples];
+	const float *window = &state.window[state.fill_samples];
+
+	for (uint32_t i = 0; i < sample_count; i++) {
+		int8_t byte = bytes[i];
+
+		re[i] = (float)(byte >> NIBBLE_SHIFT) * window[i];
+		im[i] = (float)((int8_t)(byte << NIBBLE_SHIFT) >> NIBBLE_SHIFT) * window[i];
+	}
+}
+
+static void load_samples(const int8_t *iq, uint32_t sample_count)
+{
+	if (state.item_bits == ITEM_BITS_4) {
+		load_samples_4bit(iq, sample_count);
+	} else {
+		load_samples_8bit(iq, sample_count);
+	}
 	state.fill_samples += sample_count;
+}
+
+static uint32_t bytes_per_sample(void)
+{
+	return state.item_bits == ITEM_BITS_4 ? 1u : 2u;
+}
+
+/* A new format or window changes the scale of every power already in the row: the row in progress ends first. */
+static void change_scale(uint32_t item_bits, int lsb)
+{
+	if (state.fft_size == 0 || (item_bits == state.item_bits && lsb == state.lsb)) {
+		return;
+	}
+	spectrum_discard_partial();
+	state.item_bits = item_bits;
+	state.lsb = lsb;
+	update_scale();
+}
+
+void spectrum_set_item_bits(uint32_t item_bits)
+{
+	if (item_bits == ITEM_BITS_8 || item_bits == ITEM_BITS_4) {
+		change_scale(item_bits, state.lsb);
+	}
+}
+
+void spectrum_set_lsb(int lsb)
+{
+	change_scale(state.item_bits, lsb);
 }
 
 /* A drop that ended inside a frame: the next samples complete that frame as dropped, so the frame grid
@@ -310,7 +401,7 @@ void spectrum_analyse_samples(const int8_t *iq, uint32_t sample_count)
 	if (state.dropped_remainder_samples > 0) {
 		uint32_t skipped_samples = finish_dropped_frame(sample_count);
 
-		iq += 2 * skipped_samples;
+		iq += bytes_per_sample() * skipped_samples;
 		sample_count -= skipped_samples;
 	}
 	while (sample_count > 0) {
@@ -318,7 +409,7 @@ void spectrum_analyse_samples(const int8_t *iq, uint32_t sample_count)
 		uint32_t take_samples = sample_count < room_samples ? sample_count : room_samples;
 
 		load_samples(iq, take_samples);
-		iq += 2 * take_samples;
+		iq += bytes_per_sample() * take_samples;
 		sample_count -= take_samples;
 		if (state.fill_samples == state.fft_size) {
 			run_frame();

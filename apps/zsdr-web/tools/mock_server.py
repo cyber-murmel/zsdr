@@ -48,7 +48,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mock_apps  # noqa: E402
 import vrt_build  # noqa: E402
 
-RATES = [640000, 800000, 1000000, 1250000, 1600000, 2000000, 2500000, 3200000, 4000000, 5000000, 8000000, 10000000, 16000000, 20000000, 40000000]
+RATE_4BIT = 80000000       # 4+4 bit items, one byte a sample (I high nibble, Q low); every other rate is 8+8
+LSB_RANGE = range(2, 7)    # the 4 bit window [lsb+3:lsb] of the 10 bit values; 8+8 carries [9:2]
+RATES = [640000, 800000, 1000000, 1250000, 1600000, 2000000, 2500000, 3200000, 4000000, 5000000, 8000000, 10000000, 16000000, 20000000, 40000000, RATE_4BIT]
 FMIN, FMAX = 2200000000, 2900000000
 GAINS = ["auto", 0, 10, 20, 30, 40, 50, 60, 71]
 PKT_BYTES = 1360           # payload bytes of a data packet: one TCP segment of 20 + 1360 + 4 + 4 (WebSocket header) = 1388
@@ -71,10 +73,15 @@ def make_burst(rate, length, center_hz, rng):
     return np.exp(2j * np.pi * np.cumsum(inst_hz) / rate)
 
 
+def lsb_field(a):
+    """The window of the 4 bit items the board chose, as the firmware reports it; nothing with --lsb 0."""
+    return {"lsb": a.lsb} if a.lsb else {}
+
+
 def info(a):
-    return {"board": "zsdr-web-mock", "fw": "mock-1", "proto": "1.0", "rates": RATES, "formats": ["8+8"],
+    return {"board": "zsdr-web-mock", "fw": "mock-1", "proto": "1.0", "rates": RATES, "formats": ["8+8", "4+4"],
             "freq_min_hz": FMIN, "freq_max_hz": FMAX, "gains": GAINS, "tone_hz": a.tone,
-            "burst_hz": a.burst}
+            "burst_hz": a.burst, **lsb_field(a)}
 
 
 class Session:
@@ -132,23 +139,35 @@ class Session:
                 return
             self.next_burst(start + len(wave))
 
+    def is_wide4(self):
+        return self.rate == RATE_4BIT
+
+    def bytes_per_sample(self):
+        return 1 if self.is_wide4() else 2
+
     def block(self, n):
-        """n samples of the tone (amplitude 0.5 of full scale), the bursts and noise, int8 I,Q."""
+        """n samples of the tone (amplitude 0.5 of full scale), the bursts and noise: int8 I,Q, or at 80 MS/s the
+        4+4 bytes of the same ADC values (8+8 counts divided by 2^(lsb-2), the window of the 4 bits)."""
         t = (np.arange(self.n0, self.n0 + n) % self.rate) / self.rate
         ph = 2 * np.pi * self.a.tone * t
         iq = np.empty(2 * n)
         iq[0::2], iq[1::2] = 64 * np.cos(ph), 64 * np.sin(ph)
         self.add_bursts(iq, n)
-        iq += self.rng.normal(0, 1.5, 2 * n)
-        return np.clip(np.round(iq), -128, 127).astype(np.int8).tobytes()
+        if not self.is_wide4():
+            iq += self.rng.normal(0, 1.5, 2 * n)
+            return np.clip(np.round(iq), -128, 127).astype(np.int8).tobytes()
+        iq = iq / 2 ** ((self.a.lsb or max(LSB_RANGE)) - 2) + self.rng.normal(0, 0.5, 2 * n)
+        nibbles = np.clip(np.round(iq), -8, 7).astype(np.int8)
+        return ((nibbles[0::2] & 15) << 4 | (nibbles[1::2] & 15)).astype(np.uint8).tobytes()
 
     def message(self):
-        spp, npk = self.a.pkt_bytes // 2, self.a.pkts_per_msg
+        width = self.bytes_per_sample()
+        spp, npk = self.a.pkt_bytes // width, self.a.pkts_per_msg
         pay = self.block(spp * npk)
         out = []
         for k in range(npk):
             sec, ps = self.ts(k * spp)
-            out.append(vrt_build.data_packet(self.dcount, sec, ps, pay[k * spp * 2:(k + 1) * spp * 2],
+            out.append(vrt_build.data_packet(self.dcount, sec, ps, pay[k * spp * width:(k + 1) * spp * width],
                                              self.loss_pending))
             self.loss_pending = False
             self.dcount = (self.dcount + 1) & 15
@@ -160,7 +179,7 @@ class Session:
 
     def skip_message(self):
         """A message the board shed: its samples, time and packet counter pass, the next packet says so."""
-        self.n0 += self.a.pkt_bytes // 2 * self.a.pkts_per_msg
+        self.n0 += self.a.pkt_bytes // self.bytes_per_sample() * self.a.pkts_per_msg
         self.dcount = (self.dcount + self.a.pkts_per_msg) & 15
         self.loss_pending = True
 
@@ -206,7 +225,10 @@ class Session:
             return await self.err("unknown op")
         self.epoch = (self.epoch + 1) & 0xFF
         async with self.send_lock:
-            await self.ws.send(json.dumps({"op": "ack", "epoch": self.epoch}))
+            # the firmware knows the window before the start only with the automatic gain (a fixed gain picks it from a
+            # burst at the start)
+            lsb = lsb_field(self.a) if self.is_wide4() and self.gain < 0 else {}
+            await self.ws.send(json.dumps({"op": "ack", "epoch": self.epoch, **lsb}))
             await self.ws.send(self.context(True))
         self.paused_until = time.monotonic() + self.a.restart_ms / 1e3
 
@@ -219,7 +241,7 @@ class Session:
                 await self.control(m)
 
     async def writer(self):
-        spp_msg = self.a.pkt_bytes // 2 * self.a.pkts_per_msg
+        spp_msg = self.a.pkt_bytes // self.bytes_per_sample() * self.a.pkts_per_msg
         last_ctx = 0.0
         was_paused = False
         while True:
@@ -313,6 +335,8 @@ def parser():
     p.add_argument("--port", type=int, default=8080)
     p.add_argument("--www", default=str(DEFAULT_WWW))
     p.add_argument("--rate", type=int, default=1250000, choices=RATES)
+    p.add_argument("--lsb", type=int, default=max(LSB_RANGE), choices=[0, *LSB_RANGE],
+                   help="80 MS/s: the window of the 4 bits, in /info and the ack (0: not reported)")
     p.add_argument("--tone", type=float, default=125000.0)
     p.add_argument("--burst", type=float, default=-200000.0, help="centre of the FSK bursts, Hz from the tuned frequency")
     p.add_argument("--pkt-bytes", type=int, default=PKT_BYTES, help="payload bytes of a data packet (multiple of 4)")

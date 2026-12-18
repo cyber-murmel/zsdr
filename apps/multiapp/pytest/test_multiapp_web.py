@@ -10,7 +10,7 @@ The board runs the web image (SB_CONFIG_MULTIAPP_WEB=y), is on the LAN, and its 
 
     ZSDR_HIL_HOST=192.168.178.151 ZSDR_HIL_CONSOLE=/dev/ttyUSB0 python3 -m pytest apps/multiapp/pytest/test_multiapp_web.py
 
-The limits: no loss at 20 MS/s and below, at most 0.5 % at 40 MS/s (doc/apps/multiapp/web-build.md). A run that
+The limits: no loss at 20 MS/s and below, at most 0.5 % at 40 and 80 MS/s (vrt_49_2's 4+4 bit mode) (doc/apps/multiapp/web-build.md). A run that
 misses its limit fails; the numbers of every run go to the report (-rP)."""
 import os
 import sys
@@ -312,8 +312,38 @@ def test_zsdr_web_stream_is_lossless(idle_board, clients, rate_sps):
     assert hil.web_stream_verdict(rate_sps, summary) == "", (hil.web_stream_verdict(rate_sps, summary), client.output())
 
 
+WEB_RX80_RATE_SPS = 80_000_000
+WEB_RX80_STARTS = 5
+WEB_RX80_STREAM_S = 10
+
+
+def test_zsdr_web_80_mss_starts_again_after_each_stop_and_switch(idle_board, console, clients):
+    """The 80 MS/s 4+4 bit start of zsdr-web (the edge search and the verify, whose bursts own the kept region of TCM
+    group 3, run from the extension's PSRAM stacks) is made again and again, between switches to vrt_49_2 and back:
+    each run within the 40 MS/s loss limit of the web stream, and no heap lost."""
+    assert idle_board.switch(hil.APP_WEB) is not None
+    before = console.snapshot()
+    mark = console.mark()
+    for start in range(WEB_RX80_STARTS):
+        client = clients(hil.web_client_argv(HOST, WEB_RX80_RATE_SPS, WEB_RX80_STREAM_S))
+        client.process.wait(timeout=WEB_RX80_STREAM_S + 60)
+        summary = hil.parse_probe_summary(client.output())
+        assert summary is not None, (start, client.output())
+        print(f"zsdr_web 80 MS/s start {start}: {summary}")
+        assert hil.web_stream_verdict(WEB_RX80_RATE_SPS, summary, min_delivery=hil.WEB_RX80_MIN_DELIVERY) == "", (
+            start, client.output())
+        if start % 2 == 0:
+            assert idle_board.switch(hil.APP_VRT) is not None
+            assert idle_board.switch(hil.APP_WEB) is not None
+    after = console.snapshot()
+    shell_text = console.text_since(mark)
+    assert not hil.saw_boot(shell_text), "the board rebooted during the starts"
+    assert hil.heap_losses(before, after) == {}, f"heap: {before.heap_free} -> {after.heap_free}"
+    assert hil.error_log_lines(shell_text) == []
+
+
 @pytest.mark.parametrize("page_loads", [False, True], ids=["alone", "with_page_loads"])
-@pytest.mark.parametrize("rate_sps", [8_000_000, 20_000_000, 40_000_000])
+@pytest.mark.parametrize("rate_sps", [8_000_000, 20_000_000, 40_000_000, 80_000_000])
 def test_vrt_stream_stays_within_its_loss_limit(idle_board, console, clients, vrt_udp, rate_sps, page_loads):
     """Also while a browser fetches the page again and again (the web server's thread shares the CPU with the stream)."""
     assert idle_board.switch(hil.APP_VRT) is not None
@@ -337,6 +367,34 @@ def test_vrt_stream_stays_within_its_loss_limit(idle_board, console, clients, vr
     assert summary is not None, client.output()
     print(f"vrt_49_2 {rate_sps / 1e6:.0f} MS/s {STREAM_S} s: {summary} lost {hil.lost_fraction(summary) * 100:.5f} %")
     assert hil.vrt_loss_verdict(rate_sps, summary) == "", client.output()
+
+
+VRT_RX80_RATE_SPS = 80_000_000
+VRT_RX80_STARTS = 5
+VRT_RX80_STREAM_S = 10
+
+
+def test_vrt_80_mss_starts_again_after_each_stop_and_switch(idle_board, console, clients, vrt_udp):
+    """The 80 MS/s start (the edge search and the verify, whose bursts own the kept region of TCM group 3) is made
+    again and again, between switches to zsdr-web and back: each run within the 40 MS/s loss limit, and no heap lost."""
+    assert idle_board.switch(hil.APP_VRT) is not None
+    before = console.snapshot()
+    mark = console.mark()
+    for start in range(VRT_RX80_STARTS):
+        client = clients(hil.vrt_client_argv(vrt_udp, HOST, VRT_RX80_RATE_SPS, VRT_RX80_STREAM_S))
+        client.process.wait(timeout=VRT_RX80_STREAM_S + 60)
+        summary = hil.parse_vrt_udp_summary(client.output())
+        assert summary is not None, (start, client.output())
+        print(f"vrt_49_2 80 MS/s start {start}: {summary} lost {hil.lost_fraction(summary) * 100:.5f} %")
+        assert hil.vrt_loss_verdict(VRT_RX80_RATE_SPS, summary) == "", (start, client.output())
+        if start % 2 == 0:
+            assert idle_board.switch(hil.APP_WEB) is not None
+            assert idle_board.switch(hil.APP_VRT) is not None
+    after = console.snapshot()
+    shell_text = console.text_since(mark)
+    assert not hil.saw_boot(shell_text), "the board rebooted during the starts"
+    assert hil.heap_losses(before, after) == {}, f"heap: {before.heap_free} -> {after.heap_free}"
+    assert hil.error_log_lines(shell_text) == []
 
 
 # ---- 6. The page and the disk ----

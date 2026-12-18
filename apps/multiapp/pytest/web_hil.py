@@ -150,6 +150,10 @@ def vrt_loss_verdict(rate_sps, summary):
     return ""
 
 
+# zsdr-web at 80 MS/s: the web stream is lossless, and its delivery limit is that of the 0.5 % loss of vrt_49_2's start.
+WEB_RX80_MIN_DELIVERY = 0.995
+
+
 def web_stream_verdict(rate_sps, summary, min_delivery=0.98):
     """The empty string when the zsdr-web run lost nothing and delivered its rate, else what is wrong."""
     problems = []

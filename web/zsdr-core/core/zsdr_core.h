@@ -34,6 +34,13 @@ ZSDR_API void zsdr_expect_epoch(uint32_t epoch);
 /* A new WebSocket connection. */
 ZSDR_API void zsdr_reset_stream(void);
 
+/* The window of the 4+4 items (bits [lsb+3:lsb] of the receiver's 10, 2 to 6) from the ack of a start; with it the
+ * levels of 4+4 data are on the scale of 8+8 data. 0 or another value: not told (dB of the 4 bit full scale). */
+ZSDR_API void zsdr_set_lsb(int32_t lsb);
+
+/* Counts of one item that read 0 dB (see spectrum_full_scale_counts). */
+ZSDR_API float zsdr_full_scale_counts(uint32_t item_bits, int32_t lsb);
+
 ZSDR_API uint32_t zsdr_frames_per_row(void);
 
 /* A row as fft_size dB values, bin 0 at -rate/2, relative to a full scale complex tone. NULL past the end. */

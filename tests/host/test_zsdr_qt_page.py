@@ -799,6 +799,7 @@ PARSE_VECTORS = [
     ("#rate=", {}),
     ("#rate=7", {}),   # a number, but the mock board does not offer it
     ("#rate=2500000", {"rate": "2500000"}),   # offered, not the default
+    ("#rate=80000000", {"rate": "80000000"}),   # the 4+4 bit rate: offered by the mock, fits the integer of the hash
     # The pair dbmin, dbmax is checked after the single values (after the single values): a minimum that is not below
     # the maximum resets both, also when only one of them is in the hash and the other one is a default.
     ("#dbmin=-50&dbmax=-50", {}),
@@ -1440,14 +1441,16 @@ INIT_MESSAGES = """(() => {
 })()"""
 
 
-def test_the_dsp_worker_starts_with_the_rate_of_the_hash(mock_url, browser):
+@pytest.mark.parametrize("rate", [2500000, 80000000])
+def test_the_dsp_worker_starts_with_the_rate_of_the_hash(mock_url, browser, rate):
     page = browser.new_page(viewport=VIEWPORT)
     try:
         page.add_init_script(INIT_MESSAGES)
-        page.goto(mock_url + "#rate=2500000")
+        page.goto(mock_url + f"#rate={rate}")
         page.wait_for_function("window.zsdr && window.zsdr.ready", timeout=LOAD_TIMEOUT_MS)
         rates = page.evaluate("window.init_messages.map((message) => message.rate_hz).filter((rate) => rate)")
-        assert rates == [2500000]   # the worker starts with the rate of the hash
+        assert rates == [rate]   # the worker starts with the rate of the hash
+        assert page.evaluate("window.zsdr.qt_rates").count(80000000) == 1   # 80 MS/s is in the rate list
     finally:
         page.close()
 

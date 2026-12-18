@@ -27,7 +27,17 @@ extern uint8_t __zsdr_bank_start[], __zsdr_bank_end[];
  * is memory like any, readable while the CPU is not parked (zsdr_s31.c group_take()).
  */
 #define BANK2_GUARD 1024U
-#define BANK2_START (__zsdr_bank_start + BANK2_GUARD)
+/*
+ * The first CONFIG_ZSDR_S31_BURST_KEEP bytes are not the heap's: the library's bursts (the 80 MS/s start's edge
+ * search and its verify, lib/zsdr zsdr_burst_region.h) still run there while the bank is lent, and the engine owns
+ * all of group 3 for each. Nothing of the host or the apps may be in the region.
+ */
+#if defined(CONFIG_ZSDR_S31_BURST_KEEP) && CONFIG_ZSDR_S31_BURST_KEEP > BANK2_GUARD
+#define BANK2_HEAD CONFIG_ZSDR_S31_BURST_KEEP
+#else
+#define BANK2_HEAD BANK2_GUARD
+#endif
+#define BANK2_START (__zsdr_bank_start + BANK2_HEAD)
 #define BANK2_SIZE  ((size_t)(0x2F07AFB0U - (uintptr_t)BANK2_START))
 #endif
 

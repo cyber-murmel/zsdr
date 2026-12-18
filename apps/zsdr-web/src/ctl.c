@@ -10,7 +10,11 @@
 #include "ctl.h"
 
 const uint32_t ctl_rates[] = {640000, 800000, 1000000, 1250000, 1600000, 2000000, 2500000, 3200000, 4000000, 5000000,
-	 8000000, 10000000, 16000000, 20000000, 40000000};
+	 8000000, 10000000, 16000000, 20000000, 40000000,
+#ifdef CONFIG_ZSDR_DIAG16_WIDE4
+	 CTL_RATE_4BIT_HZ,
+#endif
+};
 const size_t ctl_rates_count = sizeof(ctl_rates) / sizeof(ctl_rates[0]);
 
 struct scan {
@@ -260,9 +264,22 @@ int ctl_parse(const char *text, size_t len, int gain_max, struct ctl_req *out, c
 	return build_request(&fields, gain_max, out, err);
 }
 
-int ctl_ack(char *buf, size_t size, uint8_t epoch)
+/* the window of the 4 bit items as the page reads it (info and ack): nothing when the board does not know it */
+static void format_lsb(char *buf, size_t size, int lsb)
 {
-	int written_chars = snprintf(buf, size, "{\"op\":\"ack\",\"epoch\":%u}", (unsigned int)epoch);
+	buf[0] = '\0';
+	if (lsb > 0) {
+		(void)snprintf(buf, size, ",\"lsb\":%d", lsb);
+	}
+}
+
+int ctl_ack(char *buf, size_t size, uint8_t epoch, int lsb)
+{
+	char lsb_field[24];
+	int written_chars;
+
+	format_lsb(lsb_field, sizeof(lsb_field), lsb);
+	written_chars = snprintf(buf, size, "{\"op\":\"ack\",\"epoch\":%u%s}", (unsigned int)epoch, lsb_field);
 
 	return (written_chars < 0 || (size_t)written_chars >= size) ? -ENOSPC : written_chars;
 }
@@ -294,8 +311,9 @@ int ctl_err(char *buf, size_t size, const char *msg)
 	return (int)length_chars;
 }
 
-int ctl_info(char *buf, size_t size, const char *board, const char *firmware, int gain_max)
+int ctl_info(char *buf, size_t size, const char *board, const char *firmware, int gain_max, int lsb)
 {
+	char lsb_field[24];
 	size_t length_chars = 0;
 	int written_chars;
 
@@ -314,7 +332,7 @@ int ctl_info(char *buf, size_t size, const char *board, const char *firmware, in
 		length_chars += (size_t)written_chars;
 	}
 	written_chars = snprintf(buf + length_chars, size - length_chars,
-				 "],\"formats\":[\"8+8\"],\"freq_min_hz\":%llu,\"freq_max_hz\":%llu,\"gains\":[",
+				 "],\"formats\":[" CTL_FORMATS "],\"freq_min_hz\":%llu,\"freq_max_hz\":%llu,\"gains\":[",
 				 (unsigned long long)CTL_FREQ_MIN_HZ, (unsigned long long)CTL_FREQ_MAX_HZ);
 	if (written_chars < 0 || (size_t)written_chars >= size - length_chars) {
 		return -ENOSPC;
@@ -328,8 +346,9 @@ int ctl_info(char *buf, size_t size, const char *board, const char *firmware, in
 		}
 		length_chars += (size_t)written_chars;
 	}
-	written_chars = snprintf(buf + length_chars, size - length_chars, "%s\"auto\"]}",
-				 gain_max >= 0 ? "," : "");
+	format_lsb(lsb_field, sizeof(lsb_field), lsb);
+	written_chars = snprintf(buf + length_chars, size - length_chars, "%s\"auto\"]%s}",
+				 gain_max >= 0 ? "," : "", lsb_field);
 	if (written_chars < 0 || (size_t)written_chars >= size - length_chars) {
 		return -ENOSPC;
 	}

@@ -10,3 +10,7 @@ tests:
   unit.zsdr.zsdr_web_pack:
     integration_platforms:
       - native_sim
+  unit.zsdr.zsdr_web_pack.wide4:
+    extra_args: ZSDR_WEB_TEST_WIDE4=y
+    integration_platforms:
+      - native_sim

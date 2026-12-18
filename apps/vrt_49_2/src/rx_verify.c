@@ -6,8 +6,9 @@
  * The library's start takes the GPIO synchronizer's clean edge by its windows, and where there is a capture bank checks the run
  * itself against a burst once more (zsdr_diag16_mode.verified). This image has none: the engine's only free group is group 1,
  * the receive mode's data, so the check is zsdr_diag16_ring_verify(), which needs a thread whose stack is not there. The radio
- * thread's is (its stack is in group 1, with the cells), so a thread of this file does it: stack and scratch (36 KB, the stream's
- * nodes beside the burst) in PSRAM, on CPU 0 (CPU 1 never touches PSRAM). The radio thread's sink asks at the first node of a run
+ * thread's is (its stack is in group 1, with the cells; in the web host's BANK2 heap, group 3, with the kept burst region
+ * ahead of it), so a thread of this file does it: stack and scratch (36 KB, the stream's
+ * nodes beside the burst) in PSRAM, on CPU 0 (CPU 1 keeps off PSRAM in the half duplex layout; in the web build the radio thread's stack is a PSRAM object on CPU 1 as well). The radio thread's sink asks at the first node of a run
  * and drops every node until the answer comes (nothing of the run reaches the cells or the host before it), then takes the run
  * (verified, or no verdict: the timing spoilt every try) or ends it (wrong): the thread of the radio calls that a refused start,
  * tries the other edge first (zsdr_diag16_edge_first()) and, after APP_VRT_RX80_TRIES, gives up as for any refusal.
@@ -35,6 +36,9 @@
 
 #include "vrt_app.h"
 
+/* Listed by the web host's extension whatever its configuration (apps/multiapp/CMakeLists.txt), as vrt_app.h's stubs stand in. */
+#if defined(CONFIG_APP_VRT_RX80_VERIFY)
+
 LOG_MODULE_DECLARE(vrt, LOG_LEVEL_INF);
 
 /* the helper's stack: interrupt frames land on it too (a test thread of 1 KiB lost the ring in half the boots) */
@@ -56,7 +60,7 @@ LOG_MODULE_DECLARE(vrt, LOG_LEVEL_INF);
 
 ZSDR_STACK_DEFINE(vfy_stack, VFY_STACK);
 static struct k_thread vfy_thread ZSDR_DATA_F(STATE, vfy_thread, NOINIT);
-static uint8_t vfy_scratch[ZSDR_DIAG16_VERIFY_SCRATCH] __aligned(4) ZSDR_DATA_F(BULK, vfy_scratch, NOINIT);
+ZSDR_BUF_DEFINE(BULK, uint8_t, vfy_scratch, [ZSDR_DIAG16_VERIFY_SCRATCH], 4, NOINIT);
 static K_SEM_DEFINE(vfy_req, 0, 1);
 
 /*
@@ -299,3 +303,5 @@ void vfy_get(struct radio_vfy *verify)
 	*verify = res;
 	k_spin_unlock(&vlock, key);
 }
+
+#endif /* CONFIG_APP_VRT_RX80_VERIFY */

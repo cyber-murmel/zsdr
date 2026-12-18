@@ -13,6 +13,7 @@ target_sources(app PRIVATE
   src/main.c
   src/app.c
   src/radio.c
+  src/verify.c
   src/stream.c
   src/slot.c
   src/usb_disk.c

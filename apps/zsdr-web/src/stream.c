@@ -416,7 +416,7 @@ static void control(const char *text, size_t len)
 		gen = radio_set_on(false);
 		break;
 	}
-	reply(ctl_ack(out, sizeof(out), (uint8_t)gen), out);
+	reply(ctl_ack(out, sizeof(out), (uint8_t)gen, radio_ack_lsb()), out);
 	k_mutex_unlock(&stream_tx_lock);
 	/* the context follows the ack */
 	atomic_set(&stream_ctx_req, 1);

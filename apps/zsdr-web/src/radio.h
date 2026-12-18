@@ -33,6 +33,15 @@ int radio_gain_max(void);
 
 void radio_get(struct radio_state *state);
 
+/**
+ * The window of the 80 MS/s 4+4 bit items, bits [L+3:L] of the receiver's 10, that a start will use with the gain automatic or
+ * fixed: L, or 0 when the library chooses it from a burst at the start (a fixed gain) or the build has no 80 MS/s.
+ */
+int radio_lsb_window(bool agc_gain);
+
+/** radio_lsb_window() for the settings now wanted, 0 when their rate is not the 80 MS/s one: the ack's "lsb". */
+int radio_ack_lsb(void);
+
 /** The current generation (changes at once with a setting). */
 uint32_t radio_gen(void);
 

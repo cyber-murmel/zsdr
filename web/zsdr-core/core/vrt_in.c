@@ -19,7 +19,13 @@
 #define CONTEXT_WORDS_MAX 64
 #define NO_EPOCH (-1)
 #define COUNTER_MASK 15
-#define BYTES_PER_SAMPLE 2
+/* The payload format word's item size field is the bits of an item less one. */
+#define ITEM_SIZE_8BIT 7
+#define ITEM_SIZE_4BIT 3
+#define ITEM_BITS_DEFAULT 8
+#define ITEM_BITS_UNSUPPORTED 0
+#define BITS_PER_BYTE 8
+#define ITEMS_PER_SAMPLE 2
 #define PS_PER_S 1e12
 
 struct stream_state {
@@ -30,9 +36,13 @@ struct stream_state {
 	 * flags as loss and as a counter jump. That is not loss of the new stream. */
 	int resync_pending;
 	double sample_rate_hz;
+	/* Bits of an I or Q item from the last context's payload format: 8, 4, or ITEM_BITS_UNSUPPORTED. 8 before any
+	 * context: the board's format at every rate but 80 MS/s. */
+	uint32_t item_bits;
 };
 
-static struct stream_state stream = {.last_count = -1, .expected_epoch = NO_EPOCH, .current_epoch = NO_EPOCH};
+static struct stream_state stream = {.last_count = -1, .expected_epoch = NO_EPOCH, .current_epoch = NO_EPOCH,
+				     .item_bits = ITEM_BITS_DEFAULT};
 
 static uint32_t read_big_endian_word(const uint8_t *bytes)
 {
@@ -70,6 +80,11 @@ static int read_trailer_loss(const uint8_t *packet, uint32_t packet_words)
 		return 0;
 	}
 	return trailer.has.sample_loss && trailer.sample_loss;
+}
+
+static uint32_t bytes_per_sample(void)
+{
+	return stream.item_bits * ITEMS_PER_SAMPLE / BITS_PER_BYTE;
 }
 
 static void route_samples(const uint8_t *payload, uint32_t sample_count, enum vrt_in_mode mode)
@@ -137,7 +152,11 @@ static int handle_data_packet(const uint8_t *packet, uint32_t packet_words, enum
 		return VRT_ERR_MISMATCH_PACKET_SIZE;
 	}
 	account_packet(&header, &fields, packet, packet_words);
-	route_samples(packet + 4 * (header_words + field_words), (uint32_t)body_words * 4 / BYTES_PER_SAMPLE, mode);
+	if (stream.item_bits == ITEM_BITS_UNSUPPORTED) {
+		stats_add(ZSDR_STAT_FORMAT_ERRORS, 1);
+		return 0;
+	}
+	route_samples(packet + 4 * (header_words + field_words), (uint32_t)body_words * 4 / bytes_per_sample(), mode);
 	return 0;
 }
 
@@ -161,6 +180,33 @@ static void apply_epoch(const struct vrt_if_context *context)
 	}
 }
 
+static uint32_t read_item_bits(const struct vrt_data_packet_payload_format *format)
+{
+	int is_readable = format->real_or_complex == VRT_ROC_COMPLEX_CARTESIAN &&
+			  format->data_item_format == VRT_DIF_SIGNED_FIXED_POINT &&
+			  format->item_packing_field_size == format->data_item_size;
+
+	if (is_readable && format->data_item_size == ITEM_SIZE_8BIT) {
+		return 8;
+	}
+	if (is_readable && format->data_item_size == ITEM_SIZE_4BIT) {
+		return 4;
+	}
+	return ITEM_BITS_UNSUPPORTED;
+}
+
+/* A change of format ends the row in progress inside the spectrum (its levels change scale). */
+static void set_item_bits(uint32_t item_bits)
+{
+	if (item_bits == ITEM_BITS_UNSUPPORTED) {
+		stats_add(ZSDR_STAT_FORMAT_ERRORS, 1);
+	} else {
+		spectrum_set_item_bits(item_bits);
+	}
+	stream.item_bits = item_bits;
+	stats_set(ZSDR_STAT_ITEM_BITS, item_bits);
+}
+
 static void apply_context(const struct vrt_if_context *context)
 {
 	stats_add(ZSDR_STAT_CONTEXTS, 1);
@@ -174,6 +220,9 @@ static void apply_context(const struct vrt_if_context *context)
 	}
 	if (context->has.gain) {
 		stats_set(ZSDR_STAT_GAIN_DB, context->gain.stage1);
+	}
+	if (context->has.data_packet_payload_format) {
+		set_item_bits(read_item_bits(&context->data_packet_payload_format));
 	}
 	if (context->has.state_and_event_indicators) {
 		apply_epoch(context);
@@ -263,5 +312,6 @@ void vrt_in_restart_stream(void)
 void vrt_in_reset_stream(void)
 {
 	vrt_in_restart_stream();
+	set_item_bits(ITEM_BITS_DEFAULT);
 	stream.expected_epoch = NO_EPOCH;
 }

@@ -237,18 +237,27 @@ The reboots to and from ``micropython`` run in the HIL suite ``pytest/test_multi
 Limitations
 ***********
 
-- The S31 multiapp has no 80 MS/s mode (``cfg.wide4``, ``CONFIG_ZSDR_DIAG16_WIDE4``).
-- Its apps that use diag16 receive 8+8 bit: ``rfprobe`` up to 40 MS/s
+- The plain S31 multiapp has no 80 MS/s mode (``cfg.wide4``, ``CONFIG_ZSDR_DIAG16_WIDE4``). The web build
+  has it for ``vrt_49_2`` (``apps/multiapp/vrt_web.conf``) and for ``zsdr_web`` (``apps/multiapp/web.conf``), 4+4 bit
+  items.
+- The plain build's apps that use diag16 receive 8+8 bit: ``rfprobe`` up to 40 MS/s
   (`M <../../doc/dev/rate-measurements.md>`__), ``osmosdr`` up to 20 MS/s.
-- The 80 MS/s receive is ``apps/vrt_49_2``'s, in the half duplex layout.
+- The 80 MS/s receive is ``apps/vrt_49_2``'s, in the half duplex layout and in the web build, and ``apps/zsdr-web``'s in
+  the web build only (the standalone zsdr-web image stays at 40 MS/s, 8+8 bit).
 
 Internals
 *********
 
-- Why the S31 has no such mode: its start-up test takes snapshots of the dump engine into the
+- Why the plain S31 build has no such mode: its start-up test takes snapshots of the dump engine into the
   bank. In this image the bank is TCM group 2, which is also the diag16 ring and the DAC
   reader's (``ZSDR_S31_GROUP2`` without the half duplex layout).
 - So Kconfig keeps the option off. Forced on, it warns, and the image is the same.
+- The web build has no ``ZSDR_S31_GROUP2``: the snapshots go to TCM group 3, which it lends the extensions as the
+  BANK2 heap. It keeps the first ``CONFIG_ZSDR_S31_BURST_KEEP`` bytes (13312, ``web.conf``) out of the heap for them: the
+  library still refuses capture, replay, the ring and transmit in the lent bank, and allows bursts that end inside the
+  region. The start's longest burst, the edge window, is 3072 words (12288 B). A burst owns all of group 3, with
+  interrupts off and the other core parked, so the calling thread's stack must be outside it (vrt's radio stack is in PSRAM)
+  and the MAC must stand still (``cfg.hold``, vrt's ``rxs_hold()``).
 - The S31 partition table is ``lib/app_common/dts/partitions_s31.dtsi``. Settings live on ZMS.
 - The extensions are RISC-V relocatable objects. Their code runs where llext writes it, in PSRAM.
   ``osmosdr`` keeps its USB batches in internal RAM

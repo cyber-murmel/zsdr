@@ -7,6 +7,7 @@
 #include <errno.h>
 #include <string.h>
 
+#include <zephyr/sys/byteorder.h>
 #include <zephyr/ztest.h>
 
 #include <vrt/vrt_init.h>
@@ -16,6 +17,8 @@
 #include <vrt/vrt_write.h>
 
 #include "ctl.h"
+#include "vrt_cmd.h"
+#include "vrt_pkt.h"
 #include "pack.h"
 #include "slot.h"
 #include "tcpframe.h"
@@ -487,25 +490,178 @@ ZTEST(zsdr_web_pack, test_ctl_parse)
 	zassert_true(strlen(err) > 0U);
 }
 
+/* the /info of a build with the 80 MS/s 4+4 bit start (CONFIG_ZSDR_DIAG16_WIDE4) lists the rate and the format */
+#ifdef CONFIG_ZSDR_DIAG16_WIDE4
+#define GOLDEN_RATE_80 ",80000000"
+#define GOLDEN_FORMATS "\"8+8\",\"4+4\""
+#else
+#define GOLDEN_RATE_80 ""
+#define GOLDEN_FORMATS "\"8+8\""
+#endif
+
 ZTEST(zsdr_web_pack, test_ctl_replies)
 {
 	char buf[512];
 
-	zassert_true(ctl_ack(buf, sizeof(buf), 17) > 0);
+	zassert_true(ctl_ack(buf, sizeof(buf), 17, 0) > 0);
 	zassert_str_equal(buf, "{\"op\":\"ack\",\"epoch\":17}");
-	zassert_equal(ctl_ack(buf, 8, 1), -ENOSPC);
+	zassert_equal(ctl_ack(buf, 8, 1, 0), -ENOSPC);
 
 	zassert_true(ctl_err(buf, sizeof(buf), "bad \"x\"") > 0);
 	zassert_str_equal(buf, "{\"op\":\"err\",\"msg\":\"bad \\\"x\\\"\"}");
 	zassert_equal(ctl_err(buf, 12, "text"), -ENOSPC);
 
-	zassert_true(ctl_info(buf, sizeof(buf), "coreboard", "0.1", 2) > 0);
+	zassert_true(ctl_info(buf, sizeof(buf), "coreboard", "0.1", 2, 0) > 0);
 	zassert_str_equal(buf,
 			  "{\"board\":\"coreboard\",\"fw\":\"0.1\",\"proto\":\"1.0\","
-			  "\"rates\":[640000,800000,1000000,1250000,1600000,2000000,2500000,3200000,4000000,5000000,8000000,10000000,16000000,20000000,40000000],"
-			  "\"formats\":[\"8+8\"],\"freq_min_hz\":2200000000,\"freq_max_hz\":2900000000,"
+			  "\"rates\":[640000,800000,1000000,1250000,1600000,2000000,2500000,3200000,4000000,5000000,8000000,10000000,16000000,20000000,40000000"
+			  GOLDEN_RATE_80 "],"
+			  "\"formats\":[" GOLDEN_FORMATS "],\"freq_min_hz\":2200000000,\"freq_max_hz\":2900000000,"
 			  "\"gains\":[0,1,2,\"auto\"]}");
-	zassert_equal(ctl_info(buf, 40, "coreboard", "0.1", 2), -ENOSPC);
+	zassert_equal(ctl_info(buf, 40, "coreboard", "0.1", 2, 0), -ENOSPC);
+}
+
+/* the window of the 4 bit items (the ADC's bits lsb+3..lsb) is in the ack and in /info when it is known, after the
+ * epoch and after the gains */
+ZTEST(zsdr_web_pack, test_ctl_replies_lsb)
+{
+	char buf[512];
+	const char *gains = "\"gains\":[0,1,2,\"auto\"],\"lsb\":5}";
+	size_t info_bytes;
+
+	zassert_true(ctl_ack(buf, sizeof(buf), 3, 4) > 0);
+	zassert_str_equal(buf, "{\"op\":\"ack\",\"epoch\":3,\"lsb\":4}");
+	zassert_equal(ctl_ack(buf, 8, 3, 4), -ENOSPC);
+	zassert_true(ctl_ack(buf, sizeof(buf), 3, 0) > 0);
+	zassert_is_null(strstr(buf, "lsb"));
+
+	zassert_true(ctl_info(buf, sizeof(buf), "coreboard", "0.1", 2, 5) > 0);
+	info_bytes = strlen(buf);
+	zassert_true(info_bytes >= strlen(gains));
+	zassert_str_equal(buf + info_bytes - strlen(gains), gains);
+}
+
+/* the rate of the 4+4 bit items is accepted where the build offers it, only there */
+ZTEST(zsdr_web_pack, test_ctl_parse_rate_80)
+{
+	struct ctl_req r;
+	const char *err = "";
+	const int want = IS_ENABLED(CONFIG_ZSDR_DIAG16_WIDE4) ? 0 : -EINVAL;
+
+	zassert_equal(parse("{\"op\":\"rate\",\"sps\":80000000}", &r, &err), want);
+	if (want == 0) {
+		zassert_equal(r.sps, CTL_RATE_4BIT_HZ);
+	}
+	zassert_equal(parse("{\"op\":\"rate\",\"sps\":60000000}", &r, &err), -EINVAL);
+}
+
+/* one byte a sample: a packet of the 80 MS/s run advances the clock by its bytes, not by half of them, and its
+ * time stamps are those of libvrt's clock of that rate */
+ZTEST(zsdr_web_pack, test_clock_advances_a_byte_a_sample_at_80)
+{
+	struct ws_pack p;
+	struct vrt_clock c;
+	uint8_t want[WS_PKT_BYTES];
+	size_t len = 0;
+	uint64_t index = 1000000000ULL;
+
+	ws_pack_init(&p, STREAM_ID);
+	ws_pack_run(&p, VRT_RATE_4BIT_HZ, index, false);
+	vrt_clock_seek(&c, VRT_RATE_4BIT_HZ, index);
+	for (unsigned int k = 0; k < WS_MSG_PKTS; k++) {
+		int32_t n;
+
+		fill((uint8_t)k);
+		zassert_equal(ws_pack_add(&p, msg, &len, node, sizeof(node), index), 0);
+		n = libvrt_packet(want, sizeof(want), node, sizeof(node), (uint8_t)k, c.sec, vrt_clock_ps(&c), false,
+				  false);
+		zassert_equal(n, (int32_t)WS_PKT_BYTES);
+		zassert_mem_equal(msg + k * WS_PKT_BYTES, want, WS_PKT_BYTES, "packet %u", k);
+		vrt_clock_advance(&c, sizeof(node));
+		index += sizeof(node);
+	}
+	zassert_equal(len, WS_MSG_BYTES);
+}
+
+/* The PIE unit stands in: the native image has none, and its pass flags a 0x7f or 0x80 byte of any payload. Off, the
+ * packer takes its C path. */
+static bool pie_stands_in;
+
+bool ws_pack_copy_sum_pie(uint8_t *dst, const uint8_t *src, size_t length_bytes, uint64_t *sum, bool *clipped)
+{
+	if (!pie_stands_in) {
+		return false;
+	}
+	*sum = ws_pack_copy_sum(dst, src, length_bytes);
+	*clipped = true;
+	return true;
+}
+
+/* a byte of 0x7f or 0x80 is two small samples in 4+4 bit items: the clip flag stays clear, where at 8+8 bit it is set.
+ * Once with the C path, once with the PIE unit's flag set for every payload, which the packer must mask for 4+4 */
+ZTEST(zsdr_web_pack, test_clip_flag_clear_for_4bit_items)
+{
+	const uint8_t *trailer = msg + VRT_DATA_HDR_BYTES + WS_PKT_PAYLOAD;
+	uint8_t clear[VRT_TRAILER_BYTES];
+	uint8_t clipped[VRT_TRAILER_BYTES];
+
+	vrt_put_trailer(clear, vrt_trailer_word(false, false, false));
+	vrt_put_trailer(clipped, vrt_trailer_word(false, true, false));
+	memset(node, 0x80, sizeof(node));
+
+	for (unsigned int pie = 0; pie < 2U; pie++) {
+		struct ws_pack p;
+		uint64_t sum;
+		size_t len = 0;
+
+		pie_stands_in = pie != 0U;
+		ws_pack_init(&p, STREAM_ID);
+		ws_pack_run(&p, VRT_RATE_4BIT_HZ, 0, false);
+		zassert_equal(ws_pack_add_sum(&p, msg, &len, node, sizeof(node), 0, &sum), 0);
+		zassert_mem_equal(trailer, clear, sizeof(clear), "4+4, pie %u", pie);
+
+		len = 0;
+		ws_pack_init(&p, STREAM_ID);
+		ws_pack_run(&p, RATE, 0, false);
+		zassert_equal(ws_pack_add_sum(&p, msg, &len, node, sizeof(node), 0, &sum), 0);
+		zassert_mem_equal(trailer, clipped, sizeof(clipped), "8+8, pie %u", pie);
+	}
+	pie_stands_in = false;
+}
+
+/* the refusals of the 80 MS/s start in a row (vrt_pkt.h, as vrt_49_2 and zsdr-web count them): a new generation, and a
+ * run that flows, start the count again; the give-up is the configuration's refusals at once, or the tries in a row */
+ZTEST(zsdr_web_pack, test_refusals_count_in_a_row_and_flowing_resets)
+{
+	struct vrt_refusals refusals;
+
+	vrt_refusals_init(&refusals);
+	zassert_equal(vrt_refusals_add(&refusals, 7), 1U);
+	zassert_equal(vrt_refusals_add(&refusals, 7), 2U);
+	zassert_equal(vrt_refusals_add(&refusals, 8), 1U, "another generation");
+	zassert_equal(vrt_refusals_add(&refusals, 8), 2U);
+	vrt_refusals_flowed(&refusals);
+	zassert_equal(vrt_refusals_add(&refusals, 8), 1U, "a run that flowed");
+
+	zassert_true(vrt_rx80_giveup(-EINVAL, 1U, 12U));
+	zassert_true(vrt_rx80_giveup(-ENOTSUP, 1U, 12U));
+	zassert_false(vrt_rx80_giveup(-EIO, 11U, 12U));
+	zassert_true(vrt_rx80_giveup(-EIO, 12U, 12U));
+}
+
+/* the context packet of the 80 MS/s run carries the payload format word 0xa00000c3 (4 bit items) */
+ZTEST(zsdr_web_pack, test_context_has_the_4bit_payload_format)
+{
+	uint32_t words[32];
+	int count = vrt_cmd_context(words, ARRAY_SIZE(words), STREAM_ID, VRT_RATE_4BIT_HZ, 2440000000ULL, 0, 1, 0, 0,
+				    true, 0);
+	bool found = false;
+
+	zassert_true(count > 0);
+	for (int w = 0; w < count; w++) {
+		found = found || sys_be32_to_cpu(words[w]) == 0xa00000c3U;
+	}
+	zassert_true(found);
 }
 
 static struct slot slot;

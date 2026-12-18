@@ -49,7 +49,7 @@ button[aria-disabled="true"] { opacity: .5; }
   <button id="start" type="button" aria-label="Start vrt_49_2" hidden>Start</button>
   <button id="exit" type="button" aria-label="Exit vrt_49_2">Exit</button>
 </p>
-<p>The app receives only. One host at a time subscribes, at up to 40 MS/s. Exit stops the app and goes back to the list of apps.</p>
+<p>The app receives only. One host at a time subscribes, at up to 40 MS/s of 8+8 bit samples, or at 80 MS/s of 4+4 bit samples (one byte a sample; <code>vrt_udp</code> widens them). Exit stops the app and goes back to the list of apps.</p>
 
 <h2>GNU Radio and gqrx</h2>
 <p>Open a terminal in the folder <code>zsdr</code> of your checkout (the one with <code>apps</code> in it). Use that
@@ -71,7 +71,7 @@ in some Nix releases). Save this as <code>my_flowgraph.py</code> in the folder <
 <p>It starts the C receiver <code>vrt_udp</code> and shows spectrum and waterfall. Build <code>vrt_udp</code> once. It
 needs the libvrt sources, which sit next to <code>zsdr</code> in the west workspace.</p>
 <div class="command" data-template="make -C apps/vrt_49_2/tools rx"></div>
-<p>Then run it. <code>-r</code> is the sample rate, 40e6 is the most. Close the window to stop it.</p>
+<p>Then run it. <code>-r</code> is the sample rate, 40e6 is the most with 8+8 bit samples; 80e6 asks for the 4+4 bit mode. Close the window to stop it.</p>
 <div class="command" data-template="nix-shell apps/vrt_49_2/gnuradio/shell.nix --run &#x27;python3 apps/vrt_49_2/gnuradio/vrt_pipe.py @ADDR@ -r 40e6 -f 2.44e9 -g auto --vrt-udp apps/vrt_49_2/tools/vrt_udp&#x27;"></div>
 <h3>The Soapy module, for gqrx and for the Osmocom Source</h3>
 <p>Both reach the board through SoapySDR. Build the Soapy module of this project once. It needs cmake, a C++

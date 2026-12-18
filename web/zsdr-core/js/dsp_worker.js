@@ -11,7 +11,7 @@ const LAG_DROP_MS = 150;
 const STATS_PERIOD_MS = 500;
 const STAT_NAMES = ["packets", "bytes", "samples", "gaps", "loss", "parse_errors", "frames_analysed",
   "frames_dropped", "rows", "rows_lost", "samples_gated", "epoch", "freq_hz", "rate_hz", "gain_db", "failed",
-  "contexts", "samples_discarded", "stream_time_s"];
+  "contexts", "samples_discarded", "stream_time_s", "item_bits", "format_errors"];
 
 let core = null;
 let settings = { fft_size: 1024, window: 1, rows_per_s: 30 };
@@ -128,6 +128,13 @@ function handle_binary(buffer, lengths) {
   busy_ms += performance.now() - started_ms;
 }
 
+// 4+4 data: the window of the 4 bits in the receiver's 10, in the /info or the ack of a start. Absent: the board did
+// not tell (with a fixed gain it picks the window itself at the start), the levels of 4+4 data are in dB of the 4 bit
+// full scale. An ack without it is never "unchanged": it must not leave the window of an earlier ack in force.
+function set_lsb_from(source) {
+  core.exports.zsdr_set_lsb(Number.isInteger(source.lsb) ? source.lsb : 0);
+}
+
 function handle_text(text) {
   let message;
   try {
@@ -138,6 +145,7 @@ function handle_text(text) {
   // The ack arrives before the context packet it announces, so the core is told in time.
   if (message.op === "ack") {
     core.exports.zsdr_expect_epoch(message.epoch);
+    set_lsb_from(message);
     restart_lag_measure();   // the board may have restarted its time base
   }
   postMessage({ type: "ctl", message });
@@ -198,6 +206,7 @@ async function handle_init(command) {
   rx_port = command.port;
   rx_port.onmessage = handle_rx_message;
   configure_core(command.settings, command.rate_hz);
+  set_lsb_from(command.info);
   loop_load.start();
   setInterval(() => post_stats(performance.now()), STATS_PERIOD_MS);
   postMessage({ type: "ready", settings });

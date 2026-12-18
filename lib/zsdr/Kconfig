@@ -393,9 +393,30 @@ config ZSDR_DIAG16
 	  the capture bank. Not with the LCD-CAM panel driver in the image: every
 	  run resets the whole AXI GDMA group.
 
+config ZSDR_S31_BURST_KEEP
+	int "Bytes at the start of TCM group 3 a lent capture bank keeps for bursts"
+	default 0
+	depends on SOC_SERIES_ESP32S31 && !ZSDR_S31_GROUP2
+	help
+	  A host that lends group 3 out as a heap (zsdr_bank2_reserve(): the multiapp web build) keeps
+	  this many bytes of it out of the heap, from __zsdr_bank_start. zsdr_s31_diag_burst() and the
+	  burst beside the ring (zsdr_diag16_ring_burst(), _verify()) still work there, as long as
+	  DUMP_FIRST_WORD, their words and the guard words fit; the engine's whole aperture is that region
+	  then. Capture, replay, the ring and transmit stay refused (zsdr_bank_usage() is -EBUSY).
+	  0: a lent bank refuses every burst. The host must start its heap above the region
+	  (apps/multiapp/src/bank2.h), and nothing may be in it but the burst, and no thread whose stack
+	  is in group 3 may run a burst (the library refuses it).
+
+config ZSDR_S31_WIDE4_START
+	bool
+	default y if ZSDR_S31_HDX || ZSDR_S31_BURST_KEEP > 0
+	help
+	  The layout lets zsdr_diag16's 80 MS/s start make its bursts: half duplex, or a lent
+	  bank with a kept region. For an extension's Kconfig to depend on.
+
 config ZSDR_DIAG16_WIDE4
 	bool "80 MS/s 4+4 bit mode of the gapless receive"
-	depends on ZSDR_DIAG16 && SOC_SERIES_ESP32S31 && (ZSDR_S31_HDX || !ZSDR_S31_GROUP2)
+	depends on ZSDR_DIAG16 && SOC_SERIES_ESP32S31 && (ZSDR_S31_WIDE4_START || !ZSDR_S31_GROUP2)
 	help
 	  zsdr_diag16_cfg.wide4: the bus at 80 MS/s as one byte per sample, I[lsb+3:lsb] in the
 	  high nibble and Q[lsb+3:lsb] in the low one, 80 MB/s, with no gap. Two of the 16 pads carry
@@ -406,8 +427,11 @@ config ZSDR_DIAG16_WIDE4
 	  goes to the capture bank and the stream to the ring's slab in position 0, which must hold
 	  14 KiB (ZSDR_DIAG16_SLAB_NODES at least 4). Every start tests the edge again, also after
 	  a transmit run, and where there is a capture bank checks the run itself once against a
-	  burst (stats.mode.verified; -EIO if it differs). Not with the DAC reader's group 2 shared
-	  with the ring (ZSDR_S31_GROUP2 without the half duplex layout: the multiapp host).
+	  burst (stats.mode.verified; -EIO if it differs). Where the host lends the capture bank out
+	  as a heap (the multiapp web build) the bursts go to the kept region (ZSDR_S31_BURST_KEEP) and
+	  the check of the run is left to zsdr_diag16_ring_verify(). Not with the DAC reader's group 2
+	  shared with the ring (ZSDR_S31_GROUP2 without the half duplex layout: the multiapp host
+	  without the web build).
 
 config ZSDR_DIAG16_RING_BURST
 	bool "zsdr_diag16_ring_burst(): a burst of the engine beside a running 80 MS/s ring"
