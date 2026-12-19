@@ -1,0 +1,1611 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<device schemaVersion="1.3" xmlns:xs="http://www.w3.org/2001/XMLSchema-instance" xs:noNamespaceSchemaLocation="CMSIS-SVD.xsd">
+  <name>ESP32S31_RADIO</name>
+  <version>0.1.0</version>
+  <description>Undocumented ESP32-S31 radio registers as zsdr knows them. Espressif has no SVD for the ESP32-S31 yet, so this file stands alone (the S3's and C6's are additions to Espressif's); registers the HAL headers (modules/hal/espressif/components/soc/esp32s31/) document are included only where the undocumented behavior needs them. doc/registers/svd2md.py renders doc/dev/registers-esp32s31.md.</description>
+  <addressUnitBits>8</addressUnitBits>
+  <width>32</width>
+  <size>32</size>
+  <access>read-write</access>
+  <peripherals>
+    <peripheral>
+      <name>DUMP</name>
+      <description>
+        Dump engine
+        The Wi-Fi MAC's debug dump engine of the ESP32-S31 moves raw baseband words between the radio
+        and the TCM's 128 KiB groups (see "HP system: dump groups and diag probe"). Its page,
+        0x20109000, is DR_REG_MODEM_DATADUMP_BASE in the HAL's `reg_base.h` (line 18), which documents no register of it. The control bits are the C5's (the C5's dump engine sits at
+        0x600a9000, the S31's modem block 0x20100000 mirrors the C5's 0x600a0000), the layout
+        follows the library's use and upstream esp-sdr's `targets/esp32s31`, which ``lib/zsdr/src/zsdr_s31.c`` ports. There is
+        no done flag for a burst: the write index counts in DUMP_MODE_REG. The engine runs in its
+        circular mode even for a burst, its finite mode writes at TCM offset 0, over the image.
+
+        **Reading while the stream runs.** JTAG reads of this block are safe, JTAG reads of the modem
+        registers while a stream runs hang the chip intermittently (see
+        [Wi-Fi MAC](#wi-fi-mac)). The dumps cited here are bench observations of one board, in two
+        states: "stopped" (after a 5 s stream, bench 2026-12-19) and "streaming" (the diag ring running).
+      </description>
+      <baseAddress>0x20109000</baseAddress>
+      <addressBlock>
+        <offset>0x4</offset>
+        <size>0x18</size>
+        <usage>registers</usage>
+      </addressBlock>
+      <registers>
+        <register>
+          <name>CTRL</name>
+          <description>
+            Run, trigger, count and circular mode of a capture or of the diag ring
+            One-shot setup (`dump_setup()`): own the group, `dump_regs()`, write the control word with
+            DONE set, then without it, give the group back. Bits 30:22 are kept across writes
+            (`DUMP_CTRL_KEEP`): they read 0x03c00000 here, and cleared the writer stalls. Observed
+            2026-12-19: 0x03c23fff stopped, 0x83c23fff streaming (RUN set, circular, count 16383, the diag
+            ring of `zsdr_s31_diag_start()`). An earlier JTAG read the same day found RUN = 0 and
+            DUMP_MODE_REG's index stuck at 0 while streaming: that was an artifact of the session's own JTAG
+            write of COUNT, which stopped the engine. A later stream read 0x03c00000 (RUN 0) mid-stream
+            over `devmem`, while d_run1 had 0x83c23fff: the state differs between streams, and the 136 TU
+            freezes occur in every stream.
+            Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:234-249 (bits), `lib/zsdr/src/zsdr_s31.c`:469-480 (setup), `lib/zsdr/src/zsdr_s31.c`:515-558 (diag ring)
+            Evidence: *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
+          </description>
+          <addressOffset>0x4</addressOffset>
+          <fields>
+            <field>
+              <name>RUN</name>
+              <description>
+                Enables the engine. The library clears it by `zsdr_s31_diag_stop()`.
+                Evidence: *working* `lib/zsdr/src/zsdr_s31.c:554-558`
+              </description>
+              <bitRange>[31:31]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>TRIGGER</name>
+              <description>
+                Starts a burst when written 1 after the setup, as on the C5: the library sets RUN, pulses
+                TRIGGER 1 then 0.
+                Evidence: *working* `lib/zsdr/src/zsdr_s31.c:706-708`
+              </description>
+              <bitRange>[19:19]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>DONE</name>
+              <description>
+                Written 1 with the control word to clear the engine's state before a capture. No done flag
+                for a burst here: the write index in DUMP_MODE_REG tells the progress.
+                Evidence: *working* `lib/zsdr/src/zsdr_s31.c:476-478`, `lib/zsdr/src/zsdr_priv.h:233-236`
+              </description>
+              <bitRange>[18:18]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CIRCULAR</name>
+              <description>
+                The engine wraps at COUNT words. A burst uses it too, and stops before the first wrap.
+                Evidence: *working* `lib/zsdr/src/zsdr_s31.c:69-74, 477-478`
+              </description>
+              <bitRange>[17:17]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>COUNT</name>
+              <description>
+                The aperture in words: 26624 for a burst (`DUMP_CAPACITY`), 16383 for the diag ring. A count
+                past 0x10000 on the DAC reader never finishes (DUMP_DAC_TRIG_REG), the capture's width is 17
+                bits as the mask says.
+                Evidence: *working* `lib/zsdr/src/zsdr_priv.h:237-242`, `lib/zsdr/src/zsdr_s31.c:69-76`
+              </description>
+              <bitRange>[16:0]</bitRange>
+              <access>read-write</access>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>MODE</name>
+          <description>
+            Write index, source and rate
+            The write index counts words in bits 16:0 (read in a loop to find where a burst has got to);
+            the library writes the source (raw I/Q = 3) and leaves the rate at 0. The rate field also
+            paces the DAC reader (DUMP_DAC_TRIG_REG): 0, 1, 3 and 4 are 4, 8, 16 and 24 CPU cycles a
+            word (80, 40, 20 and 13.3 MS/s at 320 MHz); the other values are not measured. Observed
+            2026-12-19: 0x00060000 stopped (index 0, source 3), 0x00071b29 streaming (index 0x11b29).
+            Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:245-249, `lib/zsdr/src/zsdr_s31.c`:430-432, `lib/zsdr/src/zsdr_s31.c`:721
+            Evidence: *measured* bench 2026-11-25, [Transmit registers](transmit-registers.md#rate-field)
+            Evidence: *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
+          </description>
+          <addressOffset>0x8</addressOffset>
+          <fields>
+            <field>
+              <name>RATE</name>
+              <description>
+                The rate: for the DAC reader 0 = 4 cycles a word, 1 = 8, 3 = 16, 4 = 24. For a capture upstream
+                puts it here too; the library leaves it 0.
+                Evidence: *measured* [Transmit registers](transmit-registers.md#rate-field)
+              </description>
+              <bitRange>[24:21]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>SOURCE</name>
+              <description>
+                Selects the words the engine packs; 3 is the raw I/Q source the library sets.
+                Evidence: *working* `lib/zsdr/src/zsdr_priv.h:247, 249`
+              </description>
+              <bitRange>[20:17]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>INDEX</name>
+              <description>
+                The write index, counting words. Read while a burst runs.
+                Evidence: *working* `lib/zsdr/src/zsdr_s31.c:721`
+              </description>
+              <bitRange>[16:0]</bitRange>
+              <access>read-only</access>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>DAC_TRIG</name>
+          <description>
+            DAC reader: run, loop, repeat and count
+            The DAC reader plays the owned group from its word 0 at the rate of DUMP_MODE_REG's RATE
+            field, writes nothing and wraps at the group's 32768 words. No vendor code, ROM or upstream
+            program writes it (upstream only clears bit 31 before a receive): all of it was measured on
+            the VIEWE board. Bit 17 does not latch (the C5's rate bit is absent). A count of 0x10001 never
+            sets DONE; LOOP with REPEAT n plays n passes, LOOP with 0 plays until RUN clears; a finite
+            pass does not hold its last word. DONE rises even with no group owned, so it does not prove
+            the reader played. Read 0 in both dumps of 2026-12-19.
+            Evidence: *measured* [Transmit registers](transmit-registers.md#esp32-s31-dac-reader)
+            Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:250-263, `lib/zsdr/src/zsdr_replay.c`
+          </description>
+          <addressOffset>0xc</addressOffset>
+          <fields>
+            <field>
+              <name>RUN</name>
+              <description>
+                Plays while set. `dump_regs()` clears it before a capture.
+              </description>
+              <bitRange>[31:31]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>REPEAT</name>
+              <description>
+                With LOOP, the number of passes back to back; 0 plays until RUN clears.
+              </description>
+              <bitRange>[27:20]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>LOOP</name>
+              <description>
+                Cleared while it plays, it ends the pass and sets DONE.
+              </description>
+              <bitRange>[19:19]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>DONE</name>
+              <description>
+                Rises after a finite pass. Not proof of audible output.
+              </description>
+              <bitRange>[18:18]</bitRange>
+              <access>read-only</access>
+            </field>
+            <field>
+              <name>COUNT</name>
+              <description>
+                Words per pass, up to 0x10000.
+              </description>
+              <bitRange>[16:0]</bitRange>
+              <access>read-write</access>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>CONFIG</name>
+          <description>
+            Lane selectors: the sources packed into a dump word
+            The library writes 24, 25, 26 and 27 into four 6-bit selectors and sets bit 24, so a dump word
+            carries the I/Q data bits of the receiver. The meaning of each selector and of bit 24 is
+            not known beyond that. Observed 0x016da658 in both states, 2026-12-19.
+            Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:264-266, `lib/zsdr/src/zsdr_s31.c`:432
+            Evidence: *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
+          </description>
+          <addressOffset>0x18</addressOffset>
+          <fields>
+            <field>
+              <name>LANE3</name>
+              <description>
+                Selector 27, the library's value.
+              </description>
+              <bitRange>[23:18]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>LANE2</name>
+              <description>
+                Selector 26, the library's value.
+              </description>
+              <bitRange>[17:12]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>LANE1</name>
+              <description>
+                Selector 25, the library's value.
+              </description>
+              <bitRange>[11:6]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>LANE0</name>
+              <description>
+                Selector 24, the library's value.
+              </description>
+              <bitRange>[5:0]</bitRange>
+              <access>read-write</access>
+            </field>
+          </fields>
+        </register>
+      </registers>
+    </peripheral>
+    <peripheral>
+      <name>MODEM_SYSCON</name>
+      <description>
+        Modem syscon: dump clocks and resets
+        The modem system control block, DR_REG_MODEM_SYSCON_BASE in the HAL's `reg_base.h`, documented
+        in `modem_syscon_reg.h`; the names and fields here are the HAL's. `dump_regs()` sets the clock
+        enables, the dump engine's force-on and the clock domains' power state maps, and pulses the dump
+        engine reset. The library's own macro names for these words (DUMP_CLK_FORCE0, DUMP_CLK_FORCE1,
+        DUMP_CLK_DIV, DUMP_CLK_UPD and DUMP_CLK_FORCE2 in `zsdr_s31.c`) are misnomers: they are the
+        enable, force-on, power state, reset and second enable words. Nothing here may touch ROM data,
+        the PHY or the scheduler while it is written: the engine owns the group meanwhile. Rewrites of
+        the enables mid-stream (identity rewrites, bit clears) never moved the 136 TU freeze (see
+        [Wi-Fi MAC](#wi-fi-mac)); the reset pulse stopped the dump engine.
+        Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:38-59, `lib/zsdr/src/zsdr_s31.c`:414-436
+        Evidence: *upstream* `modules/hal/espressif/components/soc/esp32s31/include/modem/modem_syscon_reg.h`
+      </description>
+      <prependToName>MODEM_SYSCON_</prependToName>
+      <baseAddress>0x20109c00</baseAddress>
+      <addressBlock>
+        <offset>0x4</offset>
+        <size>0x14</size>
+        <usage>registers</usage>
+      </addressBlock>
+      <registers>
+        <register>
+          <name>CLK_CONF</name>
+          <description>
+            Clock enables of the modem blocks
+            The library writes 0xffffffff, which sets every documented enable including CLK_DATA_DUMP_EN. Reads
+            0xffe01fff in both states; bits 20:13 stay 0 and are not in the HAL header. Clearing bit 0, or bits
+            30, 24 and 22 (BLE timer, 802.15.4 MAC, ETM), mid-stream changed nothing about the 136 TU freeze.
+            The library calls this DUMP_CLK_FORCE0 in its macros, a misnomer: it is the enable word.
+            Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:52, Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:419
+            Evidence: *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
+            Evidence: *upstream* `modules/hal/espressif/components/soc/esp32s31/include/modem/modem_syscon_reg.h`
+          </description>
+          <addressOffset>0x4</addressOffset>
+          <fields>
+            <field>
+              <name>CLK_DATA_DUMP_EN</name>
+              <description>
+                Clock of the data dump engine.
+              </description>
+              <bitRange>[31:31]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_BLE_TIMER_EN</name>
+              <description>
+                Clock of the BLE timer.
+              </description>
+              <bitRange>[30:30]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_MODEM_SEC_EN</name>
+              <description>
+                Clock of the modem security block.
+              </description>
+              <bitRange>[29:29]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_MODEM_SEC_APB_EN</name>
+              <description>
+                APB clock of the modem security block.
+              </description>
+              <bitRange>[28:28]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_MODEM_SEC_BAH_EN</name>
+              <description>
+                Clock of the security block BAH engine.
+              </description>
+              <bitRange>[27:27]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_MODEM_SEC_CCM_EN</name>
+              <description>
+                Clock of the security block CCM engine.
+              </description>
+              <bitRange>[26:26]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_MODEM_SEC_ECB_EN</name>
+              <description>
+                Clock of the security block ECB engine.
+              </description>
+              <bitRange>[25:25]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_ZBMAC_EN</name>
+              <description>
+                Clock of the 802.15.4 MAC.
+              </description>
+              <bitRange>[24:24]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_ZB_APB_EN</name>
+              <description>
+                APB clock of the 802.15.4 block.
+              </description>
+              <bitRange>[23:23]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_ETM_EN</name>
+              <description>
+                Clock of the event task matrix.
+              </description>
+              <bitRange>[22:22]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>DATA_DUMP_MUX</name>
+              <description>
+                Data dump clock mux.
+              </description>
+              <bitRange>[21:21]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_I2C_MST_SEL_160M</name>
+              <description>
+                I2C master clock select, 160 MHz.
+              </description>
+              <bitRange>[12:12]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_PWDET_ADC_INV_ENA</name>
+              <description>
+                Inverts the power detector ADC clock.
+              </description>
+              <bitRange>[11:11]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_RX_ADC_INV_ENA</name>
+              <description>
+                Inverts the receive ADC clock.
+              </description>
+              <bitRange>[10:10]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_TX_DAC_INV_ENA</name>
+              <description>
+                Inverts the transmit DAC clock.
+              </description>
+              <bitRange>[9:9]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>PWDET_CLK_DIV_NUM</name>
+              <description>
+                Divider of the power detector clock.
+              </description>
+              <bitRange>[8:1]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>PWDET_SAR_CLOCK_ENA</name>
+              <description>
+                Enable of the power detector SAR clock.
+              </description>
+              <bitRange>[0:0]</bitRange>
+              <access>read-write</access>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>CLK_CONF_FORCE_ON</name>
+          <description>
+            Force-on of the modem clocks
+            The library sets bit 31 (CLK_DATA_DUMP_FO), forcing the dump engine clock on; the register reads
+            0x80000000 in both states. Its macro name is DUMP_CLK_FORCE1, a misnomer.
+            Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:53, Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:422
+            Evidence: *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
+            Evidence: *upstream* `modules/hal/espressif/components/soc/esp32s31/include/modem/modem_syscon_reg.h`
+            Other bits: documented 30:28, 9:0
+          </description>
+          <addressOffset>0x8</addressOffset>
+          <fields>
+            <field>
+              <name>CLK_DATA_DUMP_FO</name>
+              <description>
+                Forces the dump engine clock on. Set by `dump_regs()`.
+              </description>
+              <bitRange>[31:31]</bitRange>
+              <access>read-write</access>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>CLK_CONF_POWER_ST</name>
+          <description>
+            Power state maps of the clock domains
+            Six nibbles that map each clock domain to a power state; this is not a divider. The library
+            replaces bits 31:24 and 15:12 with 0x44004000 (mask 0xff00f000), so the modem APB, modem peripheral
+            and FE nibbles. Reads 0x44644400 in both states. Its macro name is DUMP_CLK_DIV, a misnomer.
+            Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:54-56, Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:424-427
+            Evidence: *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
+            Evidence: *upstream* `modules/hal/espressif/components/soc/esp32s31/include/modem/modem_syscon_reg.h`
+          </description>
+          <addressOffset>0xc</addressOffset>
+          <fields>
+            <field>
+              <name>CLK_MODEM_APB_ST_MAP</name>
+              <description>
+                Power state map nibble of the modem APB clock.
+              </description>
+              <bitRange>[31:28]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_MODEM_PERI_ST_MAP</name>
+              <description>
+                Power state map nibble of this clock domain.
+              </description>
+              <bitRange>[27:24]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_WIFI_ST_MAP</name>
+              <description>
+                Power state map nibble of this clock domain.
+              </description>
+              <bitRange>[23:20]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_BT_ST_MAP</name>
+              <description>
+                Power state map nibble of this clock domain.
+              </description>
+              <bitRange>[19:16]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_FE_ST_MAP</name>
+              <description>
+                Power state map nibble of this clock domain.
+              </description>
+              <bitRange>[15:12]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_ZB_ST_MAP</name>
+              <description>
+                Power state map nibble of this clock domain.
+              </description>
+              <bitRange>[11:8]</bitRange>
+              <access>read-write</access>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>MODEM_RST_CONF</name>
+          <description>
+            Resets of the modem blocks
+            Bit 31 resets the dump engine. `dump_regs()` sets it then clears it, before the engine is set up.
+            Pulsed mid-stream it cleared DUMP_CTRL_REG and left RUN 0 (the engine stopped; the 136 TU freezes
+            went on), so it is no harmless strobe. The register reads 0. The library calls it DUMP_CLK_UPD, a
+            misnomer. The other bits reset the blocks named; none was written by this project.
+            Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:57, Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:426-427
+            Evidence: *measured* bench 2026-12-19 (JTAG), tmp/web-rx80/regbatch.sh (not in the repository)
+            Evidence: *upstream* `modules/hal/espressif/components/soc/esp32s31/include/modem/modem_syscon_reg.h`
+          </description>
+          <addressOffset>0x10</addressOffset>
+          <fields>
+            <field>
+              <name>RST_DATA_DUMP</name>
+              <description>
+                Reset of the data dump engine.
+              </description>
+              <bitRange>[31:31]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>RST_BLE_TIMER</name>
+              <description>
+                Reset of the BLE timer.
+              </description>
+              <bitRange>[30:30]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>RST_MODEM_SEC</name>
+              <description>
+                Reset of the modem security block.
+              </description>
+              <bitRange>[29:29]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>RST_MODEM_BAH</name>
+              <description>
+                Reset of the security block BAH engine.
+              </description>
+              <bitRange>[27:27]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>RST_MODEM_CCM</name>
+              <description>
+                Reset of the security block CCM engine.
+              </description>
+              <bitRange>[26:26]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>RST_MODEM_ECB</name>
+              <description>
+                Reset of the security block ECB engine.
+              </description>
+              <bitRange>[25:25]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>RST_ZBMAC</name>
+              <description>
+                Reset of the 802.15.4 MAC.
+              </description>
+              <bitRange>[24:24]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>RST_ZBMAC_APB</name>
+              <description>
+                Reset of the 802.15.4 MAC APB interface.
+              </description>
+              <bitRange>[23:23]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>RST_ETM</name>
+              <description>
+                Reset of the event task matrix.
+              </description>
+              <bitRange>[22:22]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>RST_COEX_BTMAC</name>
+              <description>
+                Reset of the coexistence BT MAC.
+              </description>
+              <bitRange>[20:20]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>RST_COEX_BTMAC_APB</name>
+              <description>
+                Reset of the coexistence BT MAC APB interface.
+              </description>
+              <bitRange>[19:19]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>RST_BTBB</name>
+              <description>
+                Reset of the BT baseband.
+              </description>
+              <bitRange>[18:18]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>RST_BTBB_APB</name>
+              <description>
+                Reset of the BT baseband APB interface.
+              </description>
+              <bitRange>[17:17]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>RST_BTMAC</name>
+              <description>
+                Reset of the BT MAC.
+              </description>
+              <bitRange>[16:16]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>RST_BTMAC_APB</name>
+              <description>
+                Reset of the BT MAC APB interface.
+              </description>
+              <bitRange>[15:15]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>RST_FE</name>
+              <description>
+                Reset of the front end.
+              </description>
+              <bitRange>[14:14]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>RST_FE_AHB</name>
+              <description>
+                Reset of the front end AHB interface.
+              </description>
+              <bitRange>[13:13]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>RST_FE_ADC</name>
+              <description>
+                Reset of the front end ADC.
+              </description>
+              <bitRange>[12:12]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>RST_FE_DAC</name>
+              <description>
+                Reset of the front end DAC.
+              </description>
+              <bitRange>[11:11]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>RST_FE_PWDET_ADC</name>
+              <description>
+                Reset of the front end power detector ADC.
+              </description>
+              <bitRange>[10:10]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>RST_WIFIMAC</name>
+              <description>
+                Reset of the Wi-Fi MAC.
+              </description>
+              <bitRange>[9:9]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>RST_WIFIBB</name>
+              <description>
+                Reset of the Wi-Fi baseband.
+              </description>
+              <bitRange>[8:8]</bitRange>
+              <access>read-write</access>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>CLK_CONF1</name>
+          <description>
+            More clock enables
+            The library sets bits 15, 14, 13 and 10 (FE_APB_EN, FE_160M_EN, FE_80M_EN, WIFI_APB_EN; mask
+            0xe400). Reads 0x0038e7ff in both states. Its macro name is DUMP_CLK_FORCE2, a misnomer.
+            Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:58-59, Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:423
+            Evidence: *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
+            Evidence: *upstream* `modules/hal/espressif/components/soc/esp32s31/include/modem/modem_syscon_reg.h`
+          </description>
+          <addressOffset>0x14</addressOffset>
+          <fields>
+            <field>
+              <name>CLK_FE_DAC_EN</name>
+              <description>
+                Front end DAC clock.
+              </description>
+              <bitRange>[21:21]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_FE_ADC_EN</name>
+              <description>
+                Front end ADC clock.
+              </description>
+              <bitRange>[20:20]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_FE_PWDET_ADC_EN</name>
+              <description>
+                Front end power detector ADC clock.
+              </description>
+              <bitRange>[19:19]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_BTMAC_EN</name>
+              <description>
+                BT MAC clock.
+              </description>
+              <bitRange>[18:18]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_BTBB_EN</name>
+              <description>
+                BT baseband clock.
+              </description>
+              <bitRange>[17:17]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_BT_APB_EN</name>
+              <description>
+                BT APB clock.
+              </description>
+              <bitRange>[16:16]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_FE_APB_EN</name>
+              <description>
+                Front end APB clock.
+              </description>
+              <bitRange>[15:15]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_FE_160M_EN</name>
+              <description>
+                Front end 160 MHz clock.
+              </description>
+              <bitRange>[14:14]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_FE_80M_EN</name>
+              <description>
+                Front end 80 MHz clock.
+              </description>
+              <bitRange>[13:13]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_FE_40M_EN</name>
+              <description>
+                Front end 40 MHz clock.
+              </description>
+              <bitRange>[12:12]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_FE_20M_EN</name>
+              <description>
+                Front end 20 MHz clock.
+              </description>
+              <bitRange>[11:11]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_WIFI_APB_EN</name>
+              <description>
+                Wi-Fi APB clock.
+              </description>
+              <bitRange>[10:10]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_WIFIMAC_EN</name>
+              <description>
+                Wi-Fi MAC clock.
+              </description>
+              <bitRange>[9:9]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_WIFIBB_160X1_EN</name>
+              <description>
+                Wi-Fi baseband 160 MHz clock.
+              </description>
+              <bitRange>[8:8]</bitRange>
+              <access>read-write</access>
+            </field>
+          </fields>
+        </register>
+      </registers>
+    </peripheral>
+    <peripheral>
+      <name>DUMP_GATE</name>
+      <description>
+        Dump source gate
+        The MAC's dump source, off. Value from upstream, meaning unknown beyond its name.
+        Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:41-47
+      </description>
+      <prependToName>DUMP_SRC_</prependToName>
+      <baseAddress>0x201008cc</baseAddress>
+      <addressBlock>
+        <offset>0x0</offset>
+        <size>0x4</size>
+        <usage>registers</usage>
+      </addressBlock>
+      <registers>
+        <register>
+          <name>GATE</name>
+          <description>
+            Gate of the MAC's dump source
+            `dump_regs()` clears bits 22:19. The register reads 0x000000e6 in both states (2026-12-19), so
+            those bits read 0 as written.
+            Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:46-47, `lib/zsdr/src/zsdr_s31.c`:416
+            Evidence: *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
+          </description>
+          <addressOffset>0x0</addressOffset>
+          <fields>
+            <field>
+              <name>EN</name>
+              <description>
+                Cleared by the library: the MAC's dump source off (the library's comment, upstream's value).
+              </description>
+              <bitRange>[22:19]</bitRange>
+              <access>read-write</access>
+            </field>
+          </fields>
+        </register>
+      </registers>
+    </peripheral>
+    <peripheral>
+      <name>DUMP_CLKEN</name>
+      <description>
+        Dump clock enable
+        One bit of the modem block's clock enable. Values from upstream, meaning unknown beyond the
+        name.
+        Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:41-47
+      </description>
+      <prependToName>DUMP_CLK_</prependToName>
+      <baseAddress>0x20100800</baseAddress>
+      <addressBlock>
+        <offset>0x0</offset>
+        <size>0x4</size>
+        <usage>registers</usage>
+      </addressBlock>
+      <registers>
+        <register>
+          <name>EN</name>
+          <description>
+            Enables the dump's clock
+            `dump_regs()` sets bit 2. The register reads 0x00000007 in both states (2026-12-19). A JTAG
+            read of this register needs a retry now and then.
+            Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:50-51, `lib/zsdr/src/zsdr_s31.c`:418
+            Evidence: *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
+          </description>
+          <addressOffset>0x0</addressOffset>
+          <fields>
+            <field>
+              <name>EN</name>
+              <description>
+                Set by the library.
+              </description>
+              <bitRange>[2:2]</bitRange>
+              <access>read-write</access>
+            </field>
+          </fields>
+        </register>
+      </registers>
+    </peripheral>
+    <peripheral>
+      <name>DUMP_SEL</name>
+      <description>
+        Dump source select
+        Selects the source the dump engine takes. Value from upstream, meaning unknown beyond the name.
+        Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:41-49
+      </description>
+      <prependToName>DUMP_SRC_</prependToName>
+      <baseAddress>0x201070b8</baseAddress>
+      <addressBlock>
+        <offset>0x0</offset>
+        <size>0x4</size>
+        <usage>registers</usage>
+      </addressBlock>
+      <registers>
+        <register>
+          <name>SEL</name>
+          <description>
+            Source select
+            `dump_regs()` writes 1 into bits 2:0 (read-modify-write). The register nevertheless read
+            0x00000000 in both dumps of 2026-12-19: the readback does not show the write, and the same dumps
+            show `dump_regs()` ran (MODE source 3, CONFIG 0x016da658, 0x20109c08 bit 31, 0x20100800 bit 2).
+            The readback 0 is a property of the register; why is not known.
+            Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:48-49, `lib/zsdr/src/zsdr_s31.c`:417
+            Evidence: *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
+          </description>
+          <addressOffset>0x0</addressOffset>
+          <fields>
+            <field>
+              <name>SEL</name>
+              <description>
+                Written 1 by the library; the readback is 0.
+              </description>
+              <bitRange>[2:0]</bitRange>
+              <access>read-write</access>
+            </field>
+          </fields>
+        </register>
+      </registers>
+    </peripheral>
+    <peripheral>
+      <name>HP_SYS</name>
+      <description>
+        HP system: dump groups and diag probe
+        Registers the HAL documents (`hp_system_reg.h`); this page adds the behavior the HAL does not
+        give. The TCM's upper part is four groups of 128 KiB (0x20000 bytes each), at 0x2F000000 + 0x20000 n
+        (group 3 at 0x2F060000 holds ROM data, group 2 at 0x2F040000 and group 1 at 0x2F020000 are the
+        spare ones).
+        Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:272-283
+      </description>
+      <prependToName>HP_SYSTEM_</prependToName>
+      <baseAddress>0x20586000</baseAddress>
+      <addressBlock>
+        <offset>0x4</offset>
+        <size>0x114</size>
+        <usage>registers</usage>
+      </addressBlock>
+      <registers>
+        <register>
+          <name>CLK_EN</name>
+          <description>
+            HP system clock enable
+            `zsdr_s31_diag_start()` sets bit 0. It reads 1 in both states (2026-12-19) and an identity
+            rewrite mid-stream changed nothing.
+            Other bits: documented 31:1
+            Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:534
+            Evidence: *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
+          </description>
+          <addressOffset>0x4</addressOffset>
+          <fields>
+            <field>
+              <name>REG_CLK_EN</name>
+              <description>
+                Set by the diag start.
+              </description>
+              <bitRange>[0:0]</bitRange>
+              <access>read-write</access>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>MODEM_DIAG_EN</name>
+          <description>
+            Modem diag bus enable
+            The diag start writes 0xffffffff, the stop 0. The dump of 2026-12-19 reads 0 stopped and
+            0xffffffff streaming. A write of ~0 mid-stream did not re-arm the 136 TU freeze (an earlier JTAG read
+            had it at 0 while streaming: the same session's JTAG writes had disturbed the engine, so that
+            value is unreliable).
+            Other bits: documented
+            Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:540, `lib/zsdr/src/zsdr_s31.c`:556
+            Evidence: *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
+          </description>
+          <addressOffset>0x28</addressOffset>
+          <fields>
+            <field>
+              <name>REG_MODEM_DIAG_EN</name>
+              <description>
+                All set to run the diag bus.
+              </description>
+              <bitRange>[31:0]</bitRange>
+              <access>read-write</access>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>TCM_RAM_PWR_CTRL0</name>
+          <description>
+            TCM clock force
+            `dump_regs()` sets bit 0 with the dump's clock gates. Reads 1 in both states.
+            Other bits: documented 31:1
+            Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:421
+            Evidence: *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
+          </description>
+          <addressOffset>0x3c</addressOffset>
+          <fields>
+            <field>
+              <name>REG_HP_SYSTEM_TCM_CLK_FORCE_ON</name>
+              <description>
+                Set by `dump_regs()`.
+              </description>
+              <bitRange>[0:0]</bitRange>
+              <access>read-write</access>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>PROBEA_CTRL</name>
+          <description>
+            Probe A control
+            The diag start sets bit 28 (global probe enable). Reads 0x10000000 in both states.
+            Other bits: documented 27:0
+            Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:535
+            Evidence: *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
+          </description>
+          <addressOffset>0x50</addressOffset>
+          <fields>
+            <field>
+              <name>REG_PROBE_GLOBAL_EN</name>
+              <description>
+                Set by the diag start.
+              </description>
+              <bitRange>[28:28]</bitRange>
+              <access>read-write</access>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>TCM_DATA_DUMP_CTRL</name>
+          <description>
+            Hands TCM groups to the dump engine
+            The HAL's one 32-bit field is split into a byte per 128 KiB group; each bit of a byte frees
+            word-interleaved banks (word i with i mod 8 = k) over the group. 0xff000000 hands the upper
+            group (3) to the dump engine, 0x00ff0000 group 2, 0x0000ff00 group 1. While the engine owns a
+            group the CPUs cannot reach it. Group 3 holds the ROM data (PHY table 0x2F07F944, cache
+            writeback 0x2F07FFBC): owning it crashes flash and PHY calls, so with it owned the code runs
+            from IRAM, interrupts off and the other core parked. Writing 0x0000ff00 during play moves the
+            DAC reader from group 2 to group 1 at once (the ownership store takes 34 to 39 cycles, clearing a bit 63 and giving it back 64), the index counts gaplessly.
+            Group 0's byte (7:0) is not used. Reads 0 in both states (the library takes the group for a
+            setup or a burst and gives it back).
+            Other bits: documented 7:0
+            Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:272-283, `lib/zsdr/src/zsdr_s31.c`:441-466, `lib/zsdr/src/zsdr_s31.c`:554-558
+            Evidence: *measured* [TXS board findings](txs-board-findings.md) (cycle counts)
+            Evidence: *measured* bench 2026-11-25, [S31 findings](txs-board-findings.md#measured-2026-11-25-the-dump-engine-and-its-groups)
+          </description>
+          <addressOffset>0x114</addressOffset>
+          <fields>
+            <field>
+              <name>GROUP3</name>
+              <description>
+                The upper group, 0x2F060000: the engine's for a burst. Holds ROM data.
+              </description>
+              <bitRange>[31:24]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>GROUP2</name>
+              <description>
+                0x2F040000: the DAC reader's, and the diag ring's with a half duplex layout.
+              </description>
+              <bitRange>[23:16]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>GROUP1</name>
+              <description>
+                0x2F020000: the receive mode data of the half duplex layout; the second DAC group.
+              </description>
+              <bitRange>[15:8]</bitRange>
+              <access>read-write</access>
+            </field>
+          </fields>
+        </register>
+      </registers>
+    </peripheral>
+    <peripheral>
+      <name>AGC</name>
+      <description>
+        AGC force
+        The automatic gain control: the forced gain index, the index the AGC starts at and the one it
+        falls back to. The S31's block mirrors the C5's. A fixed gain sets all three to the same index
+        (upstream); the observed 2026-12-19 dumps were taken at a fixed gain of 70.
+        Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:291-299, `lib/zsdr/src/zsdr_s31.c`:390-411
+      </description>
+      <baseAddress>0x20107000</baseAddress>
+      <addressBlock>
+        <offset>0x2c</offset>
+        <size>0x114</size>
+        <usage>registers</usage>
+      </addressBlock>
+      <registers>
+        <register>
+          <name>FORCE</name>
+          <description>
+            Forced gain index and the table's top
+            Writing the force register twice, first with the shadow index 79, then the wanted one, makes
+            the front end reload its DC DACs. The field GAIN_MAX holds the table's top index; the library
+            takes it as valid up to 79. Observed 0x46c047ed in both states: index 70, force enabled,
+            GAIN_MAX 71.
+            Other bits: unknown 22:15, 7:0
+            Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:291-299, `lib/zsdr/src/zsdr_rx.c:56-62`, `lib/zsdr/src/zsdr_s31.c`:1114-1116
+            Evidence: *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
+          </description>
+          <addressOffset>0x2c</addressOffset>
+          <fields>
+            <field>
+              <name>INDEX</name>
+              <description>
+                The gain index forced while EN is set.
+              </description>
+              <bitRange>[31:24]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>EN</name>
+              <description>
+                Forces the gain to INDEX; cleared for the AGC.
+              </description>
+              <bitRange>[23:23]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>GAIN_MAX</name>
+              <description>
+                The table's top index (read by `gain_max()`).
+              </description>
+              <bitRange>[14:8]</bitRange>
+              <access>read-only</access>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>INIT</name>
+          <description>
+            The AGC's starting index
+            A forced gain sets it too, with THRESH. The library saves its value after the PHY's channel
+            setup and restores it. Observed 0xdab8b11b: INDEX 70 (gain forced at 70).
+            Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:296-297, `lib/zsdr/src/zsdr_s31.c`:404, `lib/zsdr/src/zsdr_s31.c`:572-574, `lib/zsdr/src/zsdr_s31.c`:597-598
+            Evidence: *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
+          </description>
+          <addressOffset>0x94</addressOffset>
+          <fields>
+            <field>
+              <name>INDEX</name>
+              <description>
+                Index the AGC starts at.
+              </description>
+              <bitRange>[8:2]</bitRange>
+              <access>read-write</access>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>THRESH</name>
+          <description>
+            The index the AGC falls back to on a quiet band
+            The PHY's choice, the table's top, is noise at -22 dBFS with the DC to match; the library
+            lowers it to 60 (about -34 dBFS). Observed 0x051bf9fc: INDEX 70.
+            Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:298-299, `lib/zsdr/src/zsdr_s31.c`:84-86, `lib/zsdr/src/zsdr_s31.c`:603-608
+            Evidence: *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
+          </description>
+          <addressOffset>0x13c</addressOffset>
+          <fields>
+            <field>
+              <name>INDEX</name>
+              <description>
+                Index of the quiet-band fallback.
+              </description>
+              <bitRange>[24:18]</bitRange>
+              <access>read-write</access>
+            </field>
+          </fields>
+        </register>
+      </registers>
+    </peripheral>
+    <peripheral>
+      <name>DAC_SCALE</name>
+      <description>
+        DAC scale
+        The DAC digital scale of the S31 transmit path.
+        Evidence: *measured* bench 2026-11-08 to 2026-11-25, [Gain](../radio/gain.md#level-per-chip)
+      </description>
+      <prependToName>DAC_</prependToName>
+      <baseAddress>0x20100c04</baseAddress>
+      <addressBlock>
+        <offset>0x0</offset>
+        <size>0x4</size>
+        <usage>registers</usage>
+      </addressBlock>
+      <registers>
+        <register>
+          <name>SCALE</name>
+          <description>
+            DAC digital scale, one byte per branch
+            Affects the DAC loop transmit only, not the tone or the paced TX DC; it is non-monotonic (0x40 gives
+            +10.7 dB, 0x80 gives -30 dB): sweep it before relying on a value. The tone stop leaves it at
+            full scale. Reads 0x00ffff00 in both states (2026-12-19).
+            Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:262-263
+            Evidence: *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
+          </description>
+          <addressOffset>0x0</addressOffset>
+          <fields>
+            <field>
+              <name>SCALE</name>
+              <description>
+                A byte per branch, 23:16 and 15:8.
+              </description>
+              <bitRange>[23:8]</bitRange>
+              <access>read-write</access>
+            </field>
+          </fields>
+        </register>
+      </registers>
+    </peripheral>
+    <peripheral>
+      <name>TXDC</name>
+      <description>
+        TX DC value
+        The C5's register, one step after the DAC scale. The CPU-paced transmit path writes it; the
+        GDMA cannot (an AHB bus error even with APM and TEE open).
+        Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:301-310
+        Evidence: *measured* bench 2026-11-08, [Transmit registers](transmit-registers.md)
+      </description>
+      <prependToName>TXDC</prependToName>
+      <baseAddress>0x20100c08</baseAddress>
+      <addressBlock>
+        <offset>0x0</offset>
+        <size>0x4</size>
+        <usage>registers</usage>
+      </addressBlock>
+      <registers>
+        <register>
+          <name>DC</name>
+          <description>
+            TX DC value, the DAC input of the paced path
+            I in 9:0 and Q in 19:10 drive the DAC once the tone path has turned the chain on and
+            `phy_stop_tx_tone_new()` has given the DAC back. Always injected: bit 26 is no enable here
+            (it is on the C5). Linear to some 250 counts, flat from 400; neither the DAC scale nor the
+            tone's attenuation acts on it. Reads 0x0e000000 in both states (2026-12-19, chain off).
+            Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:301-310
+            Evidence: *measured* bench 2026-11-08, [Transmit registers](transmit-registers.md)
+            Evidence: *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
+          </description>
+          <addressOffset>0x0</addressOffset>
+          <fields>
+            <field>
+              <name>DC_Q</name>
+              <description>
+                The Q code.
+              </description>
+              <bitRange>[19:10]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>DC_I</name>
+              <description>
+                The I code.
+              </description>
+              <bitRange>[9:0]</bitRange>
+              <access>read-write</access>
+            </field>
+          </fields>
+        </register>
+      </registers>
+    </peripheral>
+    <peripheral>
+      <name>TX_TONE</name>
+      <description>
+        Transmit tone
+        The S31's calibration tone, as `phy_start_tx_tone_step_new()` programs it. The bench
+        sequence that leaves the chain on without a tone starts a tone, clears bit 18 of both tone
+        registers and sets `|= 3` in the stop register, giving a carrier 48 dB down. The library does not
+        write these registers: `zsdr_tx_chain_on()` (`zsdr_s31.c`:362-363) calls
+        `phy_stop_tx_tone_new()` instead. The names CTRL1, CTRL2 and STOP are this page's: no library
+        constant names these registers.
+        Evidence: *measured* bench 2026-11-08, memory note `s31-transmit.md`:12 (not in the repository)
+      </description>
+      <baseAddress>0x20100400</baseAddress>
+      <addressBlock>
+        <offset>0xc</offset>
+        <size>0x18</size>
+        <usage>registers</usage>
+      </addressBlock>
+      <registers>
+        <register>
+          <name>STOP</name>
+          <description>
+            Tone stop bits
+            Written with bits 1:0 set (`|= 3`) on a stop in the bench sequence for a carrier without a tone. Reads
+            0x00000007 in both states (2026-12-19). "The source bits do not matter" for the loop transmit's
+            words.
+            Evidence: *measured* bench 2026-11-08, memory note `s31-transmit.md`:12 (not in the repository); the source-bits quote is [Transmit registers](transmit-registers.md#words-and-level)
+            Evidence: *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
+          </description>
+          <addressOffset>0xc</addressOffset>
+        </register>
+        <register>
+          <name>CTRL1</name>
+          <description>
+            Tone 1
+            Bit 18 enables it. Reads 0x00034020 in both states (2026-12-19, tone off).
+            Evidence: *measured* bench 2026-11-08, [Transmit registers](transmit-registers.md)
+            Evidence: *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
+          </description>
+          <addressOffset>0x1c</addressOffset>
+          <fields>
+            <field>
+              <name>EN</name>
+              <description>
+                Enables tone 1; cleared to leave the carrier alone.
+              </description>
+              <bitRange>[18:18]</bitRange>
+              <access>read-write</access>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>CTRL2</name>
+          <description>
+            Tone 2
+            Bit 18 is cleared like tone 1's to leave the chain on without a tone. Reads 0 in both states.
+            Evidence: *measured* bench 2026-11-08, [Transmit registers](transmit-registers.md)
+            Evidence: *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
+          </description>
+          <addressOffset>0x20</addressOffset>
+          <fields>
+            <field>
+              <name>EN</name>
+              <description>
+                Cleared with tone 1's.
+              </description>
+              <bitRange>[18:18]</bitRange>
+              <access>read-write</access>
+            </field>
+          </fields>
+        </register>
+      </registers>
+    </peripheral>
+    <peripheral>
+      <name>DIAG</name>
+      <description>
+        Diag bus probe
+        The receiver's I/Q data reaches the PARLIO input over the modem's diag bus (the "diag16" path).
+        Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:483-545
+      </description>
+      <baseAddress>0x20107c00</baseAddress>
+      <addressBlock>
+        <offset>0x4</offset>
+        <size>0x4</size>
+        <usage>registers</usage>
+      </addressBlock>
+      <registers>
+        <register>
+          <name>PROBE</name>
+          <description>
+            Diag bus probe control
+            The diag start reads the register and clears bits 7:0 and 30 (`DIAG_PROBE_CLEAR`) before it
+            enables the diag bus. Which function the bits have is not known. Reads 0x09010400 in both
+            states (2026-12-19). An identity rewrite mid-stream changed nothing.
+            Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:489-490, `lib/zsdr/src/zsdr_s31.c`:539
+            Evidence: *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
+          </description>
+          <addressOffset>0x4</addressOffset>
+        </register>
+      </registers>
+    </peripheral>
+    <peripheral>
+      <name>MODEM_WIDGETS</name>
+      <description>
+        Modem widgets: diag bus select
+        Documented in the HAL (`modem_widgets_reg.h`); the values the library writes are upstream's.
+        The diag start sets the clock, writes the exchange and the fixed selection, clears
+        DIAG_PROBE_REG's bits and enables the diag bus in HP_SYS. Identity rewrites mid-stream and
+        turning the widgets clock off and on again did not re-arm the 136 TU freeze.
+        Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:485-490, `lib/zsdr/src/zsdr_s31.c`:536-538
+      </description>
+      <prependToName>MODEM_WIDGETS_</prependToName>
+      <baseAddress>0x20109400</baseAddress>
+      <addressBlock>
+        <offset>0x0</offset>
+        <size>0xc</size>
+        <usage>registers</usage>
+      </addressBlock>
+      <registers>
+        <register>
+          <name>CLK_CONF</name>
+          <description>
+            Widgets clock
+            The diag start sets bit 0. Reads 1 in both states (2026-12-19; a read needs a retry now and
+            then).
+            Other bits: documented 31:1
+            Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:536
+            Evidence: *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
+          </description>
+          <addressOffset>0x0</addressOffset>
+          <fields>
+            <field>
+              <name>CLK_EN</name>
+              <description>
+                Set by the diag start.
+              </description>
+              <bitRange>[0:0]</bitRange>
+              <access>read-write</access>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>MODEM_DIAG_FIX_SEL</name>
+          <description>
+            Fixed diag bus selection
+            The library writes the low half fixed (bit 10) to selection 22, the receiver's I/Q word
+            (0x6c0). Reads 0x000006c0 in both states (2026-12-19).
+            Other bits: documented 31:11
+            Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:488, `lib/zsdr/src/zsdr_s31.c`:538
+            Evidence: *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
+          </description>
+          <addressOffset>0x4</addressOffset>
+          <fields>
+            <field>
+              <name>DIAG_BUS_FIX_LOW_EN</name>
+              <description>
+                Fixes the low half of the bus to SEL_LOW.
+              </description>
+              <bitRange>[10:10]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>DIAG_BUS_FIX_SEL_LOW</name>
+              <description>
+                22 for the receiver's I/Q word.
+              </description>
+              <bitRange>[9:5]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>DIAG_BUS_FIX_SEL_HIGH</name>
+              <description>
+                Left 0.
+              </description>
+              <bitRange>[4:0]</bitRange>
+              <access>read-write</access>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>MODEM_DIAG_EXCHANGE</name>
+          <description>
+            Diag bus lane exchange
+            The library writes 0x32f2 (upstream's value): exchange 3 to 0 = 3, 2, f, 2. Which lane each
+            exchange maps is not known here. Reads 0x000032f2 in both states (2026-12-19).
+            Other bits: documented 31:16
+            Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:487, `lib/zsdr/src/zsdr_s31.c`:537
+            Evidence: *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
+          </description>
+          <addressOffset>0x8</addressOffset>
+          <fields>
+            <field>
+              <name>DIAG_BUS_EXCHANGE3_SEL</name>
+              <description>
+                3.
+              </description>
+              <bitRange>[15:12]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>DIAG_BUS_EXCHANGE2_SEL</name>
+              <description>
+                2.
+              </description>
+              <bitRange>[11:8]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>DIAG_BUS_EXCHANGE1_SEL</name>
+              <description>
+                0xf.
+              </description>
+              <bitRange>[7:4]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>DIAG_BUS_EXCHANGE0_SEL</name>
+              <description>
+                2.
+              </description>
+              <bitRange>[3:0]</bitRange>
+              <access>read-write</access>
+            </field>
+          </fields>
+        </register>
+      </registers>
+    </peripheral>
+    <peripheral>
+      <name>MAC</name>
+      <description>
+        Wi-Fi MAC
+        The MAC block at 0x20104000 and its neighbors, nearly all undocumented.
+
+        **Hazards (JTAG sysbus, bench 2026-12-19).** A read of 0x20102000 (in the FE range of the HAL map, below WIFI_MAC at 0x20104000) stalls
+        the bus and hangs the chip: do not dump the 0x2010xxxx block blindly. Do not poke the TSF latch at
+        0x2010d814 and 0x2010d824 (a rule of the stream's session, no measurement recorded). JTAG reads
+        while a stream runs hang the chip intermittently at any address (0x201055xx, 0x20105600 and
+        0x20107500 seen; a full mid-stream dump succeeds about once in three): dump while stopped.
+
+        **The 136 TU freeze.** While streaming, the receiver's output freezes for about 1.75 us
+        (then a -16-16j sample for 0.1 to 0.15 us and a transient near full scale decaying in 0.4 us)
+        every 139.2657 ms, which is 136 x 1.024 ms (Wi-Fi TU) within 12 ppm, crystal-locked to the ADC,
+        at 2, 4, 10 and 20 MS/s, at 2210 and 2850 MHz, at a fixed gain and with the AGC. The first one
+        comes about 137 ms after the stream starts, and a stream restart re-arms it; the period is 136 TU
+        plus about 1.7 us, so a one-shot would be re-armed after each event (an inference). It is not a gap (0 lost
+        words) and not the AGC (fixed gain 70 froze in 53 of 53 periods). No register for it was found:
+        the TBTT block (0x2010d858, 85c, 8b4, 8c0, 87c to 894, 830) reads 0, the MAC power register
+        0x20104de0 and the wdev timers 0x20104df0 to 0x20104dfc read 0 (`mac_init()` never ran, reads there
+        are safe), 0x20104ddc bit 4 clears without effect, the dump engine is not
+        shown to be it: both tests that touched the engine (the COUNT write and the MODEM_SYSCON
+        RST_DATA_DUMP pulse) stopped it, and the freezes continued with RUN 0 (16384 words x 8.5 us is
+        also 136 TU, which proves nothing); a COUNT change with RUN kept set is untested (setting RUN
+        mid-stream over `devmem` later broke the websocket stream). None of the identity rewrites or strobes of
+        the diag start's registers mid-stream moved the phase of the 139.2657 ms grid. Calling
+        `zsdr_s31_diag_start()` mid-stream hangs the chip (in the non-HDX build: group_take plus the DUMP_USAGE hand-over), `zsdr_s31_rx_on()` mid-stream does not re-arm.
+        Evidence: *measured* bench 2026-12-19, tmp/web-rx80 scripts and dumps (not in the repository)
+      </description>
+      <prependToName>MAC_</prependToName>
+      <baseAddress>0x20104000</baseAddress>
+      <addressBlock>
+        <offset>0x48c</offset>
+        <size>0x954</size>
+        <usage>registers</usage>
+      </addressBlock>
+      <registers>
+        <register>
+          <name>R448C</name>
+          <description>
+            Unknown, bits 31:2 equal 0x550000 (136 TU at 40 MHz)
+            Reads 0x01540002 in the dumps of 2026-12-19, stopped (after a stream) and streaming: an observed
+            value that the stream init sets, not a reset or PHY-init value. A note of the session says it
+            reads 0 after boot, which no dump file shows. Bits 31:2 = 0x550000 = 5570560 = 136 TU (139264 us)
+            in 40 MHz ticks, which suggested the freeze period. Four writes (through the UART `devmem`
+            tool `con448.sh`) each left the 139.266 ms grid unchanged: half the value mid-stream; bit 1
+            cleared mid-stream; 0x00aa0002 written while stopped (it survived the next stream start and was
+            read back during it); bit 1 cleared while stopped (kept through the next start). Untested: a
+            write before the first stream after boot. The register's function is unknown; the name is
+            this page's.
+            Init: 0x01540002
+            Evidence: *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository); write tests, tool tmp/web-rx80/con448.sh
+          </description>
+          <addressOffset>0x48c</addressOffset>
+        </register>
+        <register>
+          <name>RX</name>
+          <description>
+            Receiver enable
+            Without bit 4 the receiver gives only the ADC's own noise whatever the gain: the gain has no
+            effect. librftest's `mac_init()` sets it, among much the receive path does not need; the Wi-Fi
+            driver's start must too, as upstream's image never writes it. Clearing it with the receiver
+            running (`zsdr_s31_rx_mute()`) freezes the bus on its last value (`zsdr_diag16.c`:531).
+            Toggling bit 4 over JTAG mid-stream on 2026-12-19 left the phase of the 136 TU freeze
+            unchanged. The library sets it at each tune and clears it to mute. Reads 0x00000051 in both
+            states (2026-12-19), and 0x00000041 after a clear.
+            Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:61-67, `lib/zsdr/src/zsdr_s31.c`:376-383, `lib/zsdr/src/zsdr_s31.c`:566
+            Evidence: *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
+          </description>
+          <addressOffset>0xddc</addressOffset>
+          <fields>
+            <field>
+              <name>EN</name>
+              <description>
+                Turns the receiver on.
+              </description>
+              <bitRange>[4:4]</bitRange>
+              <access>read-write</access>
+            </field>
+          </fields>
+        </register>
+      </registers>
+    </peripheral>
+  </peripherals>
+</device>
