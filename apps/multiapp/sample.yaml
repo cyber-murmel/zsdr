@@ -30,6 +30,15 @@ tests:
       - SB_CONFIG_MULTIAPP_WEB=y
     integration_platforms:
       - esp32s31_function_coreboard/esp32s31/hpcore
+  # The web build with zsdr-web's 80 MS/s receive (CONFIG_ZSDR_WEB_RX80, off in the release build) must keep building.
+  sample.zsdr.multiapp.web.rx80:
+    tags: variant
+    platform_allow:
+      - esp32s31_function_coreboard/esp32s31/hpcore
+    build_only: true
+    extra_args:
+      - SB_CONFIG_MULTIAPP_WEB=y
+      - multiapp_CONFIG_MULTIAPP_WEB_ZSDR_RX80=y
   # On the desk with the boards attached (pytest/test_multiapp.py): the image and
   # its FAT volume (scripts/twister-flash.py), booting into hello from its file.
   sample.zsdr.multiapp.hil:

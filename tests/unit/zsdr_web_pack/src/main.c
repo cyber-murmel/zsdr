@@ -490,8 +490,8 @@ ZTEST(zsdr_web_pack, test_ctl_parse)
 	zassert_true(strlen(err) > 0U);
 }
 
-/* the /info of a build with the 80 MS/s 4+4 bit start (CONFIG_ZSDR_DIAG16_WIDE4) lists the rate and the format */
-#ifdef CONFIG_ZSDR_DIAG16_WIDE4
+/* the /info of a build with the 80 MS/s 4+4 bit start (CONFIG_ZSDR_WEB_RX80) lists the rate and the format */
+#ifdef CONFIG_ZSDR_WEB_RX80
 #define GOLDEN_RATE_80 ",80000000"
 #define GOLDEN_FORMATS "\"8+8\",\"4+4\""
 #else
@@ -546,7 +546,7 @@ ZTEST(zsdr_web_pack, test_ctl_parse_rate_80)
 {
 	struct ctl_req r;
 	const char *err = "";
-	const int want = IS_ENABLED(CONFIG_ZSDR_DIAG16_WIDE4) ? 0 : -EINVAL;
+	const int want = IS_ENABLED(CONFIG_ZSDR_WEB_RX80) ? 0 : -EINVAL;
 
 	zassert_equal(parse("{\"op\":\"rate\",\"sps\":80000000}", &r, &err), want);
 	if (want == 0) {

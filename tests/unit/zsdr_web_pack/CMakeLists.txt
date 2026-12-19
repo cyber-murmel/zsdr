@@ -20,8 +20,8 @@ target_sources(app PRIVATE
   ${VRT}/vrt_pkt.c
   ${VRT}/vrt_cmd.c)
 
-# The build with the 80 MS/s 4+4 bit start (CONFIG_ZSDR_DIAG16_WIDE4 of the web build): the rate and format in /info.
+# The build with the 80 MS/s 4+4 bit start (CONFIG_ZSDR_WEB_RX80 of the web build): the rate and format in /info.
 if(ZSDR_WEB_TEST_WIDE4)
-  target_compile_definitions(app PRIVATE CONFIG_ZSDR_DIAG16_WIDE4=1)
+  target_compile_definitions(app PRIVATE CONFIG_ZSDR_WEB_RX80=1)
 endif()
 target_include_directories(app PRIVATE ${ZSDR_WEB} ${VRT} ${CMAKE_CURRENT_LIST_DIR}/../../../include)

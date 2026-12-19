@@ -96,7 +96,7 @@ The worker measures its lag from the time stamps of the data packets (the board 
 
 ## Wire protocol
 
-`/info` returns JSON: `board`, `fw`, `proto`, `rates` (samples per second), `formats` (`"8+8"`, and `"4+4"` in the web build of apps/multiapp, which adds the rate 80000000 and an `lsb` field, the window of the 4 bits), `freq_min_hz`, `freq_max_hz` and `gains`. The tuning range is 2200 to 2900 MHz.
+`/info` returns JSON: `board`, `fw`, `proto`, `rates` (samples per second), `formats` (`"8+8"`, and `"4+4"` with `CONFIG_ZSDR_WEB_RX80`, which adds the rate 80000000 and an `lsb` field, the window of the 4 bits), `freq_min_hz`, `freq_max_hz` and `gains`. The tuning range is 2200 to 2900 MHz.
 
 ### Data
 
@@ -105,7 +105,7 @@ One WebSocket message holds whole VRT 49.2 packets back to back. The board packs
 | Field | Value |
 |---|---|
 | Data packet | type 1 (data with stream ID), 20 byte header, payload, 4 byte trailer |
-| Payload | 4080 bytes of 8+8 bit items (signed I, then Q); at 80 MS/s (web build of apps/multiapp) 4+4 bit items, one byte a sample, I in the high nibble, Q in the low one, payload format word 0xa00000c3 |
+| Payload | 4080 bytes of 8+8 bit items (signed I, then Q); at 80 MS/s (`CONFIG_ZSDR_WEB_RX80`) 4+4 bit items, one byte a sample, I in the high nibble, Q in the low one, payload format word 0xa00000c3 |
 | Header | packet count (4 bit), stream ID 1, integer and fractional time stamp |
 | Trailer | bit 24 and bit 12: sample loss |
 
@@ -158,7 +158,7 @@ In that first run the ceiling was the TCP send path, not the radio (the ring sen
 
 ### Rates up to 40 MS/s, and 80 MS/s
 
-`/info` offers 640 kS/s to 5 MS/s (ten steps), then 8, 10, 16, 20 and 40 MS/s, and 80 MS/s (4+4 bit items) in the web build of apps/multiapp (`CONFIG_ZSDR_DIAG16_WIDE4`) only. What made 40 MS/s possible, in the order it was built:
+`/info` offers 640 kS/s to 5 MS/s (ten steps), then 8, 10, 16, 20 and 40 MS/s, and 80 MS/s (4+4 bit items) only with `CONFIG_ZSDR_WEB_RX80` (needs `CONFIG_ZSDR_DIAG16_WIDE4`; off by default, and off in the web build of apps/multiapp: the browser stream delivered 9 to 14 MS/s at 80 MS/s on the CoreBoard, so 80 MS/s there is vrt_49_2's). What made 40 MS/s possible, in the order it was built:
 
 1. The ring sender (`ZSDR_WEB_RING`, with `ZSDR_WEB_RING_ISR_ACK`, described under "Ring sender" below): the stream bypasses the TCP connection lock. Staging and spill depend on it.
 2. The packer copies and sums with PIE (`ZSDR_WEB_PIE`) and `ws_radio` is pinned to CPU 1, the core with the vector unit.

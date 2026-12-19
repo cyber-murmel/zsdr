@@ -32,7 +32,7 @@ struct ctl_req {
 #define CTL_RATE_4BIT_HZ 80000000U
 
 /** The formats of /info: the 8+8 bit items of every rate, and the 4+4 bit ones of CTL_RATE_4BIT_HZ where it is offered. */
-#ifdef CONFIG_ZSDR_DIAG16_WIDE4
+#ifdef CONFIG_ZSDR_WEB_RX80
 #define CTL_FORMATS "\"8+8\",\"4+4\""
 #else
 #define CTL_FORMATS "\"8+8\""

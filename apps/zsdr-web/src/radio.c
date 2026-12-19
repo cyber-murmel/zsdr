@@ -28,7 +28,11 @@ LOG_MODULE_REGISTER(radio, LOG_LEVEL_INF);
 
 extern bool zsdr_ready;
 
-/* 80 MS/s: the start's bursts run on this stack (the library's calls under zsdr_diag16_run(), as vrt_49_2's 4096) */
+/*
+ * A library built for the 80 MS/s start (WIDE4, which the web build has for vrt_49_2): this stack, 4096 as vrt_49_2's, and
+ * the thread object stay out of the extension's bss whether or not this app offers 80 MS/s. In the bss (1920 B or
+ * 4096 B alike) they hung cb1 at the first 4 MS/s stream (2026-12-19): the placement matters, not the size.
+ */
 #ifdef CONFIG_ZSDR_DIAG16_WIDE4
 #define STACK_SIZE 4096
 #else
@@ -86,7 +90,7 @@ static unsigned int run_shift;
 static bool run_wide;
 /* the generation whose start gave up, and the starts refused in a row */
 static uint32_t failed_gen;
-#ifdef CONFIG_ZSDR_DIAG16_WIDE4
+#ifdef CONFIG_ZSDR_WEB_RX80
 static struct vrt_refusals refusals = {.gen = -1};
 
 /* The run's first node came: the refusals before it are over. */
@@ -102,7 +106,7 @@ static inline void note_run_flowing(void)
 
 int radio_lsb_window(bool agc_gain)
 {
-#ifdef CONFIG_ZSDR_DIAG16_WIDE4
+#ifdef CONFIG_ZSDR_WEB_RX80
 	unsigned int margin;
 	int lsb;
 
@@ -297,7 +301,7 @@ static void ring_sink(void *user, uint8_t *node, uint64_t index_bytes)
 BUILD_ASSERT(!IS_ENABLED(CONFIG_ZSDR_WEB_PIE) || ZSDR_DIAG16_HOLE % 16U == 0U,
 	     "the PIE copy needs 16 byte aligned nodes");
 
-#ifdef CONFIG_ZSDR_DIAG16_WIDE4
+#ifdef CONFIG_ZSDR_WEB_RX80
 
 static bool is_wide(const struct radio_state *state)
 {

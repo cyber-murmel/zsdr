@@ -83,6 +83,13 @@ config MULTIAPP_WEB_TEST
 	  failtest never starts (its stack does not fit): it shows how the page tells a failed start.
 	  Off in every image that ships.
 
+config MULTIAPP_WEB_ZSDR_RX80
+	bool "80 MS/s 4+4 bit receive in zsdr-web's extension (a build check, not for use)"
+	depends on MULTIAPP_WEB && ZSDR_DIAG16_WIDE4
+	help
+	  Sets CONFIG_ZSDR_WEB_RX80 for the zsdr_web extension (web_zsdr_rx80.conf). Off in every image that ships: the
+	  browser stream delivered 9 to 14 MS/s at 80 MS/s, so 80 MS/s is vrt_49_2's alone in the web build.
+
 config MULTIAPP_WORKER_STACK_SIZE
 	int "Stack of the thread that starts, stops and switches apps (web build)"
 	default 4096

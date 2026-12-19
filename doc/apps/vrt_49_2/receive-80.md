@@ -60,7 +60,7 @@ the other (5 windows, 9 boots: a boot has no edge to remember), once 686 ms (7 w
 adds 27 to 37 ms with the AGC. So the first node comes some 55 to 65 ms after the request, 160 to 170 ms with the second
 edge; a restart that keeps the edge (a setting changed) 54 to 100 ms.
 
-zsdr-web has the same mode in the web build of apps/multiapp (`apps/zsdr-web/src/verify.c` is its own small equivalent of `rx_verify.c`, with `ZSDR_WEB_RX80_*` options of the same defaults, and the sender's `ring_hold()` in place of `rxs_hold()`); see [zsdr-web](../../dev/zsdr-web.md).
+zsdr-web has the same mode behind `CONFIG_ZSDR_WEB_RX80`, off by default and off in the web build of apps/multiapp, because its browser stream delivered only 9 to 14 MS/s at 80 MS/s: there 80 MS/s is vrt_49_2's alone (`apps/zsdr-web/src/verify.c` is its own small equivalent of `rx_verify.c`, with `ZSDR_WEB_RX80_*` options of the same defaults, and the sender's `ring_hold()` in place of `rxs_hold()`); see [zsdr-web](../../dev/zsdr-web.md).
 
 ## Check of every run
 

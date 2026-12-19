@@ -12,6 +12,7 @@ The board runs the web image (SB_CONFIG_MULTIAPP_WEB=y), is on the LAN, and its 
 
 The limits: no loss at 20 MS/s and below, at most 0.5 % at 40 and 80 MS/s (vrt_49_2's 4+4 bit mode) (doc/apps/multiapp/web-build.md). A run that
 misses its limit fails; the numbers of every run go to the report (-rP)."""
+import json
 import os
 import sys
 import time
@@ -313,33 +314,17 @@ def test_zsdr_web_stream_is_lossless(idle_board, clients, rate_sps):
 
 
 WEB_RX80_RATE_SPS = 80_000_000
-WEB_RX80_STARTS = 5
-WEB_RX80_STREAM_S = 10
 
 
-def test_zsdr_web_80_mss_starts_again_after_each_stop_and_switch(idle_board, console, clients):
-    """The 80 MS/s 4+4 bit start of zsdr-web (the edge search and the verify, whose bursts own the kept region of TCM
-    group 3, run from the extension's PSRAM stacks) is made again and again, between switches to vrt_49_2 and back:
-    each run within the 40 MS/s loss limit of the web stream, and no heap lost."""
+def test_zsdr_web_does_not_offer_80_mss(idle_board):
+    """The browser stream measured 9 to 14 MS/s at 80 MS/s, so zsdr-web is built without CONFIG_ZSDR_WEB_RX80: its
+    /info lists no 80 MS/s rate and no 4+4 bit format (80 MS/s is vrt_49_2's, the test below)."""
     assert idle_board.switch(hil.APP_WEB) is not None
-    before = console.snapshot()
-    mark = console.mark()
-    for start in range(WEB_RX80_STARTS):
-        client = clients(hil.web_client_argv(HOST, WEB_RX80_RATE_SPS, WEB_RX80_STREAM_S))
-        client.process.wait(timeout=WEB_RX80_STREAM_S + 60)
-        summary = hil.parse_probe_summary(client.output())
-        assert summary is not None, (start, client.output())
-        print(f"zsdr_web 80 MS/s start {start}: {summary}")
-        assert hil.web_stream_verdict(WEB_RX80_RATE_SPS, summary, min_delivery=hil.WEB_RX80_MIN_DELIVERY) == "", (
-            start, client.output())
-        if start % 2 == 0:
-            assert idle_board.switch(hil.APP_VRT) is not None
-            assert idle_board.switch(hil.APP_WEB) is not None
-    after = console.snapshot()
-    shell_text = console.text_since(mark)
-    assert not hil.saw_boot(shell_text), "the board rebooted during the starts"
-    assert hil.heap_losses(before, after) == {}, f"heap: {before.heap_free} -> {after.heap_free}"
-    assert hil.error_log_lines(shell_text) == []
+    status, text = idle_board.request("/zsdr-web/info")
+    assert status == 200, (status, text)
+    info = json.loads(text)
+    assert WEB_RX80_RATE_SPS not in info["rates"], info["rates"]
+    assert "4+4" not in info["formats"], info["formats"]
 
 
 @pytest.mark.parametrize("page_loads", [False, True], ids=["alone", "with_page_loads"])

@@ -746,7 +746,11 @@ add_custom_command(OUTPUT ${zweb_pie_o}
   VERBATIM)
 set_source_files_properties(${zweb_pie_o} PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
 set_source_files_properties(${zweb}/pack_hot.c PROPERTIES COMPILE_OPTIONS -O3)
-multiapp_extension(zsdr_web APP ${apps_dir}/zsdr-web APP_KCONFIG ${apps_dir}/zsdr-web/Kconfig STACK 2048
+set(zweb_conf)
+if(CONFIG_MULTIAPP_WEB_ZSDR_RX80)
+  set(zweb_conf APP_CONF ${CMAKE_CURRENT_LIST_DIR}/web_zsdr_rx80.conf)
+endif()
+multiapp_extension(zsdr_web APP ${apps_dir}/zsdr-web APP_KCONFIG ${apps_dir}/zsdr-web/Kconfig ${zweb_conf} STACK 2048
   INTERNAL BANK2 REQUIRES sdr
   INCLUDES ${zweb} ${vrt} ${apps_dir}/../include ${apps_dir}/../lib/app_common/include
            ${ZEPHYR_BASE}/subsys/net/lib/websocket

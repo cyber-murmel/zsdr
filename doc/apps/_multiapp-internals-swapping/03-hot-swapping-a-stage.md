@@ -43,7 +43,7 @@ ring_sink_stage_idle();              /* nobody is inside the stage, nobody holds
   group the ring is not in, and with `ZSDR_S31_GROUP2` (this loader: TCM group 2 is the diag16 ring, the DAC reader's
   bank and the snapshot bank) without the half duplex layout there is none, so Kconfig leaves it off. `rfprobe` and
   `osmosdr`, the apps that run the ring, take 8+8 bit up to 40 MS/s. The mode is `apps/vrt_49_2`'s
-  ([rings](../../samples/rings-s31-diag.md#the-80-mss-mode)), also in the web build, which has no `ZSDR_S31_GROUP2`
+  ([rings](../../samples/rings-s31-diag.md#the-80-mss-mode)), also in the web build (vrt_49_2 only: zsdr-web leaves `CONFIG_ZSDR_WEB_RX80` off), which has no `ZSDR_S31_GROUP2`
   and keeps a region of group 3 (`CONFIG_ZSDR_S31_BURST_KEEP`) out of the extensions' heap for the snapshots.
 - `ring_sink` of `tests/bench/rfprobe` is the first stage, on the ESP32-S31: the sink runs on the diag16
   thread during a `probe ring` run, and the quiescent points are the shell thread's, around the run

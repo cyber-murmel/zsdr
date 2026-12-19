@@ -26,10 +26,13 @@
  * stacks and the verify's scratch are objects the host defines in PSRAM (multiapp/ext.h).
  */
 #if defined(MULTIAPP_NAME) && defined(CONFIG_ZSDR_DIAG16_WIDE4)
+/* the radio thread's stack with any library built for the 80 MS/s start (radio.c) */
 #define ZSDR_PIN_DATA_zsdr_web_radio_stack   ZSDR_PSRAM
+#endif
+#if defined(MULTIAPP_NAME) && defined(CONFIG_ZSDR_WEB_RX80)
 #define ZSDR_PIN_DATA_zsdr_web_verify_stack  ZSDR_PSRAM
 #define ZSDR_PIN_DATA_zsdr_web_verify_scratch ZSDR_PSRAM
-#elif defined(CONFIG_ZSDR_DIAG16_WIDE4)
+#elif defined(CONFIG_ZSDR_WEB_RX80)
 #define ZSDR_PIN_DATA_zsdr_web_verify_stack  ZSDR_PSRAM_NOINIT
 #define ZSDR_PIN_DATA_zsdr_web_verify_scratch ZSDR_PSRAM_NOINIT
 #endif

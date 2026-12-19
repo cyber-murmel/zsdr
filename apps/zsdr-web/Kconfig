@@ -74,11 +74,20 @@ config ZSDR_WEB_PIE
 
 	  The over-range flag of a PIE packet covers every byte of the payload; the C path looks at every fourth word.
 
+config ZSDR_WEB_RX80
+	bool "80 MS/s 4+4 bit receive"
+	depends on ZSDR_DIAG16_WIDE4
+	help
+	  Offers the 80 MS/s rate with 4+4 bit items (the start of apps/vrt_49_2's APP_VRT_RX80). Off by default: the
+	  browser stream does not yet carry 80 MB/s (9 to 14 MS/s measured on the S31 CoreBoard), so the S31 multiapp's
+	  web build has 80 MS/s in vrt_49_2 only. Without it /info lists no 80 MS/s rate and no 4+4 format, and the
+	  radio thread has no start bursts, verify thread or PSRAM scratch.
+
 config ZSDR_WEB_RX80_TRIES
 	int "Starts of the 80 MS/s ring before it gives up"
 	range 1 100
 	default 12
-	depends on ZSDR_DIAG16_WIDE4
+	depends on ZSDR_WEB_RX80
 	help
 	  As APP_VRT_RX80_TRIES of apps/vrt_49_2: on some boots the start finds no clean synchronizer edge several
 	  times in a row and then finds one. The radio thread tries this many starts in all, ZSDR_WEB_RX80_RETRY_MS
@@ -88,13 +97,13 @@ config ZSDR_WEB_RX80_RETRY_MS
 	int "Milliseconds between the starts of the 80 MS/s ring after a refusal"
 	range 0 1000
 	default 100
-	depends on ZSDR_DIAG16_WIDE4
+	depends on ZSDR_WEB_RX80
 
 config ZSDR_WEB_RX80_LSB_AGC
 	int "Window of the 4 bit items with the automatic gain: bits [lsb+3:lsb] of the 10"
 	range 2 6
 	default 5
-	depends on ZSDR_DIAG16_WIDE4
+	depends on ZSDR_WEB_RX80
 	help
 	  The window of vrt_lsb_policy() (apps/vrt_49_2/src/vrt_pkt.h) for the automatic gain, as APP_VRT_RX80_LSB_AGC.
 	  With a fixed gain the start takes the library's estimate from a burst plus one step, which the ack cannot
@@ -104,7 +113,7 @@ config ZSDR_WEB_RX80_LSB_AGC
 config ZSDR_WEB_RX80_VERIFY
 	bool "Check every 80 MS/s start of the ring against a snapshot of the engine"
 	default y
-	depends on ZSDR_DIAG16_WIDE4 && ESP_SPIRAM
+	depends on ZSDR_WEB_RX80 && ESP_SPIRAM
 	select ZSDR_DIAG16_RING_BURST
 	help
 	  The web host has no capture bank for the library's own check of the run, so a thread of the application

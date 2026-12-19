@@ -238,12 +238,13 @@ Limitations
 ***********
 
 - The plain S31 multiapp has no 80 MS/s mode (``cfg.wide4``, ``CONFIG_ZSDR_DIAG16_WIDE4``). The web build
-  has it for ``vrt_49_2`` (``apps/multiapp/vrt_web.conf``) and for ``zsdr_web`` (``apps/multiapp/web.conf``), 4+4 bit
-  items.
+  has it for ``vrt_49_2`` only (``apps/multiapp/vrt_web.conf``), 4+4 bit items. ``zsdr_web`` has it behind
+  ``CONFIG_ZSDR_WEB_RX80``, which ``web.conf`` leaves off: its browser stream delivered 9 to 14 MS/s at 80 MS/s.
 - The plain build's apps that use diag16 receive 8+8 bit: ``rfprobe`` up to 40 MS/s
   (`M <../../doc/dev/rate-measurements.md>`__), ``osmosdr`` up to 20 MS/s.
-- The 80 MS/s receive is ``apps/vrt_49_2``'s, in the half duplex layout and in the web build, and ``apps/zsdr-web``'s in
-  the web build only (the standalone zsdr-web image stays at 40 MS/s, 8+8 bit).
+- The 80 MS/s receive is ``apps/vrt_49_2``'s, in the half duplex layout and in the web build, and ``apps/zsdr-web`` offers it
+  only with ``CONFIG_ZSDR_WEB_RX80`` (off: in the web build 80 MS/s is vrt_49_2's alone, and the standalone zsdr-web image
+  stays at 40 MS/s, 8+8 bit).
 
 Internals
 *********

@@ -33,7 +33,7 @@ LOG_MODULE_DECLARE(radio);
 #define QUIT_JOIN_MS (WAIT_MS + 1000U)
 
 ZSDR_STACK_DEFINE(zsdr_web_verify_stack, STACK_BYTES);
-#if defined(MULTIAPP_NAME) && defined(CONFIG_ZSDR_DIAG16_WIDE4)
+#if defined(MULTIAPP_NAME) && defined(CONFIG_ZSDR_WEB_RX80)
 /* the thread object of the bursts' caller is outside TCM group 3 (the host defines it), as its stack (place.h) */
 ZSDR_RAM_BUF_DEFINE(struct k_thread, helper, , __alignof__(struct k_thread));
 #else
