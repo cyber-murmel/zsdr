@@ -205,18 +205,19 @@ RADIO = COMMON + textwrap.dedent("""\
     static bool thread_started;
     static struct k_thread radio_thread;
     static struct k_sem kick;
-    static int turned_off, diag_stops, kicks;
+    static int turned_off, diag_stops, kicks, verify_ends;
     static int radio_set_on(bool on) { if (!on) turned_off++; return 0; }
     static void zsdr_diag16_stop(void) { diag_stops++; }
     static void k_sem_give(struct k_sem *s) { (void)s; kicks++; }
+    static int ws_verify_end(void) { verify_ends++; return 0; }
     #include "part.c"
     static void run(const char *name, bool started, int join_ret)
     {
-        quit = 0; thread_started = started; turned_off = diag_stops = kicks = 0;
+        quit = 0; thread_started = started; turned_off = diag_stops = kicks = verify_ends = 0;
         radio_thread = (struct k_thread){{join_ret, join_ret}};
         int ret = radio_stop();
-        printf("%s %d quit %d off %d kicks %d started %d timeout %d\\n", name, ret, quit, turned_off, kicks,
-               thread_started, radio_thread.timeout_ms[0]);
+        printf("%s %d quit %d off %d kicks %d started %d timeout %d verify_ends %d\\n", name, ret, quit, turned_off,
+               kicks, thread_started, radio_thread.timeout_ms[0], verify_ends);
     }
     int main(void)
     {
@@ -397,11 +398,13 @@ def test_radio_stop_that_never_started_is_zero(radio):
 
 
 def test_radio_stop_turns_the_radio_off_kicks_the_thread_and_joins_it(radio):
-    assert radio["running"] == ["0", "quit", "1", "off", "1", "kicks", "1", "started", "0", "timeout", "3000"]
+    assert radio["running"] == ["0", "quit", "1", "off", "1", "kicks", "1", "started", "0", "timeout", "3000",
+                                "verify_ends", "1"]
 
 
 def test_radio_stop_gives_the_join_error_when_the_thread_stays(radio):
     assert radio["does_not_end"][0] == "-11" and radio["does_not_end"][8] == "1"
+    assert radio["does_not_end"][-2:] == ["verify_ends", "0"]   # the radio thread may still use the helper
 
 
 def test_make_sends_bounded_compiles_and_sets_the_flag_on_the_socket(stream):

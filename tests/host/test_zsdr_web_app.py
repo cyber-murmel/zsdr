@@ -17,8 +17,9 @@ STUBS = {
     "zephyr/app_version.h": '#define APP_VERSION_STRING "9.9"\n',
     "zephyr/kernel.h": "",
     "zephyr/logging/log.h": "#define LOG_MODULE_DECLARE(x)\n#define LOG_ERR(...) ((void)0)\n",
-    "ctl.h": "#include <stddef.h>\nint ctl_info(char *b, size_t n, const char *board, const char *ver, int gain);\n",
-    "radio.h": "int radio_init(void);\nint radio_stop(void);\nint radio_gain_max(void);\n",
+    "ctl.h": "#include <stddef.h>\nint ctl_info(char *b, size_t n, const char *board, const char *ver, int gain, int lsb);\n",
+    "radio.h": "#include <stdbool.h>\nint radio_init(void);\nint radio_stop(void);\nint radio_gain_max(void);\n"
+               "int radio_lsb_window(bool agc_gain);\n",
     "ring.h": "int ring_stop(void);\n",
     "stream.h": "#include <stdbool.h>\n#include <stddef.h>\nint stream_accept(int fd);\n"
                 "bool stream_in_use(char *who, size_t size);\nint stream_stop(void);\n",
@@ -37,10 +38,11 @@ PROGRAM = textwrap.dedent("""\
     static char trace[64];
     static int fail_stream, fail_radio, fail_ring, radio_up_result;
 
-    int ctl_info(char *b, size_t n, const char *board, const char *ver, int gain)
-    { return snprintf(b, n, "{\\"b\\":\\"%s\\",\\"v\\":\\"%s\\",\\"g\\":%d}", board, ver, gain); }
+    int ctl_info(char *b, size_t n, const char *board, const char *ver, int gain, int lsb)
+    { return snprintf(b, n, "{\\"b\\":\\"%s\\",\\"v\\":\\"%s\\",\\"g\\":%d,\\"l\\":%d}", board, ver, gain, lsb); }
     int radio_init(void) { return radio_up_result; }
     int radio_gain_max(void) { return 7; }
+    int radio_lsb_window(bool agc_gain) { return agc_gain ? 3 : 1; }
     int radio_stop(void) { strcat(trace, "r"); return fail_radio; }
     int stream_stop(void) { strcat(trace, "s"); return fail_stream; }
     int ring_stop(void) { strcat(trace, "g"); return fail_ring; }
@@ -87,7 +89,7 @@ def lines(tmp_path_factory):
 
 def test_start_builds_the_info_json_with_the_board_and_version(lines):
     assert lines[0] == "start 0"
-    assert lines[1].startswith("info ") and '"b":"ESP32-S31 CoreBoard","v":"9.9","g":7' in lines[1]
+    assert lines[1].startswith("info ") and '"b":"ESP32-S31 CoreBoard","v":"9.9","g":7,"l":3' in lines[1]
 
 
 def test_info_into_a_small_buffer_is_refused(lines):

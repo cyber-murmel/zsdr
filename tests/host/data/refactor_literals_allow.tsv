@@ -1019,3 +1019,28 @@ cd75f756	apps/ubertooth	#include "../../../tests/unit/ubertooth/src/txref.h"	The
 73c4c5180342	apps/multiapp	"the running app failed to unload"	Log text that says why a switch or reboot happens (apps.c switch_ok, reboot_into), new with the reboot reasons on the console
 73c4c5180342	apps/multiapp	"the running app has its own USB disks"	Log text that says why a switch or reboot happens (apps.c switch_ok, reboot_into), new with the reboot reasons on the console
 73c4c5180342	apps/multiapp	"the running app has the console"	Log text that says why a switch or reboot happens (apps.c switch_ok, reboot_into), new with the reboot reasons on the console
+73c4c518	apps/zsdr-web	"%s\"auto\"]}"	/info lists the formats and the lsb window of the 4+4 bit mode (CONFIG_ZSDR_WEB_RX80), so its format string is split
+73c4c518	apps/zsdr-web	"],\"formats\":[\"8+8\"],\"freq_min_hz\":%llu,\"freq_max_hz\":%llu,\"gains\":["	/info lists the formats and the lsb window of the 4+4 bit mode (CONFIG_ZSDR_WEB_RX80), so its format string is split
+73c4c518	apps/zsdr-web	"{\"op\":\"ack\",\"epoch\":%u}"	The ack carries the optional lsb window of an 80 MS/s setting; without one its text is unchanged
+73c4c518	apps/zsdr-web	"%s\"auto\"]%s}"	/info lists the formats and the lsb window of the 4+4 bit mode (CONFIG_ZSDR_WEB_RX80), so its format string is split
+73c4c518	apps/zsdr-web	"%u skipped)"	New log line of the 80 MS/s run check (verify.c)
+73c4c518	apps/zsdr-web	",\"lsb\":%d"	The lsb window in /info and in the ack of an 80 MS/s setting
+73c4c518	apps/zsdr-web	"\"8+8\""	/info lists the formats and the lsb window of the 4+4 bit mode (CONFIG_ZSDR_WEB_RX80), so its format string is split
+73c4c518	apps/zsdr-web	"\"8+8\",\"4+4\""	/info lists the formats and the lsb window of the 4+4 bit mode (CONFIG_ZSDR_WEB_RX80), so its format string is split
+73c4c518	apps/zsdr-web	"],\"formats\":["	/info lists the formats and the lsb window of the 4+4 bit mode (CONFIG_ZSDR_WEB_RX80), so its format string is split
+73c4c518	apps/zsdr-web	"],\"freq_min_hz\":%llu,\"freq_max_hz\":%llu,\"gains\":["	/info lists the formats and the lsb window of the 4+4 bit mode (CONFIG_ZSDR_WEB_RX80), so its format string is split
+73c4c518	apps/zsdr-web	"radio: the check of 80 MS/s runs: %d"	New log line of the 80 MS/s run check (verify.c)
+73c4c518	apps/zsdr-web	"ring: %u S/s did not start after %u tries (%d): off until a setting changes"	New log line: a rate that does not start is given up until a setting changes
+73c4c518	apps/zsdr-web	"ring: 80 MS/s run not verified (%d, %u tries compared, %u skipped): it goes on"	New log line of the 80 MS/s run check (verify.c)
+73c4c518	apps/zsdr-web	"ring: 80 MS/s run on edge %u is NOT the engine's (%u of %u samples wrong at best, %u tries compared, "	New log line of the 80 MS/s run check (verify.c)
+73c4c518	apps/zsdr-web	"ring: 80 MS/s run verified against the engine (edge %u, lsb %u, %u tries, %u skipped)"	New log line of the 80 MS/s run check (verify.c)
+73c4c518	apps/zsdr-web	"ring: the check of an 80 MS/s run answered after its run ended or the wait was over: discarded"	New log line of the 80 MS/s run check (verify.c)
+73c4c518	apps/zsdr-web	"ring: the check of the 80 MS/s run did not answer in %u ms: the run goes on unchecked"	New log line of the 80 MS/s run check (verify.c)
+73c4c518	apps/zsdr-web	"ring: the check of the 80 MS/s run is still going %u ms after the run"	New log line of the 80 MS/s run check (verify.c)
+73c4c518	apps/zsdr-web	"ring: the check of the last 80 MS/s run is still going: this run goes on unchecked"	New log line of the 80 MS/s run check (verify.c)
+73c4c518	apps/zsdr-web	"ws_verify"	Thread name of the new 80 MS/s run check
+73c4c518	apps/zsdr-web	"{\"op\":\"ack\",\"epoch\":%u%s}"	The ack carries the optional lsb window of an 80 MS/s setting; without one its text is unchanged
+73c4c518	apps/zsdr-web	#include "verify.h"	The new 80 MS/s run check of zsdr-web
+73c4c518	lib/zsdr	"ZSDR_S31_BURST_KEEP too small for the 80 MS/s start's burst"	New BUILD_ASSERT text: the burst region kept out of TCM group 3
+73c4c518	lib/zsdr	"kept region past the aperture"	New BUILD_ASSERT text: the burst region kept out of TCM group 3
+73c4c518	lib/zsdr	#include "zsdr_burst_region.h"	The new header of the burst region kept out of TCM group 3

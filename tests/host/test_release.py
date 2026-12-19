@@ -306,6 +306,15 @@ def dev_keys(apps):
     return {f"{i['board']}/{i['name']}" for i in images.list_images(apps) if i["devKey"]}
 
 
+def test_a_scenario_tagged_no_image_is_not_released(tmp_path):
+    (tmp_path / "apps/osmosdr").mkdir(parents=True)
+    (tmp_path / "apps/osmosdr/sample.yaml").write_text(
+        "tests:\n"
+        "  sample.osmosdr:\n    platform_allow: xiao_esp32s3/esp32s3/procpu\n    tags: variant\n"
+        "  sample.osmosdr.check:\n    platform_allow: xiao_esp32s3/esp32s3/procpu\n    tags: variant no_image\n")
+    assert [i["name"] for i in images.list_images(tmp_path / "apps")] == ["osmosdr"]
+
+
 def test_dev_key_follows_the_signing_kconfig(tmp_path):
     apps = kconfig_tree(tmp_path / "a", SIGNING, OPTS_IN)
     assert images.signing_boards(apps) == {"esp32s31_function_coreboard", "other_board"}

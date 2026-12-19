@@ -7,7 +7,8 @@
 One image per test and allowed platform, as twister builds them. The name is the app directory
 plus the test id's components after the one that equals the directory, without chip tags, joined
 by "-" (image_name: sample.zsdr.osmosdr.s31.loadlog is osmosdr-loadlog); pytest harness tests
-need a desk fixture and are left out.
+need a desk fixture and are left out, and so is a scenario tagged no_image: it only checks that an
+option which no release image sets still builds.
 
 An image's description (firmware-<board>.json, the web flasher) is the sample.description of its
 sample.yaml, unless the app has a descriptions.yaml next to it: a mapping from scenario id to text,
@@ -84,6 +85,7 @@ def opts_into_signing(apps, app):
         r'^\s*r?source\s+"[^"]*Kconfig\.signing"', kconfig.read_text(), re.M) is not None
 
 
+NO_IMAGE_TAG = "no_image"
 CHIP_TAGS = {"s3", "s31", "c5", "c6", "p4", "mch2022"}
 
 
@@ -123,7 +125,7 @@ def list_images(apps, exclude=()):
         descriptions = (yaml.safe_load(extra.read_text()) or {}) if extra.exists() else {}
         for test, conf in doc["tests"].items():
             conf = {**common, **(conf or {})}
-            if conf.get("harness") == "pytest":
+            if conf.get("harness") == "pytest" or NO_IMAGE_TAG in as_list(conf.get("tags")):
                 continue
             extra_args = as_list(conf.get("extra_args"))
             name = image_name(app, test, sample)
