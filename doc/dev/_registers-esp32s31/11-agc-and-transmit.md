@@ -5,7 +5,7 @@
 The automatic gain control: the forced gain index, the index the AGC starts at and the one it
 falls back to. The S31's block mirrors the C5's. A fixed gain sets all three to the same index
 (upstream); the observed 2026-12-19 dumps were taken at a fixed gain of 70.
-Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:291-299, `lib/zsdr/src/zsdr_s31.c`:390-411
+Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:291-299, `lib/zsdr/src/zsdr_s31.c`:413-434
 
 #### Register AGC_FORCE_REG (0x2010702c)
 
@@ -29,7 +29,7 @@ Other bits: unknown 22:15, 7:0
 
 Evidence:
 
-- *working* `lib/zsdr/src/zsdr_priv.h`:291-299, `lib/zsdr/src/zsdr_rx.c:56-62`, `lib/zsdr/src/zsdr_s31.c`:1114-1116
+- *working* `lib/zsdr/src/zsdr_priv.h`:291-299, `lib/zsdr/src/zsdr_rx.c:56-62`, `lib/zsdr/src/zsdr_s31.c`:1137-1139
 - *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
 
 #### Register AGC_INIT_REG (0x20107094)
@@ -47,7 +47,7 @@ setup and restores it. Observed 0xdab8b11b: INDEX 70 (gain forced at 70).
 
 Evidence:
 
-- *working* `lib/zsdr/src/zsdr_priv.h`:296-297, `lib/zsdr/src/zsdr_s31.c`:404, `lib/zsdr/src/zsdr_s31.c`:572-574, `lib/zsdr/src/zsdr_s31.c`:597-598
+- *working* `lib/zsdr/src/zsdr_priv.h`:296-297, `lib/zsdr/src/zsdr_s31.c`:427, `lib/zsdr/src/zsdr_s31.c`:595-597, `lib/zsdr/src/zsdr_s31.c`:620-621
 - *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
 
 #### Register AGC_THRESH_REG (0x2010713c)
@@ -65,7 +65,7 @@ lowers it to 60 (about -34 dBFS). Observed 0x051bf9fc: INDEX 70.
 
 Evidence:
 
-- *working* `lib/zsdr/src/zsdr_priv.h`:298-299, `lib/zsdr/src/zsdr_s31.c`:84-86, `lib/zsdr/src/zsdr_s31.c`:603-608
+- *working* `lib/zsdr/src/zsdr_priv.h`:298-299, `lib/zsdr/src/zsdr_s31.c`:94-96, `lib/zsdr/src/zsdr_s31.c`:626-631
 - *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
 
 <!-- svd:end -->
@@ -139,7 +139,7 @@ Evidence:
 The S31's calibration tone, as `phy_start_tx_tone_step_new()` programs it. The bench
 sequence that leaves the chain on without a tone starts a tone, clears bit 18 of both tone
 registers and sets `|= 3` in the stop register, giving a carrier 48 dB down. The library does not
-write these registers: `zsdr_tx_chain_on()` (`zsdr_s31.c`:362-363) calls
+write these registers: `zsdr_tx_chain_on()` (`zsdr_s31.c`:385-386) calls
 `phy_stop_tx_tone_new()` instead. The names CTRL1, CTRL2 and STOP are this page's: no library
 constant names these registers.
 Evidence: *measured* bench 2026-11-08, memory note `s31-transmit.md`:12 (not in the repository)

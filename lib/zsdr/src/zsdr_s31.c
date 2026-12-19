@@ -301,15 +301,18 @@ static void front_end_rx(void)
 	phy_set_rxclk_en(1);
 }
 
-/* What phy_bb_wdt_rst_enable(false) does, without the ROM call. */
+/*
+ * What phy_bb_wdt_rst_enable(false) does. The ROM function is not called: its linker script is
+ * only in the link under CONFIG_ZSDR_PHY_ONLY.
+ */
 static void bb_watchdog_reset_off(void)
 {
-	REG_WRITE(BB_WDT_CTRL_REG, REG_READ(BB_WDT_CTRL_REG) & ~BB_WDT_RST_ENABLE);
+	REG_CLR_BIT(BB_WDT_CTRL_REG, BB_WDT_RST_ENABLE);
 }
 
 /*
  * Work mode releases a forced gain: force it again. Every stream start passes here after the PHY is
- * up (the arbiter's claim powers it first), so the watchdog is off whatever the PHY init wrote.
+ * up (radio_up() in zsdr.c powers it), so the watchdog is off whatever the PHY init wrote.
  */
 void zsdr_s31_rx_on(void)
 {

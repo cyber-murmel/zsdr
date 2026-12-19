@@ -18,7 +18,7 @@ comes about 137 ms after the stream starts, and a stream restart re-arms it; the
 plus about 1.7 us, so a one-shot would be re-armed after each event (an inference). It is not a gap (0 lost
 words) and not the AGC (fixed gain 70 froze in 53 of 53 periods). The search that preceded the
 finding ruled out the following (the BB watchdog's idle check, 0xaa x 2^15 / 40 MHz = 139.264 ms, is the cause;
-the 136 TU = 0x550000 ticks of R448C is the same number, 0xaa shifted left by 17, probably a MAC-side copy):
+R448C's bits 31:2 = 0x550000 = 0xaa shifted left by 15, in ticks of the 40 MHz clock, is the same product as the watchdog's limit (the raw word 0x01540002 = (0xaa shifted left by 17) | 2); a MAC-side copy of it is inferred, not shown):
 the TBTT block (0x2010d858, 85c, 8b4, 8c0, 87c to 894, 830) reads 0, the MAC power register
 0x20104de0 and the wdev timers 0x20104df0 to 0x20104dfc read 0 (`mac_init()` never ran, reads there
 are safe), 0x20104ddc bit 4 clears without effect, the dump engine is not
@@ -37,12 +37,12 @@ Unknown, bits 31:2 equal 0x550000 (136 TU at 40 MHz)
 | Bits | 31:0 |
 |---|---|
 | Field | (unknown) |
-| Init | 0x1540002 |
 
 Reads 0x01540002 in the dumps of 2026-12-19, stopped (after a stream) and streaming: an observed
-value that the stream init sets, not a reset or PHY-init value. A note of the session says it
-reads 0 after boot, which no dump file shows. Bits 31:2 = 0x550000 = 5570560 = 136 TU (139264 us)
-in 40 MHz ticks, which suggested the freeze period. Four writes (through the UART `devmem`
+value that the stream init sets, not a reset or PHY-init value: it reads 0 after boot (a session note; no
+dump file shows it) until the first stream init. Bits 31:2 = 0x550000 = 5570560 = 136 TU (139264 us)
+in 40 MHz ticks = 0xaa shifted left by 15, which suggested the freeze period; the raw word is
+(0xaa shifted left by 17) | 2, the BB watchdog's search limit again (a MAC-side copy is inferred). Four writes (through the UART `devmem`
 tool `con448.sh`) each left the 139.266 ms grid unchanged: half the value mid-stream; bit 1
 cleared mid-stream; 0x00aa0002 written while stopped (it survived the next stream start and was
 read back during it); bit 1 cleared while stopped (kept through the next start). Untested: a
@@ -89,7 +89,7 @@ states (2026-12-19), and 0x00000041 after a clear.
 
 Evidence:
 
-- *working* `lib/zsdr/src/zsdr_s31.c`:61-67, `lib/zsdr/src/zsdr_s31.c`:376-383, `lib/zsdr/src/zsdr_s31.c`:566
+- *working* `lib/zsdr/src/zsdr_s31.c`:61-67, `lib/zsdr/src/zsdr_s31.c`:399-406, `lib/zsdr/src/zsdr_s31.c`:589
 - *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
 
 #### Register MAC_POWER_REG (0x20104de0)
@@ -119,7 +119,7 @@ Four slots 0xa0 apart from 0x20108400, no HAL documentation on any chip. Each sl
 left the 136 TU freeze unchanged (2026-12-19): ruled out, no effect on RX is known.
 Evidence: *measured* bench 2026-12-19, tmp/web-rx80 `regm.sh` (not in the repository)
 
-#### Register MODEM_TIMER_SLOT0_A_REG (0x20108400)
+#### Register MODEM_TIMER_SLOT0_A_REG (0x20108438)
 
 Slot 0 word (the three other slots follow at +0xa0)
 
@@ -133,7 +133,7 @@ Evidence:
 
 - *measured* bench 2026-12-19, tmp/web-rx80 `regm.sh` (not in the repository)
 
-#### Register MODEM_TIMER_VERSION_REG (0x201087c4)
+#### Register MODEM_TIMER_VERSION_REG (0x201087fc)
 
 Version word (inferred from its value and place)
 

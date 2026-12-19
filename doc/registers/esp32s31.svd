@@ -46,7 +46,7 @@
             write of COUNT, which stopped the engine. A later stream read 0x03c00000 (RUN 0) mid-stream
             over `devmem`, while d_run1 had 0x83c23fff: the state differs between streams, and the 136 TU
             freezes occur in every stream.
-            Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:234-249 (bits), `lib/zsdr/src/zsdr_s31.c`:469-480 (setup), `lib/zsdr/src/zsdr_s31.c`:515-558 (diag ring)
+            Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:234-249 (bits), `lib/zsdr/src/zsdr_s31.c`:492-503 (setup), `lib/zsdr/src/zsdr_s31.c`:538-581 (diag ring)
             Evidence: *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
           </description>
           <addressOffset>0x4</addressOffset>
@@ -55,7 +55,7 @@
               <name>RUN</name>
               <description>
                 Enables the engine. The library clears it by `zsdr_s31_diag_stop()`.
-                Evidence: *working* `lib/zsdr/src/zsdr_s31.c:554-558`
+                Evidence: *working* `lib/zsdr/src/zsdr_s31.c:577-581`
               </description>
               <bitRange>[31:31]</bitRange>
               <access>read-write</access>
@@ -65,7 +65,7 @@
               <description>
                 Starts a burst when written 1 after the setup, as on the C5: the library sets RUN, pulses
                 TRIGGER 1 then 0.
-                Evidence: *working* `lib/zsdr/src/zsdr_s31.c:706-708`
+                Evidence: *working* `lib/zsdr/src/zsdr_s31.c:729-731`
               </description>
               <bitRange>[19:19]</bitRange>
               <access>read-write</access>
@@ -75,7 +75,7 @@
               <description>
                 Written 1 with the control word to clear the engine's state before a capture. No done flag
                 for a burst here: the write index in DUMP_MODE_REG tells the progress.
-                Evidence: *working* `lib/zsdr/src/zsdr_s31.c:476-478`, `lib/zsdr/src/zsdr_priv.h:233-236`
+                Evidence: *working* `lib/zsdr/src/zsdr_s31.c:499-501`, `lib/zsdr/src/zsdr_priv.h:233-236`
               </description>
               <bitRange>[18:18]</bitRange>
               <access>read-write</access>
@@ -84,7 +84,7 @@
               <name>CIRCULAR</name>
               <description>
                 The engine wraps at COUNT words. A burst uses it too, and stops before the first wrap.
-                Evidence: *working* `lib/zsdr/src/zsdr_s31.c:69-74, 477-478`
+                Evidence: *working* `lib/zsdr/src/zsdr_s31.c:79-84, 477-478`
               </description>
               <bitRange>[17:17]</bitRange>
               <access>read-write</access>
@@ -95,7 +95,7 @@
                 The aperture in words: 26624 for a burst (`DUMP_CAPACITY`), 16383 for the diag ring. A count
                 past 0x10000 on the DAC reader never finishes (DUMP_DAC_TRIG_REG), the capture's width is 17
                 bits as the mask says.
-                Evidence: *working* `lib/zsdr/src/zsdr_priv.h:237-242`, `lib/zsdr/src/zsdr_s31.c:69-76`
+                Evidence: *working* `lib/zsdr/src/zsdr_priv.h:237-242`, `lib/zsdr/src/zsdr_s31.c:79-86`
               </description>
               <bitRange>[16:0]</bitRange>
               <access>read-write</access>
@@ -111,7 +111,7 @@
             paces the DAC reader (DUMP_DAC_TRIG_REG): 0, 1, 3 and 4 are 4, 8, 16 and 24 CPU cycles a
             word (80, 40, 20 and 13.3 MS/s at 320 MHz); the other values are not measured. Observed
             2026-12-19: 0x00060000 stopped (index 0, source 3), 0x00071b29 streaming (index 0x11b29).
-            Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:245-249, `lib/zsdr/src/zsdr_s31.c`:430-432, `lib/zsdr/src/zsdr_s31.c`:721
+            Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:245-249, `lib/zsdr/src/zsdr_s31.c`:453-455, `lib/zsdr/src/zsdr_s31.c`:744
             Evidence: *measured* bench 2026-11-25, [Transmit registers](transmit-registers.md#rate-field)
             Evidence: *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
           </description>
@@ -140,7 +140,7 @@
               <name>INDEX</name>
               <description>
                 The write index, counting words. Read while a burst runs.
-                Evidence: *working* `lib/zsdr/src/zsdr_s31.c:721`
+                Evidence: *working* `lib/zsdr/src/zsdr_s31.c:744`
               </description>
               <bitRange>[16:0]</bitRange>
               <access>read-only</access>
@@ -212,7 +212,7 @@
             The library writes 24, 25, 26 and 27 into four 6-bit selectors and sets bit 24, so a dump word
             carries the I/Q data bits of the receiver. The meaning of each selector and of bit 24 is
             not known beyond that. Observed 0x016da658 in both states, 2026-12-19.
-            Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:264-266, `lib/zsdr/src/zsdr_s31.c`:432
+            Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:264-266, `lib/zsdr/src/zsdr_s31.c`:455
             Evidence: *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
           </description>
           <addressOffset>0x18</addressOffset>
@@ -266,7 +266,7 @@
         the PHY or the scheduler while it is written: the engine owns the group meanwhile. Rewrites of
         the enables mid-stream (identity rewrites, bit clears) never moved the 136 TU freeze (see
         [Wi-Fi MAC](#wi-fi-mac)); the reset pulse stopped the dump engine.
-        Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:38-59, `lib/zsdr/src/zsdr_s31.c`:414-436
+        Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:38-59, `lib/zsdr/src/zsdr_s31.c`:437-459
         Evidence: *upstream* `modules/hal/espressif/components/soc/esp32s31/include/modem/modem_syscon_reg.h`
       </description>
       <prependToName>MODEM_SYSCON_</prependToName>
@@ -285,7 +285,7 @@
             0xffe01fff in both states; bits 20:13 stay 0 and are not in the HAL header. Clearing bit 0, or bits
             30, 24 and 22 (BLE timer, 802.15.4 MAC, ETM), mid-stream changed nothing about the 136 TU freeze.
             The library calls this DUMP_CLK_FORCE0 in its macros, a misnomer: it is the enable word.
-            Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:52, Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:419
+            Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:52, Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:442
             Evidence: *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
             Evidence: *upstream* `modules/hal/espressif/components/soc/esp32s31/include/modem/modem_syscon_reg.h`
           </description>
@@ -436,7 +436,7 @@
             The library sets bit 31 (CLK_DATA_DUMP_FO), forcing the dump engine clock on; the register reads
             0x80000000 in both states. Its macro name is DUMP_CLK_FORCE1, a misnomer. Writing 0x8000001f mid-stream changed nothing
             (2026-12-19): clock gating is ruled out as the freeze's cause.
-            Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:53, Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:422
+            Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:53, Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:445
             Evidence: *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
             Evidence: *upstream* `modules/hal/espressif/components/soc/esp32s31/include/modem/modem_syscon_reg.h`
             Other bits: documented 30:28, 9:0
@@ -460,7 +460,7 @@
             Six nibbles that map each clock domain to a power state; this is not a divider. The library
             replaces bits 31:24 and 15:12 with 0x44004000 (mask 0xff00f000), so the modem APB, modem peripheral
             and FE nibbles. Reads 0x44644400 in both states. Its macro name is DUMP_CLK_DIV, a misnomer.
-            Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:54-56, Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:424-427
+            Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:54-56, Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:447-450
             Evidence: *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
             Evidence: *upstream* `modules/hal/espressif/components/soc/esp32s31/include/modem/modem_syscon_reg.h`
           </description>
@@ -529,7 +529,7 @@
             BTMAC(_APB); COEX_BTMAC moved it once in six pulses (+88.6 ms), never reproduced. FE_AHB, FE_DAC and
             FE_PWDET_ADC had no effect. FE moves the phase but kills the data. See the field notes for DATA_DUMP, FE_ADC,
             WIFIMAC and WIFIBB.
-            Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:57, Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:426-427
+            Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:57, Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:449-450
             Evidence: *measured* bench 2026-12-19 (JTAG), tmp/web-rx80/regbatch.sh (not in the repository)
             Evidence: *upstream* `modules/hal/espressif/components/soc/esp32s31/include/modem/modem_syscon_reg.h`
           </description>
@@ -719,7 +719,7 @@
             More clock enables
             The library sets bits 15, 14, 13 and 10 (FE_APB_EN, FE_160M_EN, FE_80M_EN, WIFI_APB_EN; mask
             0xe400). Reads 0x0038e7ff in both states (bits 18:16, the BT MAC, BT baseband and BT APB clocks, are off, so the BT blocks cannot run the freeze timer). Its macro name is DUMP_CLK_FORCE2, a misnomer.
-            Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:58-59, Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:423
+            Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:58-59, Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:446
             Evidence: *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
             Evidence: *upstream* `modules/hal/espressif/components/soc/esp32s31/include/modem/modem_syscon_reg.h`
           </description>
@@ -862,7 +862,7 @@
             Gate of the MAC's dump source
             `dump_regs()` clears bits 22:19. The register reads 0x000000e6 in both states (2026-12-19), so
             those bits read 0 as written.
-            Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:46-47, `lib/zsdr/src/zsdr_s31.c`:416
+            Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:46-47, `lib/zsdr/src/zsdr_s31.c`:439
             Evidence: *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
           </description>
           <addressOffset>0x0</addressOffset>
@@ -901,7 +901,7 @@
             Enables the dump's clock
             `dump_regs()` sets bit 2. The register reads 0x00000007 in both states (2026-12-19). A JTAG
             read of this register needs a retry now and then.
-            Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:50-51, `lib/zsdr/src/zsdr_s31.c`:418
+            Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:50-51, `lib/zsdr/src/zsdr_s31.c`:441
             Evidence: *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
           </description>
           <addressOffset>0x0</addressOffset>
@@ -941,7 +941,7 @@
             0x00000000 in both dumps of 2026-12-19: the readback does not show the write, and the same dumps
             show `dump_regs()` ran (MODE source 3, CONFIG 0x016da658, 0x20109c08 bit 31, 0x20100800 bit 2).
             The readback 0 is a property of the register; why is not known.
-            Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:48-49, `lib/zsdr/src/zsdr_s31.c`:417
+            Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:48-49, `lib/zsdr/src/zsdr_s31.c`:440
             Evidence: *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
           </description>
           <addressOffset>0x0</addressOffset>
@@ -983,7 +983,7 @@
             `zsdr_s31_diag_start()` sets bit 0. It reads 1 in both states (2026-12-19) and an identity
             rewrite mid-stream changed nothing.
             Other bits: documented 31:1
-            Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:534
+            Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:557
             Evidence: *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
           </description>
           <addressOffset>0x4</addressOffset>
@@ -1007,7 +1007,7 @@
             had it at 0 while streaming: the same session's JTAG writes had disturbed the engine, so that
             value is unreliable).
             Other bits: documented
-            Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:540, `lib/zsdr/src/zsdr_s31.c`:556
+            Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:563, `lib/zsdr/src/zsdr_s31.c`:579
             Evidence: *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
           </description>
           <addressOffset>0x28</addressOffset>
@@ -1028,7 +1028,7 @@
             TCM clock force
             `dump_regs()` sets bit 0 with the dump's clock gates. Reads 1 in both states.
             Other bits: documented 31:1
-            Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:421
+            Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:444
             Evidence: *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
           </description>
           <addressOffset>0x3c</addressOffset>
@@ -1049,7 +1049,7 @@
             Probe A control
             The diag start sets bit 28 (global probe enable). Reads 0x10000000 in both states.
             Other bits: documented 27:0
-            Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:535
+            Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:558
             Evidence: *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
           </description>
           <addressOffset>0x50</addressOffset>
@@ -1078,7 +1078,7 @@
             Group 0's byte (7:0) is not used. Reads 0 in both states (the library takes the group for a
             setup or a burst and gives it back).
             Other bits: documented 7:0
-            Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:272-283, `lib/zsdr/src/zsdr_s31.c`:441-466, `lib/zsdr/src/zsdr_s31.c`:554-558
+            Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:272-283, `lib/zsdr/src/zsdr_s31.c`:464-489, `lib/zsdr/src/zsdr_s31.c`:577-581
             Evidence: *measured* [TXS board findings](txs-board-findings.md) (cycle counts)
             Evidence: *measured* bench 2026-11-25, [S31 findings](txs-board-findings.md#measured-2026-11-25-the-dump-engine-and-its-groups)
           </description>
@@ -1119,7 +1119,7 @@
         The automatic gain control: the forced gain index, the index the AGC starts at and the one it
         falls back to. The S31's block mirrors the C5's. A fixed gain sets all three to the same index
         (upstream); the observed 2026-12-19 dumps were taken at a fixed gain of 70.
-        Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:291-299, `lib/zsdr/src/zsdr_s31.c`:390-411
+        Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:291-299, `lib/zsdr/src/zsdr_s31.c`:413-434
       </description>
       <baseAddress>0x20107000</baseAddress>
       <addressBlock>
@@ -1137,7 +1137,7 @@
             takes it as valid up to 79. Observed 0x46c047ed in both states: index 70, force enabled,
             GAIN_MAX 71.
             Other bits: unknown 22:15, 7:0
-            Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:291-299, `lib/zsdr/src/zsdr_rx.c:56-62`, `lib/zsdr/src/zsdr_s31.c`:1114-1116
+            Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:291-299, `lib/zsdr/src/zsdr_rx.c:56-62`, `lib/zsdr/src/zsdr_s31.c`:1137-1139
             Evidence: *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
           </description>
           <addressOffset>0x2c</addressOffset>
@@ -1174,7 +1174,7 @@
             The AGC's starting index
             A forced gain sets it too, with THRESH. The library saves its value after the PHY's channel
             setup and restores it. Observed 0xdab8b11b: INDEX 70 (gain forced at 70).
-            Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:296-297, `lib/zsdr/src/zsdr_s31.c`:404, `lib/zsdr/src/zsdr_s31.c`:572-574, `lib/zsdr/src/zsdr_s31.c`:597-598
+            Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:296-297, `lib/zsdr/src/zsdr_s31.c`:427, `lib/zsdr/src/zsdr_s31.c`:595-597, `lib/zsdr/src/zsdr_s31.c`:620-621
             Evidence: *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
           </description>
           <addressOffset>0x94</addressOffset>
@@ -1195,7 +1195,7 @@
             The index the AGC falls back to on a quiet band
             The PHY's choice, the table's top, is noise at -22 dBFS with the DC to match; the library
             lowers it to 60 (about -34 dBFS). Observed 0x051bf9fc: INDEX 70.
-            Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:298-299, `lib/zsdr/src/zsdr_s31.c`:84-86, `lib/zsdr/src/zsdr_s31.c`:603-608
+            Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:298-299, `lib/zsdr/src/zsdr_s31.c`:94-96, `lib/zsdr/src/zsdr_s31.c`:626-631
             Evidence: *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
           </description>
           <addressOffset>0x13c</addressOffset>
@@ -1309,7 +1309,7 @@
         The S31's calibration tone, as `phy_start_tx_tone_step_new()` programs it. The bench
         sequence that leaves the chain on without a tone starts a tone, clears bit 18 of both tone
         registers and sets `|= 3` in the stop register, giving a carrier 48 dB down. The library does not
-        write these registers: `zsdr_tx_chain_on()` (`zsdr_s31.c`:362-363) calls
+        write these registers: `zsdr_tx_chain_on()` (`zsdr_s31.c`:385-386) calls
         `phy_stop_tx_tone_new()` instead. The names CTRL1, CTRL2 and STOP are this page's: no library
         constant names these registers.
         Evidence: *measured* bench 2026-11-08, memory note `s31-transmit.md`:12 (not in the repository)
@@ -1380,7 +1380,7 @@
       <description>
         Diag bus probe
         The receiver's I/Q data reaches the PARLIO input over the modem's diag bus (the "diag16" path).
-        Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:483-545
+        Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:506-568
       </description>
       <baseAddress>0x20107c00</baseAddress>
       <addressBlock>
@@ -1396,7 +1396,7 @@
             The diag start reads the register and clears bits 7:0 and 30 (`DIAG_PROBE_CLEAR`) before it
             enables the diag bus. Which function the bits have is not known. Reads 0x09010400 in both
             states (2026-12-19). An identity rewrite mid-stream changed nothing.
-            Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:489-490, `lib/zsdr/src/zsdr_s31.c`:539
+            Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:512-513, `lib/zsdr/src/zsdr_s31.c`:562
             Evidence: *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
           </description>
           <addressOffset>0x4</addressOffset>
@@ -1527,7 +1527,7 @@
             Reads 3 at +0x38, and the next word (+0x3c) reads 0x1f. Function unknown.
             Evidence: *measured* bench 2026-12-19, tmp/web-rx80 `regm.sh` (not in the repository)
           </description>
-          <addressOffset>0x0</addressOffset>
+          <addressOffset>0x38</addressOffset>
         </register>
         <register>
           <name>VERSION</name>
@@ -1536,7 +1536,7 @@
             Reads 0x02509010.
             Evidence: *measured* bench 2026-12-19, tmp/web-rx80 `regm.sh` (not in the repository)
           </description>
-          <addressOffset>0x3c4</addressOffset>
+          <addressOffset>0x3fc</addressOffset>
         </register>
       </registers>
     </peripheral>
@@ -1578,7 +1578,7 @@
         The diag start sets the clock, writes the exchange and the fixed selection, clears
         DIAG_PROBE_REG's bits and enables the diag bus in HP_SYS. Identity rewrites mid-stream and
         turning the widgets clock off and on again did not re-arm the 136 TU freeze.
-        Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:485-490, `lib/zsdr/src/zsdr_s31.c`:536-538
+        Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:508-513, `lib/zsdr/src/zsdr_s31.c`:559-561
       </description>
       <prependToName>MODEM_WIDGETS_</prependToName>
       <baseAddress>0x20109400</baseAddress>
@@ -1595,7 +1595,7 @@
             The diag start sets bit 0. Reads 1 in both states (2026-12-19; a read needs a retry now and
             then).
             Other bits: documented 31:1
-            Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:536
+            Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:559
             Evidence: *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
           </description>
           <addressOffset>0x0</addressOffset>
@@ -1617,7 +1617,7 @@
             The library writes the low half fixed (bit 10) to selection 22, the receiver's I/Q word
             (0x6c0). Reads 0x000006c0 in both states (2026-12-19).
             Other bits: documented 31:11
-            Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:488, `lib/zsdr/src/zsdr_s31.c`:538
+            Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:511, `lib/zsdr/src/zsdr_s31.c`:561
             Evidence: *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
           </description>
           <addressOffset>0x4</addressOffset>
@@ -1655,7 +1655,7 @@
             The library writes 0x32f2 (upstream's value): exchange 3 to 0 = 3, 2, f, 2. Which lane each
             exchange maps is not known here. Reads 0x000032f2 in both states (2026-12-19).
             Other bits: documented 31:16
-            Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:487, `lib/zsdr/src/zsdr_s31.c`:537
+            Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:510, `lib/zsdr/src/zsdr_s31.c`:560
             Evidence: *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
           </description>
           <addressOffset>0x8</addressOffset>
@@ -1716,7 +1716,7 @@
         plus about 1.7 us, so a one-shot would be re-armed after each event (an inference). It is not a gap (0 lost
         words) and not the AGC (fixed gain 70 froze in 53 of 53 periods). The search that preceded the
         finding ruled out the following (the BB watchdog's idle check, 0xaa x 2^15 / 40 MHz = 139.264 ms, is the cause;
-        the 136 TU = 0x550000 ticks of R448C is the same number, 0xaa shifted left by 17, probably a MAC-side copy):
+        R448C's bits 31:2 = 0x550000 = 0xaa shifted left by 15, in ticks of the 40 MHz clock, is the same product as the watchdog's limit (the raw word 0x01540002 = (0xaa shifted left by 17) | 2); a MAC-side copy of it is inferred, not shown):
         the TBTT block (0x2010d858, 85c, 8b4, 8c0, 87c to 894, 830) reads 0, the MAC power register
         0x20104de0 and the wdev timers 0x20104df0 to 0x20104dfc read 0 (`mac_init()` never ran, reads there
         are safe), 0x20104ddc bit 4 clears without effect, the dump engine is not
@@ -1741,15 +1741,15 @@
           <description>
             Unknown, bits 31:2 equal 0x550000 (136 TU at 40 MHz)
             Reads 0x01540002 in the dumps of 2026-12-19, stopped (after a stream) and streaming: an observed
-            value that the stream init sets, not a reset or PHY-init value. A note of the session says it
-            reads 0 after boot, which no dump file shows. Bits 31:2 = 0x550000 = 5570560 = 136 TU (139264 us)
-            in 40 MHz ticks, which suggested the freeze period. Four writes (through the UART `devmem`
+            value that the stream init sets, not a reset or PHY-init value: it reads 0 after boot (a session note; no
+            dump file shows it) until the first stream init. Bits 31:2 = 0x550000 = 5570560 = 136 TU (139264 us)
+            in 40 MHz ticks = 0xaa shifted left by 15, which suggested the freeze period; the raw word is
+            (0xaa shifted left by 17) | 2, the BB watchdog's search limit again (a MAC-side copy is inferred). Four writes (through the UART `devmem`
             tool `con448.sh`) each left the 139.266 ms grid unchanged: half the value mid-stream; bit 1
             cleared mid-stream; 0x00aa0002 written while stopped (it survived the next stream start and was
             read back during it); bit 1 cleared while stopped (kept through the next start). Untested: a
             write before the first stream after boot. The register's function is unknown; the name is
             this page's.
-            Init: 0x01540002
             Evidence: *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository); write tests, tool tmp/web-rx80/con448.sh
           </description>
           <addressOffset>0x48c</addressOffset>
@@ -1776,7 +1776,7 @@
             Toggling bit 4 over JTAG mid-stream on 2026-12-19 left the phase of the 136 TU freeze
             unchanged. The library sets it at each tune and clears it to mute. Reads 0x00000051 in both
             states (2026-12-19), and 0x00000041 after a clear.
-            Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:61-67, `lib/zsdr/src/zsdr_s31.c`:376-383, `lib/zsdr/src/zsdr_s31.c`:566
+            Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:61-67, `lib/zsdr/src/zsdr_s31.c`:399-406, `lib/zsdr/src/zsdr_s31.c`:589
             Evidence: *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
           </description>
           <addressOffset>0xddc</addressOffset>

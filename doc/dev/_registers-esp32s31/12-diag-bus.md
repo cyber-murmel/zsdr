@@ -3,7 +3,7 @@
 ### Diag bus probe
 
 The receiver's I/Q data reaches the PARLIO input over the modem's diag bus (the "diag16" path).
-Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:483-545
+Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:506-568
 
 #### Register DIAG_PROBE_REG (0x20107c04)
 
@@ -19,7 +19,7 @@ states (2026-12-19). An identity rewrite mid-stream changed nothing.
 
 Evidence:
 
-- *working* `lib/zsdr/src/zsdr_s31.c`:489-490, `lib/zsdr/src/zsdr_s31.c`:539
+- *working* `lib/zsdr/src/zsdr_s31.c`:512-513, `lib/zsdr/src/zsdr_s31.c`:562
 - *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
 
 <!-- svd:end -->
@@ -32,7 +32,7 @@ Documented in the HAL (`modem_widgets_reg.h`); the values the library writes are
 The diag start sets the clock, writes the exchange and the fixed selection, clears
 DIAG_PROBE_REG's bits and enables the diag bus in HP_SYS. Identity rewrites mid-stream and
 turning the widgets clock off and on again did not re-arm the 136 TU freeze.
-Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:485-490, `lib/zsdr/src/zsdr_s31.c`:536-538
+Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:508-513, `lib/zsdr/src/zsdr_s31.c`:559-561
 
 #### Register MODEM_WIDGETS_CLK_CONF_REG (0x20109400)
 
@@ -49,7 +49,7 @@ then).
 
 Evidence:
 
-- *working* `lib/zsdr/src/zsdr_s31.c`:536
+- *working* `lib/zsdr/src/zsdr_s31.c`:559
 - *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
 
 #### Register MODEM_WIDGETS_MODEM_DIAG_FIX_SEL_REG (0x20109404)
@@ -71,7 +71,7 @@ The library writes the low half fixed (bit 10) to selection 22, the receiver's I
 
 Evidence:
 
-- *working* `lib/zsdr/src/zsdr_s31.c`:488, `lib/zsdr/src/zsdr_s31.c`:538
+- *working* `lib/zsdr/src/zsdr_s31.c`:511, `lib/zsdr/src/zsdr_s31.c`:561
 - *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
 
 #### Register MODEM_WIDGETS_MODEM_DIAG_EXCHANGE_REG (0x20109408)
@@ -95,7 +95,7 @@ exchange maps is not known here. Reads 0x000032f2 in both states (2026-12-19).
 
 Evidence:
 
-- *working* `lib/zsdr/src/zsdr_s31.c`:487, `lib/zsdr/src/zsdr_s31.c`:537
+- *working* `lib/zsdr/src/zsdr_s31.c`:510, `lib/zsdr/src/zsdr_s31.c`:560
 - *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
 
 <!-- svd:end -->

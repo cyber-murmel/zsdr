@@ -43,8 +43,8 @@
 | [BB_WDT_LIMITS_REG](#register-bb_wdt_limits_reg-0x20107c3c) | Watchdog limits and check enable | 0x20107c3c | R/W |
 | [BB_WDT_CTRL_REG](#register-bb_wdt_ctrl_reg-0x20107c40) | Watchdog reset, interrupt and timeout clear | 0x20107c40 | R/W |
 | **Modem timer block (undocumented)** | | | |
-| [MODEM_TIMER_SLOT0_A_REG](#register-modem_timer_slot0_a_reg-0x20108400) | Slot 0 word (the three other slots follow at +0xa0) | 0x20108400 | R/W |
-| [MODEM_TIMER_VERSION_REG](#register-modem_timer_version_reg-0x201087c4) | Version word (inferred from its value and place) | 0x201087c4 | R/W |
+| [MODEM_TIMER_SLOT0_A_REG](#register-modem_timer_slot0_a_reg-0x20108438) | Slot 0 word (the three other slots follow at +0xa0) | 0x20108438 | R/W |
+| [MODEM_TIMER_VERSION_REG](#register-modem_timer_version_reg-0x201087fc) | Version word (inferred from its value and place) | 0x201087fc | R/W |
 | **Modem low power control** | | | |
 | [MODEM_LPCON_COEX_LP_CLK_CONF_REG](#register-modem_lpcon_coex_lp_clk_conf_reg-0x2010f008) | Clock of the coexistence timers (inferred from the C5) | 0x2010f008 | R/W |
 | **Modem widgets: diag bus select** | | | |

@@ -24,7 +24,7 @@ rewrite mid-stream changed nothing.
 
 Evidence:
 
-- *working* `lib/zsdr/src/zsdr_s31.c`:534
+- *working* `lib/zsdr/src/zsdr_s31.c`:557
 - *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
 
 #### Register HP_SYSTEM_MODEM_DIAG_EN_REG (0x20586028)
@@ -44,7 +44,7 @@ value is unreliable).
 
 Evidence:
 
-- *working* `lib/zsdr/src/zsdr_s31.c`:540, `lib/zsdr/src/zsdr_s31.c`:556
+- *working* `lib/zsdr/src/zsdr_s31.c`:563, `lib/zsdr/src/zsdr_s31.c`:579
 - *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
 
 #### Register HP_SYSTEM_TCM_RAM_PWR_CTRL0_REG (0x2058603c)
@@ -61,7 +61,7 @@ TCM clock force
 
 Evidence:
 
-- *working* `lib/zsdr/src/zsdr_s31.c`:421
+- *working* `lib/zsdr/src/zsdr_s31.c`:444
 - *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
 
 #### Register HP_SYSTEM_PROBEA_CTRL_REG (0x20586050)
@@ -78,7 +78,7 @@ The diag start sets bit 28 (global probe enable). Reads 0x10000000 in both state
 
 Evidence:
 
-- *working* `lib/zsdr/src/zsdr_s31.c`:535
+- *working* `lib/zsdr/src/zsdr_s31.c`:558
 - *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
 
 #### Register HP_SYSTEM_TCM_DATA_DUMP_CTRL_REG (0x20586114)
@@ -107,7 +107,7 @@ setup or a burst and gives it back).
 
 Evidence:
 
-- *working* `lib/zsdr/src/zsdr_priv.h`:272-283, `lib/zsdr/src/zsdr_s31.c`:441-466, `lib/zsdr/src/zsdr_s31.c`:554-558
+- *working* `lib/zsdr/src/zsdr_priv.h`:272-283, `lib/zsdr/src/zsdr_s31.c`:464-489, `lib/zsdr/src/zsdr_s31.c`:577-581
 - *measured* [TXS board findings](../txs-board-findings.md) (cycle counts)
 - *measured* bench 2026-11-25, [S31 findings](../txs-board-findings.md#measured-2026-11-25-the-dump-engine-and-its-groups)
 

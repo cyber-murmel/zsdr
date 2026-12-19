@@ -11,7 +11,7 @@ enable, force-on, power state, reset and second enable words. Nothing here may t
 the PHY or the scheduler while it is written: the engine owns the group meanwhile. Rewrites of
 the enables mid-stream (identity rewrites, bit clears) never moved the 136 TU freeze (see
 [Wi-Fi MAC](#wi-fi-mac)); the reset pulse stopped the dump engine.
-Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:38-59, `lib/zsdr/src/zsdr_s31.c`:414-436
+Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:38-59, `lib/zsdr/src/zsdr_s31.c`:437-459
 Evidence: *upstream* `modules/hal/espressif/components/soc/esp32s31/include/modem/modem_syscon_reg.h`
 
 #### Register MODEM_SYSCON_CLK_CONF_REG (0x20109c04)
@@ -63,7 +63,7 @@ The library calls this DUMP_CLK_FORCE0 in its macros, a misnomer: it is the enab
 
 Evidence:
 
-- *working* `lib/zsdr/src/zsdr_s31.c`:52, Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:419
+- *working* `lib/zsdr/src/zsdr_s31.c`:52, Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:442
 - *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
 - *upstream* `modules/hal/espressif/components/soc/esp32s31/include/modem/modem_syscon_reg.h`
 
@@ -83,7 +83,7 @@ The library sets bit 31 (CLK_DATA_DUMP_FO), forcing the dump engine clock on; th
 
 Evidence:
 
-- *working* `lib/zsdr/src/zsdr_s31.c`:53, Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:422
+- *working* `lib/zsdr/src/zsdr_s31.c`:53, Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:445
 - *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
 - *upstream* `modules/hal/espressif/components/soc/esp32s31/include/modem/modem_syscon_reg.h`
 
@@ -113,7 +113,7 @@ and FE nibbles. Reads 0x44644400 in both states. Its macro name is DUMP_CLK_DIV,
 
 Evidence:
 
-- *working* `lib/zsdr/src/zsdr_s31.c`:54-56, Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:424-427
+- *working* `lib/zsdr/src/zsdr_s31.c`:54-56, Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:447-450
 - *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
 - *upstream* `modules/hal/espressif/components/soc/esp32s31/include/modem/modem_syscon_reg.h`
 
@@ -181,7 +181,7 @@ WIFIMAC and WIFIBB.
 
 Evidence:
 
-- *working* `lib/zsdr/src/zsdr_s31.c`:57, Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:426-427
+- *working* `lib/zsdr/src/zsdr_s31.c`:57, Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:449-450
 - *measured* bench 2026-12-19 (JTAG), tmp/web-rx80/regbatch.sh (not in the repository)
 - *upstream* `modules/hal/espressif/components/soc/esp32s31/include/modem/modem_syscon_reg.h`
 
@@ -226,7 +226,7 @@ The library sets bits 15, 14, 13 and 10 (FE_APB_EN, FE_160M_EN, FE_80M_EN, WIFI_
 
 Evidence:
 
-- *working* `lib/zsdr/src/zsdr_s31.c`:58-59, Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:423
+- *working* `lib/zsdr/src/zsdr_s31.c`:58-59, Evidence: *working* `lib/zsdr/src/zsdr_s31.c`:446
 - *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
 - *upstream* `modules/hal/espressif/components/soc/esp32s31/include/modem/modem_syscon_reg.h`
 

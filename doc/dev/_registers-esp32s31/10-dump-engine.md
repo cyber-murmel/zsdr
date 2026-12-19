@@ -45,13 +45,13 @@ freezes occur in every stream.
 
 Evidence:
 
-- *working* `lib/zsdr/src/zsdr_priv.h`:234-249 (bits), `lib/zsdr/src/zsdr_s31.c`:469-480 (setup), `lib/zsdr/src/zsdr_s31.c`:515-558 (diag ring)
+- *working* `lib/zsdr/src/zsdr_priv.h`:234-249 (bits), `lib/zsdr/src/zsdr_s31.c`:492-503 (setup), `lib/zsdr/src/zsdr_s31.c`:538-581 (diag ring)
 - *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
-- DUMP_RUN: *working* `lib/zsdr/src/zsdr_s31.c:554-558`
-- DUMP_TRIGGER: *working* `lib/zsdr/src/zsdr_s31.c:706-708`
-- DUMP_DONE: *working* `lib/zsdr/src/zsdr_s31.c:476-478`, `lib/zsdr/src/zsdr_priv.h:233-236`
-- DUMP_CIRCULAR: *working* `lib/zsdr/src/zsdr_s31.c:69-74, 477-478`
-- DUMP_COUNT: *working* `lib/zsdr/src/zsdr_priv.h:237-242`, `lib/zsdr/src/zsdr_s31.c:69-76`
+- DUMP_RUN: *working* `lib/zsdr/src/zsdr_s31.c:577-581`
+- DUMP_TRIGGER: *working* `lib/zsdr/src/zsdr_s31.c:729-731`
+- DUMP_DONE: *working* `lib/zsdr/src/zsdr_s31.c:499-501`, `lib/zsdr/src/zsdr_priv.h:233-236`
+- DUMP_CIRCULAR: *working* `lib/zsdr/src/zsdr_s31.c:79-84, 477-478`
+- DUMP_COUNT: *working* `lib/zsdr/src/zsdr_priv.h:237-242`, `lib/zsdr/src/zsdr_s31.c:79-86`
 
 #### Register DUMP_MODE_REG (0x20109008)
 
@@ -75,12 +75,12 @@ word (80, 40, 20 and 13.3 MS/s at 320 MHz); the other values are not measured. O
 
 Evidence:
 
-- *working* `lib/zsdr/src/zsdr_priv.h`:245-249, `lib/zsdr/src/zsdr_s31.c`:430-432, `lib/zsdr/src/zsdr_s31.c`:721
+- *working* `lib/zsdr/src/zsdr_priv.h`:245-249, `lib/zsdr/src/zsdr_s31.c`:453-455, `lib/zsdr/src/zsdr_s31.c`:744
 - *measured* bench 2026-11-25, [Transmit registers](../transmit-registers.md#rate-field)
 - *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
 - DUMP_RATE: *measured* [Transmit registers](../transmit-registers.md#rate-field)
 - DUMP_SOURCE: *working* `lib/zsdr/src/zsdr_priv.h:247, 249`
-- DUMP_INDEX: *working* `lib/zsdr/src/zsdr_s31.c:721`
+- DUMP_INDEX: *working* `lib/zsdr/src/zsdr_s31.c:744`
 
 #### Register DUMP_DAC_TRIG_REG (0x2010900c)
 
@@ -135,7 +135,7 @@ not known beyond that. Observed 0x016da658 in both states, 2026-12-19.
 
 Evidence:
 
-- *working* `lib/zsdr/src/zsdr_priv.h`:264-266, `lib/zsdr/src/zsdr_s31.c`:432
+- *working* `lib/zsdr/src/zsdr_priv.h`:264-266, `lib/zsdr/src/zsdr_s31.c`:455
 - *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
 
 <!-- svd:end -->
@@ -162,7 +162,7 @@ those bits read 0 as written.
 
 Evidence:
 
-- *working* `lib/zsdr/src/zsdr_s31.c`:46-47, `lib/zsdr/src/zsdr_s31.c`:416
+- *working* `lib/zsdr/src/zsdr_s31.c`:46-47, `lib/zsdr/src/zsdr_s31.c`:439
 - *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
 
 <!-- svd:end -->
@@ -190,7 +190,7 @@ read of this register needs a retry now and then.
 
 Evidence:
 
-- *working* `lib/zsdr/src/zsdr_s31.c`:50-51, `lib/zsdr/src/zsdr_s31.c`:418
+- *working* `lib/zsdr/src/zsdr_s31.c`:50-51, `lib/zsdr/src/zsdr_s31.c`:441
 - *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
 
 <!-- svd:end -->
@@ -219,7 +219,7 @@ The readback 0 is a property of the register; why is not known.
 
 Evidence:
 
-- *working* `lib/zsdr/src/zsdr_s31.c`:48-49, `lib/zsdr/src/zsdr_s31.c`:417
+- *working* `lib/zsdr/src/zsdr_s31.c`:48-49, `lib/zsdr/src/zsdr_s31.c`:440
 - *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
 
 <!-- svd:end -->
