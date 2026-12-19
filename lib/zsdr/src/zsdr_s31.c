@@ -67,6 +67,16 @@
 #define MAC_RX_EN  BIT(4)
 
 /*
+ * The baseband watchdog's control register (phy_bb_wdt_*, 0x20107c3c holds its limits). Armed, its
+ * idle check resets the baseband after 0xaa * 2^15 / 40 MHz = 139.264 ms without a packet, which
+ * freezes the ADC samples for ~1.75 us and restarts it. ESP-IDF turns the check off in
+ * esp_phy_enable_wrapper() with set_bb_wdg(true, false, 0x18, 0xaa, ...), but the S31 libphy's
+ * set_bb_wdg() is a bare return (stubbed in the hal's phy_stubs.c), so it stays armed.
+ */
+#define BB_WDT_CTRL_REG   0x20107c40U
+#define BB_WDT_RST_ENABLE BIT(31)
+
+/*
  * The aperture: the engine runs in its circular mode even for a burst, its finite mode writes at
  * TCM offset 0, over the image. A burst stops before the first wrap. The first samples are the
  * engine settling; the guard words above the aperture stay sentinels as long as it wrapped there.
@@ -291,9 +301,19 @@ static void front_end_rx(void)
 	phy_set_rxclk_en(1);
 }
 
-/* Work mode releases a forced gain: force it again. */
+/* What phy_bb_wdt_rst_enable(false) does, without the ROM call. */
+static void bb_watchdog_reset_off(void)
+{
+	REG_WRITE(BB_WDT_CTRL_REG, REG_READ(BB_WDT_CTRL_REG) & ~BB_WDT_RST_ENABLE);
+}
+
+/*
+ * Work mode releases a forced gain: force it again. Every stream start passes here after the PHY is
+ * up (the arbiter's claim powers it first), so the watchdog is off whatever the PHY init wrote.
+ */
 void zsdr_s31_rx_on(void)
 {
+	bb_watchdog_reset_off();
 	front_end_rx();
 	phy_rfrx_sat_rst(gain_agc ? 1U : 0U);
 	phy_force_rx_gain(gain_agc ? 0U : 1U, gain_agc ? 0U : gain_code);

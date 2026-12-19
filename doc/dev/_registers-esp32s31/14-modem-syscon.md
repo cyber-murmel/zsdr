@@ -78,7 +78,8 @@ Force-on of the modem clocks
 **MODEM_SYSCON_CLK_DATA_DUMP_FO** Forces the dump engine clock on. Set by `dump_regs()`. (R/W)
 
 The library sets bit 31 (CLK_DATA_DUMP_FO), forcing the dump engine clock on; the register reads
-0x80000000 in both states. Its macro name is DUMP_CLK_FORCE1, a misnomer.
+0x80000000 in both states. Its macro name is DUMP_CLK_FORCE1, a misnomer. Writing 0x8000001f mid-stream changed nothing
+(2026-12-19): clock gating is ruled out as the freeze's cause.
 
 Evidence:
 
@@ -124,7 +125,7 @@ Resets of the modem blocks
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | Field | MODEM_SYSCON_RST_DATA_DUMP | MODEM_SYSCON_RST_BLE_TIMER | MODEM_SYSCON_RST_MODEM_SEC | (unknown) | MODEM_SYSCON_RST_MODEM_BAH | MODEM_SYSCON_RST_MODEM_CCM | MODEM_SYSCON_RST_MODEM_ECB | MODEM_SYSCON_RST_ZBMAC | MODEM_SYSCON_RST_ZBMAC_APB | MODEM_SYSCON_RST_ETM | (unknown) | MODEM_SYSCON_RST_COEX_BTMAC | MODEM_SYSCON_RST_COEX_BTMAC_APB | MODEM_SYSCON_RST_BTBB | MODEM_SYSCON_RST_BTBB_APB | MODEM_SYSCON_RST_BTMAC | MODEM_SYSCON_RST_BTMAC_APB | MODEM_SYSCON_RST_FE | MODEM_SYSCON_RST_FE_AHB | MODEM_SYSCON_RST_FE_ADC | MODEM_SYSCON_RST_FE_DAC | MODEM_SYSCON_RST_FE_PWDET_ADC | MODEM_SYSCON_RST_WIFIMAC | MODEM_SYSCON_RST_WIFIBB | (unknown) |
 
-**MODEM_SYSCON_RST_DATA_DUMP** Reset of the data dump engine. (R/W)
+**MODEM_SYSCON_RST_DATA_DUMP** Reset of the data dump engine. Pulsed mid-stream it corrupts the data (Q 0, I in steps of 16). (R/W)
 
 **MODEM_SYSCON_RST_BLE_TIMER** Reset of the BLE timer. (R/W)
 
@@ -158,20 +159,25 @@ Resets of the modem blocks
 
 **MODEM_SYSCON_RST_FE_AHB** Reset of the front end AHB interface. (R/W)
 
-**MODEM_SYSCON_RST_FE_ADC** Reset of the front end ADC. (R/W)
+**MODEM_SYSCON_RST_FE_ADC** Reset of the front end ADC. Pulsed mid-stream it makes one extra -16-16j marker sample (the ADC path restarts) and keeps the freeze phase. (R/W)
 
 **MODEM_SYSCON_RST_FE_DAC** Reset of the front end DAC. (R/W)
 
 **MODEM_SYSCON_RST_FE_PWDET_ADC** Reset of the front end power detector ADC. (R/W)
 
-**MODEM_SYSCON_RST_WIFIMAC** Reset of the Wi-Fi MAC. (R/W)
+**MODEM_SYSCON_RST_WIFIMAC** Reset of the Wi-Fi MAC. Pulsed mid-stream the RX data goes constant (1+3j) and the markers stop; a new stream start recovers both on the old grid. (R/W)
 
-**MODEM_SYSCON_RST_WIFIBB** Reset of the Wi-Fi baseband. (R/W)
+**MODEM_SYSCON_RST_WIFIBB** Reset of the Wi-Fi baseband. Pulsed mid-stream it re-arms the BB watchdog (the freeze timer): the data is 0 for 1.59 s, then resumes and the first freeze comes exactly 139.27 ms after it (3 of 3), so a periodic reset is no cure. (R/W)
 
 Bit 31 resets the dump engine. `dump_regs()` sets it then clears it, before the engine is set up.
 Pulsed mid-stream it cleared DUMP_CTRL_REG and left RUN 0 (the engine stopped; the 136 TU freezes
 went on), so it is no harmless strobe. The register reads 0. The library calls it DUMP_CLK_UPD, a
-misnomer. The other bits reset the blocks named; none was written by this project.
+misnomer. The other bits reset the blocks named; the library writes none of them.
+Mid-stream pulses of single bits (UART `devmem`, 4 MS/s, 2210 MHz, gain 70, 2026-12-19) never moved the phase of
+the freeze grid for BLE_TIMER, MODEM_SEC, BAH, CCM, ECB, ZBMAC, ZBMAC_APB, ETM, COEX_BTMAC_APB, BTBB(_APB) and
+BTMAC(_APB); COEX_BTMAC moved it once in six pulses (+88.6 ms), never reproduced. FE_AHB, FE_DAC and
+FE_PWDET_ADC had no effect. FE moves the phase but kills the data. See the field notes for DATA_DUMP, FE_ADC,
+WIFIMAC and WIFIBB.
 
 Evidence:
 
@@ -216,7 +222,7 @@ More clock enables
 **MODEM_SYSCON_CLK_WIFIBB_160X1_EN** Wi-Fi baseband 160 MHz clock. (R/W)
 
 The library sets bits 15, 14, 13 and 10 (FE_APB_EN, FE_160M_EN, FE_80M_EN, WIFI_APB_EN; mask
-0xe400). Reads 0x0038e7ff in both states. Its macro name is DUMP_CLK_FORCE2, a misnomer.
+0xe400). Reads 0x0038e7ff in both states (bits 18:16, the BT MAC, BT baseband and BT APB clocks, are off, so the BT blocks cannot run the freeze timer). Its macro name is DUMP_CLK_FORCE2, a misnomer.
 
 Evidence:
 

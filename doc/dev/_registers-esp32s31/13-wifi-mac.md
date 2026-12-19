@@ -10,13 +10,15 @@ the bus and hangs the chip: do not dump the 0x2010xxxx block blindly. Do not pok
 while a stream runs hang the chip intermittently at any address (0x201055xx, 0x20105600 and
 0x20107500 seen; a full mid-stream dump succeeds about once in three): dump while stopped.
 
-**The 136 TU freeze.** While streaming, the receiver's output freezes for about 1.75 us
+**The 136 TU freeze (cause found 2026-12-19: the baseband watchdog, see [Baseband watchdog](#baseband-watchdog)).** While streaming, the receiver's output freezes for about 1.75 us
 (then a -16-16j sample for 0.1 to 0.15 us and a transient near full scale decaying in 0.4 us)
 every 139.2657 ms, which is 136 x 1.024 ms (Wi-Fi TU) within 12 ppm, crystal-locked to the ADC,
 at 2, 4, 10 and 20 MS/s, at 2210 and 2850 MHz, at a fixed gain and with the AGC. The first one
 comes about 137 ms after the stream starts, and a stream restart re-arms it; the period is 136 TU
 plus about 1.7 us, so a one-shot would be re-armed after each event (an inference). It is not a gap (0 lost
-words) and not the AGC (fixed gain 70 froze in 53 of 53 periods). No register for it was found:
+words) and not the AGC (fixed gain 70 froze in 53 of 53 periods). The search that preceded the
+finding ruled out the following (the BB watchdog's idle check, 0xaa x 2^15 / 40 MHz = 139.264 ms, is the cause;
+the 136 TU = 0x550000 ticks of R448C is the same number, 0xaa shifted left by 17, probably a MAC-side copy):
 the TBTT block (0x2010d858, 85c, 8b4, 8c0, 87c to 894, 830) reads 0, the MAC power register
 0x20104de0 and the wdev timers 0x20104df0 to 0x20104dfc read 0 (`mac_init()` never ran, reads there
 are safe), 0x20104ddc bit 4 clears without effect, the dump engine is not
@@ -51,6 +53,22 @@ Evidence:
 
 - *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository); write tests, tool tmp/web-rx80/con448.sh
 
+#### Register MAC_R4C8C_REG (0x20104c8c)
+
+Extended coexistence word (inferred)
+
+| Bits | 31:0 |
+|---|---|
+| Field | (unknown) |
+
+Reads 0xa3c81d2c in both states (2026-12-19). The C5's libcoexist uses the Wi-Fi MAC's +0xc8c for the
+external coexistence word, hence the guess; the S31 has no coex blob to confirm it. Unknown function.
+
+Evidence:
+
+- *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
+- *derived* C5 libcoexist.a disassembly
+
 #### Register MAC_RX_REG (0x20104ddc)
 
 Receiver enable
@@ -73,5 +91,88 @@ Evidence:
 
 - *working* `lib/zsdr/src/zsdr_s31.c`:61-67, `lib/zsdr/src/zsdr_s31.c`:376-383, `lib/zsdr/src/zsdr_s31.c`:566
 - *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
+
+#### Register MAC_POWER_REG (0x20104de0)
+
+MAC power register (unknown fields)
+
+| Bits | 31:0 |
+|---|---|
+| Field | (unknown) |
+
+Reads 0 on the bench: `mac_init()` never ran. Reads there are safe (the wdev timers at 0x20104df0 to
+0x20104dfc read 0 too).
+
+Evidence:
+
+- *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
+
+<!-- svd:end -->
+
+<!-- svd:registers:Modem timer block (undocumented) -->
+
+### Modem timer block (undocumented)
+
+Four slots 0xa0 apart from 0x20108400, no HAL documentation on any chip. Each slot reads +0x38 = 3 and
++0x3c = 0x1f with its counters 0, the same running and stopped. A version word at +0x3fc
+(0x201087fc) reads 0x02509010. Clearing all eight words mid-stream and before a stream start (they stay 0)
+left the 136 TU freeze unchanged (2026-12-19): ruled out, no effect on RX is known.
+Evidence: *measured* bench 2026-12-19, tmp/web-rx80 `regm.sh` (not in the repository)
+
+#### Register MODEM_TIMER_SLOT0_A_REG (0x20108400)
+
+Slot 0 word (the three other slots follow at +0xa0)
+
+| Bits | 31:0 |
+|---|---|
+| Field | (unknown) |
+
+Reads 3 at +0x38, and the next word (+0x3c) reads 0x1f. Function unknown.
+
+Evidence:
+
+- *measured* bench 2026-12-19, tmp/web-rx80 `regm.sh` (not in the repository)
+
+#### Register MODEM_TIMER_VERSION_REG (0x201087c4)
+
+Version word (inferred from its value and place)
+
+| Bits | 31:0 |
+|---|---|
+| Field | (unknown) |
+
+Reads 0x02509010.
+
+Evidence:
+
+- *measured* bench 2026-12-19, tmp/web-rx80 `regm.sh` (not in the repository)
+
+<!-- svd:end -->
+
+<!-- svd:registers:Modem low power control -->
+
+### Modem low power control
+
+Decodes only 0x80 bytes, mirrored up to 0x3ff, from 0x2010f000. On the C5 the coexistence hardware
+timers sit at +0x400 (16 bytes per timer, enable at +0x408 bit 0, disable at +0x40c, ticked from
+COEX_LP_CLK_CONF) per the C5's libcoexist; on the S31 there is no coex blob or header, 0x2010f400 to
+0x2010f5fc read 0 running and stopped, and COEX_LP_CLK_CONF reads 0 (no clock): the timers are idle
+and ruled out as the 136 TU freeze (2026-12-19).
+Evidence: *measured* bench 2026-12-19, tmp/web-rx80 dumps (not in the repository)
+Evidence: *derived* C5 libcoexist.a disassembly
+
+#### Register MODEM_LPCON_COEX_LP_CLK_CONF_REG (0x2010f008)
+
+Clock of the coexistence timers (inferred from the C5)
+
+| Bits | 31:0 |
+|---|---|
+| Field | (unknown) |
+
+Reads 0 on the S31 (no clock).
+
+Evidence:
+
+- *measured* bench 2026-12-19, tmp/web-rx80 dumps (not in the repository)
 
 <!-- svd:end -->

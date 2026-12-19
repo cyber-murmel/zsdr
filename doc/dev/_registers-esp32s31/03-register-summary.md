@@ -39,12 +39,22 @@
 | [TX_TONE_CTRL2_REG](#register-tx_tone_ctrl2_reg-0x20100420) | Tone 2 | 0x20100420 | R/W |
 | **Diag bus probe** | | | |
 | [DIAG_PROBE_REG](#register-diag_probe_reg-0x20107c04) | Diag bus probe control | 0x20107c04 | R/W |
+| **Baseband watchdog** | | | |
+| [BB_WDT_LIMITS_REG](#register-bb_wdt_limits_reg-0x20107c3c) | Watchdog limits and check enable | 0x20107c3c | R/W |
+| [BB_WDT_CTRL_REG](#register-bb_wdt_ctrl_reg-0x20107c40) | Watchdog reset, interrupt and timeout clear | 0x20107c40 | R/W |
+| **Modem timer block (undocumented)** | | | |
+| [MODEM_TIMER_SLOT0_A_REG](#register-modem_timer_slot0_a_reg-0x20108400) | Slot 0 word (the three other slots follow at +0xa0) | 0x20108400 | R/W |
+| [MODEM_TIMER_VERSION_REG](#register-modem_timer_version_reg-0x201087c4) | Version word (inferred from its value and place) | 0x201087c4 | R/W |
+| **Modem low power control** | | | |
+| [MODEM_LPCON_COEX_LP_CLK_CONF_REG](#register-modem_lpcon_coex_lp_clk_conf_reg-0x2010f008) | Clock of the coexistence timers (inferred from the C5) | 0x2010f008 | R/W |
 | **Modem widgets: diag bus select** | | | |
 | [MODEM_WIDGETS_CLK_CONF_REG](#register-modem_widgets_clk_conf_reg-0x20109400) | Widgets clock | 0x20109400 | R/W |
 | [MODEM_WIDGETS_MODEM_DIAG_FIX_SEL_REG](#register-modem_widgets_modem_diag_fix_sel_reg-0x20109404) | Fixed diag bus selection | 0x20109404 | R/W |
 | [MODEM_WIDGETS_MODEM_DIAG_EXCHANGE_REG](#register-modem_widgets_modem_diag_exchange_reg-0x20109408) | Diag bus lane exchange | 0x20109408 | R/W |
 | **Wi-Fi MAC** | | | |
 | [MAC_R448C_REG](#register-mac_r448c_reg-0x2010448c) | Unknown, bits 31:2 equal 0x550000 (136 TU at 40 MHz) | 0x2010448c | R/W |
+| [MAC_R4C8C_REG](#register-mac_r4c8c_reg-0x20104c8c) | Extended coexistence word (inferred) | 0x20104c8c | R/W |
 | [MAC_RX_REG](#register-mac_rx_reg-0x20104ddc) | Receiver enable | 0x20104ddc | R/W |
+| [MAC_POWER_REG](#register-mac_power_reg-0x20104de0) | MAC power register (unknown fields) | 0x20104de0 | R/W |
 
 <!-- svd:end -->
