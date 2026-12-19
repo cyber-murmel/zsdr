@@ -20,6 +20,8 @@ void spectrum_set_sample_rate(double sample_rate_hz);
 /* A change of the settings or a reconnect: publish the row in progress, and count the samples of the
  * partial frame as discarded. */
 void spectrum_discard_partial(void);
+/* Drops the frame being filled (and the drop mode's remainder) without ending the row: a gap in the stream. */
+void spectrum_break_frame(void);
 
 /* The format of the samples that follow: 8 (int8 I,Q pairs, the default) or 4 (one byte a sample, signed nibbles, I
  * high). The row in progress ends first, as the scale of the levels changes. Other values are ignored. */

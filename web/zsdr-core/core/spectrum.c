@@ -305,6 +305,21 @@ void spectrum_discard_partial(void)
 	state.dropped_remainder_samples = 0;
 }
 
+/* Unlike spectrum_discard_partial this keeps the row going: a gap is not a change of settings. The dropped remainder
+ * goes too, it is the same open frame seen by the drop mode (spectrum_drop_samples). */
+void spectrum_break_frame(void)
+{
+	uint32_t open_samples = state.fill_samples + state.dropped_remainder_samples;
+
+	if (state.fft_size == 0 || open_samples == 0) {
+		return;
+	}
+	stats_add(ZSDR_STAT_SAMPLES_DISCARDED, open_samples);
+	stats_add(ZSDR_STAT_FRAME_BREAKS, 1);
+	state.fill_samples = 0;
+	state.dropped_remainder_samples = 0;
+}
+
 static void run_frame(void)
 {
 	fft_run_plan(&state.plan, state.re, state.im);

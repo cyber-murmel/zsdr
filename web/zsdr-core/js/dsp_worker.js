@@ -11,7 +11,7 @@ const LAG_DROP_MS = 150;
 const STATS_PERIOD_MS = 500;
 const STAT_NAMES = ["packets", "bytes", "samples", "gaps", "loss", "parse_errors", "frames_analysed",
   "frames_dropped", "rows", "rows_lost", "samples_gated", "epoch", "freq_hz", "rate_hz", "gain_db", "failed",
-  "contexts", "samples_discarded", "stream_time_s", "item_bits", "format_errors"];
+  "contexts", "samples_discarded", "stream_time_s", "item_bits", "format_errors", "frame_breaks"];
 
 let core = null;
 let settings = { fft_size: 1024, window: 1, rows_per_s: 30 };

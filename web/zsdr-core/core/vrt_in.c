@@ -36,6 +36,10 @@ struct stream_state {
 	 * flags as loss and as a counter jump. That is not loss of the new stream. */
 	int resync_pending;
 	double sample_rate_hz;
+	/* Time stamp the next data packet must carry when no sample was lost: the last one plus its samples. */
+	int has_expected_time;
+	int64_t expected_seconds;
+	int64_t expected_ps;
 	/* Bits of an I or Q item from the last context's payload format: 8, 4, or ITEM_BITS_UNSUPPORTED. 8 before any
 	 * context: the board's format at every rate but 80 MS/s. */
 	uint32_t item_bits;
@@ -57,12 +61,56 @@ static void copy_words_to_host_order(const uint8_t *bytes, uint32_t words, uint3
 	}
 }
 
-static void count_packet_gap(unsigned int count)
+/* Returns the packets missing in front of this one. */
+static uint32_t count_packet_gap(unsigned int count)
 {
+	uint32_t gap_packets = 0;
+
 	if (stream.last_count >= 0) {
-		stats_add(ZSDR_STAT_GAPS, (count - (unsigned int)stream.last_count - 1) & COUNTER_MASK);
+		gap_packets = (count - (unsigned int)stream.last_count - 1) & COUNTER_MASK;
+		stats_add(ZSDR_STAT_GAPS, gap_packets);
 	}
 	stream.last_count = (int)count;
+	return gap_packets;
+}
+
+static void forget_expected_time(void)
+{
+	stream.has_expected_time = 0;
+}
+
+/* The 4-bit packet counter misses a gap of 16 packets, and the rx worker discards whole messages, so the time stamp
+ * is the second witness. */
+static int is_time_jump(const struct vrt_fields *fields)
+{
+	int64_t seconds_delta = (int64_t)fields->integer_seconds_timestamp - stream.expected_seconds;
+
+	if (!stream.has_expected_time || stream.sample_rate_hz <= 0) {
+		return 0;
+	}
+	if (seconds_delta > 1 || seconds_delta < -1) {
+		return 1;
+	}
+	/* Whole seconds and picoseconds apart, so that hours of stream time cost no precision. */
+	int64_t delta_ps = seconds_delta * (int64_t)PS_PER_S + (int64_t)fields->fractional_seconds_timestamp -
+			   stream.expected_ps;
+	double half_sample_ps = 0.5 * PS_PER_S / stream.sample_rate_hz;
+
+	return (double)delta_ps > half_sample_ps || (double)delta_ps < -half_sample_ps;
+}
+
+static void expect_time_after(const struct vrt_fields *fields, uint32_t sample_count)
+{
+	int64_t ps = (int64_t)fields->fractional_seconds_timestamp;
+
+	if (stream.sample_rate_hz <= 0) {
+		forget_expected_time();
+		return;
+	}
+	ps += (int64_t)((double)sample_count * PS_PER_S / stream.sample_rate_hz + 0.5);
+	stream.expected_seconds = (int64_t)fields->integer_seconds_timestamp + ps / (int64_t)PS_PER_S;
+	stream.expected_ps = ps % (int64_t)PS_PER_S;
+	stream.has_expected_time = 1;
 }
 
 static double read_stream_time_s(const struct vrt_fields *fields)
@@ -104,26 +152,41 @@ static void route_samples(const uint8_t *payload, uint32_t sample_count, enum vr
 	spectrum_analyse_samples((const int8_t *)payload, sample_count);
 }
 
-/* Counts the packet, judges its counter and loss bit, and takes its time stamp for the stream clock. */
-static void account_packet(const struct vrt_header *header, const struct vrt_fields *fields, const uint8_t *packet,
-			   uint32_t packet_words)
+/* Counts the packet, judges its counter, loss bit and time stamp, and takes its time stamp for the stream clock.
+ * Returns whether samples are missing in front of this packet. */
+static int account_packet(const struct vrt_header *header, const struct vrt_fields *fields, const uint8_t *packet,
+			  uint32_t packet_words, uint32_t sample_count)
 {
+	int is_discontinuous = 0;
+
 	stats_add(ZSDR_STAT_PACKETS, 1);
 	/* Old epoch data (gated) and the first packet of a new epoch say nothing about the new stream's health. */
 	int is_judged = stream.expected_epoch == NO_EPOCH && !stream.resync_pending;
 
 	if (is_judged) {
-		count_packet_gap(header->packet_count);
+		uint32_t gap_packets = count_packet_gap(header->packet_count);
+
+		is_discontinuous = gap_packets > 0 || is_time_jump(fields);
 	} else {
 		stream.last_count = (int)header->packet_count;
 	}
 	if (is_judged && header->has.trailer && read_trailer_loss(packet, packet_words)) {
 		stats_add(ZSDR_STAT_LOSS, 1);
+		is_discontinuous = 1;
 	}
 	if (stream.expected_epoch == NO_EPOCH) {
 		stream.resync_pending = 0;
 		stats_set(ZSDR_STAT_STREAM_TIME_S, read_stream_time_s(fields));
+		/* No samples: an unreadable format, where the packet's length says nothing about the time it spans. */
+		if (sample_count > 0) {
+			expect_time_after(fields, sample_count);
+		} else {
+			forget_expected_time();
+		}
+	} else {
+		forget_expected_time();
 	}
+	return is_discontinuous;
 }
 
 /* Returns 0, or a negative libvrt error when the packet does not parse. */
@@ -151,12 +214,18 @@ static int handle_data_packet(const uint8_t *packet, uint32_t packet_words, enum
 	if (body_words < 0) {
 		return VRT_ERR_MISMATCH_PACKET_SIZE;
 	}
-	account_packet(&header, &fields, packet, packet_words);
-	if (stream.item_bits == ITEM_BITS_UNSUPPORTED) {
+	int is_readable = stream.item_bits != ITEM_BITS_UNSUPPORTED;
+	uint32_t sample_count = is_readable ? (uint32_t)body_words * 4 / bytes_per_sample() : 0;
+
+	if (account_packet(&header, &fields, packet, packet_words, sample_count)) {
+		/* A frame over a gap would put samples of two moments into one FFT: a broadband line in the row. */
+		spectrum_break_frame();
+	}
+	if (!is_readable) {
 		stats_add(ZSDR_STAT_FORMAT_ERRORS, 1);
 		return 0;
 	}
-	route_samples(packet + 4 * (header_words + field_words), (uint32_t)body_words * 4 / bytes_per_sample(), mode);
+	route_samples(packet + 4 * (header_words + field_words), sample_count, mode);
 	return 0;
 }
 
@@ -171,6 +240,7 @@ static void apply_epoch(const struct vrt_if_context *context)
 	if (epoch != stream.current_epoch) {
 		/* Samples before and after a change of the settings do not belong in one frame or row. */
 		spectrum_discard_partial();
+		forget_expected_time();
 		stream.resync_pending = 1;
 	}
 	stream.current_epoch = epoch;
@@ -212,6 +282,7 @@ static void apply_context(const struct vrt_if_context *context)
 	stats_add(ZSDR_STAT_CONTEXTS, 1);
 	if (context->has.sample_rate && context->sample_rate != stream.sample_rate_hz) {
 		stream.sample_rate_hz = context->sample_rate;
+		forget_expected_time();
 		stats_set(ZSDR_STAT_RATE_HZ, context->sample_rate);
 		spectrum_set_sample_rate(context->sample_rate);
 	}
@@ -306,6 +377,7 @@ void vrt_in_restart_stream(void)
 	stream.current_epoch = NO_EPOCH;
 	stream.resync_pending = 0;
 	stream.sample_rate_hz = 0;
+	forget_expected_time();
 	spectrum_discard_partial();
 }
 

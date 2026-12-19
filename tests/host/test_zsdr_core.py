@@ -37,7 +37,7 @@ FREQ_HZ = 2_437_000_000
 WINDOW_HANN = 1
 STAT = {name: i for i, name in enumerate(
     "packets bytes samples gaps loss parse_errors frames_analysed frames_dropped rows rows_lost samples_gated "
-    "epoch freq_hz rate_hz gain_db failed contexts samples_discarded stream_time_s item_bits format_errors".split())}
+    "epoch freq_hz rate_hz gain_db failed contexts samples_discarded stream_time_s item_bits format_errors frame_breaks".split())}
 MAX_PACKET_SAMPLES = 340   # keeps a packet inside the 8 word prefix handling and below one MTU
 
 
@@ -92,6 +92,8 @@ class Core:
         lib.zsdr_set_lsb(0)
         assert lib.zsdr_configure(size, window, rows_per_s, rate) == 0
         self.data_count = self.context_count = 0
+        self.stream_rate_hz = rate   # the rate the time stamps of the packets advance by
+        self.sent_samples = 0        # samples in all packets built so far: the stream's clock
         self.address = lib.zsdr_input_buffer()
 
     def books(self):
@@ -112,13 +114,23 @@ class Core:
 
     def data(self, iq, lost=False, bytes_per_sample=2):
         """VRT data packets for int8 samples iq of shape (n, 2), split to packets of at most 340 samples. With
-        bytes_per_sample 1 only the first column is sent (the packed bytes of data4)."""
+        bytes_per_sample 1 only the first column is sent (the packed bytes of data4). Each packet is stamped with the
+        time of its first sample, so a stream built here is continuous unless the test skips samples or packets."""
         out = b""
         for start in range(0, len(iq), MAX_PACKET_SAMPLES):
             chunk = iq[start:start + MAX_PACKET_SAMPLES, :bytes_per_sample]
-            out += vrt_build.data_packet(self.data_count, 1, 0, chunk.astype(np.int8).tobytes(), lost)
+            seconds, remainder_samples = divmod(self.sent_samples, self.stream_rate_hz)
+            picoseconds = remainder_samples * 1_000_000_000_000 // self.stream_rate_hz
+            out += vrt_build.data_packet(self.data_count, 1 + seconds, picoseconds, chunk.astype(np.int8).tobytes(),
+                                         lost)
             self.data_count = (self.data_count + 1) & 15
+            self.sent_samples += len(chunk)
         return out
+
+    def skip_samples(self, count, lose_packets=0):
+        """The stream moves on by count samples that never arrive; lose_packets of them took a counter value."""
+        self.sent_samples += count
+        self.data_count = (self.data_count + lose_packets) & 15
 
     def data4(self, nibbles, lost=False):
         """VRT data packets for 4+4 samples of shape (n, 2), values -8..7: one byte each, I high, Q low."""
@@ -127,6 +139,7 @@ class Core:
     def context(self, epoch, rate=RATE_HZ, changed=True, failed=False, payload_format=None):
         pkt = vrt_build.context_packet(self.context_count, FREQ_HZ, rate, 20, 1, 0, changed, epoch, failed)
         self.context_count = (self.context_count + 1) & 15
+        self.stream_rate_hz = rate
         if payload_format is not None:
             default = FORMAT_I4 if rate == RATE_4BIT_HZ else FORMAT_I8
             assert pkt.count(struct.pack(">I", default)) == 1
@@ -245,6 +258,129 @@ def test_packet_counter_gaps_and_sample_loss(lib):
     assert core.stat("gaps") == 3
     assert core.stat("loss") == 1
     assert core.stat("parse_errors") == 0
+
+
+def test_a_counter_gap_discards_the_partial_frame(lib):
+    size = 256
+    core = Core(lib, size, rate=size * 1000)
+    core.send(core.context(epoch=1, rate=size * 1000))
+    core.send(core.data(random_iq(size + 100)))       # one frame and 100 samples of the next
+    core.skip_samples(80, lose_packets=1)
+    core.send(core.data(random_iq(size - 50)))        # 100 + 206 would make one frame across the gap
+    assert core.stat("gaps") == 1
+    assert core.stat("frame_breaks") == 1
+    assert core.stat("samples_discarded") == 100
+    assert core.stat("frames_analysed") == 1
+    assert 0 <= core.books() < size
+    core.send(core.data(random_iq(100)))
+    assert core.stat("frames_analysed") == 2
+
+
+def test_a_time_stamp_jump_with_a_continuous_counter_discards_the_partial_frame(lib):
+    """The rx worker drops whole messages, and 16 lost packets look like none to the 4-bit counter."""
+    size = 256
+    core = Core(lib, size, rate=size * 1000)
+    core.send(core.context(epoch=1, rate=size * 1000))
+    core.send(core.data(random_iq(size + 100)))
+    core.skip_samples(16 * MAX_PACKET_SAMPLES)
+    core.send(core.data(random_iq(size - 50)))
+    assert core.stat("gaps") == 0
+    assert core.stat("frame_breaks") == 1
+    assert core.stat("samples_discarded") == 100
+    assert core.stat("frames_analysed") == 1
+    assert 0 <= core.books() < size
+
+
+def test_a_gap_while_dropping_discards_the_remainder_of_the_frame(lib):
+    size = 256
+    core = Core(lib, size, rate=size * 1000)
+    core.send(core.context(epoch=1, rate=size * 1000))
+    core.send(core.data(random_iq(size + 100)), drop=True)
+    core.skip_samples(1, lose_packets=1)
+    core.send(core.data(random_iq(size)), drop=True)
+    assert core.stat("frame_breaks") == 1
+    assert core.stat("samples_discarded") == 100
+    assert core.stat("frames_dropped") == 2
+    assert 0 <= core.books() < size
+
+
+def test_a_continuous_stream_breaks_no_frame(lib):
+    size = 256
+    core = Core(lib, size, rate=size * 1000)
+    core.send(core.context(epoch=1, rate=size * 1000))
+    for chunk in (100, 340, 2, 700, 256, 1000):
+        core.send(core.data(random_iq(chunk)))
+    assert core.stat("gaps") == 0
+    assert core.stat("frame_breaks") == 0
+    assert core.stat("samples_discarded") == 0
+    assert core.stat("frames_analysed") == (100 + 340 + 2 + 700 + 256 + 1000) // size
+
+
+def test_a_loss_flag_with_a_continuous_counter_and_time_discards_the_partial_frame(lib):
+    """How the firmware marks a drop it made itself: only the trailer says so."""
+    size = 256
+    core = Core(lib, size, rate=size * 1000)
+    core.send(core.context(epoch=1, rate=size * 1000))
+    core.send(core.data(random_iq(size + 100)))
+    core.send(core.data(random_iq(200), lost=True))
+    assert core.stat("gaps") == 0 and core.stat("loss") == 1
+    assert core.stat("frame_breaks") == 1
+    assert core.stat("samples_discarded") == 100
+    assert core.stat("frames_analysed") == 1
+    assert 0 <= core.books() < size
+
+
+def test_gated_packets_then_the_awaited_epoch_again_break_no_frame(lib):
+    """No change of epoch, so no resync packet: the first packet after the wait is judged, against no stale time."""
+    size = 256
+    core = Core(lib, size, rate=size * 1000)
+    core.send(core.context(epoch=1, rate=size * 1000))
+    core.send(core.data(random_iq(size + 100)))
+    lib.zsdr_expect_epoch(1)
+    core.send(core.data(random_iq(100)))              # gated
+    core.send(core.context(epoch=1, rate=size * 1000))
+    core.send(core.data(random_iq(100)))
+    assert core.stat("frame_breaks") == 0
+
+
+def test_a_rate_change_by_context_judges_the_next_packet_against_the_new_rate(lib):
+    size = 256
+    core = Core(lib, size, rate=size * 1000)
+    core.send(core.context(epoch=1, rate=size * 1000))
+    core.send(core.data(random_iq(300)))
+    core.send(core.context(epoch=1, rate=size * 2000))   # same epoch: only the rate changes
+    core.sent_samples = 300                           # the old rate would expect this packet at 300 / 256 kS/s
+    core.send(core.data(random_iq(300)))
+    core.send(core.data(random_iq(300)))
+    assert core.stat("frame_breaks") == 0
+
+
+def test_a_continuous_stream_over_a_second_boundary_breaks_no_frame(lib):
+    size = 256
+    core = Core(lib, size, rate=size * 1000)
+    core.send(core.context(epoch=1, rate=size * 1000))
+    core.skip_samples(size * 1000 - 300)
+    for _ in range(6):
+        core.send(core.data(random_iq(100)))          # the third packet ends on the second
+    assert core.stat("frame_breaks") == 0
+
+
+def test_a_continuous_stream_at_a_rate_without_a_whole_picosecond_step_breaks_no_frame(lib):
+    core = Core(lib, 256, rate=3_000_000)
+    core.send(core.context(epoch=1, rate=3_000_000))
+    for _ in range(30):
+        core.send(core.data(random_iq(MAX_PACKET_SAMPLES)))
+    assert core.stat("frame_breaks") == 0
+
+
+def test_a_continuous_stream_over_hours_breaks_no_frame(lib):
+    size = 256
+    core = Core(lib, size, rate=size * 1000)
+    core.send(core.context(epoch=1, rate=size * 1000))
+    core.skip_samples(size * 1000 * 3600 * 20)        # twenty hours in, before the first packet we send
+    for _ in range(5):
+        core.send(core.data(random_iq(300)))
+    assert core.stat("frame_breaks") == 0
 
 
 def test_malformed_input_counts_parse_error(lib):
@@ -400,6 +536,7 @@ def test_push_without_any_good_configuration_returns(lib, tmp_path):
     unconfigured = load_core(fresh)                  # a second copy of the library: no configure has run
     core = Core.__new__(Core)
     core.lib, core.size, core.data_count, core.context_count = unconfigured, 1024, 0, 0
+    core.stream_rate_hz, core.sent_samples = RATE_HZ, 0
     core.address = unconfigured.zsdr_input_buffer()
     assert unconfigured.zsdr_configure(0, 0, 0, 0) < 0
     for drop in (False, True):
