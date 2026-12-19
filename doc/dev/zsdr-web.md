@@ -96,7 +96,7 @@ The worker measures its lag from the time stamps of the data packets (the board 
 
 ## Wire protocol
 
-`/info` returns JSON: `board`, `fw`, `proto`, `rates` (samples per second), `formats` (`"8+8"`, and `"4+4"` with `CONFIG_ZSDR_WEB_RX80`, which adds the rate 80000000 and an `lsb` field, the window of the 4 bits), `freq_min_hz`, `freq_max_hz` and `gains`. The tuning range is 2200 to 2900 MHz.
+`/info` returns JSON: `board`, `fw`, `proto`, `rates` (samples per second), `formats` (`"8+8"`, and `"4+4"` with `CONFIG_ZSDR_WEB_RX80`, which adds the rate 80000000 and an `lsb` field, the range of the 4 bits), `freq_min_hz`, `freq_max_hz` and `gains`. The tuning range is 2200 to 2900 MHz.
 
 ### Data
 

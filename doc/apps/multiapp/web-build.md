@@ -10,10 +10,30 @@ The web build turns the ESP32-S31 CoreBoard into a network host that runs one ap
 
 It is the release image `multiapp-web`, the front runner of the CoreBoard. The board has an HTTP server on port 80 and runs one of two apps at a time:
 
-- `vrt_49_2`, receive only, as an extension. It gives gapless I/Q up to 40 MS/s (80 MS/s with 4+4 bit items, a loss of up to 0.5 % accepted) over UDP port 4992, as the standalone app does (`CONFIG_APP_VRT_RX80` for the 80 MS/s). A loss of up to 0.5 % is accepted at 40 and 80 MS/s. Transmit needs the standalone `vrt_49_2` image (`apps/multiapp/vrt_web.conf` leaves it out).
-- `zsdr_web`, as an extension: the browser SDR of [zsdr-web](../../dev/zsdr-web.md). It does not offer 80 MS/s: in the web build 80 MS/s with 4+4 bit items is `vrt_49_2`'s alone, and `/info` lists neither the rate nor the format `4+4`. The browser stream delivered only 9 to 14 MS/s at 80 MS/s on the CoreBoard (the start itself works), so `CONFIG_ZSDR_WEB_RX80` is off (`apps/multiapp/web.conf` leaves it out). With it on, zsdr_web starts 80 MS/s by the same steps as `vrt_49_2` (the edge search, the verify thread and the window of the 4 bits), and its radio and verify stacks and the verify scratch are PSRAM objects of the host (`zsdr_web_radio_stack`, `zsdr_web_verify_stack`, `zsdr_web_verify_scratch`), as are the thread objects of the threads that call the bursts (`radio_thread`, `helper`, and `vrt_49_2`'s `radio_thread` and `vfy_thread`; `ZSDR_RAM_BUF_DEFINE()`): each burst of the start owns all of TCM group 3, the BANK2 heap with the extensions' data in it, and the kernel's lock count read from there while the engine owns the group left the global lock held and hung both cores at the first 80 MS/s start. The library's caller check, `stack_in_burst_group()`, refuses a caller whose thread object is in the group, as one whose stack is. Without `CONFIG_ZSDR_WEB_RX80` the radio thread makes no bursts and its stack and thread object are plain extension data.
+- `vrt_49_2`, receive only, as an extension. It gives gapless I/Q over UDP port 4992, as the standalone app does. It reaches 40 MS/s, and 80 MS/s with 4+4 bit items (`CONFIG_APP_VRT_RX80`). A loss of up to 0.5 % is accepted at both rates. Transmit needs the standalone `vrt_49_2` image, which `apps/multiapp/vrt_web.conf` leaves out.
+- `zsdr_web`, as an extension: the browser SDR of [zsdr-web](../../dev/zsdr-web.md). It does not offer 80 MS/s: in the web build 80 MS/s with 4+4 bit items is `vrt_49_2`'s alone. `/info` lists neither the rate nor the format `4+4`. The section on 80 MS/s below has the rest.
 
 The build leaves out the USB device stack, so there is no shell on CDC-ACM and no `west dfu` over USB: J4 is a USB host for a stick. It has no SSH, no MicroPython and no `osmosdr`. The shell is on UART0. Both CPUs run, and the network and the devices stay on CPU 0.
+
+## 80 MS/s in zsdr_web and the lent bank
+
+- The browser stream delivered only 9 to 14 MS/s at 80 MS/s on the CoreBoard. The start itself works.
+- So `CONFIG_ZSDR_WEB_RX80` is off: `apps/multiapp/web.conf` leaves it out.
+- With it on, zsdr_web starts 80 MS/s by the same steps as `vrt_49_2`: the edge search, the verify thread and the range of the 4 bits.
+- Its radio and verify stacks and the verify scratch are PSRAM objects of the host: `zsdr_web_radio_stack`, `zsdr_web_verify_stack` and `zsdr_web_verify_scratch`.
+- So are the thread objects of the threads that call the bursts. They are zsdr_web's `radio_thread` and `helper`. They are also `vrt_49_2`'s `radio_thread` and `vfy_thread`. The macro is `ZSDR_RAM_BUF_DEFINE()`.
+- Each burst of the start owns all of TCM group 3, the BANK2 heap with the extensions' data in it. The kernel's lock count was read from there while the engine owned the group.
+- That left the global lock held and hung both cores at the first 80 MS/s start.
+- The library's caller check, `stack_in_burst_group()`, refuses a caller whose thread object is in the group, as one whose stack is.
+- Without `CONFIG_ZSDR_WEB_RX80` the radio thread makes no bursts. Its stack and thread object are plain extension data.
+
+The web build has no `ZSDR_S31_GROUP2`. The snapshots of the start go to TCM group 3, which it lends the extensions as the BANK2 heap.
+
+- It keeps the first `CONFIG_ZSDR_S31_BURST_KEEP` bytes out of the heap for them: 13312, set in `web.conf`.
+- The library still refuses capture, loop transmit, the ring and transmit in the lent bank. It allows bursts that end inside the region.
+- The longest burst of the start, the edge interval, is 3072 words (12288 B).
+- A burst owns all of group 3, with interrupts off and the other core parked. So the calling thread's stack must be outside it: vrt's radio stack is in PSRAM.
+- The MAC must stand still: `cfg.hold`, vrt's `rxs_hold()`.
 
 ## Build and flash
 

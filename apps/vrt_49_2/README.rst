@@ -123,9 +123,10 @@ The CoreBoard's release front runner, ``multiapp-web``, carries the receive side
 HTTP server.
 It is receive only and reaches 40 MS/s as above, where a loss of up to 0.5 % is accepted.
 It has no transmit mode (``apps/multiapp/vrt_web.conf``): that needs the standalone image of this app.
-It receives at 80 MS/s too, 4+4 bit items as in the standalone image: the host keeps 13 KB of TCM group 3 out of the
-extensions' heap for the start's bursts (``CONFIG_ZSDR_S31_BURST_KEEP``, ``apps/multiapp/web.conf``), the radio thread's stack
-is in PSRAM, and the MAC stands still for each burst. Not measured at the board yet.
+
+It receives at 80 MS/s too, 4+4 bit items as in the standalone image. The host keeps 13 KB of TCM group 3 out of the
+extensions' heap for the start's bursts (``CONFIG_ZSDR_S31_BURST_KEEP``, ``apps/multiapp/web.conf``).
+The radio thread's stack is in PSRAM, and the MAC stands still for each burst. Not measured at the board yet.
 The receivers and the UDP port are the same.
 
 Switching modes
