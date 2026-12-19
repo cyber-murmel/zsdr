@@ -7,6 +7,7 @@ by SHA-256), or from --official DIR. Our peripherals are added; in Espressif's,
 our registers are added and our field descriptions replace theirs (a field with
 other bits, or a register or peripheral overlapping theirs, is an error).
 Analog I2C blocks (group ANALOG_I2C) are left out: they are not memory-mapped.
+A chip of STANDALONE has no SVD from Espressif: its output is our file without those blocks.
 """
 
 import argparse
@@ -22,6 +23,8 @@ SHA256 = {
     "esp32s3": "d7629249eba2ad660a960530d124966e9274c8228341380dd4102f251e879e17",
     "esp32c6": "519b374c472483b170d6e5b479e48c07675c18af5bf2613c61eff888dc0fc8cd",
 }
+
+STANDALONE = {"esp32s31"}
 
 
 def num(text):
@@ -114,6 +117,23 @@ def merge(chip, base, ours):
         " With the undocumented radio registers of zsdr (doc/registers).")
 
 
+def standalone(ours):
+    periphs = ours.getroot().find("peripherals")
+    for p in periphs.findall("peripheral"):
+        if p.findtext("groupName") == "ANALOG_I2C":
+            periphs.remove(p)
+    return ours
+
+
+def merged(svd, cache):
+    ours = ET.parse(svd)
+    if svd.stem in STANDALONE:
+        return standalone(ours)
+    base = official(svd.stem, cache)
+    merge(svd.stem, base, ours)
+    return base
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--out", type=Path, required=True)
@@ -121,10 +141,9 @@ def main():
     args = ap.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     for svd in sorted(Path(__file__).parent.glob("*.svd")):
-        base = official(svd.stem, args.official or args.out / "espressif")
-        merge(svd.stem, base, ET.parse(svd))
-        ET.indent(base)
-        base.write(args.out / f"{svd.stem}-zsdr.svd", encoding="utf-8", xml_declaration=True)
+        tree = merged(svd, args.official or args.out / "espressif")
+        ET.indent(tree)
+        tree.write(args.out / f"{svd.stem}-zsdr.svd", encoding="utf-8", xml_declaration=True)
     return 0
 
 

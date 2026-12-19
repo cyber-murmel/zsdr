@@ -33,7 +33,9 @@ tests:
   # The web build with zsdr-web's 80 MS/s receive (CONFIG_ZSDR_WEB_RX80, off in the release build) must keep building;
   # no_image keeps it out of the release (nix/images.py).
   sample.zsdr.multiapp.web.rx80:
-    tags: variant no_image
+    tags:
+      - variant
+      - no_image
     platform_allow:
       - esp32s31_function_coreboard/esp32s31/hpcore
     build_only: true

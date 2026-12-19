@@ -311,7 +311,7 @@ def test_a_scenario_tagged_no_image_is_not_released(tmp_path):
     (tmp_path / "apps/osmosdr/sample.yaml").write_text(
         "tests:\n"
         "  sample.osmosdr:\n    platform_allow: xiao_esp32s3/esp32s3/procpu\n    tags: variant\n"
-        "  sample.osmosdr.check:\n    platform_allow: xiao_esp32s3/esp32s3/procpu\n    tags: variant no_image\n")
+        "  sample.osmosdr.check:\n    platform_allow: xiao_esp32s3/esp32s3/procpu\n    tags: [variant, no_image]\n")
     assert [i["name"] for i in images.list_images(tmp_path / "apps")] == ["osmosdr"]
 
 

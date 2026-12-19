@@ -103,3 +103,14 @@ def test_official_checks_the_hash(tmp_path, monkeypatch):
     monkeypatch.setitem(svdmerge.SHA256, "esp32s3",
                         hashlib.sha256(BASE.encode()).hexdigest())
     assert svdmerge.official("esp32s3", tmp_path).getroot().findtext("version") == "1.0"
+
+
+def test_a_chip_without_an_official_svd_stands_alone(tmp_path):
+    svd = tmp_path / "esp32s31.svd"
+    svd.write_text("""<device><peripherals>
+<peripheral><name>BB</name><baseAddress>0x20107000</baseAddress></peripheral>
+<peripheral><name>RFPLL</name><groupName>ANALOG_I2C</groupName><baseAddress>0x0</baseAddress></peripheral>
+</peripherals></device>""")
+    root = svdmerge.merged(svd, tmp_path / "no_download").getroot()
+    assert [p.findtext("name") for p in root.iterfind("peripherals/peripheral")] == ["BB"]
+    assert not (tmp_path / "no_download").exists()
