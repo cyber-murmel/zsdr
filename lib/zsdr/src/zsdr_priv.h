@@ -481,7 +481,9 @@ extern void rom_set_rxclk_en(unsigned int en);
 extern unsigned int rom_chip_i2c_readReg(unsigned int block, unsigned int host, unsigned int reg);
 extern void rom_chip_i2c_writeReg(unsigned int block, unsigned int host, unsigned int reg,
 				  unsigned int val);
-/* libphy: the I2C hosts the ROM versions do not reach (the RF PLL's). */
+/* libphy: the same access; for hosts 0 and 1 (the RF PLL's) it can first stop the hardware's
+ * own frequency setting. The ROM versions reach every host too.
+ */
 extern unsigned int ram_chip_i2c_readReg(unsigned int block, unsigned int host, unsigned int reg);
 extern void ram_chip_i2c_writeReg(unsigned int block, unsigned int host, unsigned int reg,
 				  unsigned int val);
