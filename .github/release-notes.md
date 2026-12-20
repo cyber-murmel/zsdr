@@ -44,6 +44,18 @@ The boards and their commands are at the end. The rest of these notes is for the
   [ESP32-C6 registers](https://zsdr.computer-in.love/dev/registers-esp32c6.html)),
   for debuggers.
 
+## Changes in v0.4.2
+
+All of them concern the ESP32-S31 Function CoreBoard:
+
+- The receive stream no longer freezes for a moment every 139 ms. The freeze put regular broadband spurs into the
+  spectrum of a quiet channel. Its cause was a watchdog of the Wi-Fi baseband, which every stream start now switches off.
+- `multiapp-web`: `vrt_49_2` receives 80 MS/s with 4 bit I and Q.
+- `zsdr-web`: the spectrum no longer computes an FFT across a gap in the stream. The page is new too: unpack this
+  release's `zsdr-usb-stick-v0.4.2.zip` on the stick.
+- The undocumented radio registers of the ESP32-S31 are documented
+  ([ESP32-S31 registers](https://zsdr.computer-in.love/dev/registers-esp32s31.html)).
+
 ## Renamed and removed images in this release
 
 Images are named after the app directory they come from. Release images come from `apps/` only;
@@ -131,9 +143,9 @@ Its apps use the USB-A socket J4 (high speed) or the RJ45 for data.
   its UART (the shell is on UART0 in this build); open `http://<address>/` for the list. The page of `zsdr-web` is
   not in the image: unpack `zsdr-usb-stick-@TAG@.zip` in the root of a FAT stick, plug the stick into the USB-A
   socket J4 and the list links `/zsdr-web/`. Without the stick `vrt_49_2` works and `zsdr-web` answers that its page is
-  not on the board. This build has no SSH, no MicroPython and no `osmosdr`, and `vrt_49_2` receives only (up to 40 MS/s;
-  at 40 MS/s a loss of up to 0.5 % is accepted): for transmit and 80 MS/s flash the standalone `vrt_49_2` below. It is
-  bench only, like `multiapp` (below).
+  not on the board. This build has no SSH, no MicroPython and no `osmosdr`, and `vrt_49_2` receives only (8 bit I and Q
+  up to 40 MS/s, 4 bit I and Q at 80 MS/s; at 40 and 80 MS/s a loss of up to 0.5 % is accepted): for transmit flash the
+  standalone `vrt_49_2` below. It is bench only, like `multiapp` (below).
 - `vrt_49_2` (in the zip only, the standalone image): the receive and the transmit side in one image (it replaces `stream_eth` and `txstream_eth` of
   the earlier releases), **one at a time** on one UDP port with one subscriber. Receive: the gapless I/Q, 8 bit I and Q
   up to 40 MS/s, as VITA 49.2 signal data over UDP on the gigabit Ethernet; transmit: 20 or 40 MS/s from the PC to the
