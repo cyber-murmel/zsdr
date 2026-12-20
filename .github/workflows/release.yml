@@ -276,8 +276,8 @@ jobs:
       - name: Merge the register SVDs
         run: |
           python3 doc/registers/svdmerge.py --out svd
-          for chip in esp32s3 esp32c6; do
-            cp "svd/$chip-zsdr.svd" "$chip-zsdr-$TAG.svd"
+          for merged in svd/*-zsdr.svd; do
+            cp "$merged" "$(basename "$merged" .svd)-$TAG.svd"
           done
 
       - name: Download the firmware

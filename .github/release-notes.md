@@ -38,11 +38,16 @@ The boards and their commands are at the end. The rest of these notes is for the
 - `@PLUGIN@`: the SoapySDR module for the board's osmosdr app (`driver=zsdr`), built on
   Ubuntu 24.04 for SoapySDR ABI @ABI@ and libusb 1.0. Elsewhere, build it from
   `apps/osmosdr/soapy`.
-- `esp32s3-zsdr-@TAG@.svd`, `esp32c6-zsdr-@TAG@.svd`: Espressif's SVDs with the radio
-  registers this project documents
-  ([ESP32-S3 registers](https://zsdr.computer-in.love/dev/registers-esp32s3.html),
+- `esp32-zsdr-@TAG@.svd`, `esp32s3-zsdr-@TAG@.svd`, `esp32c6-zsdr-@TAG@.svd`: Espressif's SVDs
+  with the radio registers this project documents
+  ([ESP32 registers](https://zsdr.computer-in.love/dev/registers-esp32.html),
+  [ESP32-S3 registers](https://zsdr.computer-in.love/dev/registers-esp32s3.html),
   [ESP32-C6 registers](https://zsdr.computer-in.love/dev/registers-esp32c6.html)),
   for debuggers.
+- `esp32c5-zsdr-@TAG@.svd`, `esp32s31-zsdr-@TAG@.svd`: the radio registers alone
+  ([ESP32-C5 registers](https://zsdr.computer-in.love/dev/registers-esp32c5.html),
+  [ESP32-S31 registers](https://zsdr.computer-in.love/dev/registers-esp32s31.html)), without
+  Espressif's.
 
 ## Changes in v0.4.2
 
