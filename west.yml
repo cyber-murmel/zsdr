@@ -44,7 +44,7 @@ manifest:
     # (apps/multiapp on the S31) (branch zsdr).
     - name: zephyr
       remote: cyber-murmel
-      revision: ddc63b309934e5c6641c38ef9006577ecd22b2a6 # zsdr
+      revision: 5708d83945f5ca105b1ed3d0eb195b96d8ccc8a8 # zsdr
       path: modules/zephyr
       import:
         name-allowlist:
