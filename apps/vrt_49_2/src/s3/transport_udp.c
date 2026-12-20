@@ -11,6 +11,9 @@
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/net/net_if.h>
+#if defined(CONFIG_APP_NET_FALLBACK) && !defined(LL_EXTENSION_BUILD)
+#include "app_net_fallback.h"
+#endif
 #include <zephyr/net/socket.h>
 
 #include "transport.h"
@@ -34,6 +37,15 @@ int transport_init(void)
 		LOG_ERR("udp: no USB network interface");
 		return -ENODEV;
 	}
+
+#if defined(CONFIG_APP_NET_FALLBACK) && !defined(LL_EXTENSION_BUILD)
+	/* as an extension of multiapp the host makes the call */
+	int fallback_ret = app_net_fallback_start(usb_if);
+
+	if (fallback_ret != 0) {
+		LOG_WRN("address fallback not started: %d", fallback_ret);
+	}
+#endif
 
 	peer.sin6_family = AF_INET6;
 	peer.sin6_port = htons(CONFIG_APP_RX_UDP_PORT);

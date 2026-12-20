@@ -1,0 +1,12 @@
+common:
+  tags:
+    - zsdr
+    - net
+  platform_allow:
+    - native_sim
+    - native_sim/native/64
+  timeout: 240
+tests:
+  integration.zsdr.app_net_fallback:
+    integration_platforms:
+      - native_sim

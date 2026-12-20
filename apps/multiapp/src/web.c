@@ -3,7 +3,8 @@
  *
  * The web build's HTTP server (CONFIG_MULTIAPP_WEB). The host owns every resource, the sockets and the port:
  *
- *   /                      the list of apps (web/index.html, gzip, built into the image)
+ *   /                      the list of apps (web/index.html, gzip, built into the image); a 302 to the board's own
+ *                          name for the Host zsdr.local
  *   /apps                  GET: the apps and their state (JSON, src/webproto.h)
  *   /apps/run, /apps/stop  POST {"app":"NAME","force":false}, header X-Zsdr-Request: 1; answered before the work is
  *                          done, which the one worker thread of src/apps.c does
@@ -11,7 +12,7 @@
  *   /zsdr-web/...          files of the drive: <drive>/www/zsdr-web/ (the flash or the stick, usb_disk.c)
  *
  * The handlers run on the HTTP server's one thread and use static buffers: the server finishes the response
- * before it calls the next handler. Every dynamic handler (not the static page and the files of the drive) refuses a
+ * before it calls the next handler. Every dynamic handler (not "/", the page, and the files of the drive) refuses a
  * request whose Host is not an IP literal or the board's own name (webproto_host_ok(): against DNS rebinding), and the
  * WebSocket upgrade one whose Origin is not its Host. A resource that another client holds answers a bare 409
  * (http_server_http1.c): the page reads it as "try again".
@@ -725,15 +726,55 @@ static const uint8_t index_page[] = {
 #include "multiapp_index.html.gz.inc"
 };
 
-static struct http_resource_detail_static index_detail = {
+static const struct http_header index_headers[] = {{"Content-Encoding", "gzip"}};
+
+/* Long enough for "http://" + the longest hostname (NET_HOSTNAME_MAX_LEN) + ".local/". One client at a time holds "/". */
+static char shared_name_location_value[96];
+static struct http_header shared_name_location[] = {{"Location", shared_name_location_value}};
+
+/* Whether the 302 to the board's own name is made: the hostname is the network's, never the request's. */
+static bool reply_redirect_to_own_name(struct http_response_ctx *rsp)
+{
+	if (webproto_shared_location(shared_name_location_value, sizeof(shared_name_location_value),
+				     net_hostname_get()) < 0) {
+		return false;
+	}
+	rsp->headers = shared_name_location;
+	rsp->header_count = ARRAY_SIZE(shared_name_location);
+	reply_bytes(rsp, 302, "", 0);
+	return true;
+}
+
+/*
+ * "/": the page of the list. Under the shared name (zsdr.local, which many boards answer) a 302, not a 301 that a
+ * browser keeps, to the board's own name, so that the page and its WebSocket stay with the board that answered.
+ * Every other path answers a 403 to that name (reject_host()).
+ */
+static int index_handler(struct http_client_ctx *client, enum http_transaction_status status,
+			 const struct http_request_ctx *request_ctx, struct http_response_ctx *rsp,
+			 void *user_data)
+{
+	ARG_UNUSED(client);
+	ARG_UNUSED(user_data);
+	if (status != HTTP_SERVER_REQUEST_DATA_FINAL) {
+		return 0;
+	}
+	if (webproto_is_shared_name(header_value(request_ctx, "Host")) && reply_redirect_to_own_name(rsp)) {
+		return 0;
+	}
+	rsp->headers = index_headers;
+	rsp->header_count = ARRAY_SIZE(index_headers);
+	reply_bytes(rsp, 200, index_page, sizeof(index_page));
+	return 0;
+}
+
+static struct http_resource_detail_dynamic index_detail = {
 	.common = {
-		.type = HTTP_RESOURCE_TYPE_STATIC,
+		.type = HTTP_RESOURCE_TYPE_DYNAMIC,
 		.bitmask_of_supported_http_methods = BIT(HTTP_GET),
 		.content_type = "text/html",
-		.content_encoding = "gzip",
 	},
-	.static_data = index_page,
-	.static_data_len = sizeof(index_page),
+	.cb = index_handler,
 };
 HTTP_RESOURCE_DEFINE(index_resource, web_service, "/", &index_detail);
 

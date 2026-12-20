@@ -1,0 +1,274 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * The addresses and the state machine of app_net_fallback_core.c, row by row of the table in the plan: what a board does
+ * when a router answers within the wait, when none does, when one comes later, at link down, and when two boards start
+ * together.
+ */
+
+#include <string.h>
+
+#include <zephyr/ztest.h>
+
+#include "app_net_fallback_core.h"
+
+static const uint8_t id_a[] = {0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x10, 0x20, 0x30, 0x40};
+static const uint8_t id_b[] = {0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x10, 0x20, 0x30, 0x41};
+
+static struct app_nf machine;
+
+static void before_each(void *unused)
+{
+	ARG_UNUSED(unused);
+	app_nf_init(&machine, id_a, sizeof(id_a));
+}
+
+ZTEST_SUITE(nf_addr, NULL, NULL, NULL, NULL, NULL);
+ZTEST_SUITE(nf_machine, NULL, NULL, before_each, NULL, NULL);
+
+ZTEST(nf_addr, test_ula_format)
+{
+	uint8_t address[APP_NF_IPV6_LEN];
+	static const uint8_t zero[10];
+
+	app_nf_ula_address(id_a, sizeof(id_a), address);
+	zassert_equal(address[0], 0xfd);
+	/* subnet 0 and the host part ::1 */
+	zassert_mem_equal(&address[6], zero, 2);
+	zassert_mem_equal(&address[8], zero, 7);
+	zassert_equal(address[15], 1);
+}
+
+ZTEST(nf_addr, test_ula_stable_and_distinct)
+{
+	uint8_t first[APP_NF_IPV6_LEN], again[APP_NF_IPV6_LEN], other[APP_NF_IPV6_LEN];
+
+	app_nf_ula_address(id_a, sizeof(id_a), first);
+	app_nf_ula_address(id_a, sizeof(id_a), again);
+	app_nf_ula_address(id_b, sizeof(id_b), other);
+	zassert_mem_equal(first, again, sizeof(first));
+	zassert_true(memcmp(first, other, 6) != 0, "one bit of the ID changes the prefix");
+}
+
+ZTEST(nf_addr, test_ipv4_range_and_stability)
+{
+	uint8_t first[APP_NF_IPV4_LEN], again[APP_NF_IPV4_LEN];
+
+	for (unsigned int attempt = 0; attempt < 5000; attempt++) {
+		app_nf_ipv4_candidate(id_a, sizeof(id_a), attempt, first);
+		zassert_equal(first[0], 169);
+		zassert_equal(first[1], 254);
+		zassert_between_inclusive(first[2], 1, 254, "attempt %u", attempt);
+	}
+	app_nf_ipv4_candidate(id_a, sizeof(id_a), 0, first);
+	app_nf_ipv4_candidate(id_a, sizeof(id_a), 0, again);
+	zassert_mem_equal(first, again, sizeof(first));
+}
+
+ZTEST(nf_addr, test_ipv4_attempts_differ)
+{
+	uint8_t seen[APP_NF_V4_ATTEMPTS_MAX][APP_NF_IPV4_LEN];
+
+	for (unsigned int attempt = 0; attempt < APP_NF_V4_ATTEMPTS_MAX; attempt++) {
+		app_nf_ipv4_candidate(id_a, sizeof(id_a), attempt, seen[attempt]);
+		for (unsigned int earlier = 0; earlier < attempt; earlier++) {
+			zassert_true(memcmp(seen[earlier], seen[attempt], APP_NF_IPV4_LEN) != 0,
+				     "attempt %u repeats %u", attempt, earlier);
+		}
+	}
+}
+
+ZTEST(nf_addr, test_ipv4_boards_differ)
+{
+	uint8_t one[APP_NF_IPV4_LEN], two[APP_NF_IPV4_LEN];
+
+	app_nf_ipv4_candidate(id_a, sizeof(id_a), 0, one);
+	app_nf_ipv4_candidate(id_b, sizeof(id_b), 0, two);
+	zassert_true(memcmp(one, two, sizeof(one)) != 0);
+}
+
+ZTEST(nf_machine, test_wait_is_5_to_7_seconds)
+{
+	struct app_nf_step step = app_nf_handle(&machine, APP_NF_LINK_UP);
+
+	zassert_equal(step.action, APP_NF_ARM_TIMER);
+	zassert_between_inclusive(step.delay_ms, APP_NF_WAIT_MS, APP_NF_WAIT_MS + APP_NF_JITTER_MAX_MS);
+	zassert_equal(machine.state, APP_NF_WAITING);
+}
+
+ZTEST(nf_machine, test_router_within_the_wait_means_nothing_is_taken)
+{
+	enum app_nf_event heard[] = {APP_NF_HEARD_ROUTER, APP_NF_HEARD_PREFIX};
+
+	for (size_t i = 0; i < ARRAY_SIZE(heard); i++) {
+		app_nf_init(&machine, id_a, sizeof(id_a));
+		(void)app_nf_handle(&machine, APP_NF_LINK_UP);
+		zassert_equal(app_nf_handle(&machine, heard[i]).action, APP_NF_ARM_TIMER);
+		zassert_equal(machine.state, APP_NF_SATISFIED);
+		/* the timer of a satisfied board only looks again */
+		zassert_equal(app_nf_handle(&machine, APP_NF_TIMER).action, APP_NF_ARM_TIMER);
+		zassert_equal(machine.state, APP_NF_SATISFIED);
+	}
+}
+
+ZTEST(nf_machine, test_silence_takes_both_and_renews)
+{
+	struct app_nf_step step;
+
+	(void)app_nf_handle(&machine, APP_NF_LINK_UP);
+	step = app_nf_handle(&machine, APP_NF_TIMER);
+	zassert_equal(step.action, APP_NF_TAKE);
+	zassert_equal(step.delay_ms, APP_NF_RENEW_MS);
+	zassert_equal(machine.state, APP_NF_ACTIVE);
+
+	step = app_nf_handle(&machine, APP_NF_TIMER);
+	zassert_equal(step.action, APP_NF_RENEW);
+	zassert_equal(step.delay_ms, APP_NF_RENEW_MS);
+	zassert_equal(machine.state, APP_NF_ACTIVE);
+}
+
+ZTEST(nf_machine, test_late_router_withdraws)
+{
+	struct app_nf_step step;
+
+	(void)app_nf_handle(&machine, APP_NF_LINK_UP);
+	(void)app_nf_handle(&machine, APP_NF_TIMER);
+
+	step = app_nf_handle(&machine, APP_NF_HEARD_ROUTER);
+	zassert_equal(step.action, APP_NF_WITHDRAW);
+	zassert_equal(step.delay_ms, APP_NF_RECHECK_MS, "the satisfied board looks again later");
+	zassert_equal(machine.state, APP_NF_SATISFIED);
+	/* and it stays out while the lease is the board's address */
+	zassert_equal(app_nf_handle(&machine, APP_NF_TIMER).action, APP_NF_ARM_TIMER);
+	zassert_equal(machine.state, APP_NF_SATISFIED);
+}
+
+ZTEST(nf_machine, test_silence_sends_a_satisfied_board_back_to_waiting)
+{
+	struct app_nf_step step;
+
+	(void)app_nf_handle(&machine, APP_NF_LINK_UP);
+	(void)app_nf_handle(&machine, APP_NF_HEARD_ROUTER);
+
+	step = app_nf_handle(&machine, APP_NF_SILENCE);
+	zassert_equal(step.action, APP_NF_ARM_TIMER);
+	zassert_between_inclusive(step.delay_ms, APP_NF_WAIT_MS, APP_NF_WAIT_MS + APP_NF_JITTER_MAX_MS);
+	zassert_equal(machine.state, APP_NF_WAITING);
+	zassert_equal(app_nf_handle(&machine, APP_NF_TIMER).action, APP_NF_TAKE);
+}
+
+ZTEST(nf_machine, test_silence_changes_nothing_in_the_other_states)
+{
+	zassert_equal(app_nf_handle(&machine, APP_NF_SILENCE).action, APP_NF_NOTHING);
+	zassert_equal(machine.state, APP_NF_DOWN);
+	(void)app_nf_handle(&machine, APP_NF_LINK_UP);
+	zassert_equal(app_nf_handle(&machine, APP_NF_SILENCE).action, APP_NF_NOTHING);
+	(void)app_nf_handle(&machine, APP_NF_TIMER);
+	zassert_equal(app_nf_handle(&machine, APP_NF_SILENCE).action, APP_NF_NOTHING);
+	zassert_equal(machine.state, APP_NF_ACTIVE);
+}
+
+ZTEST(nf_machine, test_foreign_prefix_never_stops_an_active_board)
+{
+	(void)app_nf_handle(&machine, APP_NF_LINK_UP);
+	(void)app_nf_handle(&machine, APP_NF_TIMER);
+
+	zassert_equal(app_nf_handle(&machine, APP_NF_HEARD_PREFIX).action, APP_NF_NOTHING);
+	zassert_equal(machine.state, APP_NF_ACTIVE);
+}
+
+ZTEST(nf_machine, test_link_down_in_each_state)
+{
+	/* waiting: only the timer is stopped */
+	(void)app_nf_handle(&machine, APP_NF_LINK_UP);
+	zassert_equal(app_nf_handle(&machine, APP_NF_LINK_DOWN).action, APP_NF_CANCEL_TIMER);
+	zassert_equal(machine.state, APP_NF_DOWN);
+
+	/* active: both addresses go */
+	(void)app_nf_handle(&machine, APP_NF_LINK_UP);
+	(void)app_nf_handle(&machine, APP_NF_TIMER);
+	zassert_equal(app_nf_handle(&machine, APP_NF_LINK_DOWN).action, APP_NF_WITHDRAW);
+	zassert_equal(machine.state, APP_NF_DOWN);
+
+	/* satisfied: the timer of the next look goes; down already: nothing to undo */
+	(void)app_nf_handle(&machine, APP_NF_LINK_UP);
+	(void)app_nf_handle(&machine, APP_NF_HEARD_ROUTER);
+	zassert_equal(app_nf_handle(&machine, APP_NF_LINK_DOWN).action, APP_NF_CANCEL_TIMER);
+	zassert_equal(app_nf_handle(&machine, APP_NF_LINK_DOWN).action, APP_NF_NOTHING);
+}
+
+ZTEST(nf_machine, test_link_up_starts_over)
+{
+	(void)app_nf_handle(&machine, APP_NF_LINK_UP);
+	(void)app_nf_handle(&machine, APP_NF_TIMER);
+	(void)app_nf_handle(&machine, APP_NF_LINK_DOWN);
+
+	zassert_equal(app_nf_handle(&machine, APP_NF_LINK_UP).action, APP_NF_ARM_TIMER);
+	zassert_equal(app_nf_handle(&machine, APP_NF_TIMER).action, APP_NF_TAKE);
+}
+
+ZTEST(nf_machine, test_repeated_link_up_does_not_restart_the_wait)
+{
+	(void)app_nf_handle(&machine, APP_NF_LINK_UP);
+	zassert_equal(app_nf_handle(&machine, APP_NF_LINK_UP).action, APP_NF_NOTHING);
+}
+
+ZTEST(nf_machine, test_conflicts_move_to_the_next_candidate_then_give_up)
+{
+	(void)app_nf_handle(&machine, APP_NF_LINK_UP);
+	(void)app_nf_handle(&machine, APP_NF_TIMER);
+
+	for (unsigned int conflict = 1; conflict < APP_NF_V4_ATTEMPTS_MAX; conflict++) {
+		zassert_equal(app_nf_handle(&machine, APP_NF_V4_REFUSED).action, APP_NF_NEXT_V4);
+		zassert_equal(machine.v4_attempt, conflict);
+	}
+	zassert_equal(app_nf_handle(&machine, APP_NF_V4_REFUSED).action, APP_NF_NOTHING);
+	zassert_equal(machine.state, APP_NF_ACTIVE, "IPv6 stays");
+}
+
+ZTEST(nf_machine, test_conflict_while_waiting_is_ignored)
+{
+	(void)app_nf_handle(&machine, APP_NF_LINK_UP);
+	zassert_equal(app_nf_handle(&machine, APP_NF_V4_REFUSED).action, APP_NF_NOTHING);
+	zassert_equal(machine.state, APP_NF_WAITING);
+}
+
+ZTEST(nf_machine, test_two_boards_starting_together)
+{
+	struct app_nf other;
+	struct app_nf_step first, second;
+	struct app_nf *early = &machine, *late = &other;
+
+	app_nf_init(&other, id_b, sizeof(id_b));
+	first = app_nf_handle(&machine, APP_NF_LINK_UP);
+	second = app_nf_handle(&other, APP_NF_LINK_UP);
+	if (second.delay_ms < first.delay_ms) {
+		early = &other;
+		late = &machine;
+	}
+	zassert_not_equal(first.delay_ms, second.delay_ms, "the jitter tells them apart");
+
+	/* the earlier one announces; the later one hears its prefix and keeps quiet, the earlier one is not switched off */
+	zassert_equal(app_nf_handle(early, APP_NF_TIMER).action, APP_NF_TAKE);
+	zassert_equal(app_nf_handle(late, APP_NF_HEARD_PREFIX).action, APP_NF_ARM_TIMER);
+	zassert_equal(app_nf_handle(early, APP_NF_HEARD_PREFIX).action, APP_NF_NOTHING);
+	zassert_equal(early->state, APP_NF_ACTIVE);
+	zassert_equal(late->state, APP_NF_SATISFIED);
+}
+
+ZTEST(nf_machine, test_two_boards_firing_in_one_instant_both_announce)
+{
+	struct app_nf other;
+
+	app_nf_init(&other, id_b, sizeof(id_b));
+	(void)app_nf_handle(&machine, APP_NF_LINK_UP);
+	(void)app_nf_handle(&other, APP_NF_LINK_UP);
+	(void)app_nf_handle(&machine, APP_NF_TIMER);
+	(void)app_nf_handle(&other, APP_NF_TIMER);
+
+	/* each one's own prefix differs, and hearing the other's does not stop either */
+	(void)app_nf_handle(&machine, APP_NF_HEARD_PREFIX);
+	(void)app_nf_handle(&other, APP_NF_HEARD_PREFIX);
+	zassert_equal(machine.state, APP_NF_ACTIVE);
+	zassert_equal(other.state, APP_NF_ACTIVE);
+}

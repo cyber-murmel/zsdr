@@ -268,6 +268,56 @@ static inline bool webproto_host_ok(const char *host, const char *own_name)
 		strncasecmp(host + own_len, ".local", 6U) == 0);
 }
 
+/* The name that every board answers (CONFIG_MDNS_RESPONDER_SHARED_NAME of the network config, plus ".local"). */
+#define WEBPROTO_SHARED_HOST "zsdr.local"
+
+/*
+ * Whether a request's Host header is the shared name, with or without a port. The name is not an own name
+ * (webproto_host_ok() refuses it): it only gets "/", answered with a redirect to the board's own name, because
+ * that name is the one the page and its WebSocket can be reached by without telling boards apart by chance.
+ */
+static inline bool webproto_is_shared_name(const char *host)
+{
+	const size_t shared_len = sizeof(WEBPROTO_SHARED_HOST) - 1U;
+
+	return host != NULL && webproto_host_name_length(host) == shared_len &&
+	       strncasecmp(host, WEBPROTO_SHARED_HOST, shared_len) == 0;
+}
+
+/* Whether @p name is one DNS label of letters, digits and hyphens, so that it cannot break out of a header value. */
+static inline bool webproto_label_ok(const char *name)
+{
+	if (name == NULL || name[0] == '\0' || name[0] == '-') {
+		return false;
+	}
+	for (size_t idx = 0; name[idx] != '\0'; idx++) {
+		char chr = name[idx];
+		bool allowed = (chr >= '0' && chr <= '9') || (chr >= 'a' && chr <= 'z') ||
+			  (chr >= 'A' && chr <= 'Z') || chr == '-';
+
+		if (!allowed) {
+			return false;
+		}
+	}
+	return true;
+}
+
+/*
+ * The Location of the redirect from the shared name: "http://<own_name>.local/", from the board's own hostname
+ * and never from the request. The server is on port 80, so no port is named. Returns the length, -EINVAL if
+ * @p own_name is not a host label, -ENOSPC if @p size does not hold it with its end.
+ */
+static inline int webproto_shared_location(char *buf, size_t size, const char *own_name)
+{
+	int len;
+
+	if (!webproto_label_ok(own_name)) {
+		return -EINVAL;
+	}
+	len = snprintf(buf, size, "http://%s.local/", own_name);
+	return len >= 0 && (size_t)len < size ? len : -ENOSPC;
+}
+
 /*
  * Whether a WebSocket upgrade with @p origin may proceed: none (a native tool, no browser) or the same
  * host as the Host header (a page that this board served). A page of another site names its own origin.

@@ -234,18 +234,23 @@ static enum probe_step exchange(int sock, const struct sockaddr_in *server, int6
 
 /*
  * The board's own server answers on its own address (the packets go through the network stack, the server's
- * socket loop and back, not out of the Ethernet port). Without an address (no cable, no lease yet) nobody can
- * ask the server either: nothing to check.
+ * socket loop and back, not out of the Ethernet port): the lease's address, else the preferred 169.254 address of
+ * the address fallback (a direct cable has no lease, and its server must be checked too). Without either (no
+ * cable, nothing taken yet) nobody can ask the server: nothing to check.
  */
 static bool http_answers(void)
 {
-	const struct in_addr *own = net_if_ipv4_get_global_addr(net_if_get_default(), NET_ADDR_PREFERRED);
+	struct net_if *iface = net_if_get_default();
+	const struct in_addr *own = net_if_ipv4_get_global_addr(iface, NET_ADDR_PREFERRED);
 	struct sockaddr_in server = {.sin_family = AF_INET, .sin_port = htons(multiapp_web_port())};
 	int64_t end_ms = k_uptime_get() + PROBE_WAIT_MS;
 	enum probe_step step = PROBE_CONNECT;
 	int error = 0;
 	int sock;
 
+	if (own == NULL) {
+		own = net_if_ipv4_get_ll(iface, NET_ADDR_PREFERRED);
+	}
 	if (own == NULL) {
 		return true;
 	}

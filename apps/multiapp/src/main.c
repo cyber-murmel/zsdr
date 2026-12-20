@@ -7,14 +7,36 @@
 
 #include <zephyr/app_version.h>
 #include <zephyr/kernel.h>
+#include <zephyr/logging/log.h>
 
 #include "app_cpu.h"
 #if defined(CONFIG_USB_DEVICE_STACK_NEXT)
 #include "app_usb.h"
 #endif
 #include "apps.h"
+#if defined(CONFIG_APP_NET_FALLBACK)
+#include "app_net_fallback.h"
+#include <zephyr/device.h>
+#include <zephyr/net/ethernet.h>
+#endif
 #include "gitver.h"
 #include "watchdog.h"
+
+LOG_MODULE_DECLARE(multiapp, LOG_LEVEL_INF);
+
+#if defined(CONFIG_APP_NET_FALLBACK)
+/* The USB network (S3) or the Ethernet MAC (S31); never the Wi-Fi interface, which is an Ethernet L2 interface too (wifi_netif.c) */
+static struct net_if *fallback_iface(void)
+{
+#if DT_NODE_HAS_STATUS(DT_NODELABEL(cdc_ncm_eth0), okay)
+	return net_if_lookup_by_dev(DEVICE_DT_GET(DT_NODELABEL(cdc_ncm_eth0)));
+#elif DT_NODE_HAS_STATUS(DT_NODELABEL(eth), okay)
+	return net_if_lookup_by_dev(DEVICE_DT_GET(DT_NODELABEL(eth)));
+#else
+	return NULL;
+#endif
+}
+#endif
 
 int main(void)
 {
@@ -47,6 +69,13 @@ int main(void)
 	/* No USB device (a host only) and no trial watchdog: the network is the way in. */
 	multiapp_web_start();
 	multiapp_wdt_start();
+#endif
+#if defined(CONFIG_APP_NET_FALLBACK)
+	int fallback_ret = app_net_fallback_start(fallback_iface());
+
+	if (fallback_ret != 0) {
+		LOG_WRN("address fallback not started: %d", fallback_ret);
+	}
 #endif
 	multiapp_usb_up();
 	multiapp_note_main_stack();

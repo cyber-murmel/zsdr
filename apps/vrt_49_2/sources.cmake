@@ -18,6 +18,7 @@ if(CONFIG_VRT_49_2_S3)
   # Per-sample loops on the stream's critical path.
   set_source_files_properties(${CMAKE_CURRENT_LIST_DIR}/src/s3/iq_pack.c PROPERTIES COMPILE_OPTIONS -O3)
 elseif(CONFIG_VRT_49_2_S31)
+  include(${ZEPHYR_ZSDR_MODULE_DIR}/lib/app_common/net_fallback.cmake)
   include(${CMAKE_CURRENT_LIST_DIR}/../../lib/zsdr/place.cmake)
 
   set(txs_dir ${CMAKE_CURRENT_LIST_DIR}/../../lib/zsdr/src/txs)

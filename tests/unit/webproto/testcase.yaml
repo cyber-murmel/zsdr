@@ -1,0 +1,11 @@
+common:
+  tags:
+    - zsdr
+    - web
+  platform_allow:
+    - native_sim
+    - native_sim/native/64
+tests:
+  unit.zsdr.webproto:
+    integration_platforms:
+      - native_sim

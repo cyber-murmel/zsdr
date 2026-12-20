@@ -12,6 +12,7 @@ endif()
 include(${CMAKE_CURRENT_LIST_DIR}/../zsdr/place.cmake)
 
 target_include_directories(app PRIVATE ${CMAKE_CURRENT_LIST_DIR}/include)
+include(${CMAKE_CURRENT_LIST_DIR}/net_fallback.cmake)
 target_sources(app PRIVATE
   ${CMAKE_CURRENT_LIST_DIR}/src/app_cpu.c
   ${CMAKE_CURRENT_LIST_DIR}/src/app_crash.c)

@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Addresses for a board without a router (include/app_net_fallback.h). Sourced by the module's Kconfig, so that every app
+# and test sees it; an app turns it on in its network configuration.
+
+config APP_NET_FALLBACK
+	bool "Addresses without a router: IPv6 ULA prefix and IPv4 link-local"
+	depends on NET_IPV6_ND && NET_L2_ETHERNET
+	select NET_IPV6_ND_RA_TX
+	select HWINFO
+	select NET_MGMT
+	select NET_MGMT_EVENT
+	select NET_MGMT_EVENT_INFO
+	select NET_IPV4_ACD if NET_IPV4
+	help
+	  The app names the Ethernet or USB network interface in app_net_fallback_start(). With no DHCPv4 lease, IPv6
+	  default router or foreign IPv6 prefix after about 5 to 7 s, the board takes ::1 of a ULA prefix hashed from the
+	  chip's device ID, announces the prefix (router lifetime 0, so no default route) and takes an IPv4 link-local
+	  address, so a PC on a direct cable reaches it with no setup. A lease or a router that shows up later makes it
+	  give both back.
+
+# A router lifetime of 0 keeps the PC from routing through the board; every 600 s a new RA keeps the prefix.
+configdefault NET_IPV6_ND_RA_TX_ROUTER_LIFETIME
+	default 0 if APP_NET_FALLBACK
+
+configdefault NET_IPV6_ND_RA_TX_INTERVAL
+	default 600 if APP_NET_FALLBACK

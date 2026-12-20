@@ -18,6 +18,9 @@
 #include <zephyr/net/net_if.h>
 #include <zephyr/net/net_mgmt.h>
 
+#if defined(CONFIG_APP_NET_FALLBACK) && !defined(LL_EXTENSION_BUILD)
+#include "app_net_fallback.h"
+#endif
 #include "mode.h"
 #include "net.h"
 #include "vrt_app.h"
@@ -117,6 +120,14 @@ int main(void)
 	if (ret != 0) {
 		LOG_ERR("network: %d", ret);
 	}
+#if defined(CONFIG_APP_NET_FALLBACK) && !defined(LL_EXTENSION_BUILD)
+	/* as an extension of multiapp the host makes the call */
+	int fallback_ret = app_net_fallback_start(iface);
+
+	if (fallback_ret != 0) {
+		LOG_WRN("address fallback not started: %d", fallback_ret);
+	}
+#endif
 #if defined(CONFIG_APP_VRT_TX)
 	tx_shell_init(eth, iface);
 #endif
