@@ -19,7 +19,7 @@ Both come from the chip's device ID and stay the same for a board. The log shows
 
 ## Open the board
 
-`http://zsdr.local/` finds a board and redirects to its own name, `http://zsdr<mac>.local/`. With several boards on one network it opens one of them, and the redirect keeps the page with that board.
+`http://zsdr.local/` finds a board and redirects to its own name, `http://zsdr<mac>.local/`. Boards probe for the name when they come up: the first on a network gets `zsdr.local`, the second `zsdr-2.local`, the third `zsdr-3.local`. Each of these redirects to the board's own name, so the page stays with that board. The console logs the name a board claimed.
 
 On a direct link `http://[fd...::1]/` opens it too. A browser cannot open the board's `fe80::...` address, because a URL has no place for the interface it needs.
 
