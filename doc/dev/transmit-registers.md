@@ -4,7 +4,7 @@
 Previous: [Transceiver registers](transceiver-registers.md) · Up: [Reference](index.md) · Next: [Analog I2C](analog-i2c.md)
 <!-- nav-end -->
 
-This page holds the addresses, bit fields, memory groups and bench dates behind [Transmit](../samples/transmit.md): the dump engine as the ESP32-C5 and the ESP32-S31 use it for loop transmit, and the cost of the front-end switch. Register pages of the chips: [ESP32-S3 registers](registers-esp32s3.md), [ESP32-C6 registers](registers-esp32c6.md).
+This page holds the addresses, bit fields, memory groups and bench dates behind [Transmit](../samples/transmit.md): the dump engine as the ESP32-C5 and the ESP32-S31 use it for loop transmit, and the cost of the front-end switch. Register pages of the chips: [ESP32-S3 registers](registers-esp32s3.md), [ESP32-C6 registers](registers-esp32c6.md), [ESP32-C5 registers](registers-esp32c5.md), [ESP32-S31 registers](registers-esp32s31.md).
 
 ## ESP32-C5 dump engine
 

@@ -1,0 +1,1128 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<device schemaVersion="1.3" xmlns:xs="http://www.w3.org/2001/XMLSchema-instance" xs:noNamespaceSchemaLocation="CMSIS-SVD.xsd">
+  <name>ESP32_RADIO</name>
+  <version>0.1.0</version>
+  <description>Undocumented ESP32 radio registers as zsdr knows them, additions to Espressif's SVD (github.com/espressif/svd at be20aa1): doc/registers/svdmerge.py merges them, doc/registers/svd2md.py renders doc/dev/registers-esp32.md. Peripherals in group ANALOG_I2C are analog I2C blocks, not memory-mapped: base address block &lt;&lt; 8, one 8-bit register per offset.</description>
+  <addressUnitBits>8</addressUnitBits>
+  <width>32</width>
+  <size>32</size>
+  <access>read-write</access>
+  <peripherals>
+    <peripheral>
+      <name>DUMP</name>
+      <description>
+        Dump engine
+        The Wi-Fi MAC's debug dump engine moves raw baseband words between the radio
+        and one 64 KiB SRAM bank (see "SRAM bank ownership"). Its page, 0x3ff73000, has no
+        name in the HAL. The blobs and `lib/zsdr/src/zsdr_priv.h` write 0x60033d90 and 0x60033dc4:
+        0x60000000 to 0x6003ffff is an alias of 0x3ff40000 to 0x3ff7ffff, so 0x60033d90 and
+        0x3ff73d90 are the same register. This page and the SVD use
+        the 0x3ff alias. Layout from upstream esp-sdr and the vendor's `adctrig()`; the ESP32 has
+        no loop-transmit side that is known (the register at 0x3ff73d98 is not documented).
+      </description>
+      <baseAddress>0x3ff73000</baseAddress>
+      <addressBlock>
+        <offset>0xd90</offset>
+        <size>0x38</size>
+        <usage>registers</usage>
+      </addressBlock>
+      <registers>
+      <register>
+        <name>CTRL</name>
+        <description>
+          Receive side: run, trigger and count of a capture
+          With neither DUMP_RATE_16M nor DUMP_RATE_40M the engine captures at 80 MS/s (upstream, from
+          capture durations on an ESP32; not measured by this project).
+          Upstream's one-shot sequence: DUMP_CTRL_REG = 0, DUMP_CONFIG_REG, `DUMP_RUN | rate | count`, the
+          same with DUMP_TRIGGER, the same without, poll DUMP_DONE, DUMP_CTRL_REG = 0; upstream and zsdr
+          give up after 20 ms and write and compare the count as n.
+          The vendor's `adctrig()` differs. It never writes DUMP_CONFIG_REG (only `mac_init()` does) and never
+          writes 0 to the register: it clears bit 31, writes the control word without DUMP_RUN, sets DUMP_RUN,
+          pulses DUMP_TRIGGER, polls DUMP_DONE without a timeout, waits 10 ms, checks the written count against
+          n + 1 and clears only DUMP_RUN. On a count mismatch with the circular argument 0 it returns with
+          DUMP_RUN still set.
+          Evidence: *decompile* ESP32 `librftest.a` `mac_common.o` (`adctrig()`)
+          Evidence: *upstream* `modules/lib/esp-sdr/main/targets/esp32/receiver.c`, `modules/lib/esp-sdr/docs/rx-controls.md`
+          Evidence: *working* `lib/zsdr/src/zsdr_priv.h` (DUMP_TIMEOUT_US)
+        </description>
+        <addressOffset>0xd90</addressOffset>
+        <fields>
+          <field>
+            <name>RUN</name>
+            <description>
+              Enables the engine.
+              Evidence: *decompile* ESP32 `librftest.a` `mac_common.o` (`adctrig()`: literal 0x80000000)
+            </description>
+            <bitRange>[31:31]</bitRange>
+            <access>read-write</access>
+          </field>
+          <field>
+            <name>TRIG_SEL</name>
+            <description>
+              The vendor `adctrig()`'s trigger select. Software trigger (DUMP_TRIGGER) only when 0; the
+              vendor pulses DUMP_TRIGGER only then. Other values: unknown.
+              Evidence: *decompile* ESP32 `librftest.a` `mac_common.o` (`adctrig()`)
+            </description>
+            <bitRange>[30:28]</bitRange>
+            <access>read-write</access>
+          </field>
+          <field>
+            <name>SRC</name>
+            <description>
+              Source of the samples. 0 is the receive I/Q (upstream and zsdr leave it 0); what the other values select is unknown.
+              Evidence: *decompile* ESP32 `librftest.a` `mac_common.o` (`adctrig()`); *upstream* `modules/lib/esp-sdr/main/targets/esp32/receiver.c`
+            </description>
+            <bitRange>[27:20]</bitRange>
+            <access>read-write</access>
+          </field>
+          <field>
+            <name>TRIGGER</name>
+            <description>
+              Write 1, then 0, to start a snapshot.
+              Evidence: *decompile* ESP32 `librftest.a` `mac_common.o` (`adctrig()`: 0x80000, 0xfff7ffff); *upstream* `modules/lib/esp-sdr/main/targets/esp32/receiver.c`
+            </description>
+            <bitRange>[19:19]</bitRange>
+            <access>write-only</access>
+          </field>
+          <field>
+            <name>DONE</name>
+            <description>
+              Reads 1 once DUMP_COUNT words are written.
+              Evidence: *decompile* ESP32 `librftest.a` `mac_common.o` (`adctrig()`: literal 0x40000)
+            </description>
+            <bitRange>[18:18]</bitRange>
+            <access>read-only</access>
+          </field>
+          <field>
+            <name>CIRCULAR</name>
+            <description>
+              Set when bit 0 of the `adctrig()` argument is non-zero; the same case skips the final
+              count check. That the engine then runs as a ring, as on the S3, is speculative and untested.
+              Evidence: *decompile* ESP32 `librftest.a` `mac_common.o` (`adctrig()`)
+            </description>
+            <bitRange>[17:17]</bitRange>
+            <access>read-write</access>
+          </field>
+          <field>
+            <name>RATE_16M</name>
+            <description>
+              Separate 16 MS/s path. `adctrig()` sets it unless bit 0 of its fourth argument is set.
+              Evidence: *decompile* ESP32 `librftest.a` `mac_common.o` (`adctrig()`); *upstream* `modules/lib/esp-sdr/main/targets/esp32/receiver.c`
+            </description>
+            <bitRange>[16:16]</bitRange>
+            <access>read-write</access>
+          </field>
+          <field>
+            <name>RATE_40M</name>
+            <description>
+              80 MS/s halved. Set by upstream and zsdr; the vendor's `adctrig()` never sets it. Neither rate
+              bit means the full rate.
+              Evidence: *upstream* `modules/lib/esp-sdr/main/targets/esp32/receiver.c`; *working* `lib/zsdr/src/zsdr_priv.h`
+            </description>
+            <bitRange>[15:15]</bitRange>
+            <access>read-write</access>
+          </field>
+          <field>
+            <name>COUNT</name>
+            <description>
+              Number of words to write.
+              Evidence: *decompile* ESP32 `librftest.a` `mac_common.o` (`adctrig()`); *upstream* `modules/lib/esp-sdr/main/targets/esp32/receiver.c`
+            </description>
+            <bitRange>[14:0]</bitRange>
+            <access>read-write</access>
+          </field>
+        </fields>
+      </register>
+      <register>
+        <name>WRITE_INDEX</name>
+        <description>
+          Words written by a capture
+          The vendor reads bit 14 and bits 13:0 and compares them with n + 1. That it is the live write
+          index in circular mode, as on the S3, is speculative and untested.
+          Evidence: *decompile* ESP32 `librftest.a` `mac_common.o` (`adctrig()`)
+        </description>
+        <addressOffset>0xd94</addressOffset>
+        <fields>
+          <field>
+            <name>COUNT</name>
+            <description>
+              Words written so far.
+              Evidence: *decompile* ESP32 `librftest.a` `mac_common.o` (`adctrig()`)
+            </description>
+            <bitRange>[14:0]</bitRange>
+            <access>read-only</access>
+          </field>
+        </fields>
+      </register>
+      <register>
+        <name>DAC_TRIG</name>
+        <description>
+          Unknown; no blob references it
+          The S3's transmit side sits at the first register's offset plus 8, which is this address.
+          That is the only reason to list it; nothing is known about it.
+          Evidence: *speculative* from the S3 layout
+        </description>
+        <addressOffset>0xd98</addressOffset>
+      </register>
+      <register>
+        <name>CONFIG</name>
+        <description>
+          Lane selectors: the sources packed into a dump word
+          Four 8-bit selectors. The vendor's `mac_init()` writes 0x03020100; upstream and zsdr write it too,
+          upstream saving the register and restoring it around each capture.
+          Init: 0x03020100
+          Evidence: *decompile* ESP32 `librftest.a` `mac_common.o` (`mac_init()`)
+          Evidence: *upstream* `modules/lib/esp-sdr/main/targets/esp32/receiver.c`; *working* `lib/zsdr/src/zsdr_priv.h` (DUMP_CONFIG_IQ)
+        </description>
+        <addressOffset>0xdc4</addressOffset>
+        <fields>
+          <field>
+            <name>LANE3</name>
+            <description>
+              Selector of the lane in byte 3. Meaning of the values: unknown.
+              Evidence: *decompile* ESP32 `librftest.a` `mac_common.o` (`mac_init()`)
+            </description>
+            <bitRange>[31:24]</bitRange>
+            <access>read-write</access>
+          </field>
+          <field>
+            <name>LANE2</name>
+            <description>
+              Selector of the lane in byte 2. Meaning of the values: unknown.
+              Evidence: *decompile* ESP32 `librftest.a` `mac_common.o` (`mac_init()`)
+            </description>
+            <bitRange>[23:16]</bitRange>
+            <access>read-write</access>
+          </field>
+          <field>
+            <name>LANE1</name>
+            <description>
+              Selector of the lane in byte 1. Meaning of the values: unknown.
+              Evidence: *decompile* ESP32 `librftest.a` `mac_common.o` (`mac_init()`)
+            </description>
+            <bitRange>[15:8]</bitRange>
+            <access>read-write</access>
+          </field>
+          <field>
+            <name>LANE0</name>
+            <description>
+              Selector of the lane in byte 0. Meaning of the values: unknown.
+              Evidence: *decompile* ESP32 `librftest.a` `mac_common.o` (`mac_init()`)
+            </description>
+            <bitRange>[7:0]</bitRange>
+            <access>read-write</access>
+          </field>
+        </fields>
+      </register>
+      </registers>
+    </peripheral>
+    <peripheral>
+      <name>DPORT</name>
+      <version>espressif/svd be20aa1</version>
+      <description>
+        SRAM bank ownership
+        The dump engine writes the 64 KiB at 0x3ffe8000 (SRAM1, also at 0x400a8000 as instructions) once
+        the field below hands them over. The capture buffer of the vendor, upstream and zsdr is that
+        bank; nothing else may live there while the engine owns it.
+      </description>
+      <baseAddress>0x3ff00000</baseAddress>
+      <addressBlock>
+        <offset>0xa8</offset>
+        <size>0x4</size>
+        <usage>registers</usage>
+      </addressBlock>
+      <registers>
+      <register>
+        <name>IRAM_DRAM_AHB_SEL</name>
+        <description>
+          Hands SRAM1 to the dump engine
+          Espressif documents bits 4:0 (the MASK_* fields); the field below is the undocumented one.
+          The vendor's `mac_init()` sets mode 2. Upstream and zsdr set mode 3 for a capture and
+          restore the old value afterwards (upstream after a 10 us delay).
+          Other bits: documented 4:0
+          Evidence: *decompile* ESP32 `librftest.a` `mac_common.o` (`mac_init()`: clears 0x60, sets 0x40)
+          Evidence: *upstream* `modules/lib/esp-sdr/main/targets/esp32/receiver.c`; *working* `lib/zsdr/src/zsdr_priv.h` (DUMP_USAGE_MODE)
+        </description>
+        <addressOffset>0xa8</addressOffset>
+        <fields>
+          <field>
+            <name>MAC_DUMP_MODE</name>
+            <description>
+              How much of SRAM1 the MAC owns: mode 3 gives the engine the whole 64 KiB; mode 2 only
+              32 KiB, which half is unknown; 0 and 1 are unknown. Not one-hot.
+              Evidence: *upstream* `modules/lib/esp-sdr/main/targets/esp32/receiver.c`; *working*
+              `lib/zsdr/src/zsdr_priv.h`; *decompile* ESP32 `librftest.a` `mac_common.o` (`mac_init()`)
+            </description>
+            <bitRange>[6:5]</bitRange>
+            <access>read-write</access>
+          </field>
+        </fields>
+      </register>
+      </registers>
+    </peripheral>
+    <peripheral>
+      <name>AGC</name>
+      <description>
+        AGC force
+        The receive gain forced by the vendor's `force_rx_gain()`.
+      </description>
+      <baseAddress>0x3ff5c000</baseAddress>
+      <addressBlock>
+        <offset>0x2c</offset>
+        <size>0x4</size>
+        <usage>registers</usage>
+      </addressBlock>
+      <registers>
+      <register>
+        <name>FORCE</name>
+        <description>
+          Forced receive gain index, force bit and largest calibrated index
+          Upstream calls the register AGCPWR_CTRL7. On the ESP32 `force_rx_gain()` writes only this register
+          (the S3 version also calls `bt_rx_force()`). Its last argument adds 128 to the index when
+          non-zero.
+          Evidence: *decompile* ESP32 `librftest.a` `wifi.o` (`force_rx_gain()`), `mac_common.o` (`adctrig()`)
+          Evidence: *upstream* `modules/lib/esp-sdr/main/targets/esp32/receiver.c`
+        </description>
+        <addressOffset>0x2c</addressOffset>
+        <fields>
+          <field>
+            <name>FORCE_INDEX</name>
+            <description>
+              Forced receive gain index.
+              Evidence: *decompile* ESP32 `librftest.a` `wifi.o` (`force_rx_gain()`); *working*
+            </description>
+            <bitRange>[31:24]</bitRange>
+            <access>read-write</access>
+          </field>
+          <field>
+            <name>FORCE_EN</name>
+            <description>
+              Force: 1 holds the index, 0 hands the gain to the AGC.
+              Evidence: *decompile* ESP32 `librftest.a` `wifi.o` (`force_rx_gain()`); *working*
+            </description>
+            <bitRange>[23:23]</bitRange>
+            <access>read-write</access>
+          </field>
+          <field>
+            <name>GAIN_MAX</name>
+            <description>
+              Largest calibrated gain index; zsdr uses 127 as the upper bound. Not measured on the ESP32 and not
+              seen in the disassembly.
+              Evidence: *upstream* `modules/lib/esp-sdr/main/targets/esp32/receiver.c`; *working*
+              `lib/zsdr/src/zsdr_priv.h` (AGC_GAIN_MAX_VALID)
+            </description>
+            <bitRange>[14:8]</bitRange>
+            <access>read-write</access>
+          </field>
+        </fields>
+      </register>
+      </registers>
+    </peripheral>
+    <peripheral>
+      <name>FE</name>
+      <description>
+        Front end
+        The baseband front end at 0x3ff46000, whose first 0x30 bytes are Espressif's FLASH_ENCRYPTION
+        (a different block). What is here: the I/Q estimator, the tone correlators and generators, the
+        forced TX and RX state and a PBUS command register. Meanings marked speculative come from how
+        the vendor code uses a register, not from a measurement on the ESP32.
+      </description>
+      <baseAddress>0x3ff46000</baseAddress>
+      <addressBlock>
+        <offset>0x60</offset>
+        <size>0x94</size>
+        <usage>registers</usage>
+      </addressBlock>
+      <registers>
+      <register>
+        <name>R60</name>
+        <description>
+          Unknown; bits 27:26 set to 1 by the I/Q estimator
+          Evidence: *decompile* ESP32 `libphy.a` `phy_chip_v7_cal.o` (`ram_iq_est_enable()`)
+        </description>
+        <addressOffset>0x60</addressOffset>
+        <fields>
+          <field>
+            <name>B27_26</name>
+            <description>
+              Set to 1 (mask 0xf3ffffff, or 0x04000000) by `ram_iq_est_enable()`.
+              Evidence: *decompile* ESP32 `libphy.a` `phy_chip_v7_cal.o` (`ram_iq_est_enable()`)
+            </description>
+            <bitRange>[27:26]</bitRange>
+            <access>read-write</access>
+          </field>
+        </fields>
+      </register>
+      <register>
+        <name>IQ_EST</name>
+        <description>
+          I/Q estimator: enable, start, count and source
+          Sequence of `ram_iq_est_enable()`: write SRC and COUNT, set EN, wait 1 us, set START, poll
+          DONE. `ram_iq_est_disable()` clears START, waits 1 us, then clears EN. The vendor
+          hard-codes the source and ignores its first argument. COUNT is n for n + 1 samples (the
+          code writes n &amp; 0x7fff and divides the sums by n + 1).
+          Evidence: *decompile* ESP32 `libphy.a` `phy_chip_v7_cal.o` (`ram_iq_est_enable()`, `ram_iq_est_disable()`, `ram_dc_iq_est()`)
+          Evidence: *decompile* ESP32 `librftest.a` `wifi.o` (`dc_iq_est_test()`)
+        </description>
+        <addressOffset>0x7c</addressOffset>
+        <fields>
+          <field>
+            <name>DONE</name>
+            <description>
+              1 when the estimate is complete; polled until it reads 1.
+              Evidence: *decompile* ESP32 `libphy.a` `phy_chip_v7_cal.o` (`ram_iq_est_enable()`)
+            </description>
+            <bitRange>[31:31]</bitRange>
+            <access>read-only</access>
+          </field>
+          <field>
+            <name>SRC</name>
+            <description>
+              Estimator source, hard-coded to 2 by the vendor. Other values: unknown.
+              Evidence: *decompile* ESP32 `libphy.a` `phy_chip_v7_cal.o` (`ram_iq_est_enable()`)
+            </description>
+            <bitRange>[20:19]</bitRange>
+            <access>read-write</access>
+          </field>
+          <field>
+            <name>COUNT</name>
+            <description>
+              Number of samples minus one.
+              Evidence: *decompile* ESP32 `libphy.a` `phy_chip_v7_cal.o` (`ram_iq_est_enable()`, `ram_dc_iq_est()`)
+            </description>
+            <bitRange>[16:2]</bitRange>
+            <access>read-write</access>
+          </field>
+          <field>
+            <name>START</name>
+            <description>
+              Set 1 us after EN, cleared by the disable.
+              Evidence: *decompile* ESP32 `libphy.a` `phy_chip_v7_cal.o` (`ram_iq_est_enable()`, `ram_iq_est_disable()`)
+            </description>
+            <bitRange>[1:1]</bitRange>
+            <access>read-write</access>
+          </field>
+          <field>
+            <name>EN</name>
+            <description>
+              Enables the estimator.
+              Evidence: *decompile* ESP32 `libphy.a` `phy_chip_v7_cal.o` (`ram_iq_est_enable()`, `ram_iq_est_disable()`)
+            </description>
+            <bitRange>[0:0]</bitRange>
+            <access>read-write</access>
+          </field>
+        </fields>
+      </register>
+      <register>
+        <dim>4</dim>
+        <dimIncrement>0x4</dimIncrement>
+        <dimIndex>0,1,2,3</dimIndex>
+        <name>CORR%s</name>
+        <description>
+          Tone correlator results; meaning speculative
+          `ram_get_corr_power()` forms the power S^2 + D^2 with S = (CORR0 &gt;&gt; 9) + (CORR3 &gt;&gt; 9) and
+          D = (CORR1 &gt;&gt; 9) - (CORR2 &gt;&gt; 9). The fields are not decoded.
+          Evidence: *decompile* ESP32 `librftest.a` `wifi.o` (`ram_get_corr_power()`)
+        </description>
+        <addressOffset>0x80</addressOffset>
+        <access>read-only</access>
+      </register>
+      <register>
+        <name>PBUS_CMD</name>
+        <description>
+          PBUS test command: arguments and a strobe
+          `ram_pbus_force_test()` writes three arguments (shifted left by 2, 6 and 15, the result masked
+          with 0x1fffc), sets the strobe, polls FE_FORCE_REG bit 31 until it clears, then clears the
+          strobe. What the arguments mean is unknown.
+          Evidence: *decompile* ESP32 `libphy.a` `phy_chip_v7_ana.o` (`ram_pbus_force_test()`)
+        </description>
+        <addressOffset>0x94</addressOffset>
+        <fields>
+          <field>
+            <name>ARGS</name>
+            <description>
+              Packed test arguments (starting at bits 2, 6 and 15); field widths unknown.
+              Evidence: *decompile* ESP32 `libphy.a` `phy_chip_v7_ana.o` (`ram_pbus_force_test()`)
+            </description>
+            <bitRange>[16:2]</bitRange>
+            <access>read-write</access>
+          </field>
+          <field>
+            <name>STROBE</name>
+            <description>
+              Written in the same store as the arguments (`ram_pbus_force_test()` does not write them first), cleared once FE_FORCE_REG bit 31 reads 0.
+              Evidence: *decompile* ESP32 `libphy.a` `phy_chip_v7_ana.o` (`ram_pbus_force_test()`)
+            </description>
+            <bitRange>[1:1]</bitRange>
+            <access>read-write</access>
+          </field>
+        </fields>
+      </register>
+      <register>
+        <name>FORCE</name>
+        <description>
+          Forced TX and RX state and receive clock enables
+          - `force_txon_en(1)` sets bits 9:8 to 2; `force_txon_en(0)` (after `ram_set_pbus_mem()`) sets bits 11:10
+            to 3, waits 1 us, sets them to 2, waits 1 us, then clears bits 11:10 and 9:8.
+          - `force_txrxoff(1)` sets bits 13:12 to 2, then bits 11:10 to 2, then bits 9:8 to 2, each after
+            1 us; `force_txrxoff(0)` clears bits 11:10, then 9:8, then 13:12.
+          - `fe_reg_init()` sets bit 24; `ram_set_txclk_en()` sets bits 17:16 to 3 or clears them.
+          What each value means beyond these writes is unknown.
+          Evidence: *decompile* ESP32 `librftest.a` `wifi.o` (`force_txon_en()`)
+          Evidence: *decompile* ESP32 `libphy.a` `phy_chip_v7_ana.o` (`force_txrxoff()`); `phy_chip_v7.o` (`fe_reg_init()`, `ram_set_txclk_en()`)
+        </description>
+        <addressOffset>0xa0</addressOffset>
+        <fields>
+          <field>
+            <name>BUSY</name>
+            <description>
+              PBUS busy; `ram_pbus_force_test()` polls it until it clears.
+              Evidence: *decompile* ESP32 `libphy.a` `phy_chip_v7_ana.o` (`ram_pbus_force_test()`)
+            </description>
+            <bitRange>[31:31]</bitRange>
+            <access>read-only</access>
+          </field>
+          <field>
+            <name>B24</name>
+            <description>
+              Set by `fe_reg_init()`. Meaning unknown.
+              Evidence: *decompile* ESP32 `libphy.a` `phy_chip_v7.o` (`fe_reg_init()`)
+            </description>
+            <bitRange>[24:24]</bitRange>
+            <access>read-write</access>
+          </field>
+          <field>
+            <name>TXCLK_EN</name>
+            <description>
+              Both bits are set (value 3) by `ram_set_txclk_en()` for a non-zero argument, cleared for 0.
+              Evidence: *decompile* ESP32 `libphy.a` `phy_chip_v7.o` (`ram_set_txclk_en()`)
+            </description>
+            <bitRange>[17:16]</bitRange>
+            <access>read-write</access>
+          </field>
+          <field>
+            <name>RXCLK_EN</name>
+            <description>
+              Both bits are set (value 3) by `ram_set_rxclk_en()` for a non-zero argument, cleared for 0.
+              The ROM's `rom_set_rxclk_en()` is the same.
+              Evidence: *decompile* ESP32 `libphy.a` `phy_chip_v7.o` (`ram_set_rxclk_en()`)
+            </description>
+            <bitRange>[15:14]</bitRange>
+            <access>read-write</access>
+          </field>
+          <field>
+            <name>B13_12</name>
+            <description>
+              Set to 2 first by `force_txrxoff(1)`, cleared last by `force_txrxoff(0)`.
+              Evidence: *decompile* ESP32 `libphy.a` `phy_chip_v7_ana.o` (`force_txrxoff()`)
+            </description>
+            <bitRange>[13:12]</bitRange>
+            <access>read-write</access>
+          </field>
+          <field>
+            <name>B11_10</name>
+            <description>
+              Stepped by `force_txon_en(0)` (3, then 2, then 0) and `force_txrxoff()`; `phy_close_pa()` sets it to 2.
+              By analogy with the C5, where this layout is documented, it is the transmit chain's force (speculative).
+              Evidence: *decompile* ESP32 `librftest.a` `wifi.o` (`force_txon_en()`); `libphy.a` `phy_chip_v7.o` (`phy_close_pa()`)
+            </description>
+            <bitRange>[11:10]</bitRange>
+            <access>read-write</access>
+          </field>
+          <field>
+            <name>B9_8</name>
+            <description>
+              Set to 2 by `force_txon_en(1)` and by `force_txrxoff(1)`. By analogy with the C5 this is the receive
+              chain's force (speculative).
+              Evidence: *decompile* ESP32 `librftest.a` `wifi.o` (`force_txon_en()`)
+            </description>
+            <bitRange>[9:8]</bitRange>
+            <access>read-write</access>
+          </field>
+        </fields>
+      </register>
+      <register>
+        <name>TONE1</name>
+        <description>
+          Tone generator 1: frequency, gain and enable
+          TONE2 (0xbc) has the same layout. The start functions write bits 27:26 as 0 and keep bits
+          31:28. Bit 29 is read by them (see FINE); `fe_reg_init()` sets it. With bit 29 set, a 12-bit frequency
+          word is split: its upper 10 bits go to FREQ and its 2 low bits to FE_P5's TONE_FINE.
+          `rom_stop_tx_tone(1)` clears EN here, `(2)` in TONE2, `(3)` in 0xc4, any other argument clears
+          EN of TONE1, TONE2 and TONE3. `rom_start_tx_tone()` scales the frequency by 32/5, or by 128/5 with
+          bit 29 set; the unit of its argument is unknown.
+          Evidence: *decompile* ESP32 ROM `rom_start_tx_tone_step()` (0x400035d0), `rom_start_tx_tone()`
+          (0x400036b4), `rom_stop_tx_tone()` (0x40003f98), esp32_rev300_rom.elf
+          Evidence: *decompile* ESP32 `libphy.a` `phy_chip_v7.o` (`ram_start_tx_tone()`)
+          Evidence: *decompile* ESP32 `libphy.a` `phy_chip_v7_cal.o` (`rfcal_txiq()` saves and restores it)
+        </description>
+        <addressOffset>0xb8</addressOffset>
+        <fields>
+          <field>
+            <name>FINE</name>
+            <description>
+              Fine-step mode, set by `fe_reg_init()`, read by the start functions.
+              Evidence: *decompile* ESP32 ROM `rom_start_tx_tone_step()`; `libphy.a` `phy_chip_v7.o` (`fe_reg_init()`)
+            </description>
+            <bitRange>[29:29]</bitRange>
+            <access>read-write</access>
+          </field>
+          <field>
+            <name>FLAGS</name>
+            <description>
+              Seven further bits of the 8-bit argument whose lowest bit is EN. Meaning unknown.
+              Evidence: *decompile* ESP32 ROM `rom_start_tx_tone_step()`
+            </description>
+            <bitRange>[25:19]</bitRange>
+            <access>read-write</access>
+          </field>
+          <field>
+            <name>EN</name>
+            <description>
+              Tone on; cleared by `rom_stop_tx_tone()` (mask 0xfffbffff).
+              Evidence: *decompile* ESP32 ROM `rom_stop_tx_tone()`
+            </description>
+            <bitRange>[18:18]</bitRange>
+            <access>read-write</access>
+          </field>
+          <field>
+            <name>GAIN</name>
+            <description>
+              The negated gain argument, (-gain) &amp; 0xff.
+              Evidence: *decompile* ESP32 ROM `rom_start_tx_tone_step()`
+            </description>
+            <bitRange>[17:10]</bitRange>
+            <access>read-write</access>
+          </field>
+          <field>
+            <name>FREQ</name>
+            <description>
+              Frequency word.
+              Evidence: *decompile* ESP32 ROM `rom_start_tx_tone_step()`
+            </description>
+            <bitRange>[9:0]</bitRange>
+            <access>read-write</access>
+          </field>
+        </fields>
+      </register>
+      <register>
+        <name>TONE2</name>
+        <description>
+          Tone generator 2: same layout as TONE1
+          Evidence: *decompile* ESP32 ROM `rom_start_tx_tone_step()`, `rom_stop_tx_tone()`
+        </description>
+        <addressOffset>0xbc</addressOffset>
+        <fields>
+          <field>
+            <name>EN</name>
+            <description>
+              Tone on; cleared by `rom_stop_tx_tone()`.
+              Evidence: *decompile* ESP32 ROM `rom_stop_tx_tone()`
+            </description>
+            <bitRange>[18:18]</bitRange>
+            <access>read-write</access>
+          </field>
+        </fields>
+      </register>
+      <register>
+        <name>TONE3</name>
+        <description>
+          A third generator: only its enable bit is known
+          `rom_stop_tx_tone(3)` clears bit 18. No start was found.
+          Evidence: *decompile* ESP32 ROM `rom_stop_tx_tone()`
+        </description>
+        <addressOffset>0xc4</addressOffset>
+        <fields>
+          <field>
+            <name>EN</name>
+            <description>
+              Cleared by `rom_stop_tx_tone(3)`.
+              Evidence: *decompile* ESP32 ROM `rom_stop_tx_tone()`
+            </description>
+            <bitRange>[18:18]</bitRange>
+            <access>read-write</access>
+          </field>
+        </fields>
+      </register>
+      <register>
+        <dim>4</dim>
+        <dimIncrement>0x4</dimIncrement>
+        <dimIndex>0,1,2,3</dimIndex>
+        <name>SNR_CORR%s</name>
+        <description>
+          Second correlator set; meaning speculative
+          `get_iq_est_snr_1()` combines it with the shape of CORR: the sum of SNR_CORR0 and SNR_CORR3, the
+          difference of SNR_CORR1 and SNR_CORR2. The fields are not decoded.
+          Evidence: *decompile* ESP32 `libphy.a` `phy_chip_v7.o` (`get_iq_est_snr_1()`)
+        </description>
+        <addressOffset>0xcc</addressOffset>
+        <access>read-only</access>
+      </register>
+      <register>
+        <name>IQ_SUM_I</name>
+        <description>
+          I/Q estimator: sum of I, signed
+          The vendor shifts it right by 6 and divides by n + 1, so it has 6 fractional bits.
+          Evidence: *decompile* ESP32 `libphy.a` `phy_chip_v7_cal.o` (`ram_dc_iq_est()`)
+        </description>
+        <addressOffset>0xdc</addressOffset>
+        <fields>
+          <field>
+            <name>VALUE</name>
+            <description>
+              Signed sum of I.
+              Evidence: *decompile* ESP32 `libphy.a` `phy_chip_v7_cal.o` (`ram_dc_iq_est()`)
+            </description>
+            <bitRange>[31:0]</bitRange>
+            <access>read-only</access>
+          </field>
+        </fields>
+      </register>
+      <register>
+        <name>IQ_SUM_Q</name>
+        <description>
+          I/Q estimator: sum of Q, signed
+          Same scaling as IQ_SUM_I.
+          Evidence: *decompile* ESP32 `libphy.a` `phy_chip_v7_cal.o` (`ram_dc_iq_est()`)
+        </description>
+        <addressOffset>0xe0</addressOffset>
+        <fields>
+          <field>
+            <name>VALUE</name>
+            <description>
+              Signed sum of Q.
+              Evidence: *decompile* ESP32 `libphy.a` `phy_chip_v7_cal.o` (`ram_dc_iq_est()`)
+            </description>
+            <bitRange>[31:0]</bitRange>
+            <access>read-only</access>
+          </field>
+        </fields>
+      </register>
+      <register>
+        <name>IQ_SUM_IQ2</name>
+        <description>
+          I/Q estimator: sum of I^2 + Q^2, divided by 8
+          Speculative: `ram_dc_iq_est()` multiplies the mean by 8 and subtracts mean(I)^2 + mean(Q)^2.
+          Evidence: *decompile* ESP32 `libphy.a` `phy_chip_v7_cal.o` (`ram_dc_iq_est()`)
+        </description>
+        <addressOffset>0xe4</addressOffset>
+        <fields>
+          <field>
+            <name>VALUE</name>
+            <description>
+              Sum of I^2 + Q^2, scale speculative.
+              Evidence: *decompile* ESP32 `libphy.a` `phy_chip_v7_cal.o` (`ram_dc_iq_est()`)
+            </description>
+            <bitRange>[31:0]</bitRange>
+            <access>read-only</access>
+          </field>
+        </fields>
+      </register>
+      <register>
+        <name>IQ_SUM_I2</name>
+        <description>
+          I/Q estimator: sum of I^2, divided by 4
+          The scale is speculative from the code's use of `subx4`. The register at 0xe8 is never read.
+          Evidence: *decompile* ESP32 `librftest.a` `wifi.o` (`dc_iq_est_test()`)
+        </description>
+        <addressOffset>0xec</addressOffset>
+        <fields>
+          <field>
+            <name>VALUE</name>
+            <description>
+              Sum of I^2, scale speculative.
+              Evidence: *decompile* ESP32 `librftest.a` `wifi.o` (`dc_iq_est_test()`)
+            </description>
+            <bitRange>[31:0]</bitRange>
+            <access>read-only</access>
+          </field>
+        </fields>
+      </register>
+      <register>
+        <name>IQ_SUM_Q2</name>
+        <description>
+          I/Q estimator: sum of Q^2, divided by 4
+          Same scaling as IQ_SUM_I2.
+          Evidence: *decompile* ESP32 `librftest.a` `wifi.o` (`dc_iq_est_test()`)
+        </description>
+        <addressOffset>0xf0</addressOffset>
+        <fields>
+          <field>
+            <name>VALUE</name>
+            <description>
+              Sum of Q^2, scale speculative.
+              Evidence: *decompile* ESP32 `librftest.a` `wifi.o` (`dc_iq_est_test()`)
+            </description>
+            <bitRange>[31:0]</bitRange>
+            <access>read-only</access>
+          </field>
+        </fields>
+      </register>
+      </registers>
+    </peripheral>
+    <peripheral>
+      <name>FE_P5</name>
+      <description>
+        Front end, page 0x3ff45000
+        Two registers of the page below the front end, both touched by the vendor's calibration.
+      </description>
+      <baseAddress>0x3ff45000</baseAddress>
+      <addressBlock>
+        <offset>0xa8</offset>
+        <size>0x38</size>
+        <usage>registers</usage>
+      </addressBlock>
+      <registers>
+      <register>
+        <name>TONE_FINE</name>
+        <description>
+          The 2 low bits of the tone generators' 12-bit frequency words
+          With FE_TONE1_REG bit 29 set, `rom_start_tx_tone_step()` stores the low 2 bits of tone 1's word
+          here (bits 1:0) and tone 2's (bits 3:2). `ram_txiq_get_mis_pwr()` also touches the register; how is not
+          decoded.
+          Evidence: *decompile* ESP32 ROM `rom_start_tx_tone_step()`
+          Evidence: *decompile* ESP32 `libphy.a` `phy_chip_v7_cal.o` (`ram_txiq_get_mis_pwr()`)
+        </description>
+        <addressOffset>0xa8</addressOffset>
+        <fields>
+          <field>
+            <name>TONE2</name>
+            <description>
+              Low 2 bits of tone 2's frequency word.
+              Evidence: *decompile* ESP32 ROM `rom_start_tx_tone_step()`
+            </description>
+            <bitRange>[3:2]</bitRange>
+            <access>read-write</access>
+          </field>
+          <field>
+            <name>TONE1</name>
+            <description>
+              Low 2 bits of tone 1's frequency word.
+              Evidence: *decompile* ESP32 ROM `rom_start_tx_tone_step()`
+            </description>
+            <bitRange>[1:0]</bitRange>
+            <access>read-write</access>
+          </field>
+        </fields>
+      </register>
+      <register>
+        <name>RX_IQ_CORR</name>
+        <description>
+          Receive I/Q correction: amplitude and phase
+          `rom_rxiq_set_reg()` clamps the amplitude to +-15 and the phase to +-31 and writes one of the two,
+          selected by its second argument. The names are the S3 page's. Also written by `set_rx_gain_cal_iq()`,
+          `set_rx_gain_table()` and `fe_reg_init()`.
+          Evidence: *decompile* ESP32 ROM `rom_rxiq_set_reg()` (0x40005a00)
+          Evidence: *decompile* ESP32 `libphy.a` `phy_chip_v7.o` (`set_rx_gain_cal_iq()`, `fe_reg_init()`)
+        </description>
+        <addressOffset>0xdc</addressOffset>
+        <fields>
+          <field>
+            <name>PHASE</name>
+            <description>
+              6-bit signed phase correction.
+              Evidence: *decompile* ESP32 ROM `rom_rxiq_set_reg()`
+            </description>
+            <bitRange>[26:21]</bitRange>
+            <access>read-write</access>
+          </field>
+          <field>
+            <name>AMP</name>
+            <description>
+              5-bit signed amplitude correction.
+              Evidence: *decompile* ESP32 ROM `rom_rxiq_set_reg()`
+            </description>
+            <bitRange>[20:16]</bitRange>
+            <access>read-write</access>
+          </field>
+          <field>
+            <name>B12</name>
+            <description>
+              Cleared on entry to `rfcal_txiq()` and set at its exit. Meaning unknown.
+              Evidence: *decompile* ESP32 `libphy.a` `phy_chip_v7_cal.o` (`rfcal_txiq()`)
+            </description>
+            <bitRange>[12:12]</bitRange>
+            <access>read-write</access>
+          </field>
+          <field>
+            <name>B11</name>
+            <description>
+              Set on entry to `rfcal_txiq()`. Meaning unknown.
+              Evidence: *decompile* ESP32 `libphy.a` `phy_chip_v7_cal.o` (`rfcal_txiq()`)
+            </description>
+            <bitRange>[11:11]</bitRange>
+            <access>read-write</access>
+          </field>
+        </fields>
+      </register>
+      </registers>
+    </peripheral>
+    <peripheral>
+      <name>I2C_ANA_MST</name>
+      <description>
+        Analog I2C master
+        Base 0x3ff4e000. The master takes one command word per host at 0x3ff4e000 + 4 * host. How many hosts
+        exist is unknown; the evidence names hosts 0 to 4. The library's blocks use hosts: 0x62 and 0x67 host 1
+        (`lib/zsdr/src/zsdr_priv.h`) and 0x65 host 4 (upstream). Only the ROM's `rom_rfpll_reset()` uses 0x63
+        (host 0) and 0x68 (host 3).
+
+        **Command word.** Block in bits 7:0, register in 15:8, data in 23:16, write flag in bit 24; bit 25
+        is busy and is polled until it clears. A read returns the data in bits 23:16. The ROM's
+        `rom_chip_i2c_readReg()` and `rom_chip_i2c_writeReg()` (0x40004110, 0x40004168) compute the same address for every host, with no host limit: the ROM functions address every host.
+
+        **RAM versions.** For host below 2 with `phy_init_flag` 0, `ram_chip_i2c_readReg()` and
+        `ram_chip_i2c_writeReg()` call `phy_dis_hw_set_freq()` and clear bit 8 of 0x3ff4e0c4. The read path also
+        sets bits 17:12 of 0x3ff4e044 (clearing 17:8 first) and clears one bit per block from a table
+        (blocks 0x62 to 0x6d: bits 11, 9, 8, 16, 17, 18, 15, none, 13, 12, none, 14). The ROM versions do not;
+        that its reads therefore miss something is speculative.
+        All of this is *decompile*: ESP32 `libphy.a` `phy_chip_v7_ana.o` (`ram_chip_i2c_readReg()`, `ram_chip_i2c_writeReg()`) and the
+        ROM functions in esp32_rev300_rom.elf.
+      </description>
+      <baseAddress>0x3ff4e000</baseAddress>
+      <addressBlock>
+        <offset>0x0</offset>
+        <size>0xc8</size>
+        <usage>registers</usage>
+      </addressBlock>
+      <registers>
+      <register>
+        <dim>5</dim>
+        <dimIncrement>0x4</dimIncrement>
+        <dimIndex>0,1,2,3,4</dimIndex>
+        <name>CMD%s</name>
+        <description>
+          Command word of host n
+          Evidence: *decompile* ESP32 `libphy.a` `phy_chip_v7_ana.o` (`ram_chip_i2c_readReg()`, `ram_chip_i2c_writeReg()`)
+        </description>
+        <addressOffset>0x0</addressOffset>
+        <fields>
+          <field>
+            <name>BUSY</name>
+            <description>
+              Polled until it clears.
+              Evidence: *decompile* ESP32 `libphy.a` `phy_chip_v7_ana.o` (`ram_chip_i2c_writeReg()`)
+            </description>
+            <bitRange>[25:25]</bitRange>
+            <access>read-only</access>
+          </field>
+          <field>
+            <name>WRITE</name>
+            <description>
+              1 for a write.
+              Evidence: *decompile* ESP32 `libphy.a` `phy_chip_v7_ana.o` (`ram_chip_i2c_writeReg()`)
+            </description>
+            <bitRange>[24:24]</bitRange>
+            <access>read-write</access>
+          </field>
+          <field>
+            <name>DATA</name>
+            <description>
+              Data to write; the data read back.
+              Evidence: *decompile* ESP32 `libphy.a` `phy_chip_v7_ana.o` (`ram_chip_i2c_readReg()`)
+            </description>
+            <bitRange>[23:16]</bitRange>
+            <access>read-write</access>
+          </field>
+          <field>
+            <name>REG</name>
+            <description>
+              Register within the block.
+              Evidence: *decompile* ESP32 `libphy.a` `phy_chip_v7_ana.o` (`ram_chip_i2c_readReg()`)
+            </description>
+            <bitRange>[15:8]</bitRange>
+            <access>read-write</access>
+          </field>
+          <field>
+            <name>BLOCK</name>
+            <description>
+              Block number (0x62 and up).
+              Evidence: *decompile* ESP32 `libphy.a` `phy_chip_v7_ana.o` (`ram_chip_i2c_readReg()`)
+            </description>
+            <bitRange>[7:0]</bitRange>
+            <access>read-write</access>
+          </field>
+        </fields>
+      </register>
+      <register>
+        <name>R44</name>
+        <description>
+          Read-path selection; meaning speculative
+          The RAM `ram_chip_i2c_readReg()` clears bits 17:8, sets bits 17:12, then clears one bit per block
+          from a table before it reads.
+          Evidence: *decompile* ESP32 `libphy.a` `phy_chip_v7_ana.o` (`ram_chip_i2c_readReg()`)
+        </description>
+        <addressOffset>0x44</addressOffset>
+        <fields>
+          <field>
+            <name>B17_8</name>
+            <description>
+              Block select bits of the read path; per-bit meaning unknown.
+              Evidence: *decompile* ESP32 `libphy.a` `phy_chip_v7_ana.o` (`ram_chip_i2c_readReg()`)
+            </description>
+            <bitRange>[17:8]</bitRange>
+            <access>read-write</access>
+          </field>
+        </fields>
+      </register>
+      <register>
+        <name>RC4</name>
+        <description>
+          Unknown; bit 8 cleared by the RAM I2C functions
+          Evidence: *decompile* ESP32 `libphy.a` `phy_chip_v7_ana.o` (`ram_chip_i2c_readReg()`, `ram_chip_i2c_writeReg()`)
+        </description>
+        <addressOffset>0xc4</addressOffset>
+        <fields>
+          <field>
+            <name>B8</name>
+            <description>
+              Cleared for host below 2 when `phy_init_flag` is 0. Meaning unknown.
+              Evidence: *decompile* ESP32 `libphy.a` `phy_chip_v7_ana.o` (`ram_chip_i2c_writeReg()`)
+            </description>
+            <bitRange>[8:8]</bitRange>
+            <access>read-write</access>
+          </field>
+        </fields>
+      </register>
+      </registers>
+    </peripheral>
+    <peripheral>
+      <name>RFPLL</name>
+      <description>
+        Analog I2C block 0x62 (RF PLL)
+        Host 1. Only one bit is documented here. The ROM's `rom_rfpll_reset()`, `rom_write_rfpll_sdm()` and
+        `rom_restart_cal()` write other registers of this block and of 0x63; their meaning is not decoded.
+        (*decompile*: ESP32 ROM `rom_rfpll_reset()` at 0x40004680, `rom_write_rfpll_sdm()` at 0x40004740.)
+      </description>
+      <groupName>ANALOG_I2C</groupName>
+      <baseAddress>0x6200</baseAddress>
+      <addressBlock>
+        <offset>0</offset>
+        <size>1</size>
+        <usage>registers</usage>
+      </addressBlock>
+      <registers>
+      <register>
+        <name>R0</name>
+        <description>
+          Bit 7: capacitor hold
+          `set_chanfreq` leaves the hold set; zsdr releases it before a direct retune.
+          Evidence: *working* `lib/zsdr/src/zsdr_priv.h` (RFPLL_CAP_HOLD); *upstream*
+          `modules/lib/esp-sdr/main/targets/esp32/receiver.c`
+        </description>
+        <addressOffset>0</addressOffset>
+        <size>8</size>
+        <fields>
+          <field>
+            <name>CAP_HOLD</name>
+            <description>
+              Holds the capacitor code; set by the vendor's channel set-up, released by zsdr before a retune.
+              Evidence: *working* `lib/zsdr/src/zsdr_priv.h`; *upstream* `modules/lib/esp-sdr/main/targets/esp32/receiver.c`
+            </description>
+            <bitRange>[7:7]</bitRange>
+            <access>read-write</access>
+          </field>
+        </fields>
+      </register>
+      </registers>
+    </peripheral>
+    <peripheral>
+      <name>CKGEN</name>
+      <description>
+        Analog I2C block 0x65 (clock generator)
+        Host 4. Upstream and zsdr use the `ram_chip_i2c_*` functions for it; upstream says they are needed (the ROM functions address host 4 too).
+      </description>
+      <groupName>ANALOG_I2C</groupName>
+      <baseAddress>0x6500</baseAddress>
+      <addressBlock>
+        <offset>0</offset>
+        <size>1</size>
+        <usage>registers</usage>
+      </addressBlock>
+      <registers>
+      <register>
+        <name>R0</name>
+        <description>
+          Bit 4: 5/6 divider
+          The 5/6 divider: 1 selects 5/6, 0 the normal divider. zsdr sets it through `rx_lo_select()`.
+          Evidence: *upstream* `modules/lib/esp-sdr/docs/rx-controls.md`; `modules/lib/esp-sdr/main/common/rx_lo.h`
+          Evidence: *working* `lib/zsdr/src/zsdr.c`, `lib/zsdr/src/zsdr_rx.c` (`rx_lo_select()`)
+        </description>
+        <addressOffset>0</addressOffset>
+        <size>8</size>
+        <fields>
+          <field>
+            <name>DIV56</name>
+            <description>
+              5/6 divider: 1 selects 5/6, 0 the normal divider.
+              Evidence: *upstream* `modules/lib/esp-sdr/main/common/rx_lo.h`; *working* `lib/zsdr/src/zsdr.c`
+            </description>
+            <bitRange>[4:4]</bitRange>
+            <access>read-write</access>
+          </field>
+        </fields>
+      </register>
+      </registers>
+    </peripheral>
+    <peripheral>
+      <name>BBTOP</name>
+      <description>
+        Analog I2C block 0x67 (analog baseband)
+        Host 1. The low-pass filter's corner codes.
+      </description>
+      <groupName>ANALOG_I2C</groupName>
+      <baseAddress>0x6700</baseAddress>
+      <addressBlock>
+        <offset>1</offset>
+        <size>2</size>
+        <usage>registers</usage>
+      </addressBlock>
+      <registers>
+      <register>
+        <name>R1</name>
+        <description>
+          Low-pass filter code
+          Bits 6:0 are the code; bit 7 is not known and must be preserved. R2 has the same layout. At 2472 MHz, the upstream curve is (code: corner in MHz) 8: 67, 12: 55, 16: 48, 24: 38, 32: 32,
+          48: 25, 64: 20, 80: 17, 96: 15, 112: 14, 127: 12.
+          Evidence: *working* `lib/zsdr/src/zsdr_priv.h` (BBTOP block 0x67, host 1); *upstream*
+          `modules/lib/esp-sdr/main/targets/esp32/receiver.c`
+        </description>
+        <addressOffset>1</addressOffset>
+        <size>8</size>
+        <fields>
+          <field>
+            <name>DCAP</name>
+            <description>
+              Low-pass corner code; a larger code gives a lower corner.
+              Evidence: *working* `lib/zsdr/src/zsdr_priv.h`; *upstream* `modules/lib/esp-sdr/main/targets/esp32/receiver.c`
+            </description>
+            <bitRange>[6:0]</bitRange>
+            <access>read-write</access>
+          </field>
+        </fields>
+      </register>
+      <register>
+        <name>R2</name>
+        <description>
+          Low-pass filter code, same layout as R1
+          Bits 6:0 as in R1; bit 7 must be preserved.
+          Evidence: *upstream* `modules/lib/esp-sdr/main/targets/esp32/receiver.c`
+        </description>
+        <addressOffset>2</addressOffset>
+        <size>8</size>
+        <fields>
+          <field>
+            <name>DCAP</name>
+            <description>
+              Low-pass corner code.
+              Evidence: *upstream* `modules/lib/esp-sdr/main/targets/esp32/receiver.c`
+            </description>
+            <bitRange>[6:0]</bitRange>
+            <access>read-write</access>
+          </field>
+        </fields>
+      </register>
+      </registers>
+    </peripheral>
+  </peripherals>
+</device>

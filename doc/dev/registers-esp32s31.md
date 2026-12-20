@@ -1,7 +1,7 @@
 # ESP32-S31 registers
 
 <!-- nav-start -->
-Previous: [ESP32-C6 registers](registers-esp32c6.md) · Up: [Reference](index.md) · Next: [Tuning bench](tuning-measurements.md)
+Previous: [ESP32-C6 registers](registers-esp32c6.md) · Up: [Reference](index.md) · Next: [ESP32-C5 registers](registers-esp32c5.md)
 <!-- nav-end -->
 
 This page records what this project knows about the ESP32-S31 registers that `lib/zsdr` relies
@@ -56,5 +56,5 @@ documents, and a field name cut to fit ends in `~`; each register's table under
 ```
 
 <!-- nav-start -->
-Previous: [ESP32-C6 registers](registers-esp32c6.md) · Up: [Reference](index.md) · Next: [Tuning bench](tuning-measurements.md)
+Previous: [ESP32-C6 registers](registers-esp32c6.md) · Up: [Reference](index.md) · Next: [ESP32-C5 registers](registers-esp32c5.md)
 <!-- nav-end -->

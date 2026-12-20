@@ -8,7 +8,7 @@ This is the fifth and last part of the docs. It holds what you look up while wor
 
 ## Start here
 
-- Look up a register: [ESP32-S3 registers](registers-esp32s3.md), [ESP32-C6 registers](registers-esp32c6.md) or [ESP32-S31 registers](registers-esp32s31.md).
+- Look up a register: [ESP32-S3 registers](registers-esp32s3.md), [ESP32-C6 registers](registers-esp32c6.md), [ESP32-S31 registers](registers-esp32s31.md), [ESP32-C5 registers](registers-esp32c5.md) or [ESP32 registers](registers-esp32.md).
 - Find the log behind a number: see [Measurement logs](#measurement-logs), one per guide or bench app.
 - Test a change: [Testing](testing.md) names the six tiers (five gates and the bench apps).
 - Write or review a page: [Writing the docs](writing.md) has the rules.
@@ -54,6 +54,8 @@ Do not mix the two: "measured" on a register page is a confidence level, "measur
 - [ESP32-S3 registers](registers-esp32s3.md): the undocumented S3 radio registers the library relies on, with fields and evidence.
 - [ESP32-C6 registers](registers-esp32c6.md): the same for the ESP32-C6.
 - [ESP32-S31 registers](registers-esp32s31.md): the same for the ESP32-S31.
+- [ESP32-C5 registers](registers-esp32c5.md): the same for the ESP32-C5.
+- [ESP32 registers](registers-esp32.md): the same for the original ESP32.
 
 ### Measurement logs
 
@@ -108,6 +110,8 @@ sample-memory
 registers-esp32s3
 registers-esp32c6
 registers-esp32s31
+registers-esp32c5
+registers-esp32
 tuning-measurements
 gain-measurements
 crystal-calibration-measurements

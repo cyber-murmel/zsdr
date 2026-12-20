@@ -20,11 +20,12 @@ from pathlib import Path
 
 COMMIT = "be20aa12560889d6125d144cdb48cf615ac17628"
 SHA256 = {
+    "esp32": "f80fb973c19896eb904c00efcead9242f0027deb0a297b7b427d6982172dfcac",
     "esp32s3": "d7629249eba2ad660a960530d124966e9274c8228341380dd4102f251e879e17",
     "esp32c6": "519b374c472483b170d6e5b479e48c07675c18af5bf2613c61eff888dc0fc8cd",
 }
 
-STANDALONE = {"esp32s31"}
+STANDALONE = {"esp32c5", "esp32s31"}
 
 
 def num(text):

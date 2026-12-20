@@ -1,0 +1,2086 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<device schemaVersion="1.3" xmlns:xs="http://www.w3.org/2001/XMLSchema-instance" xs:noNamespaceSchemaLocation="CMSIS-SVD.xsd">
+  <name>ESP32C5_RADIO</name>
+  <version>0.1.0</version>
+  <description>Undocumented ESP32-C5 radio registers as zsdr knows them. Espressif has no SVD for the ESP32-C5 radio, so this file stands alone (the S3's and C6's are additions to Espressif's); registers the HAL headers (modules/hal/espressif/components/soc/esp32c5/) document are included only where the radio's use needs them. Peripherals in group ANALOG_I2C are analog I2C blocks, not memory-mapped: base address block &lt;&lt; 8, one 8-bit register per offset. doc/registers/svd2md.py renders doc/dev/registers-esp32c5.md.</description>
+  <addressUnitBits>8</addressUnitBits>
+  <width>32</width>
+  <size>32</size>
+  <access>read-write</access>
+  <peripherals>
+    <peripheral>
+      <name>DUMP</name>
+      <description>
+        Dump engine
+        The Wi-Fi MAC's debug dump engine of the ESP32-C5 moves raw baseband words between the radio and the SRAM groups (see "HP system: dump memory ownership"). Its page, 0x600a9000, is the C6's 0x600a9000 with the lane word moved to 0x18; Espressif's HAL documents none of it. The library's `zsdr_dump_arm()` sets the engine up for a burst: the clock enables, the memory ownership, the lane word and the source, then RUN and TRIGGER. The vendor `adctrig()` in the stock `librftest.a` does the same for its test modes, with the source numbers listed at DUMP_MODE_REG.
+        The samples land at 0x40830000 with SRAM_USAGE = 2 and MAC_DUMP_ALLOC set (`DUMP_BANK0_ADDR`, 128 KiB banks); the CPU cannot read that block meanwhile (`doc/dev/sample-memory.md`).
+        Not catalogued: 0x600a901c, whose zeroing in the ablation left the I/Q unchanged (meaning unknown); the diag selectors 0x600a9404 and 0x600a9408, which read 0 on the working path (measured, `doc/samples/rings-c5-diag.md`) and which no decompiled blob names.
+        Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:149-180; *decompile* C5 `librftest.a` `mac_common.o` `adctrig()`
+      </description>
+      <baseAddress>0x600a9000</baseAddress>
+      <addressBlock>
+        <offset>0x4</offset>
+        <size>0x18</size>
+        <usage>registers</usage>
+      </addressBlock>
+      <registers>
+        <register>
+          <name>CTRL</name>
+          <description>
+            Run, trigger, done and count of a capture or of the diag ring
+            Written whole by the library. COUNT is the number of words the engine writes: the library writes its sample count as it is, the vendor `adctrig()` writes the count plus one. A count above 65535 never reaches DONE (the diag ring uses 0x1ffff for that, see MODE). Bit 17 is not set by the library; the vendor sets it for one source only (see B17).
+            The page repeats every 0x20 bytes (0x600a9000, 0x600a9020, and so on read and write the same registers).
+            Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:149-153; `lib/zsdr/src/zsdr_rx.c` `capture_locked()`
+            Evidence: `lib/zsdr/src/zsdr_diag.c` (`DUMP_ENDLESS`, the diag ring's start sequence)
+            Evidence: *decompile* C5 `librftest.a` `mac_common.o` `adctrig()` (control word `adc_dump_ctrl_reg_t`)
+            Evidence: *measured* bench 2026-10-15, memory note `c5-tx-replay.md` (not in the repository) (the alias)
+          </description>
+          <addressOffset>0x4</addressOffset>
+          <fields>
+            <field>
+              <name>RUN</name>
+              <description>
+                Enables the engine; the library sets it with the start. On the diag bus the I/Q stays with RUN cleared after the start (measured, `doc/dev/ring-measurements.md`).
+                Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:150; `lib/zsdr/src/zsdr_diag.c`
+                Evidence: *decompile* C5 `librftest.a` `mac_common.o` `adctrig()` (`en`)
+              </description>
+              <bitRange>[31:31]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>TRIGGER</name>
+              <description>
+                Starts a burst when pulsed 1 then 0 after RUN is set. The vendor calls it a software start, used in its mode 0 only.
+                Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:151
+                Evidence: *decompile* C5 `librftest.a` `mac_common.o` `adctrig()` (`start`)
+              </description>
+              <bitRange>[19:19]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>DONE</name>
+              <description>
+                Reads 1 when COUNT words have been written; the library polls it (DUMP_TIMEOUT_US, 20 ms). The library also writes it with the count before a start, to clear the state.
+                Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:152; `lib/zsdr/src/zsdr_rx.c` `capture_locked()`
+                Evidence: `lib/zsdr/src/zsdr_diag.c`
+              </description>
+              <bitRange>[18:18]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>B17</name>
+              <description>
+                (unknown). The vendor `adctrig()` clears it twice before a dump and sets it only for its mode 6, whose source is 4 (a comment in the decompile says "set for DUMP_SRC_TX6"). The library never sets it and the diag ring free-runs without it, so it is not the C6's circular bit here.
+                Evidence: *decompile* C5 `librftest.a` `mac_common.o` `adctrig()`
+              </description>
+              <bitRange>[17:17]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>COUNT</name>
+              <description>
+                Number of words to write. The diag ring writes 0x1ffff and never finishes (the engine keeps running); a burst of 65535 or fewer words ends with DONE.
+                Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:153; `lib/zsdr/src/zsdr_diag.c` (`DUMP_ENDLESS`)
+                Evidence: *decompile* C5 `librftest.a` `mac_common.o` `adctrig()` (`len`, written plus one)
+              </description>
+              <bitRange>[16:0]</bitRange>
+              <access>read-write</access>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>MODE</name>
+          <description>
+            Write index, source and rate
+            The write index in bits 15:0 counts words while the engine runs; the library does not read it on the C5 (`lib/zsdr/src/zsdr_gapless.c` is C6 only). The library writes the source (15, the raw I/Q) and the rate; the vendor decompile says "bits 17..20 source, 21..23 shift, 0..15 count" (the index is 16 bits wide, `ADC_DUMP_CNT_W`).
+            Rate codes the library writes (`enum zsdr_rate` in `include/zsdr/zsdr.h`, the enum values are the field values) and the time of 16380 samples measured on one C5-Zero (`doc/samples/snapshots.md`): 0 = 80 MS/s, 208 us; 1 = 40 MS/s, 412 us; 2 = 20 MS/s, 822 us; 3 = 10 MS/s, 1640 us; 4 = 8 MS/s, 2050 us; 5 = 4 MS/s, 4098 us.
+            Source codes the vendor `adctrig()` writes, by its test mode (the signals are not determined here, except 15 and 5, which the page measures and the vendor names): mode 0 writes 15 (all four bits, with the software start); modes 1 and 3 write 1; mode 2 writes 0; mode 4 writes 2; mode 5 writes 3; mode 6 writes 4; mode 7 (the MAC dump, with WIFIMAC_DUMP_TRIG_REG) writes 5; mode 12 (the BLE receiver, with BTBB_RB4_REG bit 0 set) writes 9; mode 11 writes 11.
+            Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:154-157; `lib/zsdr/src/zsdr_rx.c` `capture_locked()`; `include/zsdr/zsdr.h` (`enum zsdr_rate`)
+            Evidence: *measured* C5-Zero, `doc/samples/snapshots.md` (16380 samples)
+            Evidence: *decompile* C5 `librftest.a` `mac_common.o` `adctrig()` (`DUMP_MODE` comment, the source per mode)
+            Evidence: *decompile* `ADC_DUMP_CNT_W`; *measured* 2026-10-15 (memory note `c5-tx-replay.md`, not in the repository)
+          </description>
+          <addressOffset>0x8</addressOffset>
+          <fields>
+            <field>
+              <name>RATE</name>
+              <description>
+                Sample rate index 0 to 5 as the table above. The diag ring clears it (index 0) and the rate stays 80 MS/s there.
+                Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:156
+              </description>
+              <bitRange>[23:21]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>SOURCE</name>
+              <description>
+                Selects the words the engine packs. 15 is the raw I/Q the library uses: with the DUMP_CONFIG_REG lane word of the same, the I/Q lanes of DUMP_CONFIG_REG carry data. On the diag bus the I/Q also stays with source 0 or 3 (measured, `doc/dev/ring-measurements.md`). Other values: see above.
+                Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:155-157; *decompile* C5 `librftest.a` `mac_common.o` `adctrig()`
+              </description>
+              <bitRange>[20:17]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>INDEX</name>
+              <description>
+                Write index in words, counting while the engine runs.
+                Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:154
+              </description>
+              <bitRange>[15:0]</bitRange>
+              <access>read-only</access>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>DAC_TRIG</name>
+          <description>
+            Start, repeat and count of the DAC reader
+            The reader plays words from the dump memory into the DAC, one word per sample. The 80 MS/s rate is the default and bit 17 halves it to 40 MS/s. With LOOP and REPEAT the output is gapless; restarting from the CPU after DONE leaves a hole of 35 to 37 samples. No vendor code writes this register: the layout is the library's (the C6 has bit 15 for the half rate).
+            The level is the sample amplitude times FE_DAC_SCALE_REG (the PHY leaves 0xff, `phy_dac_scale_set(1)` from `phy_fe_reg_init()`; `zsdr_replay` uses 15 unless told otherwise). A change of the power index is a no-op on loop transmit and on TX DC (see FE_TXDC_REG).
+            Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:219-225
+            Evidence: *measured* bench 2026-10-15, memory note `c5-tx-replay.md` (not in the repository)
+          </description>
+          <addressOffset>0xc</addressOffset>
+          <fields>
+            <field>
+              <name>RUN</name>
+              <description>
+                Starts the reader.
+                Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:220
+              </description>
+              <bitRange>[31:31]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>REPEAT</name>
+              <description>
+                Number of passes; with LOOP set, 0 plays until RUN clears.
+                Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:221
+              </description>
+              <bitRange>[27:20]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>LOOP</name>
+              <description>
+                Play the passes back to back with no pause.
+                Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:222
+                Evidence: *measured* bench 2026-10-15, memory note `c5-tx-replay.md` (not in the repository)
+              </description>
+              <bitRange>[19:19]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>DONE</name>
+              <description>
+                Reader finished.
+                Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:223
+              </description>
+              <bitRange>[18:18]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>HALF</name>
+              <description>
+                Play at 40 MS/s; clear is 80 MS/s.
+                Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:224
+                Evidence: *measured* bench 2026-10-15, memory note `c5-tx-replay.md` (not in the repository)
+              </description>
+              <bitRange>[17:17]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>COUNT</name>
+              <description>
+                Number of words to play.
+                Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:225
+              </description>
+              <bitRange>[13:0]</bitRange>
+              <access>read-write</access>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>CONFIG</name>
+          <description>
+            Diag lane select
+            Four 6-bit lane numbers and an enable bit pick which internal lines go to the dump engine and to the diag bus. The I/Q setting is lanes 24, 25, 26, 27 in LANE0 to LANE3 with bit 24 set (`DUMP_CONFIG_IQ`); the vendor writes the same for its mode 0 (D = 27, C = 26, B = 25, A = 24 in its names), 23, 22, 21, 20 for its mode 11 and 11, 8, 21, 20 for the BLE receiver (D, C, B, A), always with bit 24 set afterwards.
+            Measured on the C5-Zero (`doc/samples/rings-c5-diag.md`): with bit 24 clear, or other lane numbers, the diag bus carries no I/Q. With this word the diag bus' MODEM_DIAG[9:0] is the Q sample and [19:10] the I sample. Whether the lane order matters beyond that was not tried.
+            Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:158-160; `lib/zsdr/src/zsdr_rx.c` `zsdr_dump_arm()`
+            Evidence: *measured* `doc/samples/rings-c5-diag.md`, `doc/dev/ring-measurements.md` (C5 diagnostic-bus ring)
+            Evidence: *decompile* C5 `librftest.a` `mac_common.o` `adctrig()`
+          </description>
+          <addressOffset>0x18</addressOffset>
+          <fields>
+            <field>
+              <name>EN</name>
+              <description>
+                Lane enable. Setting it is necessary for I/Q on the bus.
+                Evidence: *measured* `doc/dev/ring-measurements.md`
+                Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:160
+              </description>
+              <bitRange>[24:24]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>LANE3</name>
+              <description>
+                Lane D. 27 for I/Q.
+                Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:160
+              </description>
+              <bitRange>[23:18]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>LANE2</name>
+              <description>
+                Lane C. 26 for I/Q.
+                Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:160
+              </description>
+              <bitRange>[17:12]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>LANE1</name>
+              <description>
+                Lane B. 25 for I/Q.
+                Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:160
+              </description>
+              <bitRange>[11:6]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>LANE0</name>
+              <description>
+                Lane A. 24 for I/Q.
+                Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:160
+              </description>
+              <bitRange>[5:0]</bitRange>
+              <access>read-write</access>
+            </field>
+          </fields>
+        </register>
+      </registers>
+    </peripheral>
+    <peripheral>
+      <name>DUMP_CLKEN</name>
+      <description>
+        Dump clock enable
+        One bit of the front end's clock enable, set before a dump. Values from the vendor `adctrig()` and the library; the bit's meaning beyond its use is unknown.
+        Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:162-164; *decompile* C5 `librftest.a` `mac_common.o` `adctrig()` (`BB_0800_REG`, "bit 2 set before a dump")
+      </description>
+      <prependToName>DUMP_CLK_</prependToName>
+      <baseAddress>0x600a0800</baseAddress>
+      <addressBlock>
+        <offset>0x0</offset>
+        <size>0x4</size>
+        <usage>registers</usage>
+      </addressBlock>
+      <registers>
+        <register>
+          <name>EN</name>
+          <description>
+            Enables the dump's clock
+            `zsdr_dump_arm()` sets bit 2 and `adctrig()` does too; neither clears it afterwards (the library's disarm path leaves it set). Measured on the C5-Zero: on the diag bus the I/Q stays with this bit cleared (`doc/dev/ring-measurements.md`), so it is not needed there; whether a burst into the SRAM needs it is not measured. The library calls this register DUMP_CLK_EN_REG.
+            Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:163-164; `lib/zsdr/src/zsdr_rx.c` `zsdr_dump_arm()`
+            Evidence: *measured* `doc/dev/ring-measurements.md` (C5 diagnostic-bus ring)
+            Evidence: *decompile* C5 `librftest.a` `mac_common.o` `adctrig()`
+          </description>
+          <addressOffset>0x0</addressOffset>
+          <fields>
+            <field>
+              <name>EN</name>
+              <description>
+                Set by the library and by the vendor before a dump.
+                Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:164
+              </description>
+              <bitRange>[2:2]</bitRange>
+              <access>read-write</access>
+            </field>
+          </fields>
+        </register>
+      </registers>
+    </peripheral>
+    <peripheral>
+      <name>MODEM_SYSCON</name>
+      <description>
+        Modem syscon: dump clocks and resets
+        The modem system control block, DR_REG_MODEM_SYSCON_BASE in the HAL's `reg_base.h` (modem/), documented in `modem_syscon_reg.h`; the names and fields here are the HAL's. Only the registers the dump and the radio's clocks use are listed: the clock enables, the force-on word, the reset word and the second enable word. The library's own name for the first one, DUMP_CLK_FORCE_REG (0x600a9c04), is a misnomer: it is MODEM_SYSCON_CLK_CONF_REG, the enable word, as on the S31. The library writes 0xffffffff to it in `zsdr_dump_arm()`, which sets every documented enable and clears nothing; the vendor `adctrig()` writes the same. The library has no define for the reset word or the second enable word.
+        The C6's reset word is at 0x600a9810; the C5's is at 0x600a9c10 (`doc/dev/_chips/01-s3-c6-c5.md` is C6-anchored there).
+        Evidence: `lib/zsdr/src/zsdr_priv.h`:162; *upstream* `modules/hal/espressif/components/soc/esp32c5/include/modem/modem_syscon_reg.h`
+      </description>
+      <baseAddress>0x600a9c00</baseAddress>
+      <addressBlock>
+        <offset>0x4</offset>
+        <size>0x14</size>
+        <usage>registers</usage>
+      </addressBlock>
+      <registers>
+        <register>
+          <name>CLK_CONF</name>
+          <description>
+            Clock enables of the modem blocks
+            The library writes 0xffffffff (`DUMP_CLK_FORCE_REG`). The vendor `adctrig()` writes 0xffffffff too, and clears bit 21 (`&amp;= 0xffdfffff`) in its BLE receiver mode only. Measured on the C5-Zero: on the diag bus the I/Q stays with this write left out (`doc/dev/ring-measurements.md`); whether a burst into the SRAM needs it is not measured.
+            Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:162; `lib/zsdr/src/zsdr_rx.c` `zsdr_dump_arm()`
+            Evidence: *decompile* C5 `librftest.a` `mac_common.o` `adctrig()`
+            Evidence: *upstream* `modules/hal/espressif/components/soc/esp32c5/include/modem/modem_syscon_reg.h`
+            Evidence: *measured* `doc/dev/ring-measurements.md` (C5 diagnostic-bus ring)
+          </description>
+          <addressOffset>0x4</addressOffset>
+          <fields>
+            <field>
+              <name>CLK_DATA_DUMP_EN</name>
+              <description>
+                Clock of the data dump engine.
+              </description>
+              <bitRange>[31:31]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_BLE_TIMER_EN</name>
+              <description>
+                Clock of the BLE timer.
+              </description>
+              <bitRange>[30:30]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_MODEM_SEC_EN</name>
+              <description>
+                Clock of the modem security block.
+              </description>
+              <bitRange>[29:29]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_MODEM_SEC_APB_EN</name>
+              <description>
+                APB clock of the modem security block.
+              </description>
+              <bitRange>[28:28]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_MODEM_SEC_BAH_EN</name>
+              <description>
+                Clock of the security block's BAH unit.
+              </description>
+              <bitRange>[27:27]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_MODEM_SEC_CCM_EN</name>
+              <description>
+                Clock of the security block's CCM unit.
+              </description>
+              <bitRange>[26:26]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_MODEM_SEC_ECB_EN</name>
+              <description>
+                Clock of the security block's ECB unit.
+              </description>
+              <bitRange>[25:25]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_ZBMAC_EN</name>
+              <description>
+                Clock of the 802.15.4 MAC.
+              </description>
+              <bitRange>[24:24]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_ZB_APB_EN</name>
+              <description>
+                APB clock of the 802.15.4 MAC.
+              </description>
+              <bitRange>[23:23]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_ETM_EN</name>
+              <description>
+                Clock of the event task matrix.
+              </description>
+              <bitRange>[22:22]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_DATA_DUMP_MUX</name>
+              <description>
+                Selects the data dump engine's clock source (HAL default 1). The vendor `adctrig()` clears it for the BLE receiver dump only.
+              </description>
+              <bitRange>[21:21]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_I2C_MST_SEL_160M</name>
+              <description>
+                Selects 160 MHz for the analog I2C master.
+              </description>
+              <bitRange>[12:12]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_PWDET_ADC_INV_ENA</name>
+              <description>
+                Inverts the power detector ADC clock.
+              </description>
+              <bitRange>[11:11]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_RX_ADC_INV_ENA</name>
+              <description>
+                Inverts the receive ADC clock.
+              </description>
+              <bitRange>[10:10]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_TX_DAC_INV_ENA</name>
+              <description>
+                Inverts the transmit DAC clock.
+              </description>
+              <bitRange>[9:9]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>PWDET_CLK_DIV_NUM</name>
+              <description>
+                Divider of the power detector's clock (HAL default 1).
+              </description>
+              <bitRange>[8:1]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>PWDET_SAR_CLOCK_ENA</name>
+              <description>
+                Clock of the power detector's SAR ADC.
+              </description>
+              <bitRange>[0:0]</bitRange>
+              <access>read-write</access>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>CLK_CONF_FORCE_ON</name>
+          <description>
+            Force-on of the modem blocks' clocks
+            The library does not write it.
+            Evidence: *upstream* `modules/hal/espressif/components/soc/esp32c5/include/modem/modem_syscon_reg.h`
+          </description>
+          <addressOffset>0x8</addressOffset>
+          <fields>
+            <field>
+              <name>CLK_DATA_DUMP_FO</name>
+              <description>
+                Data dump engine clock forced on.
+              </description>
+              <bitRange>[31:31]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_BLE_TIMER_FO</name>
+              <description>
+                BLE timer clock forced on.
+              </description>
+              <bitRange>[30:30]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_MODEM_SEC_FO</name>
+              <description>
+                Modem security clock forced on.
+              </description>
+              <bitRange>[29:29]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_ETM_FO</name>
+              <description>
+                Event task matrix clock forced on.
+              </description>
+              <bitRange>[28:28]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_ZBMAC_APB_FO</name>
+              <description>
+                802.15.4 MAC APB clock forced on.
+              </description>
+              <bitRange>[9:9]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_ZBMAC_FO</name>
+              <description>
+                802.15.4 MAC clock forced on.
+              </description>
+              <bitRange>[8:8]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_BT_APB_FO</name>
+              <description>
+                Bluetooth APB clock forced on.
+              </description>
+              <bitRange>[7:7]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_BTMAC_FO</name>
+              <description>
+                Bluetooth MAC clock forced on.
+              </description>
+              <bitRange>[6:6]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_BTBB_FO</name>
+              <description>
+                Bluetooth baseband clock forced on.
+              </description>
+              <bitRange>[5:5]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_FE_APB_FO</name>
+              <description>
+                Front end APB clock forced on.
+              </description>
+              <bitRange>[4:4]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_FE_FO</name>
+              <description>
+                Front end clock forced on.
+              </description>
+              <bitRange>[3:3]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_WIFI_APB_FO</name>
+              <description>
+                Wi-Fi APB clock forced on.
+              </description>
+              <bitRange>[2:2]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_WIFIMAC_FO</name>
+              <description>
+                Wi-Fi MAC clock forced on.
+              </description>
+              <bitRange>[1:1]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_WIFIBB_FO</name>
+              <description>
+                Wi-Fi baseband clock forced on.
+              </description>
+              <bitRange>[0:0]</bitRange>
+              <access>read-write</access>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>MODEM_RST_CONF</name>
+          <description>
+            Resets of the modem blocks
+            The library does not write it. The C6's equivalent is at 0x600a9810.
+            Evidence: *upstream* `modules/hal/espressif/components/soc/esp32c5/include/modem/modem_syscon_reg.h`
+          </description>
+          <addressOffset>0x10</addressOffset>
+          <fields>
+            <field>
+              <name>RST_DATA_DUMP</name>
+              <description>
+                Resets the data dump engine.
+              </description>
+              <bitRange>[31:31]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>RST_BLE_TIMER</name>
+              <description>
+                Resets the BLE timer.
+              </description>
+              <bitRange>[30:30]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>RST_MODEM_SEC</name>
+              <description>
+                Resets the modem security block.
+              </description>
+              <bitRange>[29:29]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>RST_MODEM_BAH</name>
+              <description>
+                Resets the BAH unit.
+              </description>
+              <bitRange>[27:27]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>RST_MODEM_CCM</name>
+              <description>
+                Resets the CCM unit.
+              </description>
+              <bitRange>[26:26]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>RST_MODEM_ECB</name>
+              <description>
+                Resets the ECB unit.
+              </description>
+              <bitRange>[25:25]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>RST_ZBMAC</name>
+              <description>
+                Resets the 802.15.4 MAC.
+              </description>
+              <bitRange>[24:24]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>RST_ZBMAC_APB</name>
+              <description>
+                Resets the 802.15.4 MAC's APB interface.
+              </description>
+              <bitRange>[23:23]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>RST_ETM</name>
+              <description>
+                Resets the event task matrix.
+              </description>
+              <bitRange>[22:22]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>RST_BTBB</name>
+              <description>
+                Resets the Bluetooth baseband.
+              </description>
+              <bitRange>[18:18]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>RST_BTBB_APB</name>
+              <description>
+                Resets the Bluetooth baseband's APB interface.
+              </description>
+              <bitRange>[17:17]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>RST_BTMAC</name>
+              <description>
+                Resets the Bluetooth MAC.
+              </description>
+              <bitRange>[16:16]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>RST_BTMAC_APB</name>
+              <description>
+                Resets the Bluetooth MAC's APB interface.
+              </description>
+              <bitRange>[15:15]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>RST_FE</name>
+              <description>
+                Resets the front end.
+              </description>
+              <bitRange>[14:14]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>RST_FE_AHB</name>
+              <description>
+                Resets the front end's AHB interface.
+              </description>
+              <bitRange>[13:13]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>RST_FE_ADC</name>
+              <description>
+                Resets the front end's ADC.
+              </description>
+              <bitRange>[12:12]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>RST_FE_DAC</name>
+              <description>
+                Resets the front end's DAC.
+              </description>
+              <bitRange>[11:11]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>RST_FE_PWDET_ADC</name>
+              <description>
+                Resets the power detector ADC.
+              </description>
+              <bitRange>[10:10]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>RST_WIFIMAC</name>
+              <description>
+                Resets the Wi-Fi MAC.
+              </description>
+              <bitRange>[9:9]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>RST_WIFIBB</name>
+              <description>
+                Resets the Wi-Fi baseband.
+              </description>
+              <bitRange>[8:8]</bitRange>
+              <access>read-write</access>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>CLK_CONF1</name>
+          <description>
+            Clock enables of the front end, the Bluetooth blocks and the Wi-Fi baseband
+            The library does not write it. The HAL lists all 22 bits.
+            Evidence: *upstream* `modules/hal/espressif/components/soc/esp32c5/include/modem/modem_syscon_reg.h`
+          </description>
+          <addressOffset>0x14</addressOffset>
+          <fields>
+            <field>
+              <name>CLK_FE_DAC_EN</name>
+              <description>
+                Front end DAC clock.
+              </description>
+              <bitRange>[21:21]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_FE_ADC_EN</name>
+              <description>
+                Front end ADC clock.
+              </description>
+              <bitRange>[20:20]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_FE_PWDET_ADC_EN</name>
+              <description>
+                Power detector ADC clock.
+              </description>
+              <bitRange>[19:19]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_BTMAC_EN</name>
+              <description>
+                Bluetooth MAC clock.
+              </description>
+              <bitRange>[18:18]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_BTBB_EN</name>
+              <description>
+                Bluetooth baseband clock.
+              </description>
+              <bitRange>[17:17]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_BT_APB_EN</name>
+              <description>
+                Bluetooth APB clock.
+              </description>
+              <bitRange>[16:16]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_FE_APB_EN</name>
+              <description>
+                Front end APB clock.
+              </description>
+              <bitRange>[15:15]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_FE_160M_EN</name>
+              <description>
+                Front end 160 MHz clock.
+              </description>
+              <bitRange>[14:14]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_FE_80M_EN</name>
+              <description>
+                Front end 80 MHz clock.
+              </description>
+              <bitRange>[13:13]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_FE_40M_EN</name>
+              <description>
+                Front end 40 MHz clock.
+              </description>
+              <bitRange>[12:12]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_FE_20M_EN</name>
+              <description>
+                Front end 20 MHz clock.
+              </description>
+              <bitRange>[11:11]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_WIFI_APB_EN</name>
+              <description>
+                Wi-Fi APB clock.
+              </description>
+              <bitRange>[10:10]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_WIFIMAC_EN</name>
+              <description>
+                Wi-Fi MAC clock.
+              </description>
+              <bitRange>[9:9]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_WIFIBB_160X1_EN</name>
+              <description>
+                Wi-Fi baseband 160X1 clock.
+              </description>
+              <bitRange>[8:8]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_WIFIBB_80X1_EN</name>
+              <description>
+                Wi-Fi baseband 80X1 clock.
+              </description>
+              <bitRange>[7:7]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_WIFIBB_40X1_EN</name>
+              <description>
+                Wi-Fi baseband 40X1 clock.
+              </description>
+              <bitRange>[6:6]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_WIFIBB_80X_EN</name>
+              <description>
+                Wi-Fi baseband 80X clock.
+              </description>
+              <bitRange>[5:5]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_WIFIBB_40X_EN</name>
+              <description>
+                Wi-Fi baseband 40X clock.
+              </description>
+              <bitRange>[4:4]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_WIFIBB_80M_EN</name>
+              <description>
+                Wi-Fi baseband 80 MHz clock.
+              </description>
+              <bitRange>[3:3]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_WIFIBB_44M_EN</name>
+              <description>
+                Wi-Fi baseband 44 MHz clock.
+              </description>
+              <bitRange>[2:2]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_WIFIBB_40M_EN</name>
+              <description>
+                Wi-Fi baseband 40 MHz clock.
+              </description>
+              <bitRange>[1:1]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>CLK_WIFIBB_22M_EN</name>
+              <description>
+                Wi-Fi baseband 22 MHz clock.
+              </description>
+              <bitRange>[0:0]</bitRange>
+              <access>read-write</access>
+            </field>
+          </fields>
+        </register>
+      </registers>
+    </peripheral>
+    <peripheral>
+      <name>HP_SYS</name>
+      <description>
+        HP system: dump memory ownership
+        The HP system block's SRAM usage register decides whether the CPU or the MAC dump engine owns each 128 KiB block (`zsdr_priv.h`:169, 174; `doc/dev/sample-memory.md`:37) of the HP SRAM. The library names the register `DUMP_USAGE_REG` (= HP_SYSTEM_SRAM_USAGE_CONF_REG) and its fields `DUMP_USAGE_M`, `DUMP_USAGE_S` and `DUMP_USAGE_ALLOC` (= HP_SYSTEM_MAC_DUMP_ALLOC). The names and fields are the HAL's, which documents them as above.
+        Evidence: `lib/zsdr/src/zsdr_priv.h`:173-180; *upstream* `modules/hal/espressif/components/soc/esp32c5/register/soc/hp_system_reg.h`:53-78
+      </description>
+      <prependToName>HP_SYSTEM_</prependToName>
+      <baseAddress>0x60095000</baseAddress>
+      <addressBlock>
+        <offset>0x4</offset>
+        <size>0x4</size>
+        <usage>registers</usage>
+      </addressBlock>
+      <registers>
+        <register>
+          <name>SRAM_USAGE_CONF</name>
+          <description>
+            HP memory usage configuration
+            The library writes 2 to the SRAM_USAGE field with MAC_DUMP_ALLOC set to hand block 1 to the dump engine: the samples then start at 0x40830000. The CPU loses all of block 1 (0x40820000 to 0x4083ffff) while the owner bit is set, and block 2 holds ROM data (`doc/dev/sample-memory.md`). The diag ring path restores the register's earlier value after the engine has started, and the engine keeps running (`lib/zsdr/src/zsdr_diag.c`).
+            Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:173-180; `lib/zsdr/src/zsdr_rx.c` `zsdr_dump_arm()`
+            Evidence: *measured* `doc/dev/sample-memory.md`
+            Evidence: *upstream* `modules/hal/espressif/components/soc/esp32c5/register/soc/hp_system_reg.h`:53-78
+          </description>
+          <addressOffset>0x4</addressOffset>
+          <fields>
+            <field>
+              <name>CACHE_USAGE</name>
+              <description>
+                Reserved; "only for internal debugging purposes" (HAL).
+                Evidence: *upstream* `modules/hal/espressif/components/soc/esp32c5/register/soc/hp_system_reg.h`:53-78
+              </description>
+              <bitRange>[0:0]</bitRange>
+              <access>read-only</access>
+            </field>
+            <field>
+              <name>SRAM_USAGE</name>
+              <description>
+                One bit per block: 0 the CPU uses the memory, 1 the MAC dump engine accesses it (HAL). The library sets bit 1 (value 2), block 1.
+                Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:173-180
+                Evidence: *upstream* `modules/hal/espressif/components/soc/esp32c5/register/soc/hp_system_reg.h`:53-78
+              </description>
+              <bitRange>[11:8]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>MAC_DUMP_ALLOC</name>
+              <description>
+                Adds a 64 KiB offset to the dump engine's address (HAL). The library sets it, which puts the samples at 0x40830000 (`DUMP_ALLOC_OFFSET`).
+                Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:176
+                Evidence: *upstream* `modules/hal/espressif/components/soc/esp32c5/register/soc/hp_system_reg.h`:53-78
+              </description>
+              <bitRange>[16:16]</bitRange>
+              <access>read-write</access>
+            </field>
+          </fields>
+        </register>
+      </registers>
+    </peripheral>
+    <peripheral>
+      <name>FE</name>
+      <description>
+        Front end
+        The front end's registers at 0x600a0000 that the library uses or a later feature could: the transmit power index, the DAC source, the tone generator, the receive and transmit I/Q corrections, the I/Q estimator, the chain force, the DAC scale and the TX DC. The offsets are the C5's, which differ from the C6's (for instance the power index is at 0x408 here and 0x410 on the C6). The decompile's names are `phy_reg.o` struct fields (`FE_&lt;offset&gt;_t`) where it has them. Bits it does not name stay (unknown).
+        Not catalogued: 0x600a0c50, the peak detector. The decompile disagrees on its bits (bits 31:22, 10 bits signed, in `libphy.a` `phy_pwdet.o`; bits 21:11 in `librftest.a` `phy_test.o`); no use of it here settles which.
+        Evidence: `lib/zsdr/src/zsdr_priv.h`:194-228; *decompile* C5 `libphy.a` `phy_reg.o`, `phy_rx_cal.o`, `phy_tx_cal.o`
+      </description>
+      <baseAddress>0x600a0000</baseAddress>
+      <addressBlock>
+        <offset>0x408</offset>
+        <size>0x808</size>
+        <usage>registers</usage>
+      </addressBlock>
+      <registers>
+        <register>
+          <name>PWR_INDEX</name>
+          <description>
+            Transmit power index and its force
+            A transmit power step is a no-op on loop transmit and on TX DC: the level there is the amplitude times FE_DAC_SCALE_REG (measured 2026-10-15). Bits 31:24 hold the start index of the gain memory (`phy_tx_gain.o`). The vendor's librftest comments disagree on bits 8 to 16 here ("dig gain, bit 16 force"); they are not listed.
+            Evidence: *decompile* C5 `libphy.a` `phy_reg.o` (`FE_408_t`); *decompile* C5 `librftest.a` `wifi.o`, `rf_test.o` (bit 23 "force tx power index")
+            Evidence: *measured* bench 2026-10-15, memory note `c5-tx-replay.md` (not in the repository)
+          </description>
+          <addressOffset>0x408</addressOffset>
+          <fields>
+            <field>
+              <name>PWR_INDEX</name>
+              <description>
+                Transmit power index, 6 bits.
+                Evidence: *decompile* C5 `libphy.a` `phy_reg.o`
+              </description>
+              <bitRange>[22:17]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>FORCE</name>
+              <description>
+                Forces the power index (the vendor clears it after a transmission).
+                Evidence: *decompile* C5 `libphy.a` `phy_reg.o`; *decompile* C5 `librftest.a` `wifi.o`
+              </description>
+              <bitRange>[23:23]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>GAIN_MEM_BASE</name>
+              <description>
+                Start index of the gain memory.
+                Evidence: *decompile* C5 `libphy.a` `phy_tx_gain.o`
+              </description>
+              <bitRange>[31:24]</bitRange>
+              <access>read-write</access>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>DAC_SRC</name>
+          <description>
+            Source of the DAC
+            `phy_start_tx_tone_step()` writes 0 while a tone is on and 3 when none is (and `phy_stop_tx_tone()` restores 3). 3 is the baseband input.
+            Evidence: *decompile* C5 `libphy.a` `phy_reg.o` (`phy_start_tx_tone_step()`, `phy_stop_tx_tone()`)
+          </description>
+          <addressOffset>0x40c</addressOffset>
+          <fields>
+            <field>
+              <name>DAC_SRC</name>
+              <description>
+                0 the tone generator, 3 the baseband (the two values seen).
+                Evidence: *decompile* C5 `libphy.a` `phy_reg.o`
+              </description>
+              <bitRange>[1:0]</bitRange>
+              <access>read-write</access>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <dim>2</dim>
+          <dimIncrement>4</dimIncrement>
+          <dimIndex>0,1</dimIndex>
+          <name>TONE%s</name>
+          <description>
+            Tones 0 and 1: enable, attenuation, frequency
+            Tone 0 at 0x41c, tone 1 at 0x420. `phy_start_tx_tone_step()` ORs `(en &lt;&lt; 18) | (freq &gt;&gt; 2) | (-atten &lt;&lt; 10)` into bits 27:0 and keeps bits 31:28; the frequency's low two bits go to FE_TONE_FREQ_LO_REG. The calibration code uses bits 27:18 differently (a mode 0x0b in 23:18 and a path in 27:24, `phy_tx_cal.o`); those are not listed. The unit of the frequency is not determined here.
+            Evidence: *decompile* C5 `libphy.a` `phy_reg.o` (`FE_41C_t`, `FE_420_t`, `phy_start_tx_tone_step()`); *decompile* C5 `libphy.a` `phy_tx_cal.o` (`txiq_tone_reg_t`)
+          </description>
+          <addressOffset>0x41c</addressOffset>
+          <fields>
+            <field>
+              <name>TONE_EN</name>
+              <description>
+                Tone enable. In `phy_pwdet.o` the same bit of tone 0 routes the tone to the power detector.
+                Evidence: *decompile* C5 `libphy.a` `phy_reg.o`; *decompile* C5 `libphy.a` `phy_pwdet.o`
+              </description>
+              <bitRange>[18:18]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>TONE_ATTEN</name>
+              <description>
+                The attenuation, negated (`-att`).
+                Evidence: *decompile* C5 `libphy.a` `phy_reg.o`
+              </description>
+              <bitRange>[17:10]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>TONE_FREQ</name>
+              <description>
+                The frequency &gt;&gt; 2.
+                Evidence: *decompile* C5 `libphy.a` `phy_reg.o`
+              </description>
+              <bitRange>[9:0]</bitRange>
+              <access>read-write</access>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>TONE_FREQ_LO</name>
+          <description>
+            Low two bits of the tone frequencies
+            `phy_start_tx_tone_step()` writes `freq &amp; 3` of each tone here.
+            Evidence: *decompile* C5 `libphy.a` `phy_reg.o` (`FE_428_t`)
+          </description>
+          <addressOffset>0x428</addressOffset>
+          <fields>
+            <field>
+              <name>TONE0_FREQ_LO</name>
+              <description>
+                Low two bits of tone 0's frequency.
+                Evidence: *decompile* C5 `libphy.a` `phy_reg.o`
+              </description>
+              <bitRange>[1:0]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>TONE1_FREQ_LO</name>
+              <description>
+                Low two bits of tone 1's frequency.
+                Evidence: *decompile* C5 `libphy.a` `phy_reg.o`
+              </description>
+              <bitRange>[3:2]</bitRange>
+              <access>read-write</access>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>RX_FILTER_MODE</name>
+          <description>
+            Receive filter mode
+            Set by `phy_rx_filter_mode()`; the values are not catalogued here.
+            Evidence: *decompile* C5 `libphy.a` `phy_reg.o` (`FE_430_t`)
+          </description>
+          <addressOffset>0x430</addressOffset>
+          <fields>
+            <field>
+              <name>RX_FILTER_MODE</name>
+              <description>
+                Receive filter mode, 4 bits.
+                Evidence: *decompile* C5 `libphy.a` `phy_reg.o`
+              </description>
+              <bitRange>[21:18]</bitRange>
+              <access>read-write</access>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>RXIQ</name>
+          <description>
+            Receive I/Q correction: gain and phase
+            `phy_rxiq_set_reg()` writes the gain and phase from the receive I/Q calibration. Bits 29 and 30 are the calibration's enable and restore (`phy_rx_cal.o`); `phy_reg.o` writes bits 31:29 as one value of 7 (`FE_438.f29`).
+            Evidence: *decompile* C5 `libphy.a` `phy_reg.o` (`FE_438_t`); *decompile* C5 `libphy.a` `phy_rx_cal.o` (`bb_cal_ctrl_reg_t`)
+          </description>
+          <addressOffset>0x438</addressOffset>
+          <fields>
+            <field>
+              <name>RXIQ_GAIN</name>
+              <description>
+                Receive I/Q gain correction, 6 bits.
+                Evidence: *decompile* C5 `libphy.a` `phy_reg.o`
+              </description>
+              <bitRange>[21:16]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>RXIQ_PHASE</name>
+              <description>
+                Receive I/Q phase correction, 7 bits.
+                Evidence: *decompile* C5 `libphy.a` `phy_reg.o`
+              </description>
+              <bitRange>[28:22]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>RX_CAL_EN</name>
+              <description>
+                Receive calibration enable (`phy_rx_cal.o` name).
+                Evidence: *decompile* C5 `libphy.a` `phy_rx_cal.o`
+              </description>
+              <bitRange>[29:29]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>RX_CAL_RESTORE</name>
+              <description>
+                Receive calibration restore (`phy_rx_cal.o` name); cleared during the calibration (`phy_rx_cal.c:332-337`).
+                Evidence: *decompile* C5 `libphy.a` `phy_rx_cal.o`
+              </description>
+              <bitRange>[30:30]</bitRange>
+              <access>read-write</access>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>RXIQ_SCALE</name>
+          <description>
+            Receive I/Q scale
+            The PHY writes both fields (`phy_reg.c:2147, 2159`).
+            Evidence: *decompile* C5 `libphy.a` `phy_reg.o` (`FE_43C_t`)
+          </description>
+          <addressOffset>0x43c</addressOffset>
+          <fields>
+            <field>
+              <name>RXIQ_SCALE_LO</name>
+              <description>
+                Receive I/Q scale, low byte.
+                Evidence: *decompile* C5 `libphy.a` `phy_reg.o` (`phy_reg.c:2147, 2159`)
+              </description>
+              <bitRange>[7:0]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>RXIQ_SCALE_HI</name>
+              <description>
+                Receive I/Q scale.
+                Evidence: *decompile* C5 `libphy.a` `phy_reg.o`
+              </description>
+              <bitRange>[15:8]</bitRange>
+              <access>read-write</access>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>IQE_CTRL0</name>
+          <description>
+            I/Q estimator: select
+            The library names bits 27:26 `IQE_CTRL0_MODE`; the PHY's `phy_iq_est_enable_new()` calls them `sel` and sets 1. The estimator accumulates correlations and DC sums of the received samples; `zsdr_rx.c` does not touch it, `zsdr_paced.c:63-292` does: the running sums feed the C5's paced receive stream.
+            Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:194-195; *decompile* C5 `libphy.a` `phy_rx_cal.o` `phy_iq_est_enable_new()` (`IQ_EST_CFG`)
+          </description>
+          <addressOffset>0x44c</addressOffset>
+          <fields>
+            <field>
+              <name>SEL</name>
+              <description>
+                Source select of the estimator; the PHY sets 1. The library writes it as `IQE_CTRL0_MODE`.
+                Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:195; *decompile* `phy_rx_cal.o`
+              </description>
+              <bitRange>[27:26]</bitRange>
+              <access>read-write</access>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>IQE_CTRL1</name>
+          <description>
+            I/Q estimator: source, count, start and enable
+            Set the count, EN, then START low and high (`phy_iq_est_enable_new()` waits 1 us between); DONE is in FE_IQE_STATUS_REG. The library's COUNT field is the PHY's NUM; the library limits it to 32768 (`IQE_COUNT_MAX`).
+            Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:196-203; *decompile* C5 `libphy.a` `phy_rx_cal.o` `phy_iq_est_enable_new()` (`IQ_EST_CTRL`)
+          </description>
+          <addressOffset>0x450</addressOffset>
+          <fields>
+            <field>
+              <name>SRC</name>
+              <description>
+                Source of the estimator's samples; the PHY calls the field `mode` and sets 2.
+                Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:197; *decompile* `phy_rx_cal.o`
+              </description>
+              <bitRange>[20:19]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>COUNT</name>
+              <description>
+                Number of samples to accumulate, minus one: the library writes `IQE_COUNT_MAX - 1` (`zsdr_priv.h`:410) and the PHY divides by num + 1 (`phy_rx_cal.c:640`); 32768 does not fit the 15-bit field.
+                Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:198; *decompile* `phy_rx_cal.o`
+              </description>
+              <bitRange>[16:2]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>START</name>
+              <description>
+                Start the accumulation (rising edge).
+                Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:199
+              </description>
+              <bitRange>[1:1]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>EN</name>
+              <description>
+                Enable.
+                Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:200
+              </description>
+              <bitRange>[0:0]</bitRange>
+              <access>read-write</access>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>IQE_ACC_II</name>
+          <description>
+            I/Q estimator: correlation I*I
+            Signed. The vendor's test code shifts the value right by 12 (`phy_test.o`).
+            Evidence: *decompile* C5 `libphy.a` `phy_rx_cal.o`; `librftest.a` `phy_test.o`, `wifi.o` (value in bits 31:9)
+          </description>
+          <addressOffset>0x454</addressOffset>
+        </register>
+        <register>
+          <name>IQE_ACC_IQ</name>
+          <description>
+            I/Q estimator: correlation I*Q
+            Signed.
+            Evidence: *decompile* C5 `libphy.a` `phy_rx_cal.o`
+          </description>
+          <addressOffset>0x458</addressOffset>
+        </register>
+        <register>
+          <name>IQE_ACC_QI</name>
+          <description>
+            I/Q estimator: correlation Q*I
+            Signed.
+            Evidence: *decompile* C5 `libphy.a` `phy_rx_cal.o`
+          </description>
+          <addressOffset>0x45c</addressOffset>
+        </register>
+        <register>
+          <name>IQE_ACC_QQ</name>
+          <description>
+            I/Q estimator: correlation Q*Q
+            Signed.
+            Evidence: *decompile* C5 `libphy.a` `phy_rx_cal.o`
+          </description>
+          <addressOffset>0x460</addressOffset>
+        </register>
+        <register>
+          <name>IQE_SUM_I</name>
+          <description>
+            I/Q estimator: sum of the I samples
+            Signed. The library's `IQE_SUM_I_REG`; the PHY calls it the DC of I (`IQ_EST_DC_I`).
+            Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:204-205; *decompile* C5 `libphy.a` `phy_rx_cal.o`, `librftest.a` `wifi.o` (signed DC sums)
+          </description>
+          <addressOffset>0x464</addressOffset>
+        </register>
+        <register>
+          <name>IQE_SUM_Q</name>
+          <description>
+            I/Q estimator: sum of the Q samples
+            Signed. The library's `IQE_SUM_Q_REG`; the PHY calls it the DC of Q (`IQ_EST_DC_Q`).
+            Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:204-205; *decompile* C5 `libphy.a` `phy_rx_cal.o`, `librftest.a` `wifi.o`
+          </description>
+          <addressOffset>0x468</addressOffset>
+        </register>
+        <register>
+          <name>IQE_POW</name>
+          <description>
+            I/Q estimator: power sum
+            Signed power sum (`IQ_EST_PWR`). The library's `IQE_POW_REG` is a C6 define and does not apply to the C5.
+            Evidence: *decompile* C5 `libphy.a` `phy_rx_cal.o`, `librftest.a` `wifi.o`
+          </description>
+          <addressOffset>0x46c</addressOffset>
+        </register>
+        <register>
+          <name>IQE_POW_I</name>
+          <description>
+            I/Q estimator: power of I
+            Evidence: *decompile* C5 `librftest.a` `wifi.o` (`IQ_EST_PWR_I_REG`, `wifi.c:19`)
+          </description>
+          <addressOffset>0x470</addressOffset>
+        </register>
+        <register>
+          <name>IQE_POW_Q</name>
+          <description>
+            I/Q estimator: power of Q
+            Evidence: *decompile* C5 `librftest.a` `wifi.o` (`IQ_EST_PWR_Q_REG`, `wifi.c:20`)
+          </description>
+          <addressOffset>0x474</addressOffset>
+        </register>
+        <register>
+          <name>IQE_STATUS</name>
+          <description>
+            I/Q estimator: status
+            `phy_iq_est_enable_new()` polls the done bit.
+            Evidence: *decompile* C5 `libphy.a` `phy_rx_cal.o` (`IQ_EST_STATUS`, `IQ_EST_DONE`)
+          </description>
+          <addressOffset>0x47c</addressOffset>
+          <fields>
+            <field>
+              <name>DONE</name>
+              <description>
+                The accumulation has finished.
+                Evidence: *decompile* C5 `libphy.a` `phy_rx_cal.o`
+              </description>
+              <bitRange>[16:16]</bitRange>
+              <access>read-only</access>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>FORCE</name>
+          <description>
+            Force and clock enable of the transmit and receive chains
+            `phy_force_txrx_off_new()` writes TXRX_FORCE (bits 11:8) with 8, 0xa and later 2, 0 to switch both chains off and on, one microsecond apart; `phy_close_pa()` writes TX_FORCE (2, then 0) and `phy_fe_adc_on()` RX_FORCE (2, 3, 0). `phy_set_txclk_en()` and `phy_set_rxclk_en()` write 3 or 0 to TXCLK_EN and RXCLK_EN. The vendor's test code names bits 8:9 "txon sel" and 12:13 "txon force" (`librftest.a` `phy_test.o`); this page keeps the libphy names. The values written are the evidence; what each value selects is not determined.
+            Evidence: *decompile* C5 `libphy.a` `phy_reg.o` (`FE_890_t`, `phy_force_txrx_off_new()`)
+            Evidence: *decompile* C5 `librftest.a` `phy_test.o` (`RX_CAL_CTRL_REG`)
+          </description>
+          <addressOffset>0x890</addressOffset>
+          <fields>
+            <field>
+              <name>RX_FORCE</name>
+              <description>
+                Receive chain force: 2, 3 and 0 are written.
+                Evidence: *decompile* C5 `libphy.a` `phy_reg.o`
+              </description>
+              <bitRange>[9:8]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>TX_FORCE</name>
+              <description>
+                Transmit chain force: 2, 3 and 0 are written (`force_txon()`, `phy_reg.c:2044`).
+                Evidence: *decompile* C5 `libphy.a` `phy_reg.o`
+              </description>
+              <bitRange>[11:10]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>B13_12</name>
+              <description>
+                (unknown). Written by the vendor's test code as "txon force", and by libphy's `force_txon_mode()` (3 or 0, `phy_reg.c:2065`).
+                Evidence: *decompile* C5 `librftest.a` `phy_test.o`
+              </description>
+              <bitRange>[13:12]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>RXCLK_EN</name>
+              <description>
+                Receive clock enable: 3 on, 0 off.
+                Evidence: *decompile* C5 `libphy.a` `phy_reg.o`
+              </description>
+              <bitRange>[15:14]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>TXCLK_EN</name>
+              <description>
+                Transmit clock enable: 3 on, 0 off.
+                Evidence: *decompile* C5 `libphy.a` `phy_reg.o`
+              </description>
+              <bitRange>[17:16]</bitRange>
+              <access>read-write</access>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>DAC_SCALE</name>
+          <description>
+            Scale of the DAC samples
+            The level is the sample amplitude times this scale; the PHY leaves 0xff (`phy_dac_scale_set(1)` from `phy_fe_reg_init()`, the tone stop; `phy_reg.c:1392-1398, 1761, 2167`), and `zsdr_replay` uses 15 unless told otherwise (`SCALE_DEFAULT`, `zsdr_replay.c:52-53`; measured 2026-10-15). `phy_dac_scale_set()` writes both bytes. The library's `DAC_SCALE_M` covers bits 23:8, the two fields below.
+            Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:227-228; *decompile* C5 `libphy.a` `phy_reg.o` (`FE_C04_t`)
+            Evidence: *measured* bench 2026-10-15, memory note `c5-tx-replay.md` (not in the repository)
+          </description>
+          <addressOffset>0xc04</addressOffset>
+          <fields>
+            <field>
+              <name>DAC_SCALE_Q</name>
+              <description>
+                Scale of Q.
+                Evidence: *decompile* C5 `libphy.a` `phy_reg.o`
+              </description>
+              <bitRange>[15:8]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>DAC_SCALE_I</name>
+              <description>
+                Scale of I.
+                Evidence: *decompile* C5 `libphy.a` `phy_reg.o`
+              </description>
+              <bitRange>[23:16]</bitRange>
+              <access>read-write</access>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>TXDC</name>
+          <description>
+            Transmit DC value, inject and I/Q swap
+            With INJECT the DC value adds to the DAC samples. The library writes I to bits 9:0 and Q to bits 19:10 (upstream's layout, `zsdr_priv.h`:206, 214). A store takes 15 cycles and a load 18. A CPU loop paced by polling a timer needs 177 cycles a sample, a ceiling of 1.35 MS/s, and stalls up to 36 us; a tight loop is exact up to 8 MS/s and stalls 3 to 6 us (measured 2026-10-15). `phy_iq_swap_set()` clears bit 25 on 5 GHz and sets bits 26:25 on 2.4 GHz: bit 25 is the PHY's I/Q swap, bit 26 is the library's INJECT.
+            Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:209-211; *decompile* C5 `libphy.a` `phy_reg.o` (`phy_iq_swap_set()`, `FE_C08_t`)
+            Evidence: *measured* bench 2026-10-15, memory note `c5-tx-replay.md` (not in the repository)
+          </description>
+          <addressOffset>0xc08</addressOffset>
+          <fields>
+            <field>
+              <name>IQ</name>
+              <description>
+                The DC value, 10 bits each: I in 9:0, Q in 19:10.
+                Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:210
+              </description>
+              <bitRange>[19:0]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>SWAP</name>
+              <description>
+                I/Q swap (`phy_iq_swap_set()`).
+                Evidence: *decompile* C5 `libphy.a` `phy_reg.o`
+              </description>
+              <bitRange>[25:25]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>INJECT</name>
+              <description>
+                Inject the DC value.
+                Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:211
+              </description>
+              <bitRange>[26:26]</bitRange>
+              <access>read-write</access>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>TXIQ</name>
+          <description>
+            Transmit I/Q correction
+            The gain is bits 5:0 and the phase bits 12:6 (7 bits, signed). The transmit I/Q calibration sets bit 13 and clears bit 14, then sets bit 14 again at the end (`phy_tx_cal.c:611-612, 643`); the forced values apply with bit 13 set and bit 14 clear. librftest writes bit 14 = (force_en == 0) (`raw/phy_test.c:341`).
+            Evidence: *decompile* C5 `libphy.a` `phy_reg.o` (`FE_C0C_t`); *decompile* C5 `libphy.a` `phy_tx_cal.o` (`fe_txiq_reg_t`)
+          </description>
+          <addressOffset>0xc0c</addressOffset>
+          <fields>
+            <field>
+              <name>TXIQ_GAIN</name>
+              <description>
+                Transmit I/Q gain correction.
+                Evidence: *decompile* C5 `libphy.a` `phy_reg.o`
+              </description>
+              <bitRange>[5:0]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>TXIQ_PHASE</name>
+              <description>
+                Transmit I/Q phase correction, 7 bits signed.
+                Evidence: *decompile* C5 `libphy.a` `phy_reg.o` (`phy_reg.c:1694`), `librftest.a` `phy_test.o` (`raw/phy_test.c:343`)
+              </description>
+              <bitRange>[12:6]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>FORCE</name>
+              <description>
+                Force the correction values; set during calibration.
+                Evidence: *decompile* C5 `libphy.a` `phy_tx_cal.o`
+              </description>
+              <bitRange>[13:13]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>ENABLE</name>
+              <description>
+                Cleared while the forced values apply and set again after the calibration (the vendor test code writes it as force_en == 0).
+                Evidence: *decompile* C5 `libphy.a` `phy_tx_cal.o` (`phy_tx_cal.c:611-612, 643`), `librftest.a` `phy_test.o` (`raw/phy_test.c:341`)
+              </description>
+              <bitRange>[14:14]</bitRange>
+              <access>read-write</access>
+            </field>
+          </fields>
+        </register>
+      </registers>
+    </peripheral>
+    <peripheral>
+      <name>AGC</name>
+      <description>
+        AGC force
+        The AGC's gain control. The library only reads MAX_GAIN, to clamp its own gain index (`zsdr_rx.c:57-62`), and never writes it; on the C5 the gain is forced through librftest's `force_rx_gain()` (`zsdr_rx.c:76-83`). The value 89 is upstream's limit (`AGC_GAIN_MAX_VALID`, `zsdr_priv.h`:190). libphy names bits 23 and 28 of 0x600a7018 (`phy_reg.c:636-645, 1544-1545`). Not catalogued: the rest of the noise-floor and the spur registers.
+        Evidence: `lib/zsdr/src/zsdr_priv.h`:188-191; *decompile* C5 `libphy.a` `phy_reg.o` (`BB_02C_t`)
+      </description>
+      <baseAddress>0x600a7000</baseAddress>
+      <addressBlock>
+        <offset>0x2c</offset>
+        <size>0x4</size>
+        <usage>registers</usage>
+      </addressBlock>
+      <registers>
+        <register>
+          <name>FORCE</name>
+          <description>
+            Receive gain, its force and the maximum gain
+            `phy_enable_agc()` pulses FORCE 1 then 0; `phy_agc_reg_init_new()` writes RX_GAIN 0x32 and pulses it; `phy_agc_max_gain_set()` writes MAX_GAIN; `phy_set_rx_comp_new()` writes RX_COMP, whose function is unknown.
+            Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:188-191; *decompile* C5 `libphy.a` `phy_reg.o` (`BB_02C_t`)
+          </description>
+          <addressOffset>0x2c</addressOffset>
+          <fields>
+            <field>
+              <name>RX_COMP</name>
+              <description>
+                (unknown). The PHY's `rx_comp`.
+                Evidence: *decompile* C5 `libphy.a` `phy_reg.o`
+              </description>
+              <bitRange>[7:0]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>MAX_GAIN</name>
+              <description>
+                Maximum gain the AGC may use, 0 to 89 valid.
+                Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:189-191
+              </description>
+              <bitRange>[14:8]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>FORCE</name>
+              <description>
+                Force the gain in RX_GAIN.
+                Evidence: *decompile* C5 `libphy.a` `phy_reg.o`
+              </description>
+              <bitRange>[23:23]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>RX_GAIN</name>
+              <description>
+                The forced gain (the PHY writes 0x32 at start).
+                Evidence: *decompile* C5 `libphy.a` `phy_reg.o`
+              </description>
+              <bitRange>[31:24]</bitRange>
+              <access>read-write</access>
+            </field>
+          </fields>
+        </register>
+      </registers>
+    </peripheral>
+    <peripheral>
+      <name>BTBB</name>
+      <description>
+        BTBB page (0x600a2000)
+        The names RB4 and RAC are this page's, after the C6's RB4: no library constant names them.
+        Evidence: *decompile* C5 `librftest.a` `mac_common.o` `adctrig()`
+      </description>
+      <baseAddress>0x600a2000</baseAddress>
+      <addressBlock>
+        <offset>0xac</offset>
+        <size>0x10</size>
+        <usage>registers</usage>
+      </addressBlock>
+      <registers>
+        <register>
+          <name>RAC</name>
+          <description>
+            Bits 31:29 written by the BLE dump mode
+            Only the vendor `adctrig()` writes it, for its BLE receiver mode (value 2 in bits 31:29). The library does not touch it.
+            Evidence: *decompile* C5 `librftest.a` `mac_common.o` `adctrig()`
+          </description>
+          <addressOffset>0xac</addressOffset>
+          <fields>
+            <field>
+              <name>B31_29</name>
+              <description>
+                (unknown). 2 in the BLE dump mode.
+                Evidence: *decompile* C5 `librftest.a` `mac_common.o` `adctrig()`
+              </description>
+              <bitRange>[31:29]</bitRange>
+              <access>read-write</access>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>RB4</name>
+          <description>
+            Dump gate in bit 0
+            Any access stalls the CPU for 1.64 ms: the library does not touch it on the C5 (measured, C5 bring-up). The vendor `adctrig()` clears it in every mode but the BLE receiver dump, which sets it.
+            Evidence: *measured* C5 bring-up (memory note `esp32c5-bringup.md`, not in the repository); *decompile* C5 `librftest.a` `mac_common.o` `adctrig()`
+          </description>
+          <addressOffset>0xb4</addressOffset>
+          <fields>
+            <field>
+              <name>DUMP_GATE</name>
+              <description>
+                Dump the Bluetooth baseband (set for the BLE mode only).
+                Evidence: *decompile* C5 `librftest.a` `mac_common.o` `adctrig()`
+              </description>
+              <bitRange>[0:0]</bitRange>
+              <access>read-write</access>
+            </field>
+          </fields>
+        </register>
+      </registers>
+    </peripheral>
+    <peripheral>
+      <name>WIFIMAC</name>
+      <description>
+        Wi-Fi MAC page (0x600a4000)
+        Only the dump trigger the vendor `adctrig()` writes for its MAC mode.
+        Evidence: *decompile* C5 `librftest.a` `mac_common.o` `adctrig()`
+      </description>
+      <baseAddress>0x600a4000</baseAddress>
+      <addressBlock>
+        <offset>0xe38</offset>
+        <size>0x4</size>
+        <usage>registers</usage>
+      </addressBlock>
+      <registers>
+        <register>
+          <name>DUMP_TRIG</name>
+          <description>
+            MAC dump trigger
+            Written by the vendor in its test mode 7 (the MAC dump; the 5 goes to the SOURCE field of DUMP_MODE_REG): bit 8 and an 8-bit value in 7:0. The library does not use the MAC dump.
+            Evidence: *decompile* C5 `librftest.a` `mac_common.o` `adctrig()` (`WIFI_MAC_DUMP_TRIG`)
+          </description>
+          <addressOffset>0xe38</addressOffset>
+          <fields>
+            <field>
+              <name>EN</name>
+              <description>
+                Set by the vendor in the MAC dump mode.
+                Evidence: *decompile* C5 `librftest.a` `mac_common.o` `adctrig()`
+              </description>
+              <bitRange>[8:8]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>SRC</name>
+              <description>
+                MAC trigger selector: the third argument of `adctrig()`, 8 bits (`mac_common.c:982`).
+                Evidence: *decompile* C5 `librftest.a` `mac_common.o` `adctrig()`
+              </description>
+              <bitRange>[7:0]</bitRange>
+              <access>read-write</access>
+            </field>
+          </fields>
+        </register>
+      </registers>
+    </peripheral>
+    <peripheral>
+      <name>RFPLL</name>
+      <description>
+        Analog I2C block 0x63 (RF PLL)
+        The RF PLL's VCO, its calibration and its sigma-delta modulator (SDM): the C6 splits these over two blocks, 0x62 and 0x63; the C5's libphy uses block 0x63 only (its 98 is an alias for 0x65, accessed as 101; the C5 does not use 0x62). The library does not touch the block. Tuning also writes fields not catalogued here: R7, R15 bit 7, R16 bit 6, R17 bits 1:0, R21 bits 4:0, R23 bits 7:4 and R27 (`phy_i2c.c:801-825`, `phy_rfpll.c:309`); their meaning is not clear from the code. The vendor `phy_rfpll_set_freq()` sets the frequency word as `word = ((freq &lt;&lt; 18) + (offset &lt;&lt; 18) / 1000) * 4/3 (above 4000 MHz) or * 3 (below), divided by the crystal in MHz (40, 26, 32 or 48), minus 0x1000000`. The word goes to R2 (most significant byte) to R5 (least). The vendor master 1 handles this block (`phy_get_i2c_hostid_()`).
+        Measured on the C5-Zero (2026-12-04, memory note `esp32c5-bringup.md`, not in the repository): the LO locks at 2400 to 2716 and 4734 to 5900 MHz with the full channel setup, down to 2140 with the offset call (`doc/dev/tuning-measurements.md`:95-97); the VCO runs at 3f below 4000 MHz and 4f/3 above, which puts it in 6.3 to 8.15 GHz.
+        Evidence: *decompile* C5 `libphy.a` `phy_i2c.o`, `phy_rfpll.o`, `phy_hw_freq.o`
+      </description>
+      <groupName>ANALOG_I2C</groupName>
+      <baseAddress>0x6300</baseAddress>
+      <addressBlock>
+        <offset>0</offset>
+        <size>28</size>
+        <usage>registers</usage>
+      </addressBlock>
+      <registers>
+        <register>
+          <name>R0</name>
+          <description>
+            Calibration start and SDM latch
+            `phy_restart_cal()` clears bit 0 and sets it again to restart the calibration; bit 3 latches the SDM word.
+            Evidence: *decompile* C5 `libphy.a` `phy_rfpll.o`
+          </description>
+          <addressOffset>0</addressOffset>
+          <size>8</size>
+          <fields>
+            <field>
+              <name>CAL_START</name>
+              <description>
+                Calibration start: toggled 0 then 1.
+                Evidence: *decompile* `phy_rfpll.o` `phy_restart_cal()`
+              </description>
+              <bitRange>[0:0]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>SDM_LATCH</name>
+              <description>
+                SDM latch.
+                Evidence: *decompile* `phy_rfpll.o`
+              </description>
+              <bitRange>[3:3]</bitRange>
+              <access>read-write</access>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <dim>4</dim>
+          <dimIncrement>1</dimIncrement>
+          <dimIndex>2,3,4,5</dimIndex>
+          <name>R%s</name>
+          <description>
+            SDM word, one byte
+            R2 holds sdm[3], the most significant byte, R5 sdm[0].
+            Evidence: *decompile* C5 `libphy.a` `phy_rfpll.o` `phy_rfpll_set_freq()`
+          </description>
+          <addressOffset>2</addressOffset>
+          <size>8</size>
+          <fields>
+            <field>
+              <name>SDM_BYTE</name>
+              <description>
+                Byte of the SDM word.
+                Evidence: *decompile* `phy_rfpll.o`
+              </description>
+              <bitRange>[7:0]</bitRange>
+              <access>read-write</access>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>R6</name>
+          <description>
+            VCO code
+            Evidence: *decompile* C5 `libphy.a` `phy_rfpll.o`
+          </description>
+          <addressOffset>6</addressOffset>
+          <size>8</size>
+          <fields>
+            <field>
+              <name>VCO_CODE</name>
+              <description>
+                VCO code, 2 bits.
+                Evidence: *decompile* `phy_rfpll.o`
+              </description>
+              <bitRange>[7:6]</bitRange>
+              <access>read-write</access>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>R11</name>
+          <description>
+            Calibrated capacitor code
+            127 is mid-scale. `phy_wait_rfpll_cal_end_new()` repeats the calibration while the code is 125 to 130.
+            Evidence: *decompile* C5 `libphy.a` `phy_rfpll.o`
+          </description>
+          <addressOffset>11</addressOffset>
+          <size>8</size>
+          <fields>
+            <field>
+              <name>CAL_CODE</name>
+              <description>
+                Calibrated capacitor code.
+                Evidence: *decompile* `phy_rfpll.o`
+              </description>
+              <bitRange>[7:0]</bitRange>
+              <access>read-only</access>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>R12</name>
+          <description>
+            Lock detector
+            32 means locked.
+            Evidence: *decompile* C5 `libphy.a` `phy_rfpll.o`
+          </description>
+          <addressOffset>12</addressOffset>
+          <size>8</size>
+          <fields>
+            <field>
+              <name>LOCK</name>
+              <description>
+                Lock detector; 32 is locked.
+                Evidence: *decompile* `phy_rfpll.o`
+              </description>
+              <bitRange>[5:0]</bitRange>
+              <access>read-only</access>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>R19</name>
+          <description>
+            SDM enable
+            Bit 1 for 5 GHz, bit 0 for 2.4 GHz.
+            Evidence: *decompile* C5 `libphy.a` `phy_rfpll.o`
+          </description>
+          <addressOffset>19</addressOffset>
+          <size>8</size>
+          <fields>
+            <field>
+              <name>SDM_EN_5G</name>
+              <description>
+                SDM enable, 5 GHz.
+                Evidence: *decompile* `phy_rfpll.o`
+              </description>
+              <bitRange>[1:1]</bitRange>
+              <access>read-write</access>
+            </field>
+            <field>
+              <name>SDM_EN_2G</name>
+              <description>
+                SDM enable, 2.4 GHz.
+                Evidence: *decompile* `phy_rfpll.o`
+              </description>
+              <bitRange>[0:0]</bitRange>
+              <access>read-write</access>
+            </field>
+          </fields>
+        </register>
+      </registers>
+    </peripheral>
+    <peripheral>
+      <name>BBTOP</name>
+      <description>
+        Analog I2C block 0x67 (RX filter)
+        The receive low-pass filter's capacitor codes. The library reads and writes R6 and R7 (the receive bandwidth). The S3's transmit pair in this block (`BBTOP_TX_LPF_A`, `BBTOP_TX_LPF_B`) is S3-only code; librftest's `tx_cont_cfg()` writes R10 to R13 here (`raw/rf_test.c:116-160`), so a transmit role is open. The vendor `phy_get_i2c_hostid_()` sends this block to master 0. The library passes host 1 (`BBTOP_HOST`), which libphy ignores: on the C5 `rom_chip_i2c_*` are macros for libphy's `phy_chip_i2c_readReg` and `phy_i2c_writeReg` (`zsdr_priv.h`:471-475), which take the master from `phy_get_i2c_hostid_()` (`phy_i2c.c:338-345, 385-396, 475-478, 512-531`).
+        Not catalogued, known only as constants written at init (`phy_i2c_init1()`): R1 = 0x6f, R2 = 3, R3 = 0x44, R5 = 0x6b, R29 = 0xc2; `phy_filter_dcap_set()` also sets R29 bits 3:2 to 0 and R5 bits 6, 5 and 3.
+        Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:183-186; *decompile* C5 `libphy.a` `phy_i2c.o`
+      </description>
+      <groupName>ANALOG_I2C</groupName>
+      <baseAddress>0x6700</baseAddress>
+      <addressBlock>
+        <offset>0</offset>
+        <size>30</size>
+        <usage>registers</usage>
+      </addressBlock>
+      <registers>
+        <register>
+          <dim>2</dim>
+          <dimIncrement>1</dimIncrement>
+          <dimIndex>6,7</dimIndex>
+          <name>R%s</name>
+          <description>
+            Receive filter capacitor code, I (R6) and Q (R7)
+            R6 and R7 are the pair the library writes for the receive bandwidth. libphy's comment calls R6 to R21 receive filter caps, but librftest's `tx_cont_cfg()` also writes R10 to R13 (R11 = `filter_dcap_tia_wf(rc0)`, code x 6/5; `raw/rf_test.c:111-113, 116-160`). Whether even and odd registers are I or Q, or two filter stages is not determined (`phy_11p_set()` calls them lvl_i and lvl_q). `phy_i2c_init1()` writes the PHY's filter capacitor table here (`filt_cap[0]` and `[1]`, `bbtop_r6_def`, `bbtop_r7_def`); `phy_filter_dcap_set()` rewrites them. The library keeps bits 7:6 and writes the code (`BBTOP_LPF_DCAP`, `zsdr_rx.c` `zsdr_bbtop_write_locked()`).
+            Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:183-186; `lib/zsdr/src/zsdr_rx.c`
+            Evidence: *decompile* C5 `libphy.a` `phy_i2c.o` (`phy_i2c_init1()`, `phy_filter_dcap_set()`), `phy_feature.o` (`phy_11p_set()`)
+          </description>
+          <addressOffset>6</addressOffset>
+          <size>8</size>
+          <fields>
+            <field>
+              <name>RX_LPF</name>
+              <description>
+                Capacitor code, 0 to 63 (the library's mask; the width is inferred from it).
+                Evidence: *working* `lib/zsdr/src/zsdr_priv.h`:186
+              </description>
+              <bitRange>[5:0]</bitRange>
+              <access>read-write</access>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <dim>2</dim>
+          <dimIncrement>1</dimIncrement>
+          <dimIndex>8,9</dimIndex>
+          <name>R%s</name>
+          <description>
+            Receive filter value from the table's R12 and R13 default plus 4
+            `phy_i2c_init1()` writes R8 = the R12 default clamped to 10 to 50 and R9 = the R13 default clamped to 10 to 60 (`phy_i2c.c:177-180, 236, 240`; `phy_filter_dcap_set()` does the same); `phy_11p_set(0)` adds 4 before the clamp (`phy_feature.c:479-485`).
+            Evidence: *decompile* C5 `libphy.a` `phy_i2c.o` (`phy_i2c_init1()`), `phy_basic.o` (`phy_get_data_sat()`)
+          </description>
+          <addressOffset>8</addressOffset>
+          <size>8</size>
+        </register>
+        <register>
+          <dim>2</dim>
+          <dimIncrement>1</dimIncrement>
+          <dimIndex>10,11</dimIndex>
+          <name>R%s</name>
+          <description>
+            Receive filter capacitor code, copy of R6 and R7
+            `phy_i2c_init1()` writes `filt_cap[0]` to R10 and `filt_cap[1]` to R11 as to R6 and R7.
+            Evidence: *decompile* C5 `libphy.a` `phy_i2c.o` (`phy_i2c_init1()`)
+          </description>
+          <addressOffset>10</addressOffset>
+          <size>8</size>
+        </register>
+        <register>
+          <dim>2</dim>
+          <dimIncrement>1</dimIncrement>
+          <dimIndex>12,13</dimIndex>
+          <name>R%s</name>
+          <description>
+            Default of the receive filter value, I (R12) and Q (R13)
+            `phy_i2c_init1()` writes `bbtop_r12_def` and `bbtop_r13_def`; `phy_11p_set()` writes 60 to R6 to R13 for the 802.11p mode.
+            Evidence: *decompile* C5 `libphy.a` `phy_i2c.o`, `phy_feature.o`
+          </description>
+          <addressOffset>12</addressOffset>
+          <size>8</size>
+        </register>
+        <register>
+          <dim>8</dim>
+          <dimIncrement>1</dimIncrement>
+          <dimIndex>14,15,16,17,18,19,20,21</dimIndex>
+          <name>R%s</name>
+          <description>
+            Receive filter capacitor code, filt_cap[6] and [7] (R14 to R17), [4] and [5] (R18 to R21)
+            R14 and R16 hold `filt_cap[6]`, R15 and R17 `filt_cap[7]`, R18 and R20 `filt_cap[4]`, R19 and R21 `filt_cap[5]`. What the pairs filter is not determined; libphy's comment calls them receive filter caps, and a transmit role is open (see the block description).
+            Evidence: *decompile* C5 `libphy.a` `phy_i2c.o` (`phy_i2c_init1()`, `phy_filter_dcap_set()`)
+          </description>
+          <addressOffset>14</addressOffset>
+          <size>8</size>
+        </register>
+      </registers>
+    </peripheral>
+    <peripheral>
+      <name>BIAS</name>
+      <description>
+        Analog I2C block 0x6a (bias)
+        Bias and regulator codes the PLL calibration sets. The library does not touch the block. The vendor `phy_get_i2c_hostid_()` sends this block to master 1.
+        Evidence: *decompile* C5 `libphy.a` `phy_i2c.o`, `phy_rfpll.o`, `phy_hw_freq.o`
+      </description>
+      <groupName>ANALOG_I2C</groupName>
+      <baseAddress>0x6a00</baseAddress>
+      <addressBlock>
+        <offset>0</offset>
+        <size>4</size>
+        <usage>registers</usage>
+      </addressBlock>
+      <registers>
+        <register>
+          <name>R0</name>
+          <description>
+            VCO band code in 7:4
+            1.1 V regulator or band code: `phy_set_freq_i2c_new()` writes 9 for 2.4 GHz and 12 above 4000 MHz to bits 7:4 (`phy_get_dreg_1p1()`, `phy_i2c.c:822, 294-297`); `phy_bias_reg_set()` writes 9 (`:662`); the bench read 9 and 12 (`esp32c5-bringup.md`, not in the repository). The uncalled `phy_freq_start_cal_5g_code()` steps 1 to 4 here (`phy_rfpll.c:353-372`). `phy_freq_get_i2c_data()` keeps bits 3:0 (`R0 &amp; 15`) and ORs the code into 7:4 (`phy_hw_freq.c:164-181`). Initialized to 0xff.
+            Evidence: *decompile* C5 `libphy.a` `phy_i2c.o`, `phy_rfpll.o` `phy_freq_start_cal_5g_code()`, `phy_hw_freq.o`
+          </description>
+          <addressOffset>0</addressOffset>
+          <size>8</size>
+          <fields>
+            <field>
+              <name>REG_CODE</name>
+              <description>
+                1.1 V regulator or band code: 9 (2.4 GHz) or 12 (above 4000 MHz).
+                Evidence: *decompile* `phy_i2c.o` `phy_set_freq_i2c_new()`; *measured* 2026-12-04
+              </description>
+              <bitRange>[7:4]</bitRange>
+              <access>read-write</access>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>R1</name>
+          <description>
+            Regulator setting
+            Bits 3:0 are the 5 GHz PLL's regulator setting (DREG, at most 15). Initialized to 0x7f.
+            Evidence: *decompile* C5 `libphy.a` `phy_i2c.o`, `phy_rfpll.o`
+          </description>
+          <addressOffset>1</addressOffset>
+          <size>8</size>
+          <fields>
+            <field>
+              <name>DREG</name>
+              <description>
+                Regulator setting for the 5 GHz PLL.
+                Evidence: *decompile* `phy_rfpll.o`
+              </description>
+              <bitRange>[3:0]</bitRange>
+              <access>read-write</access>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>R3</name>
+          <description>
+            Power amplifier DC bias code
+            Read into the PHY's `pa_dc_bias` by `phy_pa_dc_code_set()`. Initialized to 0xf. The field width is not determined.
+            Evidence: *decompile* C5 `libphy.a` `phy_i2c.o`, `phy_tx_gain.o`
+          </description>
+          <addressOffset>3</addressOffset>
+          <size>8</size>
+        </register>
+      </registers>
+    </peripheral>
+  </peripherals>
+</device>

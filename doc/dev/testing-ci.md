@@ -208,7 +208,7 @@ files are staged or pushed:
 | Hook | Check | When |
 | --- | --- | --- |
 | `svd2md` | the register pages match `doc/registers/*.svd` | commit |
-| `svdmerge` | those SVDs merge into Espressif's (the S31's stands alone) | commit |
+| `svdmerge` | those SVDs merge into Espressif's (the C5's and the S31's stand alone) | commit |
 | `docs-generated` | the page links (nav blocks) are up to date (the figures are checked by `docs-lint`) | commit |
 | `docs-lint` | the documentation size limits, terms, style and figure tests | commit |
 | `host-tests` | the host tests of the Python tools, with coverage | commit |
