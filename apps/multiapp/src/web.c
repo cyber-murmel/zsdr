@@ -295,6 +295,9 @@ static int ws_setup(int ws_socket, struct http_request_ctx *request_ctx, void *u
 
 static uint16_t http_port = HTTP_PORT;
 
+#define APP_HTTP_SD_PORT HTTP_PORT
+#include "app_http_sd.h"
+
 /* The page's files: the service's fallback (set up in multiapp_web_start() from usb_disk.c's root). */
 static struct http_resource_detail_static_fs page_detail = {
 	.common = {

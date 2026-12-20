@@ -21,6 +21,8 @@ Both come from the chip's device ID and stay the same for a board. The log shows
 
 `http://zsdr.local/` finds a board and redirects to its own name, `http://zsdr<mac>.local/`. Boards probe for the name when they come up: the first on a network gets `zsdr.local`, the second `zsdr-2.local`, the third `zsdr-3.local`. Each of these redirects to the board's own name, so the page stays with that board. The console logs the name a board claimed.
 
+The web images, multiapp's web build and zsdr-web, also advertise their HTTP server over DNS-SD as `_http._tcp`, with instance `zsdr<mac>` and TXT `path=/`. `avahi-browse -rt _http._tcp` lists every board with its address and port. So do GUI browsers: Avahi Discovery (`avahi-discover`), or Bonjour Browser and the Safari Bonjour list on macOS.
+
 On a direct link `http://[fd...::1]/` opens it too. A browser cannot open the board's `fe80::...` address, because a URL has no place for the interface it needs.
 
 ## Set up the host

@@ -24,7 +24,11 @@
 
 LOG_MODULE_REGISTER(zsdr_web, LOG_LEVEL_INF);
 
-static uint16_t http_port = 80;
+#define HTTP_PORT 80
+#define APP_HTTP_SD_PORT HTTP_PORT
+#include "app_http_sd.h"
+
+static uint16_t http_port = HTTP_PORT;
 /* the same bytes for every request: the JSON is made once at start */
 static char info_json[512];
 static int info_len;
