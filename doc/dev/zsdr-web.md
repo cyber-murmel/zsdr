@@ -1,7 +1,7 @@
 # Browser SDR (zsdr-web)
 
 <!-- nav-start -->
-Previous: [Code placement](code-placement.md) · Up: [Reference](index.md) · Next: [Repository layout](repository-layout.md)
+Previous: [Code placement](code-placement.md) · Up: [Reference](index.md) · Next: [Direct link without a router](direct-link.md)
 <!-- nav-end -->
 
 Status: in development, measured on the CoreBoards cb1 and cb2 between 2026-12-10 and 2026-12-11. It is in the release set, but no tag has it yet.
@@ -55,7 +55,7 @@ west mcumgr -t 'fe80::...%enp2s0' fs put /tmp/stage/index.html /FLASH:/www/index
 zsdr_web cp                          # board shell: /FLASH:/www to /USB:/www
 ```
 
-`zsdr_web www` prints the directory in use, `zsdr_web ls [path]` lists a directory.
+Open `http://zsdr.local/`; on a direct cable see [Direct link without a router](direct-link.md). `zsdr_web www` prints the directory in use, `zsdr_web ls [path]` lists a directory.
 
 ## Standalone and in multiapp's web build
 
@@ -296,5 +296,5 @@ nix-shell web/zsdr-qt/shell.nix --run 'python3 -m pytest -q tests/host -k "zsdr_
 - [Testing](testing.md): the five test tiers.
 
 <!-- nav-start -->
-Previous: [Code placement](code-placement.md) · Up: [Reference](index.md) · Next: [Repository layout](repository-layout.md)
+Previous: [Code placement](code-placement.md) · Up: [Reference](index.md) · Next: [Direct link without a router](direct-link.md)
 <!-- nav-end -->

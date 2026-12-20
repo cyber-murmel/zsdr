@@ -144,8 +144,10 @@ Its apps use the USB-A socket J4 (high speed) or the RJ45 for data.
   board's 5 V to the PC's) and power the board from a USB-C port
   ([osmosdr on the ESP32-S31](https://zsdr.computer-in.love/apps/osmosdr/s31.html)).
 - `multiapp-web` (the front runner): multiapp's web build, with `vrt_49_2` (receive only) and `zsdr-web` as apps, started
-  from a page in the browser, one at a time. The board takes an address by DHCP or IPv6 autoconfiguration and logs it on
-  its UART (the shell is on UART0 in this build); open `http://<address>/` for the list. The page of `zsdr-web` is
+  from a page in the browser, one at a time. Open `http://zsdr.local/`, which redirects to the board's own name, or
+  `http://<address>/` for the list. The board takes an address by DHCP or IPv6 autoconfiguration, without a router
+  it gives itself one ([direct link](https://zsdr.computer-in.love/dev/direct-link.html)),
+  and logs it on its UART (the shell is on UART0 in this build). The page of `zsdr-web` is
   not in the image: unpack `zsdr-usb-stick-@TAG@.zip` in the root of a FAT stick, plug the stick into the USB-A
   socket J4 and the list links `/zsdr-web/`. Without the stick `vrt_49_2` works and `zsdr-web` answers that its page is
   not on the board. This build has no SSH, no MicroPython and no `osmosdr`, and `vrt_49_2` receives only (8 bit I and Q

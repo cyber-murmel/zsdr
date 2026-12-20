@@ -48,7 +48,7 @@ The build scenario is `sample.zsdr.multiapp.web` (build only), and its release i
 
 1. Format a USB stick with FAT and unpack the release's `zsdr-usb-stick-<tag>.zip` in its root. To make the same files from the sources, build `web/zsdr-qt` and run `python3 apps/zsdr-web/tools/install_www.py <stick>/www` ([zsdr-web](../../dev/zsdr-web.md)).
 2. Plug the stick into J4 and the board into the network. The board logs its address on the UART.
-3. Open `http://<address>/`. It lists the apps with their state, an Open button and, while an app runs, a Stop button.
+3. Open `http://zsdr.local/`, or `http://<address>/` (on a direct cable: [Direct link](../../dev/direct-link.md)). It lists the apps with their state, an Open button and, while an app runs, a Stop button.
 
 While a browser holds the stream of `zsdr_web`, `/apps` reports the app as `in_use`. Stopping it, or starting the other app, is answered with 409 unless `force` is set. The client lets go by closing the page or by a new connection, which replaces it. A frozen client that stopped reading is dropped after 10 s with data waiting ([details](../../dev/zsdr-web.md#control)).
 

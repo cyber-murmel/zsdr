@@ -87,6 +87,7 @@ KIND_TABLE = {
     "doc/samples/rates.md": "matrix",
     "doc/apps/why2025.md": "howto",
     "doc/apps/flasher.md": "howto",
+    "doc/dev/direct-link.md": "howto",
     "doc/apps/build-and-flash.md": "howto",
     "doc/apps/mch2022.md": "internals",
     "doc/apps/pcap/wireshark.md": "howto",

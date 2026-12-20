@@ -58,7 +58,9 @@ Host requirements
 
 - Access to the USB device for DFU: `Building and flashing <../../../doc/apps/build-and-flash.md#usb-ids-and-host-access>`__ has
   the udev rules and the USB vendor ID.
-- An IPv6 link-local address on the board's network interface.
+- An IPv6 link-local address on the board's network interface. The board also announces a private prefix
+  (``fd...``, from the chip's device ID) when it hears no router for 5 to 7 seconds, and takes the address
+  ``::1`` in it. The host tools do not need it.
 - UDP port 4991 open on it.
 
 On NixOS:

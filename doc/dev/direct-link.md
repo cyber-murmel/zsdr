@@ -1,0 +1,45 @@
+# Direct link without a router
+
+<!-- nav-start -->
+Previous: [Browser SDR (zsdr-web)](zsdr-web.md) · Up: [Reference](index.md) · Next: [Repository layout](repository-layout.md)
+<!-- nav-end -->
+
+A board on a direct cable or a USB network link gives itself addresses that a browser can open. This page shows what the board does and what the host needs.
+
+## What the board does
+
+On a network with a router the board takes its addresses by DHCP and IPv6 autoconfiguration.
+
+On a direct cable the board waits 5 to 7 seconds for a router. If none answers, it helps itself (`CONFIG_APP_NET_FALLBACK`):
+
+- It announces a private IPv6 prefix (`fd...`) and takes the address `::1` in it. The host configures itself from the prefix. The board never offers itself as a default route.
+- It takes an IPv4 link-local address (`169.254.x.y`).
+
+Both come from the chip's device ID and stay the same for a board. The log shows them. They go away when a DHCP lease or an IPv6 router appears.
+
+## Open the board
+
+`http://zsdr.local/` finds a board and redirects to its own name, `http://zsdr<mac>.local/`. With several boards on one network it opens one of them, and the redirect keeps the page with that board.
+
+On a direct link `http://[fd...::1]/` opens it too. A browser cannot open the board's `fe80::...` address, because a URL has no place for the interface it needs.
+
+## Set up the host
+
+The host must accept the addresses. With NetworkManager, set the profile of the direct connection:
+
+```
+nmcli connection modify "<profile>" ipv6.method auto ipv4.method auto ipv4.link-local fallback
+nmcli connection up "<profile>"
+```
+
+A profile with `ipv6.method link-local` ignores the board's prefix. `ipv4.link-local fallback` needs NetworkManager 1.52 or later.
+
+`.local` names need mDNS lookup on the host. On NixOS `services.avahi.nssmdns4` covers the IPv4 address and `services.avahi.nssmdns6` the IPv6 one.
+
+## Further reading
+
+- **Use it:** [The web build of multiapp](../apps/multiapp/web-build.md): flash the image that serves the page.
+
+<!-- nav-start -->
+Previous: [Browser SDR (zsdr-web)](zsdr-web.md) · Up: [Reference](index.md) · Next: [Repository layout](repository-layout.md)
+<!-- nav-end -->
