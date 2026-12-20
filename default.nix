@@ -290,6 +290,21 @@ let
     CCACHE_MAXSIZE = "4G";
     # gqrx and GNU Radio find the zsdr module too.
     SOAPY_SDR_PLUGIN_PATH = soapyPluginPath;
+    # nix-shell keeps the caller's variables, and an FHS sandbox (VS Code's) sets these two to the host's libraries:
+    # a program then links against the host's glibc and does not start with the pinned one.
+    shellHook = ''
+      for name in NIX_LDFLAGS NIX_CFLAGS_LINK; do
+        kept=
+        for flag in ''${!name-}; do
+          case $flag in
+            -L/usr/lib | -L/usr/lib32) ;;
+            *) kept="$kept $flag" ;;
+          esac
+        done
+        export "$name=$kept"
+      done
+      unset name kept flag
+    '';
   });
 
   # Firmware
