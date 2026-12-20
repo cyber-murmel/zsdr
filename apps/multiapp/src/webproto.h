@@ -268,20 +268,52 @@ static inline bool webproto_host_ok(const char *host, const char *own_name)
 		strncasecmp(host + own_len, ".local", 6U) == 0);
 }
 
-/* The name that every board answers (CONFIG_MDNS_RESPONDER_SHARED_NAME of the network config, plus ".local"). */
+/* The name that every board tries to take (CONFIG_MDNS_RESPONDER_SHARED_NAME of the network config, plus ".local"). */
 #define WEBPROTO_SHARED_HOST "zsdr.local"
 
+/* The most digits of the counter in "zsdr-<n>.local", which the responder appends when another board has the name. */
+#define WEBPROTO_SHARED_SUFFIX_DIGITS 5U
+
+/* Whether host[0..len) is "-<n>": a decimal counter of one to five digits without a leading zero. */
+static inline bool webproto_shared_suffix_ok(const char *host, size_t len)
+{
+	if (len < 2U || len > 1U + WEBPROTO_SHARED_SUFFIX_DIGITS || host[0] != '-' || host[1] < '1' ||
+	    host[1] > '9') {
+		return false;
+	}
+	for (size_t idx = 2U; idx < len; idx++) {
+		if (host[idx] < '0' || host[idx] > '9') {
+			return false;
+		}
+	}
+	return true;
+}
+
 /*
- * Whether a request's Host header is the shared name, with or without a port. The name is not an own name
- * (webproto_host_ok() refuses it): it only gets "/", answered with a redirect to the board's own name, because
+ * Whether a request's Host header is the shared name or the one a board took when another had it
+ * ("zsdr-2.local", "zsdr-3.local", ...), with or without a port. These names are not own names
+ * (webproto_host_ok() refuses them): they only get "/", answered with a redirect to the board's own name, because
  * that name is the one the page and its WebSocket can be reached by without telling boards apart by chance.
  */
 static inline bool webproto_is_shared_name(const char *host)
 {
-	const size_t shared_len = sizeof(WEBPROTO_SHARED_HOST) - 1U;
+	const size_t base_len = sizeof(WEBPROTO_SHARED_HOST) - sizeof(".local");
+	const size_t local_len = sizeof(".local") - 1U;
+	size_t len;
 
-	return host != NULL && webproto_host_name_length(host) == shared_len &&
-	       strncasecmp(host, WEBPROTO_SHARED_HOST, shared_len) == 0;
+	if (host == NULL) {
+		return false;
+	}
+	len = webproto_host_name_length(host);
+	if (len < base_len + local_len) {
+		return false;
+	}
+	if (strncasecmp(host, WEBPROTO_SHARED_HOST, base_len) != 0 ||
+	    strncasecmp(host + len - local_len, ".local", local_len) != 0) {
+		return false;
+	}
+	return len == base_len + local_len ||
+	       webproto_shared_suffix_ok(host + base_len, len - base_len - local_len);
 }
 
 /* Whether @p name is one DNS label of letters, digits and hyphens, so that it cannot break out of a header value. */

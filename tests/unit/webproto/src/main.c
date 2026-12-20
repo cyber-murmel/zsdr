@@ -15,12 +15,21 @@ ZTEST(webproto_shared, test_shared_name_matches)
 	zassert_true(webproto_is_shared_name("zsdr.local:8080"));
 }
 
+ZTEST(webproto_shared, test_renamed_shared_name_matches)
+{
+	zassert_true(webproto_is_shared_name("zsdr-2.local"));
+	zassert_true(webproto_is_shared_name("ZSDR-12.local:8080"));
+	zassert_true(webproto_is_shared_name("zsdr-99999.local"));
+}
+
 ZTEST(webproto_shared, test_look_alikes_do_not_match)
 {
 	static const char *const hosts[] = {
 		"zsdr.local.evil", "zsdr.local.", "evil.zsdr.local", "xzsdr.local", "zsdr.locale",
 		"zsdr", "zsdr.localx", "zsdr.local:", "zsdr.local:80x", "zsdr.local:1:2",
 		"zsdr.local evil", "zsdr0123456789ab.local", "[zsdr.local]", " zsdr.local", "",
+		"zsdr-.local", "zsdr-x.local", "zsdr-02.local", "zsdr--2.local", "zsdr-2.local.evil",
+		"zsdr-2x.local", "zsdr-123456.local", "zsdr-0.local", "zsdr-2", "zsdr-2.local:x",
 	};
 
 	for (size_t i = 0; i < ARRAY_SIZE(hosts); i++) {
