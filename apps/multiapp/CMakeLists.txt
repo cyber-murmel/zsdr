@@ -857,15 +857,36 @@ if(CONFIG_MULTIAPP_MICROPYTHON)
   include(${CMAKE_CURRENT_LIST_DIR}/micropython.cmake)
 endif()
 
-# The FAT volume with the extensions' files (src/drive.c), for west dfu --storage.
+# The FAT volume with the extensions' files (src/drive.c), for west dfu --storage. Opt-in: CONFIG_MULTIAPP_WWW_DIST, the
+# built web page (web/zsdr-qt/dist), goes into the volume as www/zsdr-web in gzip only (what install_www.py writes for the
+# multiapp layout), so the web build serves it without a copy by hand. Under sysbuild:
+#   west build --sysbuild ... -- -Dmultiapp_CONFIG_MULTIAPP_WWW_DIST=\"<path to web/zsdr-qt/dist>\"
 dt_nodelabel(fat_node NODELABEL fat_partition)
 dt_reg_size(fat_size PATH ${fat_node})
 set(fat_img ${PROJECT_BINARY_DIR}/multiapp_fat.img)
+set(fat_www_args)
+set(fat_www_files)
+set(www_dist ${CONFIG_MULTIAPP_WWW_DIST})
+if(NOT www_dist AND DEFINED ENV{MULTIAPP_WWW_DIST})
+  set(www_dist $ENV{MULTIAPP_WWW_DIST})
+endif()
+if(www_dist)
+  # an unbuilt dist would put an empty page into the volume, that only fails in the browser
+  foreach(required index.html zsdr_core.wasm)
+    if(NOT EXISTS ${www_dist}/${required})
+      message(FATAL_ERROR "multiapp: the web page ${www_dist} lacks ${required}: build the web page "
+                          "first (make -C web/zsdr-qt all)")
+    endif()
+  endforeach()
+  file(GLOB_RECURSE fat_www_files CONFIGURE_DEPENDS ${www_dist}/*)
+  list(APPEND fat_www_files ${apps_dir}/zsdr-web/tools/install_www.py)
+  set(fat_www_args --www-dist ${www_dist})
+endif()
 add_custom_command(
   OUTPUT ${fat_img}
   COMMAND ${PYTHON_EXECUTABLE} ${CMAKE_CURRENT_LIST_DIR}/mkfat.py --size ${fat_size}
-          --out ${fat_img} ${ext_files}
-  DEPENDS ${CMAKE_CURRENT_LIST_DIR}/mkfat.py ${ext_files}
+          --out ${fat_img} ${fat_www_args} ${ext_files}
+  DEPENDS ${CMAKE_CURRENT_LIST_DIR}/mkfat.py ${ext_files} ${fat_www_files}
   COMMENT "FAT volume of the multiapp extensions"
 )
 add_custom_target(multiapp_fat ALL DEPENDS ${fat_img})

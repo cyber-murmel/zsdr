@@ -12,6 +12,8 @@ import argparse
 import os
 import struct
 import sys
+import tempfile
+from pathlib import Path
 
 SECTOR = 512
 ROOT_ENTRIES = 128          # 8 sectors
@@ -68,7 +70,8 @@ def dir_entry(name11, attr, cluster, size):
                        cluster, size)
 
 
-def build(size, files, label, volid, cluster_bytes):
+def build(size, files, label, volid, cluster_bytes, trees=()):
+    """files: paths into the root; trees: (name, directory) copied as a subdirectory of the root."""
     spc = cluster_bytes // SECTOR
     total = size // SECTOR
     root_secs = ROOT_ENTRIES * 32 // SECTOR
@@ -100,28 +103,68 @@ def build(size, files, label, volid, cluster_bytes):
     fat = [0] * (clusters + 2)
     fat[0], fat[1] = (0xFF8, 0xFFF) if fat12 else (0xFFF8, 0xFFFF)
     eoc = 0xFFF if fat12 else 0xFFFF
+    state = {"nxt": 2}
+    data0 = (rsvd + 2 * fat_secs + root_secs) * SECTOR
+
+    def alloc(length, what):
+        """The first cluster of a chain for `length` bytes (0 for none) and its clusters."""
+        n = -(-length // cluster_bytes)
+        first = state["nxt"]
+        if first + n > clusters + 2:
+            sys.exit(f"mkfat.py: {what} does not fit ({(first - 2) * cluster_bytes} of {clusters * cluster_bytes} bytes used)")
+        for c in range(first, first + n):
+            fat[c] = c + 1 if c < first + n - 1 else eoc
+        state["nxt"] += n
+        return (first if n else 0), n
+
+    def store(first, data):
+        off = data0 + (first - 2) * cluster_bytes
+        img[off:off + len(data)] = data
+
+    def place_file(path):
+        data = open(path, "rb").read()
+        first, _ = alloc(len(data), os.path.basename(path))
+        if first:
+            store(first, data)
+        return first, len(data)
+
+    def child_entries(children, parent_of_children, taken):
+        """Directory entries (long names first) for (name, path) children; a directory is a path to one."""
+        out = []
+        for name, path in children:
+            sfn, needs_lfn = short_name(name, taken)
+            if os.path.isdir(path):
+                first = place_dir(path, parent_of_children)
+                entry = dir_entry(sfn, 0x10, first, 0)
+            else:
+                first, size = place_file(path)
+                entry = dir_entry(sfn, 0x20, first, size)
+            if needs_lfn:
+                out += lfn_entries(name, sfn_checksum(sfn))
+            out.append(entry)
+        return out
+
+    def place_dir(path, parent):
+        """A subdirectory: its clusters first (its entries name them), then what it holds."""
+        kids = sorted((e.name, e.path) for e in os.scandir(path))
+        taken = set()
+        slots = 2
+        for name, _ in kids:
+            sfn, needs_lfn = short_name(name, taken)
+            slots += 1 + (len(lfn_entries(name, 0)) if needs_lfn else 0)
+        first, _ = alloc(slots * 32, os.path.basename(path))
+        entries = [dir_entry(b".          ", 0x10, first, 0), dir_entry(b"..         ", 0x10, parent, 0)]
+        entries += child_entries(kids, first, set())
+        store(first, b"".join(entries))
+        return first
+
     root = [dir_entry(label.upper().ljust(11)[:11].encode(), 0x08, 0, 0)]
     taken = set()
-    nxt = 2
-    data0 = (rsvd + 2 * fat_secs + root_secs) * SECTOR
-    for path in files:
-        name = os.path.basename(path)
-        data = open(path, "rb").read()
-        n = -(-len(data) // cluster_bytes)
-        if nxt + n > clusters + 2:
-            sys.exit(f"mkfat.py: {name} does not fit")
-        first = nxt if n else 0
-        for c in range(nxt, nxt + n):
-            fat[c] = c + 1 if c < nxt + n - 1 else eoc
-        off = data0 + (nxt - 2) * cluster_bytes
-        img[off:off + len(data)] = data
-        nxt += n
-        sfn, needs_lfn = short_name(name, taken)
-        if needs_lfn:
-            root += lfn_entries(name, sfn_checksum(sfn))
-        root.append(dir_entry(sfn, 0x20, first, len(data)))
+    root += child_entries([(os.path.basename(p), p) for p in files], 0, taken)
+    root += child_entries(list(trees), 0, taken)
     if len(root) > ROOT_ENTRIES:
         sys.exit("mkfat.py: root directory full")
+    nxt = state["nxt"]
     if fat12:
         raw = bytearray()
         for i in range(0, len(fat), 2):
@@ -139,6 +182,17 @@ def build(size, files, label, volid, cluster_bytes):
     return img, ("FAT12" if fat12 else "FAT16"), clusters, data0, used
 
 
+def stage_www(dist, stage):
+    """The page's files as the folder www of the root: zsdr-web/ with the gzip of every compressible file and no
+    original (the volume has no room for both), the layout apps/zsdr-web/tools/install_www.py writes by default."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "zsdr-web" / "tools"))
+    import install_www
+
+    www = Path(stage) / "www"
+    install_www.install(dist, www / "zsdr-web", gzip_only=True)
+    return "www", str(www)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--size", type=lambda s: int(s, 0), required=True, help="image size, bytes")
@@ -146,13 +200,21 @@ def main():
     p.add_argument("--label", default="MULTIAPP")
     p.add_argument("--volid", type=lambda s: int(s, 0), default=0x4D415050)
     p.add_argument("--out", required=True)
+    p.add_argument("--tree", action="append", default=[], metavar="NAME=DIR",
+                   help="DIR and what is below it as the directory NAME of the root")
+    p.add_argument("--www-dist", metavar="DIST",
+                   help="the web page (web/zsdr-qt/dist) as www/zsdr-web, gzip only like install_www.py's multiapp layout")
     p.add_argument("files", nargs="*")
     a = p.parse_args()
-    img, kind, clusters, data0, used = build(a.size, a.files, a.label, a.volid, a.cluster)
+    trees = [tuple(t.split("=", 1)) for t in a.tree]
+    with tempfile.TemporaryDirectory() as stage:
+        if a.www_dist:
+            trees.append(stage_www(a.www_dist, stage))
+        img, kind, clusters, data0, used = build(a.size, a.files, a.label, a.volid, a.cluster, trees)
     with open(a.out, "wb") as f:
         f.write(img[:used])
     print(f"{a.out}: {kind}, {clusters} clusters of {a.cluster} B, data at {data0:#x}, "
-          f"{len(a.files)} files, {used} bytes used")
+          f"{len(a.files)} files, {len(trees)} trees, {used} bytes used")
 
 
 if __name__ == "__main__":

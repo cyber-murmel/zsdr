@@ -335,6 +335,15 @@ config MULTIAPP_WEB
 	  The build web.conf makes (sysbuild: SB_CONFIG_MULTIAPP_WEB): the OTG port is a USB device with
 	  CDC-NCM only (no stick, no drive, no shell), the shell is on UART0, and no osmosdr, MicroPython or SSH.
 
+config MULTIAPP_WWW_DIST
+	string "Web page for the FAT volume: path of web/zsdr-qt/dist"
+	help
+	  The built page of zsdr-web, put into multiapp_fat.img as www/zsdr-web in gzip only (what
+	  apps/zsdr-web/tools/install_www.py writes for the multiapp layout). Empty: the volume has no page.
+	  The build fails when the dist lacks index.html or zsdr_core.wasm, or the volume is too small.
+	  Under sysbuild: -Dmultiapp_CONFIG_MULTIAPP_WWW_DIST=\"<path>\". Without a path in the cache the
+	  environment variable MULTIAPP_WWW_DIST is read as well.
+
 # USB shell and DFU.
 rsource "../../lib/app_common/Kconfig"
 source "samples/subsys/usb/common/Kconfig.sample_usbd"
