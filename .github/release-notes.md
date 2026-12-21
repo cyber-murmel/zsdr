@@ -49,17 +49,21 @@ The boards and their commands are at the end. The rest of these notes is for the
   [ESP32-S31 registers](https://zsdr.computer-in.love/dev/registers-esp32s31.html)), without
   Espressif's.
 
-## Changes in v0.4.2
+## Changes in v0.4.3
 
-All of them concern the ESP32-S31 Function CoreBoard:
+A board can be opened from a browser without a router. This works on a direct cable, or on the USB network link
+of the S3 (see [direct link](https://zsdr.computer-in.love/dev/direct-link.html)):
 
-- The receive stream no longer freezes for a moment every 139 ms. The freeze put regular broadband spurs into the
-  spectrum of a quiet channel. Its cause was a watchdog of the Wi-Fi baseband, which every stream start now switches off.
-- `multiapp-web`: `vrt_49_2` receives 80 MS/s with 4 bit I and Q.
-- `zsdr-web`: the spectrum no longer computes an FFT across a gap in the stream. The page is new too: unpack this
-  release's `zsdr-usb-stick-v0.4.2.zip` on the stick.
-- The undocumented radio registers of the ESP32-S31 are documented
-  ([ESP32-S31 registers](https://zsdr.computer-in.love/dev/registers-esp32s31.html)).
+- Every image with a network waits a few seconds for a router. If none answers, the board announces a private IPv6
+  prefix and takes `::1` in it, so `http://[fd...::1]/` works without host setup. The ESP32-S31 images and the
+  S3's multiapp also take an IPv4 link-local address (`169.254.x.y`). Both go away when a router appears.
+- `http://zsdr.local/` redirects to the board's own name, `http://zsdr<mac>.local/`. Several boards on one network
+  probe for the name and rename to `zsdr-2.local`, `zsdr-3.local`, as macOS and Avahi do.
+- The web images (multiapp's web build and zsdr-web) advertise their HTTP server as `_http._tcp` and `vrt_49_2`
+  as `_vita49._udp` over DNS-SD, so `avahi-browse` and other DNS-SD browsers list the boards.
+- A board answers `.local` names over IPv4 as soon as its DHCP address has passed the conflict check, not only
+  over IPv6. It also asks for a router again after every link up, so a board moved from a direct cable to a LAN
+  finds the router.
 
 ## Renamed and removed images in this release
 
