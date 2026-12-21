@@ -25,7 +25,7 @@ The board runs an HTTP server on port 80. It serves the web page (spectrum, wate
 
 `pack.c` and `ctl.c` are pure C without Zephyr, so the unit tests cover them. The packet code comes from `apps/vrt_49_2` (`vrt_pkt.c`, `vrt_cmd.c`).
 
-The page is served from `/USB:/www` when a stick is mounted, else from `/FLASH:/www`. The USB host MSC class lives in the Zephyr fork (`subsys/usb/host/class/usbh_msc.c`). A stick may be formatted FAT32 with the shell command `zsdr_web mkfs yes`, which erases it.
+In the standalone image the page is served from `/USB:/www` when a stick is mounted, else from `/FLASH:/www`. The multiapp web build has no stick (see below). The USB host MSC class lives in the Zephyr fork (`subsys/usb/host/class/usbh_msc.c`). A stick may be formatted FAT32 with the shell command `zsdr_web mkfs yes`, which erases it.
 
 ## Build, flash and install the page
 
@@ -40,7 +40,7 @@ west flash -d build-clanker/esp32s31_function_coreboard/zsdr-web-app
 
 `make -C web/zsdr-core` bundles the modules of `js/` into `dist/dsp_worker.js` and `dist/rx_worker.js` (`web/zsdr-core/bundle.py`), and `web/zsdr-qt` copies them into its own `dist/`: a board has about eight free TCP connections, and a browser loading sixteen module files at once, or two tabs, was refused (ERR_CONNECTION_REFUSED). The sources stay plain modules.
 
-To install the page, copy `web/zsdr-qt/dist/` (build it first: `nix-shell web/zsdr-qt/shell.nix --run 'make -C web/zsdr-qt'`) with `.gz` copies of the text files next to the originals. The Zephyr HTTP server picks a `.gz` by `Accept-Encoding`. `install_www.py` takes `web/zsdr-qt/dist` by default and refuses a dist that lacks `index.html` or `zsdr_core.wasm`.
+To install the page on a stick of the standalone image, copy `web/zsdr-qt/dist/` (build it first: `nix-shell web/zsdr-qt/shell.nix --run 'make -C web/zsdr-qt'`) with `.gz` copies of the text files next to the originals. The Zephyr HTTP server picks a `.gz` by `Accept-Encoding`. `install_www.py` takes `web/zsdr-qt/dist` by default and refuses a dist that lacks `index.html` or `zsdr_core.wasm`.
 
 ```
 python3 apps/zsdr-web/tools/install_www.py --standalone /run/media/USB/www    # stick on the PC
@@ -67,7 +67,7 @@ The page also runs in multiapp's web build ([The web build](../apps/multiapp/web
 | Page files | `<drive>/www/` | `<drive>/www/zsdr-web/` |
 | Start | at boot | `POST /apps/run` or the button on `/` |
 
-`install_www.py <target>` writes the multiapp layout (the files go into `<target>/zsdr-web/`, so give it the `www` folder of the drive); `--standalone` writes them into the target itself. A board without the page in multiapp answers `/zsdr-web/` with a note that it is not there.
+`install_www.py <target>` writes the multiapp layout (gzip only: the compressible files are written as `.gz` alone, `--with-originals` keeps both) (the files go into `<target>/zsdr-web/`, so give it the `www` folder of the drive); `--standalone` writes them into the target itself. A board without the page in multiapp answers `/zsdr-web/` with a note that it is not there. In the multiapp web build on the S31 the page lives in the flash volume as `www/zsdr-web/`, gzip only (`install_www.py` writes it that way by default for the multiapp layout; `--with-originals` keeps both). The OTG port of that build is the USB network (CDC-NCM), so it has no USB stick: only the standalone `apps/zsdr-web` image keeps its stick. The volume is the 11.6 MB FAT at 0x460000 behind two 2 MiB slots ([Flash layout](flash-layout.md)). How the page gets into the volume: [The web build](../apps/multiapp/web-build.md#build-and-flash).
 The `/apps` interface and the other URLs are in [The web build](../apps/multiapp/web-build.md). The running app serves `/NAME/info` and `/NAME/iq` (503 while it does not run). The release has the stick's content as `zsdr-usb-stick-<tag>.zip`: unpack it in the root of a FAT stick. `nix-build -A usbStick` builds it from `web/zsdr-qt` with the pinned toolchain of `web/zsdr-qt/nix/`, to the same page as `make`.
 
 ## Run and test without a board
