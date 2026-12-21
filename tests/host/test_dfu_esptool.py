@@ -7,6 +7,15 @@ import pytest
 
 from conftest import load
 
+import re
+from pathlib import Path
+
+
+def s31_volume_offset():
+    """The FAT volume's offset in the S31 partition table, as the text an error message shows it."""
+    dts = (Path(__file__).resolve().parents[2] / "lib/app_common/dts/partitions_s31.dtsi").read_text()
+    return hex(int(re.search(r"fat_partition: partition@([0-9a-f]+)", dts).group(1), 16))
+
 pytest.importorskip("west.commands")
 dfu = load("scripts/west_commands/dfu.py")
 
@@ -58,7 +67,7 @@ def no_board(monkeypatch):
 
 @pytest.mark.parametrize("series", ["esp32s31", "esp32p4", None])
 def test_esptool_refuses_another_chip(tmp_path, cmd, no_board, series):
-    """On the ESP32-S31 MCUboot is at 0x2000 and the volume at 0x800000: the offsets here (0x0, 0x20000, 0x400000)
+    """On the ESP32-S31 MCUboot is at 0x2000 and the volume at the end of the two slots: the offsets here (0x0, 0x20000, 0x400000)
     would put MCUboot at the wrong place and the volume into the update slot. The refusal comes before the
     search for a board: with none on USB it is still what the command says."""
     with pytest.raises(Died, match="--esptool is the ESP32-S3's") as died:
@@ -69,7 +78,7 @@ def test_esptool_refuses_another_chip(tmp_path, cmd, no_board, series):
 def test_refusal_describes_the_esp32s31_for_its_build(tmp_path, cmd):
     with pytest.raises(Died) as died:
         cmd.check_esptool_chip(args(build(tmp_path, "esp32s31")))
-    assert "ESP32-S31 has MCUboot at 0x2000" in str(died.value) and "0x800000" in str(died.value)
+    assert "ESP32-S31 has MCUboot at 0x2000" in str(died.value) and s31_volume_offset() in str(died.value)
     assert "west dfu --storage" in str(died.value)
     assert "erases the crystal calibration" in str(died.value)
 
@@ -79,7 +88,7 @@ def test_refusal_of_another_chip_does_not_describe_the_esp32s31(tmp_path, cmd, s
     with pytest.raises(Died) as died:
         cmd.check_esptool_chip(args(build(tmp_path, series)))
     assert str(died.value).endswith(". Write it with west flash.")
-    assert "ESP32-S31" not in str(died.value) and "0x800000" not in str(died.value)
+    assert "ESP32-S31" not in str(died.value) and s31_volume_offset() not in str(died.value)
 
 
 def test_mcuboot_without_a_config_is_refused(tmp_path, cmd):

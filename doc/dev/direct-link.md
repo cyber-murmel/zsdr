@@ -46,8 +46,8 @@ A profile with `ipv6.method link-local` ignores the board's prefix. `ipv4.link-l
 
 The OTG port of the CoreBoard is a USB network card (CDC-NCM) in `multiapp` with the `USB 1` profile of `vrt_49_2` and in the web build. It needs no router and no Ethernet cable, and runs beside the Ethernet port: each of the two interfaces falls back to a link-local address on its own.
 
-- Use a cable from the board's USB-C (the OTG port) to a USB-A port of the host. The USB-A socket J4 of the board is no longer a host port in the web build.
-- The board does not power itself over this cable: power it from the USB-C connector, and cut VBUS of the cable (tape pin 1 of the plug) when the host should not feed the board as well.
+- The OTG HS port is the USB-A socket J4 and the board drives its VBUS whenever it has power. Use a cable with VBUS cut (tape pin 1 of the plug, or a cable made for it) from J4 to a USB port of the host, and power the board from its USB-C connector. A cable that carries VBUS would connect the two supplies.
+- On the bench of this project the port goes to a small Linux computer (the benchbox) that has the other end of the network link.
 - The host sees a new network interface. NetworkManager takes a link-local address for it (169.254.x.x), as for a direct Ethernet cable, then `zsdr.local` answers on it like on Ethernet.
 - 20 MS/s fit the USB link; 40 MS/s needs the Ethernet port.
 - Not verified on hardware yet: a client that reaches the board over USB is answered on the Ethernet interface of the board when both carry a 169.254 address.
