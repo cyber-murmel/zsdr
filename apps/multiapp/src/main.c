@@ -52,12 +52,20 @@ static void start_fallbacks(void)
 	int ret;
 
 	if (ethernet != NULL) {
+		/* the default interface (the watchdog, the host name, the VRT extension) is the Ethernet MAC, not the first
+		 * one to register */
+		net_if_set_default(ethernet);
 		ret = app_net_fallback_start(ethernet);
 		if (ret != 0) {
 			LOG_WRN("address fallback not started on Ethernet: %d", ret);
 		}
 	}
 	if (usb == NULL) {
+		return;
+	}
+	if (!multiapp_usb_network_wanted()) {
+		/* the class is not registered: the interface reads up with no host behind it and must take no address */
+		(void)net_if_down(usb);
 		return;
 	}
 	if (IS_ENABLED(CONFIG_SOC_SERIES_ESP32S31)) {

@@ -380,6 +380,11 @@ SYS_INIT(heaps_init, APPLICATION, 0);
 #define CLASS_DROP_HS(ctx, name)
 #endif
 
+bool multiapp_usb_network_wanted(void)
+{
+	return IS_ENABLED(CONFIG_MULTIAPP_WEB) || (usb_profile & MULTIAPP_USB_NCM) != 0U;
+}
+
 /* Only the boot's app's classes: the OTG controller has too few IN endpoints for all. */
 void app_usb_classes(struct usbd_context *ctx)
 {

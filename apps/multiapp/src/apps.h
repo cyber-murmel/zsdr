@@ -178,6 +178,8 @@ static inline bool multiapp_stage_has_kernels(void)
 
 /* USB has started: the main() of an app that wanted that runs now. */
 void multiapp_usb_up(void);
+/* Whether this boot registers the USB network class: the web build always, an app only with the NCM profile. */
+bool multiapp_usb_network_wanted(void);
 /* The web build's HTTP server (src/web.c) */
 void multiapp_web_start(void);
 /* The TCP port of the HTTP server. */
