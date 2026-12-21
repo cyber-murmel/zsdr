@@ -56,11 +56,11 @@ def test_every_release_board_has_a_name():
     assert named == set(release.FRONT_RUNNERS)
 
 
-def test_the_coreboard_section_shows_the_note_about_the_stick_archive(tmp_path):
+def test_the_coreboard_section_shows_the_note_about_the_page_in_the_image(tmp_path):
     flash = "esptool --chip esp32s31 write-flash 0x0 a.bin"
     entry = {**front("multiapp-web", flash, "esp32s31"),
              "note": release.note_text("esp32s31_function_coreboard", {"name": "multiapp-web"}, "v1")}
     write(tmp_path, "esp32s31_function_coreboard", [entry], [image("multiapp-web", "esp32s31")])
     text = notes.notes(tmp_path, "v1")
 
-    assert "zsdr-usb-stick-v1.zip" in text.split("<summary>ESP32-S31")[1]
+    assert "multiapp_fat.img" in text.split("<summary>ESP32-S31")[1]

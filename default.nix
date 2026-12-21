@@ -10,8 +10,8 @@
 #
 # Attributes: firmware, firmwareByBoard (one board's images in one result, as the release builds
 # them), gateware (the MCH2022 badge's FPGA bitstream), releaseExtras (the release's host tools
-# tarball for a Linux PC without Nix and the gateware's .bin files), webPage (the Qt page of zsdr-web),
-# usbStick (zsdr-usb-stick-<tag>.zip with the page, for the web build of multiapp), tools, soapy-zsdr, soapysdr
+# tarball for a Linux PC without Nix and the gateware's .bin files), webPage (the Qt page of zsdr-web, which
+# the web build of multiapp carries in its FAT volume), tools, soapy-zsdr, soapysdr
 # (with the zsdr module), westWorkspace, ciDeps (what every image build shares, for CI's cache),
 # dev (the packages shell.nix has) and shell.
 
@@ -341,13 +341,16 @@ let
   # The WHY2025 badge's P4 images that use its C6 as the radio carry the C6's default image
   # (osmosdr-serial, the one written at flash offset 0: its merged.bin) and write it to the C6 at
   # boot when its MD5 differs (include/zsdr/zsdr_c6_flash.h). One image of this evaluation embeds
-  # another of it.
+  # another of it. The CoreBoard's web build gets the page (webPage) into its FAT volume (multiapp_fat.img, which
+  # nix/collect.py writes at the devicetree's fat_partition into flash_args and merged.bin).
   c6Carriers = [ "micropython" "pcap" "osmosdr" ];
   imageArgs = img: img.extraArgs
     ++ lib.optional (img.board == "mch2022" && fpgaImages ? ${img.app})
       "CONFIG_ZSDR_FPGA_IMAGE=\"${gateware}/${fpgaImages.${img.app}}\""
     ++ lib.optional (img.board == "why2025_badge" && img.chip == "esp32p4" && lib.elem img.name c6Carriers)
-      "CONFIG_ZSDR_C6_IMAGE=\"${firmware.why2025_badge."osmosdr-serial"}/why2025_badge/osmosdr-serial/merged.bin\"";
+      "CONFIG_ZSDR_C6_IMAGE=\"${firmware.why2025_badge."osmosdr-serial"}/why2025_badge/osmosdr-serial/merged.bin\""
+    ++ lib.optional (img.board == "esp32s31_function_coreboard" && img.name == "multiapp-web")
+      "multiapp_CONFIG_MULTIAPP_WWW_DIST=\"${webPage}\"";
   excludedApps = map (app: lib.fileset.maybeMissing (./apps + "/${app}")) excludeApps;
 
   # The images twister builds, from the sample.yaml files and the Kconfig files that say which
@@ -703,21 +706,6 @@ let
   # web/zsdr-qt/nix/qt-wasm.nix) unless the store has it: release.yml and nix.yml cache it.
   webPage = import ./web/zsdr-qt/nix/page.nix { inherit libvrt; };
 
-  # zsdr-usb-stick-<tag>.zip: the page as www/zsdr-web/ of a FAT stick, for the web build of multiapp
-  # (apps/multiapp/README.rst), written by the tool a developer installs the page with (nix/stick_archive.py).
-  stickSources = lib.fileset.toSource {
-    root = ./.;
-    fileset = lib.fileset.unions [
-      ./nix/stick_archive.py ./nix/release.py ./nix/images.py ./nix/usb-stick-readme.txt
-      ./apps/zsdr-web/tools/install_www.py
-    ];
-  };
-  usbStick = pkgs.runCommand "zsdr-usb-stick-v${version}" { nativeBuildInputs = [ yamlPython ]; } ''
-    mkdir -p $out
-    sed s/@VERSION@/v${version}/ ${stickSources}/nix/usb-stick-readme.txt > $TMPDIR/readme.txt
-    python3 ${stickSources}/nix/stick_archive.py ${webPage} $TMPDIR/readme.txt $out/zsdr-usb-stick-v${version}.zip
-  '';
-
   tools = pkgs.symlinkJoin {
     name = "zsdr-tools-${version}";
     paths = [ host-tools soapysdr esptool pkgs.dfu-util ];
@@ -731,7 +719,7 @@ pkgs.symlinkJoin {
   name = "zsdr-${version}";
   paths = lib.concatMap lib.attrValues (lib.attrValues firmware) ++ [ tools ];
   passthru = {
-    inherit pkgs dev shell firmware firmwareByBoard ciDeps gateware releaseExtras webPage usbStick tools host-tools
+    inherit pkgs dev shell firmware firmwareByBoard ciDeps gateware releaseExtras webPage tools host-tools
       host-programs-portable soapy-zsdr soapysdr westWorkspace riscv32-esp-binutils;
     west2nix = west2nix-update;
   };

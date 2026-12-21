@@ -51,14 +51,15 @@ To put the page into the flash volume, build it first (`make -C web/zsdr-qt` in 
 - `multiapp_fat.img` holds the page as `www/zsdr-web/`, gzip only: 7.5 MB of the 11.6 MB volume. `west flash` or `west dfu --storage` writes it.
 - The build fails when the dist lacks `index.html` or `zsdr_core.wasm`, or when the volume is too small.
 - Without the setting the volume has no page, and `/zsdr-web/` says so.
-- The release builds the page (`nix-build -A webPage`) but not the web image: give that dist to your own build.
+- The release gives the page to the web image. Its `merged.bin` holds `multiapp_fat.img` at the volume's offset, which the build reads from the devicetree, so the release file is written at 0 and needs nothing else.
+- `nix-build -A webPage` builds the page; `nix-build -A firmware.esp32s31_function_coreboard.multiapp-web` builds the image with it.
 - The step is `mkfat.py --www-dist <dist>`, tested in `tests/host/test_mkfat_www.py`.
 
 The build scenario is `sample.zsdr.multiapp.web` (build only), and its release image is `multiapp-web`. It is signed as the plain S31 image is: with `ZSDR_SIGNING_KEY`, or with MCUboot's development key, which makes it bench only.
 
 ## First use
 
-1. Put the page into the flash volume: [Build and flash](#build-and-flash). Or upload the files of `install_www.py <stage>` to `/FLASH:/www/zsdr-web/` over MCUmgr.
+1. The release image has the page. For your own build put it into the flash volume: [Build and flash](#build-and-flash). Or upload the files of `install_www.py <stage>` to `/FLASH:/www/zsdr-web/` over MCUmgr.
 2. Plug the board into the network, or to the host with a cable on the OTG port (the USB network). The board logs its address on the UART.
 3. Open `http://zsdr.local/`, or `http://<address>/` (on a direct cable: [Direct link](../../dev/direct-link.md)). It lists the apps with their state, an Open button and, while an app runs, a Stop button.
 
@@ -73,7 +74,7 @@ The page belongs in `www/zsdr-web/` of the flash volume (`/FLASH:/www/zsdr-web/`
 | `/` | the list of apps, built into the image |
 | `/apps`, `/apps/run`, `/apps/stop` | the apps and their state as JSON; start and stop by POST with the header `X-Zsdr-Request: 1` |
 | `/vrt_49_2/` | the page of the receive extension: its state and the command for the host's receiver |
-| `/zsdr-web/` | the browser SDR from the stick; a board without the page answers that it is not there |
+| `/zsdr-web/` | the browser SDR from the flash volume; a board without the page answers that it is not there |
 
 ## Watchdog
 
@@ -85,7 +86,7 @@ The web build resets itself when it stops being served or when a switch hangs. T
 | `http` | progress of the HTTP server, else a probe on CPU 0 that asks for `/` every 5 s (15 s to answer) | 180 s | the HTTP server's thread stuck, or CPU 0 starved |
 | `worker` | the thread that starts and stops apps, every second when idle and when a job begins | 90 s | a start, stop or switch that hangs, or a reboot that never comes |
 
-The timeouts are `MULTIAPP_WDT_CPU0_MS`, `MULTIAPP_WDT_HTTP_MS` and `MULTIAPP_WDT_WORKER_MS`. They outlast what the board legitimately does. That is a copy to the stick, 50 switches, a format of the flash and the streams at 20 and 40 MS/s. A disk command runs in the shell's thread, which has a lower priority than the cpu0 feeder.
+The timeouts are `MULTIAPP_WDT_CPU0_MS`, `MULTIAPP_WDT_HTTP_MS` and `MULTIAPP_WDT_WORKER_MS`. They outlast what the board legitimately does. That is a copy of the page, 50 switches, a format of the flash and the streams at 20 and 40 MS/s. A disk command runs in the shell's thread, which has a lower priority than the cpu0 feeder.
 
 The server's progress is every response it sends and every block of a file it streams. The page's wasm is 7.4 MB. A client that reads it at 40 kB/s takes about 185 s, and still feeds the channel with each block. Eight clients that poll `/apps` feed it too. A probe that finds the connection closed at once (all slots are taken) counts as an answer: the server's thread accepted it.
 
@@ -108,7 +109,7 @@ multiapp: the previous boot ended in a watchdog reset: channel cpu0 not fed for 
 
 ## Further reading
 
-- **Use it:** [zsdr-web](../../dev/zsdr-web.md): the page on the stick, standalone and in this build.
+- **Use it:** [zsdr-web](../../dev/zsdr-web.md): the page in the flash volume, standalone and in this build.
 - **Use it:** [multiapp README](../../../apps/multiapp/README.rst): the shell commands and the other boards.
 - **Go deeper:** [vrt_49_2](../../../apps/vrt_49_2/README.rst): the receive stream and the standalone image.
 

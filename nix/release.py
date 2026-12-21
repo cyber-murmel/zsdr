@@ -25,8 +25,7 @@ publishes only these, so a new board or a missing image stops here. Per board, O
   what its bootloader boots, so it is marked for the bench only. An app that does not opt in
   (apps/vrt_49_2: the development key by decision) is signed with the same key and is not marked.
   The CoreBoard's front runner is the web build of multiapp (apps/multiapp, sample.zsdr.multiapp.web): its
-  note points to the USB stick archive, zsdr-usb-stick-<tag>.zip, which default.nix's usbStick builds
-  (nix/stick_archive.py) and release.yml publishes next to these assets.
+  image carries the page of zsdr-web in the FAT volume (default.nix gives it webPage), and its note says so.
 - images-<board>.json: every image of the board (name, chip, app, description, devKey,
   whether it has an mcuboot.bin as "bootloader", the zip's directory of it), for the release notes.
   Not an asset.
@@ -106,16 +105,11 @@ def flash_text(board, img, file):
     return f"esptool --chip {chip} write-flash 0x0 {file}"
 
 
-def usb_stick_name(tag):
-    """The file name of the release's USB stick archive (default.nix usbStick, nix/stick_archive.py)."""
-    return f"zsdr-usb-stick-{tag}.zip"
-
-
 def note_text(board, img, tag):
     """What to know before the command, as prose (the command stays alone to paste), or None."""
     if board == "esp32s31_function_coreboard" and img["name"] == "multiapp-web":
-        return (f"The page of zsdr-web is not in the image: unpack {usb_stick_name(tag)} of this release in the root "
-                "of a FAT USB stick and plug it into the USB-A socket J4. vrt_49_2 needs no stick.")
+        return ("The image carries the page of zsdr-web in its flash volume (multiapp_fat.img, written at 0x0 with the "
+                "rest): nothing else to install. The OTG port is the USB network (CDC-NCM), there is no stick.")
     if board == "why2025_badge" and img["chip"] == "esp32c6":
         return "Connect to USB-C port J8 after running zsdr.usb_to_c6() in the P4's MicroPython."
     return None

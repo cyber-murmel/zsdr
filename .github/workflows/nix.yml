@@ -6,7 +6,7 @@
 # the Nix expressions or the pinned projects change. It also shows that default.nix still
 # evaluates. Older entries are purged: the repository's 10 GB hold ccache too.
 #
-# Qt for WebAssembly (the page of zsdr-web, default.nix usbStick) is cached apart, as one exported
+# Qt for WebAssembly (the page of zsdr-web, default.nix webPage) is cached apart, as one exported
 # store path of about 32 MB (qt_wasm_cache.sh), under a key of the pin and qt-wasm.nix only: the
 # build takes an hour or more, and the whole store would not fit twice into the 10 GB.
 
@@ -118,7 +118,7 @@ jobs:
         with:
           persist-credentials: false
 
-      # Same key as release.yml's usb-stick job restores.
+      # Same key as release.yml's CoreBoard firmware job restores.
       - name: Look for the cache
         id: lookup
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

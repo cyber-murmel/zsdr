@@ -17,9 +17,6 @@ board and chip; the rest is in the board's zip. Flash a front runner from Chrome
   boots, or to bring a board that was updated over USB DFU (`west dfu` writes the app's slot
   only) to this release's bootloader. It must be the MCUboot of the image on the board: the slot
   layout and the public key are part of it.
-- `zsdr-usb-stick-@TAG@.zip`: the page of zsdr-web (the browser side of the CoreBoard's web build, see
-  that board's section) as the content of a USB stick: format a stick with FAT, unpack the zip in its
-  root (it makes `www/zsdr-web/`) and plug it into the USB-A socket J4 of the board.
 - `firmware.json`: the list of front runners, as the web flasher reads it.
 - `zsdr-tools-@TAG@-x86_64-linux.tar.gz`: the host tools for a Linux PC without Nix (glibc 2.38
   or newer, as Ubuntu 24.04): the C programs `zsdr_usb`, `vrt_udp`, `vrt_tx`, `udp_tx` and the
@@ -153,9 +150,9 @@ Its apps use the USB-A socket J4 (high speed) or the RJ45 for data.
   network becomes `zsdr-2.local`, the third `zsdr-3.local`, and each redirects to its own `zsdr<mac>.local`. The board takes an address by DHCP or IPv6 autoconfiguration, without a router
   it gives itself one ([direct link](https://zsdr.computer-in.love/dev/direct-link.html)),
   and logs it on its UART (the shell is on UART0 in this build). The page of `zsdr-web` is
-  is not in the image: the OTG port is the USB network of the board (CDC-NCM, it has no USB-A host and no stick any more).
-  The page goes into the flash volume (11.6 MB, gzip files only) with `apps/zsdr-web/tools/install_www.py --gzip-only`, and the list links `/zsdr-web/`. Without the page `vrt_49_2` works and `zsdr-web` answers that its page is
-  not on the board. This build has no SSH, no MicroPython and no `osmosdr`, and `vrt_49_2` receives only (8 bit I and Q
+  in the image, in the flash volume (11.6 MB, gzip files only, `multiapp_fat.img` of the zip, which `merged.bin` includes
+  at the volume's offset, 0x460000): nothing to install, and the list links `/zsdr-web/`. The OTG port is the USB network
+  of the board (CDC-NCM, it has no USB-A host and no stick). This build has no SSH, no MicroPython and no `osmosdr`, and `vrt_49_2` receives only (8 bit I and Q
   up to 40 MS/s, 4 bit I and Q at 80 MS/s; at 40 and 80 MS/s a loss of up to 0.5 % is accepted): for transmit flash the
   standalone `vrt_49_2` below. It is bench only, like `multiapp` (below).
 - `vrt_49_2` (in the zip only, the standalone image): the receive and the transmit side in one image (it replaces `stream_eth` and `txstream_eth` of

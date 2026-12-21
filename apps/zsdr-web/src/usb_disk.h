@@ -11,7 +11,7 @@
 #include <stdbool.h>
 
 /**
- * Mount the flash volume, bring up the USB host and the thread that follows the stick. `root_path` is the HTTP
+ * Mount the flash volume, with CONFIG_ZSDR_WEB_USB_STICK also bring up the USB host and the thread that follows the stick. `root_path` is the HTTP
  * resource's fs_path: it is set to the current root, and kept up to date with one pointer store.
  */
 int usb_disk_init(const char **root_path);

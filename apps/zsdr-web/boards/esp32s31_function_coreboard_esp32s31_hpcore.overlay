@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * The CoreBoard of the browser SDR: Ethernet (YT8531 on RGMII, TWAI shares two of its pads), the FAT volume of the
- * flash partition, and the USB OTG port as a host (the stick with the page).
+ * flash partition, and the USB OTG port as a host (the stick of -DZSDR_WEB_USB_STICK=y, opt-in).
  */
 
 &eth {

@@ -121,4 +121,13 @@ config ZSDR_WEB_RX80_VERIFY
 	  80 MS/s run, before a sample goes to the page, as APP_VRT_RX80_VERIFY does in apps/vrt_49_2. The sender
 	  stands still for each burst (ring_hold()).
 
+config ZSDR_WEB_USB_STICK
+	bool "Serve the page from a USB stick (development)"
+	help
+	  The OTG port is a USB host with mass storage: a stick with a www directory is mounted as /USB: and
+	  serves the page, and the shell gets `zsdr_web cp`, `rm` and `mkfs` for it (src/usb_disk.c). Off, the
+	  page comes from the flash volume only ("/FLASH:/www"): the release writes it into multiapp_fat.img,
+	  and apps/zsdr-web/tools/install_www.py puts it there on a bench image. Build with
+	  -DZSDR_WEB_USB_STICK=y: sysbuild.cmake then adds stick.conf, which sets this and the host's stack sizes.
+
 source "Kconfig.zephyr"

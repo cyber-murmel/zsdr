@@ -20,7 +20,7 @@ tests:
     build_only: true
     integration_platforms:
       - xiao_esp32s3/esp32s3/procpu
-  # The web build (README, "The web build"): HTTP server, vrt_49_2 and zsdr-web as extensions, a USB stick as its drive.
+  # The web build (README, "The web build"): HTTP server, vrt_49_2 and zsdr-web as extensions, the page in the FAT volume (SB_CONFIG_MULTIAPP_WEB, the nix build sets multiapp_CONFIG_MULTIAPP_WWW_DIST).
   # The CoreBoard's release front runner (nix/release.py). Its desk scenario is sample.zsdr.multiapp.web.hil (below).
   sample.zsdr.multiapp.web:
     platform_allow:

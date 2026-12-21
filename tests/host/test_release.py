@@ -175,7 +175,7 @@ def test_only_the_front_runner_is_loose_and_the_zip_has_all(tmp_path, run_main):
     # multiapp and not the standalone vrt_49_2, which stay in the zip.
     core = entries(out, "esp32s31_function_coreboard")
     assert list(core) == ["multiapp-web"] and core["multiapp-web"]["devKey"] is True
-    assert "zsdr-usb-stick-v1.2.3.zip" in core["multiapp-web"]["note"]
+    assert "flash volume" in core["multiapp-web"]["note"]
     assert (core["multiapp-web"]["app"], core["multiapp-web"]["chip"]) == ("multiapp", "esp32s31")
     with zipfile.ZipFile(out / "zsdr-v1.2.3-esp32s31_function_coreboard.zip") as z:
         in_zip = {n.split("/")[1] for n in z.namelist()}
@@ -554,7 +554,7 @@ def test_the_web_build_is_an_image_of_the_coreboard_only():
     assert image["extraArgs"] == ["SB_CONFIG_MULTIAPP_WEB=y"] and image["sysbuild"]
     # Its own words, which say where the page is.
     plain = next(i for i in images.list_images(REPO / "apps") if i["name"] == "multiapp")
-    assert image["description"] != plain["description"] and "stick" in image["description"]
+    assert image["description"] != plain["description"] and "FAT volume" in image["description"]
 
 
 def test_the_coreboard_front_runner_is_the_web_build_and_the_viewe_board_keeps_micropython():
@@ -562,9 +562,9 @@ def test_the_coreboard_front_runner_is_the_web_build_and_the_viewe_board_keeps_m
     assert release.FRONT_RUNNERS["ues31s043h800v480c_u"] == ("micropython",)
 
 
-def test_the_note_of_the_web_build_names_the_stick_archive_and_others_do_not():
+def test_the_note_of_the_web_build_says_the_page_is_in_the_image_and_others_have_none():
     web = {"name": "multiapp-web", "chip": "esp32s31"}
     note = release.note_text("esp32s31_function_coreboard", web, "v1.2.3")
-    assert "zsdr-usb-stick-v1.2.3.zip" in note and "FAT" in note and "J4" in note
+    assert "flash volume" in note and "multiapp_fat.img" in note and "zsdr-usb-stick" not in note
     assert release.note_text("esp32s31_function_coreboard", {"name": "multiapp", "chip": "esp32s31"}, "v1") is None
     assert release.note_text("ues31s043h800v480c_u", web, "v1") is None

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# The browser SDR: the CoreBoard serves a web page (from the FAT volume, a USB stick when one is in) and streams
+# The browser SDR: the CoreBoard serves a web page (from the FAT volume; a USB stick too with -DZSDR_WEB_USB_STICK=y) and streams
 # VITA 49.2 packets over a WebSocket to it. The packet code is apps/vrt_49_2's.
 
 cmake_minimum_required(VERSION 3.20.0)

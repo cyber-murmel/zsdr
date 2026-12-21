@@ -3,8 +3,8 @@
 # scenario id wins, else sample.description of sample.yaml.
 sample.zsdr.multiapp.web: >-
   Web build for the CoreBoard: an HTTP server on the Ethernet port lists vrt_49_2 (receive only, up to 40 MS/s) and
-  zsdr-web and runs one of them at a time; the zsdr-web page is read from a FAT USB stick
-  (zsdr-usb-stick archive). No SSH, MicroPython or osmosdr
+  zsdr-web and runs one of them at a time; the zsdr-web page is in the image's FAT volume,
+  and the OTG port is the USB network (CDC-NCM, no stick). No SSH, MicroPython or osmosdr
 sample.zsdr.multiapp: >-
   One firmware that runs the other apps as loadable extensions: capture, rfprobe, wpan, vrt_49_2, osmosdr and
   link, loaded from files on a FAT volume, with built-in copies

@@ -30,7 +30,7 @@ The other images (every app on every board its `sample.yaml` allows) are in the 
 The zip has their ELF, map and RAM and ROM report files, and for the sysbuild images `mcuboot.bin` and `flash_args`.
 
 - The front runner is `multiapp` on the XIAO ESP32S3 and the Communicator, and `multiapp-web` on the ESP32-S31 CoreBoard.
-- `multiapp-web` is multiapp's web build with `vrt_49_2` and `zsdr-web`. The page of `zsdr-web` is on a USB stick: the release's `zsdr-usb-stick` zip.
+- `multiapp-web` is multiapp's web build with `vrt_49_2` and `zsdr-web`. The page of `zsdr-web` is in the image's flash volume: the file written at 0x0 has it.
 - It is `micropython` on the VIEWE board, the WHY2025 badge's P4 and the MCH2022's ESP32, and `osmosdr` on the ESP32-P4-Function-EV-Board.
 - It is `osmosdr-serial` on the XIAO ESP32C6, the ESP32-C5 and the C6 of the WHY2025 badge and the EV board, and `lora` on the two LoRa boards.
 - A board with two chips (the WHY2025 badge, the ESP32-P4-Function-EV-Board) lists each chip's front runner apart, the P4's first and preselected.

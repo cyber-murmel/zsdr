@@ -4,7 +4,7 @@
 rsource "../../lib/app_common/sysbuild/Kconfig.signing"
 
 config MULTIAPP_WEB
-	bool "The web build: HTTP server, USB host for a stick, no USB device, osmosdr, MicroPython or SSH"
+	bool "The web build: HTTP server and USB network (CDC-NCM) on the OTG port; no stick, osmosdr, MicroPython or SSH"
 	help
 	  ESP32-S31 CoreBoard only (web.conf, web.overlay): the app's CONFIG_MULTIAPP_WEB.
 
