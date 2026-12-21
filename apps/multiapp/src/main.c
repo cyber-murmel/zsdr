@@ -44,7 +44,10 @@ static struct net_if *usb_network_iface(void)
 #endif
 }
 
-/* Each interface a board has takes the fallback addresses by itself (app_net_fallback.h): Ethernet first. */
+/* Each interface a board has takes the fallback addresses by itself (app_net_fallback.h): Ethernet first. The order
+ * matters: the slot an interface gets at its start scopes its ID, so its ULA and IPv4 candidate follow the order of the
+ * starts (the Ethernet's are the board's own, as with one interface): keep this order. The start itself is safe for
+ * concurrent callers. */
 static void start_fallbacks(void)
 {
 	struct net_if *const ethernet = ethernet_iface();

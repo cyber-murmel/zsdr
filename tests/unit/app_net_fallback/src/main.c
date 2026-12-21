@@ -380,3 +380,44 @@ ZTEST(nf_slots, test_one_slot_is_full_after_one_interface)
 	zassert_equal(app_nf_slot_free(held, 1), APP_NF_NO_SLOT, "a build with one interface has no second slot");
 	zassert_equal(app_nf_slot_find(held, 1, &usb_marker), 0);
 }
+
+/* the claim as app_net_fallback_start() makes it: the interface's own slot, else the first free one */
+static size_t claim(const void **held, size_t slots, const void *iface)
+{
+	size_t slot = app_nf_slot_find(held, slots, iface);
+
+	if (slot == APP_NF_NO_SLOT) {
+		slot = app_nf_slot_free(held, slots);
+		if (slot != APP_NF_NO_SLOT) {
+			held[slot] = iface;
+		}
+	}
+	return slot;
+}
+
+ZTEST(nf_slots, test_a_second_start_of_an_interface_keeps_its_slot)
+{
+	const void *held[2] = {NULL, NULL};
+
+	zassert_equal(claim(held, 2, &eth_marker), 0);
+	zassert_equal(claim(held, 2, &usb_marker), 1);
+	zassert_equal(claim(held, 2, &eth_marker), 0, "found, not given the next free slot");
+	zassert_equal(claim(held, 2, &usb_marker), 1);
+}
+
+/* The slot scopes the interface's ID, so its ULA and IPv4 candidate follow the order of the starts: the multiapp starts
+ * the Ethernet first (main.c) and documents it. */
+ZTEST(nf_slots, test_the_addresses_follow_the_order_of_the_starts)
+{
+	const void *eth_first[2] = {NULL, NULL}, *usb_first[2] = {NULL, NULL};
+	uint8_t eth_a[sizeof(id_a) + 4U], eth_b[sizeof(id_a) + 4U];
+	size_t len_a, len_b;
+
+	(void)claim(eth_first, 2, &eth_marker);
+	(void)claim(eth_first, 2, &usb_marker);
+	(void)claim(usb_first, 2, &usb_marker);
+	(void)claim(usb_first, 2, &eth_marker);
+	len_a = scoped(app_nf_slot_find(eth_first, 2, &eth_marker), eth_a, sizeof(eth_a));
+	len_b = scoped(app_nf_slot_find(usb_first, 2, &eth_marker), eth_b, sizeof(eth_b));
+	zassert_true(len_a != len_b || memcmp(eth_a, eth_b, len_a) != 0, "the Ethernet's ID depends on its slot");
+}

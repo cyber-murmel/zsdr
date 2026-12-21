@@ -57,6 +57,8 @@ struct fb_iface {
 static struct fb_iface fbs[FB_IFACES];
 static struct net_mgmt_event_callback if_cb, ipv4_cb, ipv6_cb;
 static bool events_registered;
+/* the starts of two interfaces may come from two threads: the slot lookup, its claim and the publish are one step */
+static K_MUTEX_DEFINE(start_lock);
 /* the chip's ID, read once: every interface scopes it by its slot */
 static uint8_t chip_id[DEVICE_ID_MAX];
 static size_t chip_id_len;
@@ -509,16 +511,15 @@ static void load_device_id(const struct net_if *iface)
 	memcpy(chip_id, net_if_get_link_addr((struct net_if *)iface)->addr, chip_id_len);
 }
 
-int app_net_fallback_start(struct net_if *iface)
+/* The slot of an interface is the order of the starts, and scopes its ID: the ULA and the IPv4 candidate follow it (the
+ * first interface keeps the addresses a board with one has always had). */
+static int start_locked(struct net_if *iface)
 {
 	struct fb_iface *state = NULL;
 	uint8_t id[DEVICE_ID_MAX];
 	size_t id_len;
 	size_t slot;
 
-	if (iface == NULL) {
-		return -EINVAL;
-	}
 	if (slot_of(iface) != NULL) {
 		return 0;
 	}
@@ -528,7 +529,6 @@ int app_net_fallback_start(struct net_if *iface)
 	}
 	state = &fbs[slot];
 	load_device_id(iface);
-	/* the first interface keeps the addresses a board with one has always had */
 	id_len = scoped_id(state, id);
 	app_nf_init(&state->machine, id, id_len);
 	k_work_init(&state->event_work, handle_events);
@@ -539,6 +539,19 @@ int app_net_fallback_start(struct net_if *iface)
 	/* the interface may be up already, and a lease may have come */
 	k_work_submit(&state->event_work);
 	return 0;
+}
+
+int app_net_fallback_start(struct net_if *iface)
+{
+	int ret;
+
+	if (iface == NULL) {
+		return -EINVAL;
+	}
+	k_mutex_lock(&start_lock, K_FOREVER);
+	ret = start_locked(iface);
+	k_mutex_unlock(&start_lock);
+	return ret;
 }
 
 int app_net_mac_set(struct net_if *iface)
