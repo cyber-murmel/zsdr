@@ -53,8 +53,9 @@ struct fb_iface {
 	struct k_work_delayable timer_work;
 };
 
-/* The Ethernet MAC and the USB network: more would be Wi-Fi, which never takes the fallback. */
-#define FB_IFACES 2
+/* The Ethernet MAC and the USB network: more would be Wi-Fi, which never takes the fallback. A build without an
+ * Ethernet driver (the S3) has the USB network alone. */
+#define FB_IFACES (IS_ENABLED(CONFIG_ETH_DRIVER) ? 2 : 1)
 
 static struct fb_iface fbs[FB_IFACES];
 static struct net_mgmt_event_callback if_cb, ipv4_cb, ipv6_cb;
