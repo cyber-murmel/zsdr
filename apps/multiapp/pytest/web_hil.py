@@ -301,6 +301,12 @@ class StatePoller:
         return self._states
 
 
+def served_files(sizes):
+    """{URL name: size} of a listing of the page's directory. The flash volume holds the page gzip-only ("x.js.gz"), the
+    server answers the plain name with that file's bytes (Content-Encoding: gzip), so the size is the stored one."""
+    return {name[: -len(".gz")] if name.endswith(".gz") else name: size for name, size in sizes.items()}
+
+
 class PageLoader:
     """Fetches every file of the page again and again from a thread of its own, as a browser that reloads."""
 

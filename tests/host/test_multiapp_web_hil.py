@@ -199,3 +199,8 @@ def test_the_page_loader_does_not_count_a_file_that_the_stop_cut_off():
     loader._stop.set()
     loader.start()
     assert loader.finish() == (0, [])
+
+
+def test_the_gzip_only_page_is_served_under_the_plain_names():
+    listing = {"index.html.gz": 900, "zsdr_qt.wasm.gz": 7_420_000, "readme.txt": 5}
+    assert hil.served_files(listing) == {"index.html": 900, "zsdr_qt.wasm": 7_420_000, "readme.txt": 5}

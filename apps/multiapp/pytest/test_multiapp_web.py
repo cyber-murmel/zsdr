@@ -14,6 +14,7 @@ The limits: no loss at 20 MS/s and below, at most 0.5 % at 40 and 80 MS/s (vrt_4
 misses its limit fails; the numbers of every run go to the report (-rP)."""
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -223,7 +224,10 @@ def test_zsdr_web_keeps_a_reader_that_pauses_for_six_seconds(idle_board, console
 
 # ---- 4. A start during a disk command ----
 
-DISK_COPY_SOURCE = "/USB:/www/zsdr-web"
+# The web build has no USB stick (its one OTG port is the network): the page is in the flash volume, gzip only. The disk
+# commands `zsdr_web cp` and `rm` exist only in a build with CONFIG_ZSDR_WEB_USB_STICK (opt-in, development).
+PAGE_DIR = "/FLASH:/www/zsdr-web"
+DISK_COPY_SOURCE = PAGE_DIR
 DISK_COPY_TARGET = "/USB:/www/hilcopy"
 COPY_LIMIT_S = 120
 
@@ -238,10 +242,20 @@ def listing_sizes(console, path):
     return sizes
 
 
+def page_sizes(console):
+    """{URL name: size} of the page in the flash volume; the test is skipped when the volume holds none."""
+    sizes = hil.served_files(listing_sizes(console, PAGE_DIR))
+    if not sizes:
+        pytest.skip(f"no page in {PAGE_DIR}: flash the FAT image with the page (release image, or mkfat --www-dist)")
+    return sizes
+
+
 @pytest.fixture
 def stick_copy(console):
-    """A copy of the stick's page that a disk command writes. Afterwards the command is waited out (a stop is refused
-    while it runs) and the copy removed."""
+    """A copy of the page that a disk command writes to a USB stick. Skipped in an image without the stick commands.
+    Afterwards the command is waited out (a stop is refused while it runs) and the copy removed."""
+    if not re.search(r"^\s+cp\s", console.command("zsdr_web"), re.MULTILINE):
+        pytest.skip("this image has no `zsdr_web cp` (the web build has no USB stick: CONFIG_ZSDR_WEB_USB_STICK=y)")
     mark = console.mark()
     console.command(f"zsdr_web rm {DISK_COPY_TARGET}")
     yield
@@ -257,7 +271,7 @@ def test_a_start_during_a_disk_command_is_refused_with_its_text(idle_board, cons
         assert board.switch(running) is not None
     wanted = hil.APP_WEB if running == hil.APP_VRT else hil.APP_VRT
     source_sizes = listing_sizes(console, DISK_COPY_SOURCE)
-    assert source_sizes, f"no page in {DISK_COPY_SOURCE}: is the stick in?"
+    assert source_sizes, f"no page in {DISK_COPY_SOURCE}"
     mark = console.mark()
     console.send(f"zsdr_web cp {DISK_COPY_SOURCE} {DISK_COPY_TARGET}")
     time.sleep(1.0)
@@ -334,9 +348,7 @@ def test_vrt_stream_stays_within_its_loss_limit(idle_board, console, clients, vr
     assert idle_board.switch(hil.APP_VRT) is not None
     loader = None
     if page_loads:
-        sizes = listing_sizes(console, DISK_COPY_SOURCE)
-        assert sizes, f"no page in {DISK_COPY_SOURCE}: is the stick in?"
-        loader = hil.PageLoader(idle_board, sizes)
+        loader = hil.PageLoader(idle_board, page_sizes(console))
         loader.start()
     client = clients(hil.vrt_client_argv(vrt_udp, HOST, rate_sps, STREAM_S))
     try:
@@ -387,11 +399,10 @@ def test_vrt_80_mss_starts_again_after_each_stop_and_switch(idle_board, console,
 PAGE_DOWNLOAD_LIMIT_S = 120
 
 
-def test_the_zsdr_web_page_downloads_whole_from_the_stick(idle_board, console):
-    """Every file of the page that the stick serves (the wasm of 7.4 MB among them) arrives complete, and the
-    watchdog stays quiet (the autouse fixture) while the server's thread sends them."""
-    sizes = listing_sizes(console, DISK_COPY_SOURCE)
-    assert sizes, f"no page in {DISK_COPY_SOURCE}: is the stick in?"
+def test_the_zsdr_web_page_downloads_whole_from_the_flash_volume(idle_board, console):
+    """Every file of the page that the flash volume serves (the wasm of 7.4 MB gzipped among them) arrives complete, and
+    the watchdog stays quiet (the autouse fixture) while the server's thread sends them."""
+    sizes = page_sizes(console)
     for name, size in sorted(sizes.items(), key=lambda item: item[1]):
         start = time.monotonic()
         status, body = idle_board.download(f"/zsdr-web/{name}", PAGE_DOWNLOAD_LIMIT_S)
