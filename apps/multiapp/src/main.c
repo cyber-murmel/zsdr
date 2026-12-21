@@ -102,7 +102,7 @@ int main(void)
 	}
 #endif
 #if defined(CONFIG_MULTIAPP_WEB)
-	/* No USB device (a host only) and no trial watchdog: the network is the way in. */
+	/* The USB device is the network only (no DFU, no trial watchdog): the network is the way in. */
 	multiapp_web_start();
 	multiapp_wdt_start();
 #endif

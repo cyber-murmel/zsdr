@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * The web build (CONFIG_MULTIAPP_WEB) has no osmosdr and no USB device: what the host asks the SDR's USB class
+ * The web build (CONFIG_MULTIAPP_WEB) has no osmosdr and no USB class of the SDR (its USB device is the network only): what the host asks the SDR's USB class
  * (src/osmosdr.c) answers "no class, no transfers". A ring that runs is then always a stream (src/netsvc.c).
  */
 

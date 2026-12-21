@@ -383,7 +383,9 @@ SYS_INIT(heaps_init, APPLICATION, 0);
 /* Only the boot's app's classes: the OTG controller has too few IN endpoints for all. */
 void app_usb_classes(struct usbd_context *ctx)
 {
-	if (IS_ENABLED(CONFIG_USBD_CDC_NCM_CLASS) && (usb_profile & MULTIAPP_USB_NCM) == 0U) {
+	/* The web build's only class is the network: whichever app runs, the cable stays a link. */
+	if (IS_ENABLED(CONFIG_USBD_CDC_NCM_CLASS) && !IS_ENABLED(CONFIG_MULTIAPP_WEB) &&
+	    (usb_profile & MULTIAPP_USB_NCM) == 0U) {
 		(void)usbd_unregister_class(ctx, "cdc_ncm_0", USBD_SPEED_FS, 1);
 		CLASS_DROP_HS(ctx, "cdc_ncm_0");
 	}

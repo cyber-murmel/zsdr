@@ -192,7 +192,7 @@ GATE_PROGRAM = textwrap.dedent("""\
 
 def test_the_gate_refuses_a_stop_while_a_command_runs_and_a_command_once_the_stop_is_agreed(tmp_path):
     body = (REPO / "apps/zsdr-web/src/usb_disk.c").read_text()
-    gate = body[body.index("static struct k_spinlock command_lock"):body.index("static K_THREAD_STACK_DEFINE(usb_stack")]
+    gate = body[body.index("static struct k_spinlock command_lock"):body.index("#if defined(CONFIG_USB_HOST_STACK)\nstatic K_THREAD_STACK_DEFINE(usb_stack")]
     src = tmp_path / "t.c"
     src.write_text(GATE_PROGRAM.replace("@GATE@", gate))
     exe = tmp_path / "t"
@@ -287,7 +287,7 @@ RUN_JOB_PROGRAM = textwrap.dedent("""\
 
 def test_the_host_opens_the_gate_after_every_job_but_a_reboot_and_refuses_a_busy_stop_of_any_app(tmp_path):
     body = (REPO / "apps/zsdr-web/src/usb_disk.c").read_text()
-    gate = body[body.index("static struct k_spinlock command_lock"):body.index("static K_THREAD_STACK_DEFINE(usb_stack")]
+    gate = body[body.index("static struct k_spinlock command_lock"):body.index("#if defined(CONFIG_USB_HOST_STACK)\nstatic K_THREAD_STACK_DEFINE(usb_stack")]
     apps = (REPO / "apps/multiapp/src/apps.c").read_text()
     run = apps[apps.index("static int run_app_job"):]
     run = run[:run.index("\n}\n") + 3]

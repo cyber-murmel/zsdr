@@ -1,8 +1,8 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * The web build of multiapp (SB_CONFIG_MULTIAPP_WEB, web.conf): the OTG port is a USB host for a stick, not a
- * device, so no CDC-ACM shell on it; the shell is on UART0 again.
+ * The web build of multiapp (SB_CONFIG_MULTIAPP_WEB, web.conf): the OTG port is a USB device with the network class
+ * only (CDC-NCM, the board overlay's cdc_ncm_eth0), so no CDC-ACM shell on it; the shell is on UART0 again.
  */
 
 /delete-node/ &cdc_acm_uart0;
@@ -11,8 +11,4 @@
 	chosen {
 		zephyr,shell-uart = &uart0;
 	};
-};
-
-zephyr_uhc0: &usb_otg {
-	status = "okay";
 };

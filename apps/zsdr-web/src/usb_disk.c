@@ -4,6 +4,9 @@
  * The USB host (mass storage class, subsys/usb/host/class/usbh_msc.c) and the volumes of the page. A thread polls the
  * USB disk: once it is ready the stick is mounted as /USB: and, when it has a www directory, the page is served from
  * there; when it is gone the volume is unmounted and the page comes from the flash again.
+ *
+ * Without the USB host stack (CONFIG_USB_HOST_STACK: the multiapp web build, whose OTG port is the USB network's) there
+ * is no stick: the page comes from the flash volume, and the shell has no cp and rm.
  */
 
 #include <errno.h>
@@ -17,7 +20,9 @@
 #include <zephyr/logging/log.h>
 #include <zephyr/shell/shell.h>
 #include <zephyr/storage/disk_access.h>
+#if defined(CONFIG_USB_HOST_STACK)
 #include <zephyr/usb/usbh.h>
+#endif
 #include <ff.h>
 
 #include <zsdr/zsdr_place.h>
@@ -41,22 +46,26 @@ LOG_MODULE_REGISTER(usb_disk, LOG_LEVEL_INF);
 #define POLL_MS    500
 #define STACK_SIZE 2048
 
+#if defined(CONFIG_USB_HOST_STACK)
 USBH_CONTROLLER_DEFINE(uhs_ctx, DEVICE_DT_GET(DT_NODELABEL(zephyr_uhc0)));
+#endif
 
 static FATFS flash_fat;
-static FATFS usb_fat;
 static struct fs_mount_t flash_mnt = {
 	.type = FS_FATFS,
 	.mnt_point = "/FLASH:",
 	.fs_data = &flash_fat,
 	.flags = FS_MOUNT_FLAG_NO_FORMAT,
 };
+#if defined(CONFIG_USB_HOST_STACK)
+static FATFS usb_fat;
 static struct fs_mount_t usb_mnt = {
 	.type = FS_FATFS,
 	.mnt_point = "/USB:",
 	.fs_data = &usb_fat,
 	.flags = FS_MOUNT_FLAG_NO_FORMAT,
 };
+#endif
 /*
  * The page's root is always one of two constant strings; switching is one pointer store (no copy over a buffer the
  * HTTP server is reading). The server reads *root_slot (its resource's fs_path) once per request, so one file is
@@ -68,11 +77,13 @@ static struct fs_mount_t usb_mnt = {
 static const char *root = FLASH_ROOT;
 static const char **root_slot;
 /* Follow the file system layer's list of mounts: set when fs_mount() worked, cleared only when fs_unmount() worked. */
+#if defined(CONFIG_USB_HOST_STACK)
 static bool usb_mounted;
 /* an unmount failed: the volume is unusable (the stick is gone) but still listed, and the next mount would be -EBUSY */
 static bool usb_stale;
 /* the last mount of the stick failed: not tried again until the stick is plugged in again */
 static bool usb_gave_up;
+#endif
 /* the flash volume is mounted (set by mount_flash(), cleared when it is unmounted for a format) */
 static bool flash_mounted;
 /* the "no page" error is logged once per spell */
@@ -125,8 +136,10 @@ void usb_disk_unload_reopen(void)
 	}
 }
 
+#if defined(CONFIG_USB_HOST_STACK)
 static K_THREAD_STACK_DEFINE(usb_stack, STACK_SIZE);
 static struct k_thread usb_thread;
+#endif
 
 const char *usb_disk_root(void)
 {
@@ -155,6 +168,12 @@ static bool file_exists(const char *path)
 	return fs_stat(path, &ent) == 0 && ent.type == FS_DIR_ENTRY_FILE;
 }
 
+#if defined(CONFIG_USB_HOST_STACK)
+static bool stick_ready(void)
+{
+	return disk_access_status(CONFIG_USBH_MSC_DISK_NAME) == DISK_STATUS_OK;
+}
+
 /* the page's entry point, plain or compressed (the server looks for both) */
 static bool stick_has_page(void)
 {
@@ -177,7 +196,25 @@ static void select_root(bool ready)
 	no_page_logged = pick == USB_PICK_NONE;
 	set_root(want);
 }
+#else
+static bool stick_ready(void)
+{
+	return false;
+}
 
+/* No stick: the flash volume serves the page, if it is mounted. */
+static void select_root(bool ready)
+{
+	ARG_UNUSED(ready);
+	if (!flash_mounted && !no_page_logged) {
+		LOG_ERR("no page: %s is not mounted", flash_mnt.mnt_point);
+	}
+	no_page_logged = !flash_mounted;
+	set_root(FLASH_ROOT);
+}
+#endif
+
+#if defined(CONFIG_USB_HOST_STACK)
 /* The flash page first, then the volume out; the state follows the result, a failure is retried at the next poll. */
 static int unmount_stick(void)
 {
@@ -212,7 +249,7 @@ static int mount_stick(void)
 /* Returns true when a mount or unmount failed, so that the thread waits longer before it tries again. */
 static bool poll_disk(void)
 {
-	bool ready = disk_access_status(CONFIG_USBH_MSC_DISK_NAME) == DISK_STATUS_OK;
+	bool ready = stick_ready();
 	bool failed = false;
 
 	k_mutex_lock(&disk_lock, K_FOREVER);
@@ -248,6 +285,8 @@ static void usb_entry(void *p1, void *p2, void *p3)
 		k_msleep(poll_disk() ? 5000 : POLL_MS);
 	}
 }
+
+#endif /* CONFIG_USB_HOST_STACK */
 
 /*
  * In the multiapp host the host's own reads share the volume: they wait while it is mounted or formatted here and
@@ -305,6 +344,7 @@ int usb_disk_init(const char **root_path)
 	if (ret != 0) {
 		LOG_WRN("mount %s: %d (format it with `zsdr_web mkfs flash yes`)", flash_mnt.mnt_point, ret);
 	}
+#if defined(CONFIG_USB_HOST_STACK)
 	ret = usbh_init(&uhs_ctx);
 	if (ret != 0) {
 		LOG_ERR("usbh_init: %d", ret);
@@ -318,6 +358,7 @@ int usb_disk_init(const char **root_path)
 	k_thread_create(&usb_thread, usb_stack, K_THREAD_STACK_SIZEOF(usb_stack), usb_entry, NULL, NULL, NULL,
 			K_PRIO_PREEMPT(12), 0, K_NO_WAIT);
 	k_thread_name_set(&usb_thread, "usb_disk");
+#endif
 	return 0;
 }
 
@@ -325,7 +366,11 @@ static int cmd_www(const struct shell *sh, size_t argc, char **argv)
 {
 	ARG_UNUSED(argc);
 	ARG_UNUSED(argv);
+#if defined(CONFIG_USB_HOST_STACK)
 	shell_print(sh, "the page is served from %s (stick %s)", root, usb_mounted ? "mounted" : "not mounted");
+#else
+	shell_print(sh, "the page is served from %s", root);
+#endif
 	return 0;
 }
 
@@ -337,11 +382,14 @@ static int cmd_www(const struct shell *sh, size_t argc, char **argv)
 #define MAX_DEPTH       4
 
 static uint8_t mkfs_work[MKFS_WORK_BYTES] ZSDR_PSRAM_NOINIT_ATTR __aligned(4);
+#if defined(CONFIG_USB_HOST_STACK)
 /* PSRAM like mkfs_work: only the shell's cp uses it, and the room in the internal RAM is needed. No DMA sees it (the
  * MSC class copies into its own transfer buffer). A read of the flash disk into PSRAM bounces through a k_malloc() of
  * the HAL (esp_flash_read), so cp from /FLASH needs a little of the system heap. */
 static uint8_t copy_buf[COPY_BYTES] ZSDR_PSRAM_NOINIT_ATTR __aligned(4);
+#endif
 
+#if defined(CONFIG_USB_HOST_STACK)
 static int format_stick(const struct shell *sh)
 {
 	MKFS_PARM opt = {.fmt = FM_FAT32 | FM_SFD, .n_fat = 1, .align = 0, .n_root = 0, .au_size = 32768};
@@ -371,6 +419,7 @@ static int format_stick(const struct shell *sh)
 	k_mutex_unlock(&disk_lock);
 	return (res == FR_OK && ret == 0) ? 0 : -EIO;
 }
+#endif /* CONFIG_USB_HOST_STACK */
 
 /* The flash volume is small (FAT12/16, cluster size chosen by FatFs from the partition size). Its automatic mount
  * has no format flag on purpose: only this command formats it. */
@@ -394,7 +443,7 @@ static int format_flash(const struct shell *sh)
 	shell_print(sh, "f_mkfs: FRESULT %d", (int)res);
 	ret = res == FR_OK ? mount_flash() : -EIO;
 	shell_print(sh, "mount %s and create %s: %d", flash_mnt.mnt_point, FLASH_ROOT, ret);
-	select_root(disk_access_status(CONFIG_USBH_MSC_DISK_NAME) == DISK_STATUS_OK);
+	select_root(stick_ready());
 	/* After a failed mkfs or mount the volume is not held: the host then mounts it for each read. */
 	flash_release();
 	k_mutex_unlock(&disk_lock);
@@ -427,6 +476,7 @@ static int run_disk_command(const struct shell *sh, int (*command)(const struct 
 
 static int cmd_mkfs(const struct shell *sh, size_t argc, char **argv)
 {
+#if defined(CONFIG_USB_HOST_STACK)
 	bool flash = argc > 2 && strcmp(argv[1], "flash") == 0;
 	const char *confirm = argc > 1 ? argv[argc - 1] : "";
 
@@ -435,8 +485,16 @@ static int cmd_mkfs(const struct shell *sh, size_t argc, char **argv)
 		return -EINVAL;
 	}
 	return run_disk_command(sh, flash ? format_flash : format_stick);
+#else
+	if (argc != 3 || strcmp(argv[1], "flash") != 0 || strcmp(argv[2], "yes") != 0) {
+		shell_error(sh, "this erases the volume: `zsdr_web mkfs flash yes`");
+		return -EINVAL;
+	}
+	return run_disk_command(sh, format_flash);
+#endif
 }
 
+#if defined(CONFIG_USB_HOST_STACK)
 static int copy_file(const struct shell *sh, const char *src, const char *dst, size_t *total_bytes)
 {
 	struct fs_file_t input_file;
@@ -543,7 +601,7 @@ static int cmd_cp(const struct shell *sh, size_t argc, char **argv)
 	k_mutex_lock(&disk_lock, K_FOREVER);
 	ret = copy_tree(sh, src, dst, &total, 0);
 	shell_print(sh, "copied %u bytes: %d", (unsigned int)total, ret);
-	select_root(disk_access_status(CONFIG_USBH_MSC_DISK_NAME) == DISK_STATUS_OK);
+	select_root(stick_ready());
 	k_mutex_unlock(&disk_lock);
 	usb_disk_command_end();
 	shell_print(sh, "the page is served from %s", root);
@@ -617,6 +675,8 @@ static int cmd_rm(const struct shell *sh, size_t argc, char **argv)
 	return ret;
 }
 
+#endif /* CONFIG_USB_HOST_STACK */
+
 static int cmd_ls(const struct shell *sh, size_t argc, char **argv)
 {
 	const char *path = argc > 1 ? argv[1] : root;
@@ -641,6 +701,7 @@ static int cmd_ls(const struct shell *sh, size_t argc, char **argv)
 	return 0;
 }
 
+#if defined(CONFIG_USB_HOST_STACK)
 SHELL_STATIC_SUBCMD_SET_CREATE(zsdr_web_cmds, SHELL_CMD(www, NULL, "the directory the page is served from", cmd_www),
 			       SHELL_CMD_ARG(mkfs, NULL,
 					"yes | flash yes: format the USB disk (FAT32) or the flash volume (erases it)",
@@ -650,4 +711,10 @@ SHELL_STATIC_SUBCMD_SET_CREATE(zsdr_web_cmds, SHELL_CMD(www, NULL, "the director
 			       SHELL_CMD_ARG(rm, NULL, "path: remove a file or tree below /USB:/www/", cmd_rm, 2, 0),
 			       SHELL_CMD_ARG(ls, NULL, "[path]: list a directory with sizes", cmd_ls, 1, 1),
 			       SHELL_SUBCMD_SET_END);
+#else
+SHELL_STATIC_SUBCMD_SET_CREATE(zsdr_web_cmds, SHELL_CMD(www, NULL, "the directory the page is served from", cmd_www),
+			       SHELL_CMD_ARG(mkfs, NULL, "flash yes: format the flash volume (erases it)", cmd_mkfs, 3, 0),
+			       SHELL_CMD_ARG(ls, NULL, "[path]: list a directory with sizes", cmd_ls, 1, 1),
+			       SHELL_SUBCMD_SET_END);
+#endif
 SHELL_CMD_REGISTER(zsdr_web, &zsdr_web_cmds, "browser SDR", NULL);
