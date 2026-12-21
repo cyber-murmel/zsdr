@@ -935,7 +935,7 @@ def effective(harness, declared, built=True):
 
 def test_the_s31_fifo_table_is_the_one_the_controller_has():
     c = s31()
-    assert c.fifo == [16, 128, 288, 128, 16, 16, 16]
+    assert c.fifo == [16, 128, 16, 288, 128, 16, 16]
     # RX, EP0 and the IN FIFOs: all of the RAM, and none of them deeper than at power-on (the
     # driver's checks).
     assert c.rx + c.np + sum(c.fifo) == S31_DFIFO_WORDS
@@ -957,14 +957,37 @@ def test_osmosdr_keeps_its_stream_endpoint_and_the_drive_gets_the_next(harness):
     got = c.assign(profile)
     assert got[("cdc_acm_0", 0)] == (1, 16)      # notification: interrupt only
     assert got[("cdc_acm_0", 1)] == (2, 128)
-    assert got[("iq_osmosdr", 0)] == (3, 288)   # the stream: at least 256 words
-    assert got[("msc_0", 0)] == (4, 128)         # one 512-byte bulk packet
+    assert got[("iq_osmosdr", 0)] == (4, 288)   # the stream: at least 256 words (EP3's 16 hold no bulk packet)
+    assert got[("msc_0", 0)] == (5, 128)         # one 512-byte bulk packet
     assert got[("iq_osmosdr", 0)][1] >= 256
 
 
-def test_a_boot_without_the_stream_gives_the_drive_the_third_endpoint(harness):
+def test_a_boot_without_the_stream_gives_the_drive_the_big_fifo(harness):
     got = s31().assign(effective(harness, 0))
-    assert got[("msc_0", 0)] == (3, 288)
+    assert got[("msc_0", 0)] == (4, 288)
+
+
+def test_vrt_49_2_has_the_usb_network_on_the_s31(harness):
+    assert S31_APPS["vrt_49_2"] == NCM
+    assert effective(harness, NCM) & NCM
+
+
+def test_ncm_bulk_in_gets_the_big_fifo_whatever_else_the_profile_has(harness):
+    # NCM's bulk IN needs at least 256 words for the stream (128 caps it at 16 MB/s): its notification must not
+    # take the 288 words first (first fit), and the drive and the shell come out of the rest.
+    c = s31()
+    for extra in (0, MSC):
+        got = c.assign(NCM | extra)
+        assert got is not None, extra
+        assert got[("cdc_ncm_0", 0)][1] == 16       # the notification: interrupt only
+        assert got[("cdc_ncm_0", 1)][1] >= 256, extra
+        assert got[("cdc_acm_0", 1)][1] >= 128
+
+
+def test_ncm_and_the_stream_are_never_in_one_profile(harness):
+    for name, declared in S31_APPS.items():
+        profile = effective(harness, declared)
+        assert not (profile & NCM and profile & VENDOR), name
 
 
 def test_the_old_table_could_not_hold_the_stream_and_the_drive():
@@ -987,8 +1010,8 @@ def test_every_apps_profile_fits_its_controller(harness, soc):
 def test_the_drive_is_in_every_profile_where_it_fits(harness):
     for soc, c, apps in (("s3", s3(), S3_APPS), ("s31", s31(), S31_APPS)):
         for name, declared in apps.items():
-            if declared & OWN_DISKS:
-                continue
+            if declared & (OWN_DISKS | NCM):
+                continue  # NCM profiles leave the drive out by design (profile.h)
             profile = effective(harness, declared)
             with_drive = c.assign((declared | MSC) & ~OWN_DISKS)
             # In the profile exactly when it fits.
@@ -1023,7 +1046,7 @@ def test_s31_micropython_has_the_hosts_drive_and_no_disks_of_its_own(harness):
     assert declared == 0
     profile = effective(harness, declared)
     assert profile == MSC
-    assert s31().assign(profile)[("msc_0", 0)] == (3, 288)
+    assert s31().assign(profile)[("msc_0", 0)] == (4, 288)
 
 
 def test_the_profile_needs_the_class_built(harness):

@@ -25,16 +25,52 @@
 LOG_MODULE_DECLARE(multiapp, LOG_LEVEL_INF);
 
 #if defined(CONFIG_APP_NET_FALLBACK)
-/* The USB network (S3) or the Ethernet MAC (S31); never the Wi-Fi interface, which is an Ethernet L2 interface too (wifi_netif.c) */
-static struct net_if *fallback_iface(void)
+/* The Ethernet MAC (S31) and the USB network (S3, S31); never the Wi-Fi interface, which is an Ethernet L2 interface too (wifi_netif.c) */
+static struct net_if *ethernet_iface(void)
 {
-#if DT_NODE_HAS_STATUS(DT_NODELABEL(cdc_ncm_eth0), okay)
-	return net_if_lookup_by_dev(DEVICE_DT_GET(DT_NODELABEL(cdc_ncm_eth0)));
-#elif DT_NODE_HAS_STATUS(DT_NODELABEL(eth), okay)
+#if DT_NODE_HAS_STATUS(DT_NODELABEL(eth), okay)
 	return net_if_lookup_by_dev(DEVICE_DT_GET(DT_NODELABEL(eth)));
 #else
 	return NULL;
 #endif
+}
+
+static struct net_if *usb_network_iface(void)
+{
+#if DT_NODE_HAS_STATUS(DT_NODELABEL(cdc_ncm_eth0), okay) && defined(CONFIG_USBD_CDC_NCM_CLASS)
+	return net_if_lookup_by_dev(DEVICE_DT_GET(DT_NODELABEL(cdc_ncm_eth0)));
+#else
+	return NULL;
+#endif
+}
+
+/* Each interface a board has takes the fallback addresses by itself (app_net_fallback.h): Ethernet first. */
+static void start_fallbacks(void)
+{
+	struct net_if *const ethernet = ethernet_iface();
+	struct net_if *const usb = usb_network_iface();
+	int ret;
+
+	if (ethernet != NULL) {
+		ret = app_net_fallback_start(ethernet);
+		if (ret != 0) {
+			LOG_WRN("address fallback not started on Ethernet: %d", ret);
+		}
+	}
+	if (usb == NULL) {
+		return;
+	}
+	if (IS_ENABLED(CONFIG_SOC_SERIES_ESP32S31)) {
+		/* a PC remembers the board by its MAC: not a new random one at every boot */
+		ret = app_net_mac_set(usb);
+		if (ret != 0) {
+			LOG_WRN("USB network MAC not set: %d", ret);
+		}
+	}
+	ret = app_net_fallback_start(usb);
+	if (ret != 0) {
+		LOG_WRN("address fallback not started on the USB network: %d", ret);
+	}
 }
 #endif
 
@@ -71,11 +107,7 @@ int main(void)
 	multiapp_wdt_start();
 #endif
 #if defined(CONFIG_APP_NET_FALLBACK)
-	int fallback_ret = app_net_fallback_start(fallback_iface());
-
-	if (fallback_ret != 0) {
-		LOG_WRN("address fallback not started: %d", fallback_ret);
-	}
+	start_fallbacks();
 #endif
 	multiapp_usb_up();
 	multiapp_note_main_stack();

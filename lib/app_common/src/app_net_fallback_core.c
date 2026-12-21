@@ -4,6 +4,8 @@
 
 #include "app_net_fallback_core.h"
 
+#include <string.h>
+
 #define FNV_OFFSET 0xcbf29ce484222325ULL
 #define FNV_PRIME  0x100000001b3ULL
 /* 254 usable third octets of 256 addresses each */
@@ -15,6 +17,7 @@ enum hash_domain {
 	DOMAIN_ULA = 1,
 	DOMAIN_IPV4 = 2,
 	DOMAIN_JITTER = 3,
+	DOMAIN_MAC = 4,
 };
 
 static uint64_t hash_id(const uint8_t *id, size_t id_len, enum hash_domain domain)
@@ -29,6 +32,28 @@ static uint64_t hash_id(const uint8_t *id, size_t id_len, enum hash_domain domai
 	hash ^= hash >> 32;
 	hash *= FNV_PRIME;
 	return hash ^ (hash >> 29);
+}
+
+size_t app_nf_scoped_id(const uint8_t *id, size_t id_len, unsigned int scope, uint8_t *out, size_t out_size)
+{
+	size_t length = id_len < out_size ? id_len : out_size;
+
+	memcpy(out, id, length);
+	if (scope != 0U && length < out_size) {
+		out[length++] = (uint8_t)scope;
+	}
+	return length;
+}
+
+void app_nf_mac_address(const uint8_t *id, size_t id_len, uint8_t mac[APP_NF_MAC_LEN])
+{
+	uint64_t hash = hash_id(id, id_len, DOMAIN_MAC);
+
+	for (size_t i = 0; i < APP_NF_MAC_LEN; i++) {
+		mac[i] = (uint8_t)(hash >> (8U * i));
+	}
+	/* unicast, locally administered */
+	mac[0] = (uint8_t)((mac[0] & 0xfcU) | 0x02U);
 }
 
 void app_nf_ula_address(const uint8_t *id, size_t id_len, uint8_t address[APP_NF_IPV6_LEN])

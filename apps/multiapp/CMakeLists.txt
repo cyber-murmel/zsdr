@@ -721,8 +721,10 @@ add_custom_command(OUTPUT ${vrt_sum_o}
   DEPENDS ${vrt}/sum_pie.S ${ZEPHYR_BINARY_DIR}/include/generated/zsdr_place_rules.h
   VERBATIM)
 set_source_files_properties(${vrt_sum_o} PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
+# USB 1: MULTIAPP_USB_NCM. Its stream also goes over the USB network (the class takes the big IN FIFO osmosdr's stream
+# has: the board overlay), the Ethernet is live as well.
 multiapp_extension(vrt_49_2 APP ${apps_dir}/vrt_49_2 APP_KCONFIG ${apps_dir}/vrt_49_2/Kconfig.s31
-  APP_CONF ${CMAKE_CURRENT_LIST_DIR}/vrt_web.conf STACK 4096 INTERNAL BANK2 REQUIRES sdr
+  APP_CONF ${CMAKE_CURRENT_LIST_DIR}/vrt_web.conf STACK 4096 USB 1 INTERNAL BANK2 REQUIRES sdr
   INCLUDES ${vrt} ${apps_dir}/../include ${apps_dir}/../lib/zsdr/src/txs ${apps_dir}/../lib/app_common/include
   SOURCES ${vrt}/main.c ${vrt}/mode.c ${vrt}/vrt_mode.c ${vrt}/net.c ${vrt}/vrt_disp.c ${vrt}/vrt_cmd.c
           ${vrt}/ctlproto.c ${vrt}/netframe.c ${vrt}/vrt_pkt.c ${vrt}/vrt_cells.c ${vrt}/rx_radio.c

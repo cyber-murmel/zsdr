@@ -24,6 +24,17 @@
 #define APP_NF_IPV6_LEN       16U
 #define APP_NF_IPV6_PREFIX_LEN 8U
 #define APP_NF_IPV4_LEN       4U
+#define APP_NF_MAC_LEN        6U
+
+/*
+ * The ID a board's second interface derives its addresses from: the chip's ID with the scope number appended, so that
+ * two interfaces never take the same ULA prefix or IPv4 candidate. Scope 0 is the ID itself (what a board with one
+ * interface has always used). Returns the length written to out.
+ */
+size_t app_nf_scoped_id(const uint8_t *id, size_t id_len, unsigned int scope, uint8_t *out, size_t out_size);
+
+/* A unicast, locally administered MAC address from the ID: the same one at every boot of a chip. */
+void app_nf_mac_address(const uint8_t *id, size_t id_len, uint8_t mac[APP_NF_MAC_LEN]);
 
 /* fd + 40 bits of the ID's hash + subnet 0 as the prefix (/64), the host part ::1. */
 void app_nf_ula_address(const uint8_t *id, size_t id_len, uint8_t address[APP_NF_IPV6_LEN]);

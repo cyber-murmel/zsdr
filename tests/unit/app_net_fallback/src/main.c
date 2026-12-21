@@ -272,3 +272,79 @@ ZTEST(nf_machine, test_two_boards_firing_in_one_instant_both_announce)
 	zassert_equal(machine.state, APP_NF_ACTIVE);
 	zassert_equal(other.state, APP_NF_ACTIVE);
 }
+
+/* A board with two interfaces (Ethernet and the USB network): each has its own ID scope, addresses and machine. */
+ZTEST_SUITE(nf_two_ifaces, NULL, NULL, NULL, NULL, NULL);
+
+static size_t scoped(unsigned int scope, uint8_t *out, size_t size)
+{
+	return app_nf_scoped_id(id_a, sizeof(id_a), scope, out, size);
+}
+
+ZTEST(nf_two_ifaces, test_scope_zero_is_the_chip_id)
+{
+	uint8_t id[16];
+	size_t length = scoped(0, id, sizeof(id));
+
+	zassert_equal(length, sizeof(id_a));
+	zassert_mem_equal(id, id_a, sizeof(id_a));
+}
+
+ZTEST(nf_two_ifaces, test_the_scopes_derive_different_addresses)
+{
+	uint8_t id0[16], id1[16], ula0[APP_NF_IPV6_LEN], ula1[APP_NF_IPV6_LEN], v4_0[APP_NF_IPV4_LEN], v4_1[APP_NF_IPV4_LEN];
+	size_t length0 = scoped(0, id0, sizeof(id0)), length1 = scoped(1, id1, sizeof(id1));
+
+	zassert_equal(length1, length0 + 1U);
+	app_nf_ula_address(id0, length0, ula0);
+	app_nf_ula_address(id1, length1, ula1);
+	zassert_true(memcmp(ula0, ula1, APP_NF_IPV6_PREFIX_LEN) != 0, "one prefix per link");
+	app_nf_ipv4_candidate(id0, length0, 0, v4_0);
+	app_nf_ipv4_candidate(id1, length1, 0, v4_1);
+	zassert_true(memcmp(v4_0, v4_1, sizeof(v4_0)) != 0, "one IPv4 candidate per link");
+}
+
+ZTEST(nf_two_ifaces, test_a_full_id_buffer_is_cut_not_overrun)
+{
+	uint8_t id[sizeof(id_a)];
+
+	zassert_equal(scoped(1, id, sizeof(id)), sizeof(id_a));
+	zassert_mem_equal(id, id_a, sizeof(id_a));
+}
+
+ZTEST(nf_two_ifaces, test_the_machines_run_independently)
+{
+	uint8_t id0[16], id1[16];
+	struct app_nf lan, usb;
+	size_t length0 = scoped(0, id0, sizeof(id0)), length1 = scoped(1, id1, sizeof(id1));
+
+	app_nf_init(&lan, id0, length0);
+	app_nf_init(&usb, id1, length1);
+	/* both links come up, a router answers on Ethernet only */
+	(void)app_nf_handle(&lan, APP_NF_LINK_UP);
+	(void)app_nf_handle(&usb, APP_NF_LINK_UP);
+	zassert_equal(app_nf_handle(&lan, APP_NF_HEARD_ROUTER).action, APP_NF_ARM_TIMER);
+	zassert_equal(app_nf_handle(&usb, APP_NF_TIMER).action, APP_NF_TAKE, "the direct cable gets the fallback");
+	zassert_equal(lan.state, APP_NF_SATISFIED);
+	zassert_equal(usb.state, APP_NF_ACTIVE);
+
+	/* the cable is pulled: the LAN's state is untouched */
+	zassert_equal(app_nf_handle(&usb, APP_NF_LINK_DOWN).action, APP_NF_WITHDRAW);
+	zassert_equal(usb.state, APP_NF_DOWN);
+	zassert_equal(lan.state, APP_NF_SATISFIED);
+}
+
+ZTEST_SUITE(nf_mac, NULL, NULL, NULL, NULL, NULL);
+
+ZTEST(nf_mac, test_the_mac_is_stable_unicast_and_locally_administered)
+{
+	uint8_t first[APP_NF_MAC_LEN], again[APP_NF_MAC_LEN], other[APP_NF_MAC_LEN];
+
+	app_nf_mac_address(id_a, sizeof(id_a), first);
+	app_nf_mac_address(id_a, sizeof(id_a), again);
+	app_nf_mac_address(id_b, sizeof(id_b), other);
+	zassert_mem_equal(first, again, sizeof(first), "the same at every boot");
+	zassert_true(memcmp(first, other, sizeof(first)) != 0, "one MAC per chip");
+	zassert_equal(first[0] & 0x01, 0, "unicast");
+	zassert_equal(first[0] & 0x02, 0x02, "locally administered");
+}
