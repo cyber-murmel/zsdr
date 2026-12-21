@@ -42,6 +42,14 @@ A profile with `ipv6.method link-local` ignores the board's prefix. `ipv4.link-l
 
 `.local` names need mDNS lookup on the host. On NixOS `services.avahi.nssmdns4` covers the IPv4 address and `services.avahi.nssmdns6` the IPv6 one.
 
+## Troubleshooting
+
+After you plug in the cable, the board waits 5 to 7 seconds before it takes its addresses. A browser that asks earlier gets no answer.
+
+Chromium can remember that failed lookup and keep saying the name is not found. Clear its host cache at `chrome://net-internals/#dns`, or restart the browser, then reload.
+
+`getent hosts zsdr.local` and `avahi-resolve -n zsdr.local` show whether the host itself finds the board.
+
 ## Further reading
 
 - **Use it:** [The web build of multiapp](../apps/multiapp/web-build.md): flash the image that serves the page.
