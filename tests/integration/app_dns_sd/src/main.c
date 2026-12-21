@@ -156,7 +156,7 @@ ZTEST(app_dns_sd, test_postfix_renames_instance_and_srv_target)
 static void close_vita49(void *fixture)
 {
 	ARG_UNUSED(fixture);
-	app_dns_sd_set_port(&vita49_sd, 0);
+	app_dns_sd_set_port(vita49_sd, 0);
 }
 
 static void rename_to(uint8_t seed)
@@ -179,7 +179,7 @@ ZTEST(app_dns_sd, test_vita49_open_answers_with_type_port_and_txt)
 	int len;
 
 	rename_to(0x11);
-	app_dns_sd_set_port(&vita49_sd, VITA49_PORT);
+	app_dns_sd_set_port(vita49_sd, VITA49_PORT);
 
 	len = vita49_answer(buf, false);
 	zassert_true(contains(buf, len, "_vita49"), "");
@@ -201,7 +201,7 @@ ZTEST(app_dns_sd, test_vita49_rename_while_open_moves_the_port)
 	int len;
 
 	rename_to(0x22);
-	app_dns_sd_set_port(&vita49_sd, VITA49_PORT);
+	app_dns_sd_set_port(vita49_sd, VITA49_PORT);
 	rename_to(0x33);
 
 	len = vita49_answer(buf, true);
@@ -219,12 +219,12 @@ ZTEST(app_dns_sd, test_vita49_rename_while_closed_stays_closed)
 	int len;
 
 	rename_to(0x44);
-	app_dns_sd_set_port(&vita49_sd, VITA49_PORT);
-	app_dns_sd_set_port(&vita49_sd, 0);
+	app_dns_sd_set_port(vita49_sd, VITA49_PORT);
+	app_dns_sd_set_port(vita49_sd, 0);
 	rename_to(0x55);
 	zassert_equal(0, vita49_closed_answers(buf), "a rename opened it");
 
-	app_dns_sd_set_port(&vita49_sd, VITA49_PORT);
+	app_dns_sd_set_port(vita49_sd, VITA49_PORT);
 	len = vita49_answer(buf, true);
 	zassert_true(contains(buf, len, "zsdr555555555555"), "opened under the new name");
 }

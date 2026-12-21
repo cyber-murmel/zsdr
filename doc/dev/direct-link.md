@@ -23,7 +23,7 @@ Both come from the chip's device ID and stay the same for a board. The log shows
 
 The web images, multiapp's web build and zsdr-web, also advertise their HTTP server over DNS-SD as `_http._tcp`, with instance `zsdr<mac>` and TXT `path=/`. `avahi-browse -rt _http._tcp` lists every board with its address and port. So do GUI browsers: Avahi Discovery (`avahi-discover`), or Bonjour Browser and the Safari Bonjour list on macOS.
 
-While vrt_49_2 runs in multiapp's web build, the board also advertises its VITA 49.2 stream as `_vita49._udp` on UDP 4992. The TXT keys are `txtvers=1`, `proto=vita49.2` and `tx=0`. `avahi-browse -rt _vita49._udp` lists those boards. The announcement ends when the app stops.
+While vrt_49_2 runs in multiapp's web build, the board also advertises its VITA 49.2 stream as `_vita49._udp` on UDP 4992. The TXT keys are `txtvers=1`, `proto=vita49.2` and `tx=0`. `avahi-browse -rt _vita49._udp` lists those boards. A service that opens is announced to the network at once (and again after one second), so a running browser lists it without asking. When the app stops the board sends a goodbye (the records with TTL 0), so the listing goes away within a second, not after the 75 minutes of the PTR record's TTL. A board that loses power or its link cannot say goodbye: its entry stays until the TTL runs out.
 
 On a direct link `http://[fd...::1]/` opens it too. A browser cannot open the board's `fe80::...` address, because a URL has no place for the interface it needs.
 

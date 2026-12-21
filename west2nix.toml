@@ -4,12 +4,12 @@ group-filter = ["-babblesim", "-optional", "-testing"]
 [[manifest.projects]]
 name = "zephyr"
 url = "https://github.com/cyber-murmel/zephyr"
-revision = "2f377427a96a717893a52fdfaf910bab50f72d4d"
+revision = "a6f05176762e9087f48e2acf1b92d014710dcc4a"
 path = "modules/zephyr"
 west-commands = "scripts/west-commands.yml"
 
 [manifest.projects.nix]
-hash = "sha256-Qn7oAEXxFtlDH2RnSJgbAJK3ewUrnRt2kAO1vpwyQbU="
+hash = "sha256-B0udOYXzUtmp58SaFiAECotBB7gvjS48xI+YdFcASlM="
 
 [[manifest.projects]]
 name = "hal_espressif"

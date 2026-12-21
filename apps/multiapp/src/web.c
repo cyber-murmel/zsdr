@@ -308,7 +308,7 @@ APP_DNS_SD_DEFINE(vita49_sd, "_vita49", "_udp", "\x09" "txtvers=1" "\x0e" "proto
 void multiapp_web_announce_vita49(uint16_t port)
 {
 #ifdef CONFIG_MDNS_RESPONDER_DNS_SD
-	app_dns_sd_set_port(&vita49_sd, port);
+	app_dns_sd_set_port(vita49_sd, port);
 #else
 	ARG_UNUSED(port);
 #endif
