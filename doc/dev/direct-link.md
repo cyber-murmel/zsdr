@@ -42,6 +42,16 @@ A profile with `ipv6.method link-local` ignores the board's prefix. `ipv4.link-l
 
 `.local` names need mDNS lookup on the host. On NixOS `services.avahi.nssmdns4` covers the IPv4 address and `services.avahi.nssmdns6` the IPv6 one.
 
+## Over USB (CoreBoard S31)
+
+The OTG port of the CoreBoard is a USB network card (CDC-NCM) in `multiapp` with the `USB 1` profile of `vrt_49_2` and in the web build. It needs no router and no Ethernet cable, and runs beside the Ethernet port: each of the two interfaces falls back to a link-local address on its own.
+
+- Use a cable from the board's USB-C (the OTG port) to a USB-A port of the host. The USB-A socket J4 of the board is no longer a host port in the web build.
+- The board does not power itself over this cable: power it from the USB-C connector, and cut VBUS of the cable (tape pin 1 of the plug) when the host should not feed the board as well.
+- The host sees a new network interface. NetworkManager takes a link-local address for it (169.254.x.x), as for a direct Ethernet cable, then `zsdr.local` answers on it like on Ethernet.
+- 20 MS/s fit the USB link; 40 MS/s needs the Ethernet port.
+- Not verified on hardware yet: a client that reaches the board over USB is answered on the Ethernet interface of the board when both carry a 169.254 address.
+
 ## Troubleshooting
 
 After you plug in the cable, the board waits 5 to 7 seconds before it takes its addresses. A browser that asks earlier gets no answer.
