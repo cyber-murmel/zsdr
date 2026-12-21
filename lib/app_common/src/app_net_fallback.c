@@ -36,9 +36,6 @@ LOG_MODULE_REGISTER(app_net_fallback, LOG_LEVEL_INF);
 struct fb_iface {
 	struct net_if *iface;
 	struct app_nf machine;
-	uint8_t id[DEVICE_ID_MAX];
-	size_t id_len;
-	struct net_in6_addr ula;
 	struct net_in_addr ipv4;
 	bool ipv6_held;
 	bool ipv4_held;
@@ -63,6 +60,23 @@ static bool events_registered;
 /* the chip's ID, read once: every interface scopes it by its slot */
 static uint8_t chip_id[DEVICE_ID_MAX];
 static size_t chip_id_len;
+
+/* The interface's ID (the chip's, scoped by its slot), made where it is used: no copy per interface in RAM. */
+static size_t scoped_id(const struct fb_iface *f, uint8_t id[DEVICE_ID_MAX])
+{
+	return app_nf_scoped_id(chip_id, chip_id_len, (unsigned int)(f - fbs), id, DEVICE_ID_MAX);
+}
+
+/* The interface's ULA, derived where it is used: it takes no RAM per interface. */
+static struct net_in6_addr ula_of(const struct fb_iface *f)
+{
+	uint8_t id[DEVICE_ID_MAX];
+	size_t id_len = scoped_id(f, id);
+	struct net_in6_addr ula;
+
+	app_nf_ula_address(id, id_len, ula.s6_addr);
+	return ula;
+}
 
 static bool is_link_local_ipv6(const struct net_in6_addr *address)
 {
@@ -105,8 +119,10 @@ static bool has_default_router(struct fb_iface *f)
 /* A prefix that is neither link-local nor ours: a router's, or another board's */
 static bool is_foreign_prefix(struct fb_iface *f, const struct net_if_ipv6_prefix *prefix)
 {
+	struct net_in6_addr ula = ula_of(f);
+
 	return prefix->is_used && !is_link_local_ipv6(&prefix->prefix) &&
-	       memcmp(prefix->prefix.s6_addr, f->ula.s6_addr, APP_NF_IPV6_PREFIX_LEN) != 0;
+	       memcmp(prefix->prefix.s6_addr, ula.s6_addr, APP_NF_IPV6_PREFIX_LEN) != 0;
 }
 
 static bool has_foreign_prefix(struct fb_iface *f)
@@ -176,7 +192,7 @@ static void log_address(const char *what, int family, const void *address)
 
 static void announce_prefix(struct fb_iface *f)
 {
-	struct net_in6_addr prefix = f->ula;
+	struct net_in6_addr prefix = ula_of(f);
 	struct net_if_ipv6_prefix *entry;
 
 	memset(&prefix.s6_addr[APP_NF_IPV6_PREFIX_LEN], 0, APP_NF_IPV6_LEN - APP_NF_IPV6_PREFIX_LEN);
@@ -192,19 +208,22 @@ static void announce_prefix(struct fb_iface *f)
 
 static void take_ipv6(struct fb_iface *f)
 {
-	if (net_if_ipv6_addr_add(f->iface, &f->ula, NET_ADDR_MANUAL, 0) == NULL) {
+	struct net_in6_addr ula = ula_of(f);
+
+	if (net_if_ipv6_addr_add(f->iface, &ula, NET_ADDR_MANUAL, 0) == NULL) {
 		LOG_WRN("no slot for the IPv6 address (CONFIG_NET_IF_UNICAST_IPV6_ADDR_COUNT)");
 		return;
 	}
 	f->ipv6_held = true;
 	announce_prefix(f);
 	(void)net_if_ipv6_router_start(f->iface);
-	log_address("no router: IPv6 address", NET_AF_INET6, &f->ula);
+	log_address("no router: IPv6 address", NET_AF_INET6, &ula);
 }
 
 static void drop_ipv6(struct fb_iface *f, bool link_is_up_now)
 {
-	struct net_in6_addr prefix = f->ula;
+	struct net_in6_addr ula = ula_of(f);
+	struct net_in6_addr prefix = ula;
 
 	if (!f->ipv6_held) {
 		return;
@@ -225,7 +244,7 @@ static void drop_ipv6(struct fb_iface *f, bool link_is_up_now)
 	}
 	(void)net_if_ipv6_router_stop(f->iface);
 	(void)net_if_ipv6_prefix_rm(f->iface, &prefix, PREFIX_LEN_BITS);
-	(void)net_if_ipv6_addr_rm(f->iface, &f->ula);
+	(void)net_if_ipv6_addr_rm(f->iface, &ula);
 	f->ipv6_held = false;
 	f->announced = false;
 }
@@ -234,9 +253,11 @@ static void drop_ipv6(struct fb_iface *f, bool link_is_up_now)
 static void take_ipv4(struct fb_iface *f)
 {
 	static const struct net_in_addr netmask = {.s4_addr = {255, 255, 0, 0}};
+	uint8_t id[DEVICE_ID_MAX];
+	size_t id_len = scoped_id(f, id);
 	uint32_t address_bits;
 
-	app_nf_ipv4_candidate(f->id, f->id_len, f->machine.v4_attempt, f->ipv4.s4_addr);
+	app_nf_ipv4_candidate(id, id_len, f->machine.v4_attempt, f->ipv4.s4_addr);
 	memcpy(&address_bits, f->ipv4.s4_addr, sizeof(address_bits));
 	/* before the add: its first event may come at once */
 	atomic_set(&f->candidate, (atomic_val_t)address_bits);
@@ -491,6 +512,8 @@ static void load_device_id(const struct net_if *iface)
 int app_net_fallback_start(struct net_if *iface)
 {
 	struct fb_iface *f = NULL;
+	uint8_t id[DEVICE_ID_MAX];
+	size_t id_len;
 	size_t slot;
 
 	if (iface == NULL) {
@@ -506,9 +529,8 @@ int app_net_fallback_start(struct net_if *iface)
 	f = &fbs[slot];
 	load_device_id(iface);
 	/* the first interface keeps the addresses a board with one has always had */
-	f->id_len = app_nf_scoped_id(chip_id, chip_id_len, (unsigned int)slot, f->id, sizeof(f->id));
-	app_nf_ula_address(f->id, f->id_len, f->ula.s6_addr);
-	app_nf_init(&f->machine, f->id, f->id_len);
+	id_len = scoped_id(f, id);
+	app_nf_init(&f->machine, id, id_len);
 	k_work_init(&f->event_work, handle_events);
 	k_work_init_delayable(&f->timer_work, handle_timer);
 	/* the callbacks run on the other CPU too: everything above is written before they can see the slot */
