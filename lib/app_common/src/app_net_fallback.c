@@ -412,14 +412,22 @@ static bool is_about_our_candidate(const struct fb_iface *f, const struct net_mg
 	return reported_bits != 0U && reported_bits == (uint32_t)atomic_get(&f->candidate);
 }
 
+/* The interfaces the slots hold, as the other CPU's callbacks may see them (published with a release store). */
+static size_t slot_index(const struct net_if *key, bool free_slot)
+{
+	const void *held[FB_IFACES];
+
+	for (size_t i = 0; i < FB_IFACES; i++) {
+		held[i] = __atomic_load_n(&fbs[i].iface, __ATOMIC_ACQUIRE);
+	}
+	return free_slot ? app_nf_slot_free(held, FB_IFACES) : app_nf_slot_find(held, FB_IFACES, key);
+}
+
 static struct fb_iface *slot_of(const struct net_if *iface)
 {
-	for (size_t i = 0; i < FB_IFACES; i++) {
-		if (fbs[i].iface == iface) {
-			return &fbs[i];
-		}
-	}
-	return NULL;
+	size_t slot = slot_index(iface, false);
+
+	return slot == APP_NF_NO_SLOT ? NULL : &fbs[slot];
 }
 
 static void on_event(struct net_mgmt_event_callback *callback, uint64_t event, struct net_if *iface)
@@ -491,9 +499,8 @@ int app_net_fallback_start(struct net_if *iface)
 	if (slot_of(iface) != NULL) {
 		return 0;
 	}
-	for (slot = 0; slot < FB_IFACES && fbs[slot].iface != NULL; slot++) {
-	}
-	if (slot == FB_IFACES) {
+	slot = slot_index(NULL, true);
+	if (slot == APP_NF_NO_SLOT) {
 		return -EALREADY;
 	}
 	f = &fbs[slot];
@@ -504,8 +511,8 @@ int app_net_fallback_start(struct net_if *iface)
 	app_nf_init(&f->machine, f->id, f->id_len);
 	k_work_init(&f->event_work, handle_events);
 	k_work_init_delayable(&f->timer_work, handle_timer);
-	/* before the callbacks can see the slot */
-	f->iface = iface;
+	/* the callbacks run on the other CPU too: everything above is written before they can see the slot */
+	__atomic_store_n(&f->iface, iface, __ATOMIC_RELEASE);
 	register_events();
 	/* the interface may be up already, and a lease may have come */
 	k_work_submit(&f->event_work);

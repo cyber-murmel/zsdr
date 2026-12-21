@@ -171,3 +171,23 @@ struct app_nf_step app_nf_handle(struct app_nf *machine, enum app_nf_event event
 	}
 	return step_of(APP_NF_NOTHING, 0);
 }
+
+size_t app_nf_slot_find(const void *const *held, size_t slots, const void *key)
+{
+	for (size_t i = 0; key != NULL && i < slots; i++) {
+		if (held[i] == key) {
+			return i;
+		}
+	}
+	return APP_NF_NO_SLOT;
+}
+
+size_t app_nf_slot_free(const void *const *held, size_t slots)
+{
+	for (size_t i = 0; i < slots; i++) {
+		if (held[i] == NULL) {
+			return i;
+		}
+	}
+	return APP_NF_NO_SLOT;
+}

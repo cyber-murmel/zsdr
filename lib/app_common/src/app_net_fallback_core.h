@@ -87,4 +87,12 @@ struct app_nf {
 void app_nf_init(struct app_nf *machine, const uint8_t *id, size_t id_len);
 struct app_nf_step app_nf_handle(struct app_nf *machine, enum app_nf_event event);
 
+/* The state slots of the interfaces, held as the interface pointers (NULL: free). */
+#define APP_NF_NO_SLOT ((size_t)-1)
+
+/* The slot that holds @p key, APP_NF_NO_SLOT when none does. A NULL key (an interface a board does not have) holds no slot. */
+size_t app_nf_slot_find(const void *const *held, size_t slots, const void *key);
+/* The first free slot, APP_NF_NO_SLOT when all are held. */
+size_t app_nf_slot_free(const void *const *held, size_t slots);
+
 #endif /* APP_NET_FALLBACK_CORE_H_ */

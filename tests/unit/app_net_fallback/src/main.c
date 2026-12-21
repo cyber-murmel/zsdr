@@ -348,3 +348,35 @@ ZTEST(nf_mac, test_the_mac_is_stable_unicast_and_locally_administered)
 	zassert_equal(first[0] & 0x01, 0, "unicast");
 	zassert_equal(first[0] & 0x02, 0x02, "locally administered");
 }
+
+ZTEST_SUITE(nf_slots, NULL, NULL, NULL, NULL, NULL);
+
+static int eth_marker, usb_marker;
+
+ZTEST(nf_slots, test_events_find_the_slot_of_their_interface)
+{
+	const void *held[2] = {&eth_marker, &usb_marker};
+
+	zassert_equal(app_nf_slot_find(held, 2, &eth_marker), 0);
+	zassert_equal(app_nf_slot_find(held, 2, &usb_marker), 1);
+	zassert_equal(app_nf_slot_find(held, 2, held), APP_NF_NO_SLOT, "a foreign interface has no slot");
+}
+
+ZTEST(nf_slots, test_a_missing_ethernet_does_not_take_a_slot_meaning)
+{
+	const void *held[2] = {NULL, &usb_marker};
+
+	/* the lookup of an Ethernet MAC the board lacks gives NULL: it matches the free slot 0 of nobody */
+	zassert_equal(app_nf_slot_find(held, 2, NULL), APP_NF_NO_SLOT);
+	zassert_equal(app_nf_slot_free(held, 2), 0);
+}
+
+ZTEST(nf_slots, test_one_slot_is_full_after_one_interface)
+{
+	const void *held[1] = {NULL};
+
+	zassert_equal(app_nf_slot_free(held, 1), 0);
+	held[0] = &usb_marker;
+	zassert_equal(app_nf_slot_free(held, 1), APP_NF_NO_SLOT, "a build with one interface has no second slot");
+	zassert_equal(app_nf_slot_find(held, 1, &usb_marker), 0);
+}
