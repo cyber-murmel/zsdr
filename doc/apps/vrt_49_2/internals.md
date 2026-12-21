@@ -83,6 +83,16 @@ The network, one MAC for two jobs (`prj.conf`):
 
 The sizes of the default image, from `scripts/tcm_groups.py --hdx`, are in the [measurements](measurements.md#group-sizes). The link runs that script as a post-link target of the app. It fails the build when groups 1 and 2 hold anything but the receive mode's data and the ring, when the library's objects are not where they belong, or when the guard at the foot of group 3 is not there.
 
+## Transports: Ethernet and USB NCM
+
+On the ESP32-S31 a client can reach the control port over the Ethernet MAC or, when the build has the USB CDC-NCM interface (devicetree node `cdc_ncm_eth0` and `CONFIG_USBD_CDC_NCM_CLASS`), over USB. The interface is found by that node, never by order. `vrt_xport_select()` of `vrt_xport.h` maps the interface a datagram came in on to a transport; it is a pure function with a unit test.
+
+- Ethernet keeps the raw fast path: replies and the stream go through `dwmac_send_frames`, commands arrive through the dwmac receive hook. Nothing was added to it.
+- NCM goes through the network stack. `ncm_tx.c` owns one UDP context per address family, bound to the NCM interface and to the control port (`NET_OPT_REUSEPORT` on these and on the control contexts, so `CONFIG_NET_CONTEXT_REUSEPORT` is required). They have no receive callback. A command that arrives over NCM is answered over NCM, with the scope id of the link-local IPv6 address taken from the receiving interface (`peer.ifidx`, part of the peer comparison and of the cookie).
+- The sender (`rx_send.c`) builds the VRT header into a small buffer and hands header and cell body to `net_context_sendmsg` as two iovecs: one copy into a packet, the stack adds the UDP checksum (the `nocsum` option does not apply), the NCM driver copies once more into an NTB. The raw transmit mode (`CONFIG_APP_VRT_TX`) stays Ethernet only.
+- A build without NCM compiles `ncm_tx.c` to inline stubs, so the standalone S31 image and the profiles without NCM are unchanged.
+- One subscriber still has one egress interface. `ncm_tx_send()` takes the peer, so a later stream striped over both links (merged on the host by VRT timestamp and sequence) only needs a second peer per subscriber; it is not implemented.
+
 ## MCUboot and the reset path
 
 The image boots through MCUboot (sysbuild, `sysbuild.conf`). `west flash` writes MCUboot at 0x2000 and the signed image into slot 0 at 0x20000. The release's `merged.bin` holds both, to write at 0x0.

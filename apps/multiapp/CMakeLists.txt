@@ -727,7 +727,7 @@ multiapp_extension(vrt_49_2 APP ${apps_dir}/vrt_49_2 APP_KCONFIG ${apps_dir}/vrt
   APP_CONF ${CMAKE_CURRENT_LIST_DIR}/vrt_web.conf STACK 4096 USB 1 INTERNAL BANK2 REQUIRES sdr
   INCLUDES ${vrt} ${apps_dir}/../include ${apps_dir}/../lib/zsdr/src/txs ${apps_dir}/../lib/app_common/include
   SOURCES ${vrt}/main.c ${vrt}/mode.c ${vrt}/vrt_mode.c ${vrt}/net.c ${vrt}/vrt_disp.c ${vrt}/vrt_cmd.c
-          ${vrt}/ctlproto.c ${vrt}/netframe.c ${vrt}/vrt_pkt.c ${vrt}/vrt_cells.c ${vrt}/rx_radio.c
+          ${vrt}/ctlproto.c ${vrt}/netframe.c ${vrt}/ncm_tx.c ${vrt}/vrt_pkt.c ${vrt}/vrt_cells.c ${vrt}/rx_radio.c
           ${vrt}/rx_send.c ${vrt}/rx_ctl.c ${vrt}/rx_verify.c ${vrt}/shell.c ${vrt}/tx_sess.c
           ${vrt}/sum_pie.c ${vrt_sum_o} ${CMAKE_CURRENT_LIST_DIR}/ext/vrt_ext.c)
 # -O2 as the standalone image (apps/vrt_49_2/sources.cmake), not the -Os of the extensions: the hot code is its own

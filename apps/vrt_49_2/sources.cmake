@@ -31,6 +31,7 @@ elseif(CONFIG_VRT_49_2_S31)
     ${CMAKE_CURRENT_LIST_DIR}/src/vrt_cmd.c
     ${CMAKE_CURRENT_LIST_DIR}/src/ctlproto.c
     ${CMAKE_CURRENT_LIST_DIR}/src/netframe.c
+    ${CMAKE_CURRENT_LIST_DIR}/src/ncm_tx.c
     ${CMAKE_CURRENT_LIST_DIR}/src/vrt_pkt.c
     ${CMAKE_CURRENT_LIST_DIR}/src/vrt_cells.c
     ${CMAKE_CURRENT_LIST_DIR}/src/rx_radio.c

@@ -30,9 +30,11 @@
 #include <zsdr/zsdr_place.h>
 
 #include "mode.h"
+#include "ncm_tx.h"
 #include "netframe.h"
 #include "sum_pie.h"
 #include "vrt_app.h"
+#include "vrt_iface.h"
 #include "vrt_pkt.h"
 
 LOG_MODULE_DECLARE(vrt, LOG_LEVEL_INF);
@@ -43,7 +45,8 @@ LOG_MODULE_DECLARE(vrt, LOG_LEVEL_INF);
 #define NHDR      (CONFIG_DWMAC_NB_TX_DESCS + CONFIG_APP_VRT_BATCH + 1)
 #define HDR_SLOT  96U
 #define BATCH     CONFIG_APP_VRT_BATCH
-#define SENDER_STACK 3072
+/* the USB network's datagrams go through the network stack on this stack */
+#define SENDER_STACK (VRT_HAS_NCM ? 4096 : 3072)
 #define CTX_PERIOD_MS 1000
 
 /* a frame the MAC has not reaped (coalesced interrupts) holds its cell: the cells must cover it */
@@ -52,6 +55,8 @@ BUILD_ASSERT(CONFIG_ETH_DWMAC_TX_IRQ_EVERY * 2 <= CONFIG_APP_VRT_CELLS,
 
 static struct net_if *iface;
 static const struct device *eth_dev;
+/* The interface the stream goes out on (its MTU sizes the packets): the subscriber's, the dwmac Ethernet until there is one. */
+static struct net_if *out_if;
 
 /* Who gets the stream, written by the control thread. */
 static struct k_spinlock sub_lock;
@@ -63,6 +68,10 @@ static atomic_t mtu_cap = ATOMIC_INIT(CONFIG_APP_VRT_MTU_CAP);
 /* The sender's. */
 static struct nf_tmpl tmpl ZSDR_DATA_F(RXMODE, tmpl, NOINIT);
 static bool active;
+/* The stream goes out over the USB network: to `ncm_peer`, as datagrams of a VRT header (ncm_hdr) and the cell. */
+static bool out_ncm;
+static struct peer ncm_peer;
+static uint8_t ncm_hdr[VRT_DATA_HDR_BYTES] __aligned(4);
 static uint8_t hdr_pool[NHDR][HDR_SLOT] __aligned(64) ZSDR_DATA_F(RXMODE, hdr_pool, NOINIT);
 static unsigned int hslot;
 static bool first_frame;
@@ -120,7 +129,7 @@ static struct ctl_slot ctl_slots[4] ZSDR_DATA_F2(RXMODE, ctl_slots, NOINIT, ATOM
 
 unsigned int rxs_mtu(void)
 {
-	unsigned int mtu = net_if_get_mtu(iface);
+	unsigned int mtu = net_if_get_mtu(out_if);
 
 	return MIN(mtu, (unsigned int)atomic_get(&mtu_cap));
 }
@@ -132,6 +141,15 @@ bool rxs_zero_csum(void)
 
 	k_spin_unlock(&sub_lock, key);
 	return zero;
+}
+
+bool rxs_ncm(void)
+{
+	k_spinlock_key_t key = k_spin_lock(&sub_lock);
+	const bool ncm = sub_on && vrt_xport_of(sub.ifidx) == VRT_XPORT_NCM;
+
+	k_spin_unlock(&sub_lock, key);
+	return ncm;
 }
 
 bool rxs_v6(void)
@@ -202,11 +220,13 @@ bool rxs_peer(struct peer *peer)
 
 bool rxs_subscribe(const struct peer *peer)
 {
+	struct net_if *const egress = vrt_xport_of(peer->ifidx) == VRT_XPORT_NONE ? iface : net_if_get_by_index(peer->ifidx);
 	k_spinlock_key_t key = k_spin_lock(&sub_lock);
 	bool changed = !sub_on || memcmp(&sub, peer, sizeof(sub)) != 0;
 
 	if (changed) {
 		sub = *peer;
+		out_if = egress;
 		sub_on = true;
 		atomic_inc(&sub_gen);
 	}
@@ -277,6 +297,11 @@ int rxs_send_ctl(const struct peer *destination, const void *payload, size_t len
 
 	if (len > sizeof(slot->body)) {
 		return -EMSGSIZE;
+	}
+	if (vrt_xport_of(destination->ifidx) == VRT_XPORT_NCM) {
+		struct net_iovec piece = {.iov_base = (void *)payload, .iov_len = len};
+
+		return ncm_tx_send(destination, &piece, 1);
 	}
 	if (!submit_enter()) {
 		return -EAGAIN;
@@ -363,7 +388,12 @@ static void sub_rebuild(void)
 		atomic_dec(&inflight);
 	}
 	npend = 0;
-	if (enabled) {
+	out_ncm = enabled && vrt_xport_of(peer.ifidx) == VRT_XPORT_NCM;
+	if (out_ncm) {
+		ncm_peer = peer;
+		LOG_INF("stream to %s port %u over the USB network, packets of %u bytes", peer.v6 ? "IPv6" : "IPv4",
+			peer.port, (unsigned int)vrt_payload_bytes(rxs_mtu(), peer.v6));
+	} else if (enabled) {
 		nf_tmpl_init(&tmpl, peer.v6, peer.mac, net_if_get_link_addr(iface)->addr, peer.local,
 			     peer.addr, CONFIG_APP_VRT_PORT, peer.port);
 		tmpl.zero_csum = peer.nocsum;
@@ -382,6 +412,47 @@ static void flush_check(void)
 	}
 }
 
+/*
+ * What a cell needs before it goes out, on either path: the over-range flag of its bytes (a strided look, or one PIE pass
+ * that also gives the payload sum of an IPv6 checksum when `need_sum`, written to *sum and *sum_len).
+ */
+static ALWAYS_INLINE bool cell_scan(const struct vrt_cell_meta *meta, uint8_t *body, size_t bytes, bool need_sum,
+				    uint64_t *sum, size_t *sum_len)
+{
+	/* never at 80 MS/s: a 4 bit item wraps, nothing in the nibbles says that the value was over range (vrt_pkt.h) */
+	const bool need_clip = vrt_bytes_per_sample(meta->rate) == 2U;
+
+	if (vrt_sum_pie_ok() && (need_sum || need_clip) && ((uintptr_t)body & 15U) == 0U) {
+		/* self-check passed, CPU 1: one PIE pass gives the sum (IPv6 checksum) and the over-range flag of every byte */
+		size_t pie_len;
+		bool clip_pie;
+		uint64_t pie_sum = vrt_sum_pie_bytes(body, bytes, &pie_len, &clip_pie);
+
+		if (need_sum) {
+			*sum = pie_sum;
+			*sum_len = pie_len;
+		}
+		vrt_sum_pie_count();
+		return need_clip && clip_pie;
+	}
+	/* the cells summed the payload while they copied it (IPv6), and a strided look for the clip */
+	return vrt_over_range(body, bytes, CONFIG_APP_VRT_CLIP_STRIDE, meta->rate);
+}
+
+/* The cell's trailer, in place behind its bytes, and its VRT header at `header`; the clock moves on by the cell. */
+static ALWAYS_INLINE void cell_vrt(const struct vrt_cell_meta *meta, uint8_t *body, size_t bytes, bool clip,
+				   uint8_t *header)
+{
+	if (!clk_valid || clk.index != meta->index || clk.rate != meta->rate) {
+		/* the first packet, or after a loss: the time is the sample index's */
+		vrt_clock_seek(&clk, meta->rate, meta->index);
+		clk_valid = true;
+	}
+	vrt_put_trailer(body + bytes, vrt_trailer_word(radio_agc(), clip, meta->loss));
+	vrt_data_header(header, CONFIG_APP_VRT_STREAM_ID, vcount++, vrt_packet_words(bytes), clk.sec, vrt_clock_ps(&clk));
+	vrt_clock_advance(&clk, (uint32_t)(bytes / vrt_bytes_per_sample(meta->rate)));
+}
+
 /* Make the frame of cell `rd`. */
 static ZSDR_CODE(PACED_CHUNK, build_frame) void build_frame(struct dwmac_tx_frame *frame)
 {
@@ -389,41 +460,13 @@ static ZSDR_CODE(PACED_CHUNK, build_frame) void build_frame(struct dwmac_tx_fram
 	uint8_t *body = vrt_cell_ptr(&cells, rd);
 	uint8_t *header = hdr_pool[hdr_next()];
 	size_t bytes = meta->bytes;
-	const unsigned int bps = vrt_bytes_per_sample(meta->rate);
-	/* never at 80 MS/s: a 4 bit item wraps, nothing in the nibbles says that the value was over range (vrt_pkt.h) */
 	const bool need_sum = tmpl.v6 && !tmpl.zero_csum && !meta->sum_valid;
-	const bool need_clip = bps == 2U;
 	uint64_t pre_sum = meta->sum;
 	size_t pre_len = tmpl.v6 && meta->sum_valid ? bytes : 0U;
-	bool clip;
+	const bool clip = cell_scan(meta, body, bytes, need_sum, &pre_sum, &pre_len);
 
-	if (vrt_sum_pie_ok() && (need_sum || need_clip) && ((uintptr_t)body & 15U) == 0U) {
-		/* self-check passed, CPU 1: one PIE pass gives the sum (IPv6 checksum) and the over-range flag of every byte */
-		size_t sum_len;
-		bool clip_pie;
-		uint64_t sum = vrt_sum_pie_bytes(body, bytes, &sum_len, &clip_pie);
-
-		if (need_sum) {
-			pre_sum = sum;
-			pre_len = sum_len;
-		}
-		clip = need_clip && clip_pie;
-		vrt_sum_pie_count();
-	} else {
-		/* the cells summed the payload while they copied it (IPv6), and a strided look for the clip */
-		clip = vrt_over_range(body, bytes, CONFIG_APP_VRT_CLIP_STRIDE, meta->rate);
-	}
-
-	if (!clk_valid || clk.index != meta->index || clk.rate != meta->rate) {
-		/* the first packet, or after a loss: the time is the sample index's */
-		vrt_clock_seek(&clk, meta->rate, meta->index);
-		clk_valid = true;
-	}
-	vrt_put_trailer(body + bytes, vrt_trailer_word(radio_agc(), clip, meta->loss));
 	memcpy(header, tmpl.b, tmpl.len);
-	vrt_data_header(header + tmpl.len, CONFIG_APP_VRT_STREAM_ID, vcount++, vrt_packet_words(bytes),
-			clk.sec, vrt_clock_ps(&clk));
-	vrt_clock_advance(&clk, (uint32_t)(bytes / bps));
+	cell_vrt(meta, body, bytes, clip, header + tmpl.len);
 	nf_seal2(&tmpl, header, VRT_DATA_HDR_BYTES, body, bytes + VRT_TRAILER_BYTES, pre_sum, pre_len);
 	*frame = (struct dwmac_tx_frame){.b1 = header,
 				     .l1 = (uint16_t)(tmpl.len + VRT_DATA_HDR_BYTES),
@@ -511,6 +554,73 @@ static void send_failed_context(void)
 	fail_ms = k_uptime_get();
 }
 
+/* The cell is made for another destination or MTU: it does not fit the packets of this one, the cells made go. */
+static ZSDR_CODE(PACED_CHUNK, flush_oversized) void flush_oversized(void)
+{
+	flush_to = (uint32_t)atomic_get(&cells.ready);
+	rd = flush_to;
+	flush_pending = true;
+	clk_valid = false;
+	stats.errors++;
+}
+
+/*
+ * The USB network: the datagram of cell `rd` (VRT header, then the samples and the trailer) goes to the stack as two
+ * pieces, which it copies into its packet (once; the NCM driver copies that into the transfer), so the cell is free when
+ * the call returns. A datagram the stack refuses is lost like one the network drops: the clock and the packet count
+ * have moved on, the host sees the gap.
+ */
+static void send_cell_ncm(const struct vrt_cell_meta *meta)
+{
+	uint8_t *body = vrt_cell_ptr(&cells, rd);
+	const size_t bytes = meta->bytes;
+	uint64_t unused_sum;
+	size_t unused_len;
+	const bool clip = cell_scan(meta, body, bytes, false, &unused_sum, &unused_len);
+	struct net_iovec pieces[2] = {{.iov_base = ncm_hdr, .iov_len = VRT_DATA_HDR_BYTES},
+				      {.iov_base = body, .iov_len = bytes + VRT_TRAILER_BYTES}};
+
+	cell_vrt(meta, body, bytes, clip, ncm_hdr);
+	if (ncm_tx_send(&ncm_peer, pieces, ARRAY_SIZE(pieces)) == 0) {
+		stats.packets++;
+		stats.send_n++;
+		stats.bytes += VRT_DATA_HDR_BYTES + bytes + VRT_TRAILER_BYTES;
+	} else {
+		stats.errors++;
+	}
+	vrt_cells_done(&cells, rd);
+	rd++;
+}
+
+/* The cells that are ready go out over the USB network, at most one batch before the loop looks at the subscriber again. */
+static void send_data_ncm(void)
+{
+	unsigned int count = 0U;
+
+	while (count < BATCH && vrt_cells_avail(&cells, rd) != 0U) {
+		const struct vrt_cell_meta *meta = vrt_cell_meta(&cells, rd);
+
+		if (context_due(meta) && !send_context(meta)) {
+			break;
+		}
+		if (meta->bytes > vrt_payload_bytes(rxs_mtu(), ncm_peer.v6)) {
+			flush_oversized();
+			break;
+		}
+		if (!submit_enter()) {
+			/* the check of an 80 MS/s run holds group 1 (rxs_hold()): the cells wait */
+			break;
+		}
+		send_cell_ncm(meta);
+		submit_leave();
+		count++;
+	}
+	if (count == BATCH) {
+		/* more may be ready: the semaphore is only given by new cells */
+		k_sem_give(&work);
+	}
+}
+
 static ZSDR_CODE(PACED_CHUNK, send_data) void send_data(void)
 {
 	unsigned int count;
@@ -530,12 +640,7 @@ static ZSDR_CODE(PACED_CHUNK, send_data) void send_data(void)
 			}
 		}
 		if (vrt_cell_meta(&cells, rd)->bytes > vrt_payload_bytes(rxs_mtu(), tmpl.v6)) {
-			/* made for another destination or MTU: it does not fit the packets of this one */
-			flush_to = (uint32_t)atomic_get(&cells.ready);
-			rd = flush_to;
-			flush_pending = true;
-			clk_valid = false;
-			stats.errors++;
+			flush_oversized();
 			break;
 		}
 		build_frame(&pending[npend++]);
@@ -619,7 +724,11 @@ static void sender(void *p1, void *p2, void *p3)
 			flush_pending = true;
 			continue;
 		}
-		send_data();
+		if (out_ncm) {
+			send_data_ncm();
+		} else {
+			send_data();
+		}
 		send_failed_context();
 	}
 }
@@ -627,6 +736,7 @@ static void sender(void *p1, void *p2, void *p3)
 int rxs_init(struct net_if *i)
 {
 	iface = i;
+	out_if = i;
 	eth_dev = net_if_get_device(i);
 	stats.underflow_base = dwmac_tx_underflows(eth_dev);
 	/* group 1 is not zeroed at boot: the control frames' slots are used before any receive thread exists */
@@ -695,6 +805,7 @@ uint32_t rxs_slots_busy(void)
 
 void rxs_print(const struct shell *sh)
 {
+	ncm_tx_print(sh);
 	shell_print(sh, "rx path: packets %u, bytes %llu, context %u, desc waits %u, errors %u, "
 		    "MAC underflows %u, built %u (cycles %u), sent %u (cycles %u)", stats.packets,
 		    (unsigned long long)stats.bytes, stats.context, stats.desc_waits, stats.errors,

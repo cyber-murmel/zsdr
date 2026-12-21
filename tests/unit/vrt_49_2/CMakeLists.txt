@@ -5,6 +5,7 @@
 # fed with datagrams of two hosts (one subscriber owns the board in both directions), and the VITA 49.2
 # command packets (vrt_cmd.c, libvrt's encoding).
 # The transmit carrier record (tx_tune.c) against a fake radio.
+# The transport a datagram's interface selects (vrt_xport.h), and the interface in a subscriber's identity.
 
 cmake_minimum_required(VERSION 3.20.0)
 
@@ -17,6 +18,7 @@ target_sources(app PRIVATE
   src/test_disp.c
   src/test_cmd.c
   src/test_tune.c
+  src/test_xport.c
   ${APP}/vrt_mode.c
   ${APP}/vrt_disp.c
   ${APP}/vrt_cmd.c

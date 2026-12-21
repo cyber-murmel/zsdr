@@ -15,6 +15,8 @@ struct peer {
 	/** The address the host sent to, which the packets come from. */
 	uint8_t local[16];
 	uint16_t port;
+	/** The interface the datagram came in on (net_if_get_by_iface()): the replies and the stream go out over it. */
+	uint8_t ifidx;
 	/** IPv6: the host takes a zero UDP checksum (it asked, UDP_NO_CHECK6_RX); see README. */
 	bool nocsum;
 };

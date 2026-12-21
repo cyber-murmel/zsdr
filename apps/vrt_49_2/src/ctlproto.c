@@ -65,7 +65,7 @@ void ctl_proto_init(struct ctl_proto *proto, const uint8_t key[16], uint32_t ifi
 
 void ctl_proto_cookie(const struct ctl_proto *proto, const struct peer *peer, uint32_t epoch, uint8_t out[8])
 {
-	uint8_t input[49] = {0};
+	uint8_t input[50] = {0};
 	uint64_t digest;
 
 	input[0] = peer->v6 ? 6 : 4;
@@ -81,6 +81,8 @@ void ctl_proto_cookie(const struct ctl_proto *proto, const struct peer *peer, ui
 	 */
 	memcpy(input + 27, peer->mac, 6);
 	memcpy(input + 33, peer->local, 16);
+	/* and the interface: the same address pair may be on both links */
+	input[49] = peer->ifidx;
 	digest = siphash24(proto->key, input, sizeof(input));
 	for (int k = 0; k < 8; k++) {
 		out[k] = (uint8_t)(digest >> (8 * k));
@@ -92,7 +94,8 @@ bool ctl_peer_same(const struct peer *left, const struct peer *right)
 	/* the MAC and the board address are part of who a subscriber is: two hosts may claim one IP, and
 	 * a renewal to another address of the board is not the same stream
 	 */
-	return left->v6 == right->v6 && left->port == right->port && memcmp(left->mac, right->mac, 6) == 0 &&
+	return left->v6 == right->v6 && left->port == right->port && left->ifidx == right->ifidx &&
+	       memcmp(left->mac, right->mac, 6) == 0 &&
 	       memcmp(left->addr, right->addr, left->v6 ? 16 : 4) == 0 &&
 	       memcmp(left->local, right->local, left->v6 ? 16 : 4) == 0;
 }

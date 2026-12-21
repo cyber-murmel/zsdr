@@ -53,11 +53,13 @@
 
 #include "ctlproto.h"
 #include "mode.h"
+#include "ncm_tx.h"
 #include "net.h"
 #include "netframe.h"
 #include "vrt_app.h"
 #include "vrt_cmd.h"
 #include "vrt_disp.h"
+#include "vrt_iface.h"
 #if defined(CONFIG_APP_VRT_TX)
 #include "tx_filter.h"
 #include "tx_proto.h"
@@ -328,6 +330,11 @@ int net_reply(const struct peer *destination, const void *payload, size_t len)
 	if (len > sizeof(slot->body)) {
 		return -EMSGSIZE;
 	}
+	if (vrt_xport_of(destination->ifidx) == VRT_XPORT_NCM) {
+		struct net_iovec piece = {.iov_base = (void *)payload, .iov_len = len};
+
+		return ncm_tx_send(destination, &piece, 1);
+	}
 	slot = slot_get();
 	if (slot == NULL) {
 		cold.no_slot++;
@@ -564,19 +571,35 @@ static void st_entry(void *p1, void *p2, void *p3)
 
 /* ---- the control thread ---- */
 
+/* The interface a peer's datagram came in on: one of ours (the dwmac Ethernet, the USB network), else NULL. */
+static struct net_if *peer_iface(const struct peer *peer)
+{
+	return vrt_xport_of(peer->ifidx) == VRT_XPORT_NONE ? NULL : net_if_get_by_index(peer->ifidx);
+}
+
+/* The address it wrote to is one of the interface it came in on. */
 static bool addr_local_ok(const struct peer *peer)
 {
-	struct net_if *i = NULL;
+	struct net_if *found = NULL;
+	struct net_if *const from = peer_iface(peer);
 
-	if (peer->v6) {
-		return net_if_ipv6_addr_lookup((struct net_in6_addr *)peer->local, &i) != NULL && i == iface;
+	if (from == NULL) {
+		return false;
 	}
-	return net_if_ipv4_addr_lookup((struct net_in_addr *)peer->local, &i) != NULL && i == iface;
+	if (peer->v6) {
+		return net_if_ipv6_addr_lookup((struct net_in6_addr *)peer->local, &found) != NULL && found == from;
+	}
+	return net_if_ipv4_addr_lookup((struct net_in_addr *)peer->local, &found) != NULL && found == from;
 }
 
 static bool peer_valid(const struct peer *peer)
 {
+	struct net_if *const from = peer_iface(peer);
 	bool all_zero_mac = true;
+
+	if (from == NULL) {
+		return false;
+	}
 
 	for (int k = 0; k < 6; k++) {
 		all_zero_mac &= peer->mac[k] == 0U;
@@ -591,18 +614,18 @@ static bool peer_valid(const struct peer *peer)
 			return false;
 		}
 		if (!IS_ENABLED(CONFIG_APP_VRT_ALLOW_OFFLINK) && !net_ipv6_is_ll_addr(address) &&
-		    net_if_ipv6_prefix_lookup(iface, address, 64) == NULL) {
+		    net_if_ipv6_prefix_lookup(from, address, 64) == NULL) {
 			return false;
 		}
 	} else {
 		struct net_in_addr *address = (struct net_in_addr *)peer->addr;
 
-		if (net_ipv4_is_addr_mcast(address) || net_ipv4_is_addr_bcast(iface, address) ||
+		if (net_ipv4_is_addr_mcast(address) || net_ipv4_is_addr_bcast(from, address) ||
 		    net_ipv4_is_addr_unspecified(address)) {
 			return false;
 		}
 		if (!IS_ENABLED(CONFIG_APP_VRT_ALLOW_OFFLINK) && !net_ipv4_is_ll_addr(address) &&
-		    !net_if_ipv4_addr_mask_cmp(iface, address)) {
+		    !net_if_ipv4_addr_mask_cmp(from, address)) {
 			return false;
 		}
 	}
@@ -633,6 +656,7 @@ static void recv_packet(struct net_pkt *pkt, union net_ip_header *ip_header, uni
 		memcpy(message.p.local, ip_header->ipv4->dst, 4);
 	}
 	message.p.port = net_ntohs(proto_hdr->udp->src_port);
+	message.p.ifidx = vrt_if_index(net_pkt_iface(pkt));
 	link_address = net_pkt_lladdr_src(pkt);
 	if (link_address->len != 6U) {
 		goto out;
@@ -698,6 +722,11 @@ static int open_ctx(net_sa_family_t family)
 #if defined(CONFIG_MULTIAPP_WEB)
 	ctl_contexts[family == NET_AF_INET6 ? 0 : 1] = ctx;
 #endif
+	/* the USB network's senders (ncm_tx.c) use this port too */
+	ret = VRT_HAS_NCM ? ncm_tx_share_port(ctx) : 0;
+	if (ret != 0) {
+		return ret;
+	}
 	if (family == NET_AF_INET6) {
 		struct net_sockaddr_in6 address = {.sin6_family = NET_AF_INET6, .sin6_port = net_htons(CONFIG_APP_VRT_PORT)};
 
@@ -1240,6 +1269,8 @@ int net_init(const struct device *eth, struct net_if *netif)
 	if (ret != 0) {
 		LOG_ERR("IPv4 control port: %d", ret);
 	}
+	/* after the control contexts: they are the first to hold the port, the senders share it (logged there) */
+	(void)ncm_tx_open();
 	thread = k_thread_create(&ctl_thread, ctl_stack, K_THREAD_STACK_SIZEOF(ctl_stack), ctl_entry, NULL, NULL,
 			    NULL, CTL_PRIO, 0, K_FOREVER);
 	k_thread_name_set(thread, "vrt_ctl");
@@ -1348,6 +1379,7 @@ int net_stop_input(void)
 
 int net_stop_output(void)
 {
+	ncm_tx_close();
 	if (wait_reply_slots() != 0) {
 		LOG_ERR("a reply frame never completed");
 		return -EBUSY;
@@ -1370,6 +1402,7 @@ void net_print(const struct shell *sh)
 	if (ctl_thread.stack_info.size != 0U) {
 		(void)k_thread_stack_space_get(&ctl_thread, &control_unused_bytes);
 	}
+	ncm_tx_print(sh);
 	shell_print(sh, "net: stack bytes never used: control thread %u of %u", (unsigned int)control_unused_bytes,
 		    (unsigned int)K_THREAD_STACK_SIZEOF(ctl_stack));
 }

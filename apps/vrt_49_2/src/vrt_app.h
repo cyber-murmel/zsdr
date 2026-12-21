@@ -257,11 +257,16 @@ void rxs_get_stats(struct rx_stats *out);
 void rxs_set_mtu(unsigned int mtu);
 unsigned int rxs_mtu(void);
 bool rxs_v6(void);
+/** The subscriber's stream goes out over the USB network (datagrams through the stack), not as frames of the dwmac MAC. */
+bool rxs_ncm(void);
 bool rxs_zero_csum(void);
-/** The cells (CPU 0's copy) sum the payload for the IPv6 UDP checksum: not with zero checksum, not when PIE does it. */
+/**
+ * The cells (CPU 0's copy) sum the payload for the IPv6 UDP checksum: not with zero checksum, not when PIE does it, not for
+ * the USB network (the stack makes its own checksum).
+ */
 static inline bool rx_cells_sum_wanted(void)
 {
-	return rxs_v6() && !rxs_zero_csum() && !vrt_sum_pie_ok();
+	return rxs_v6() && !rxs_zero_csum() && !vrt_sum_pie_ok() && !rxs_ncm();
 }
 /** The payload size packets get (for the subscriber). */
 uint32_t rxs_payload_bytes(void);
