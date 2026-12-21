@@ -339,3 +339,4 @@ C5	lib/gfsk/gfsk_d2.c	D2_HOT	ZSDR_CODE(NOCACHE, fn) plus noinline when CONFIG_ZS
 C5	lib/gfsk/gfsk_sync.c	SYNC_HOT	Kconfig switch: ZSDR_CODE(NOCACHE) only where lib/flrc defines GFSK_D2_IRAM; the Ubertooth app builds this file with its own placement and must stay unchanged
 C5	include/zdsp/zdsp.h	ZDSP_VEC_WRAP	Deliberate: the macro defines a function (the CPU policy wrapper), not a statement, so a do-while block does not apply
 C5	include/zdsp/zdsp.h	ZDSP_VEC_WRAP_VOID	Deliberate: the macro defines a function (the CPU policy wrapper), not a statement, so a do-while block does not apply
+C7	apps/multiapp/src/main.c	start_fallbacks	Debt: sets the S31's stable MAC under IS_ENABLED(CONFIG_SOC_SERIES_ESP32S31); an extraction needs a run on each SoC, so the user decides

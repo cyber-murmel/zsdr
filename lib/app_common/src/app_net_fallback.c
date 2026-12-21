@@ -62,16 +62,16 @@ static uint8_t chip_id[DEVICE_ID_MAX];
 static size_t chip_id_len;
 
 /* The interface's ID (the chip's, scoped by its slot), made where it is used: no copy per interface in RAM. */
-static size_t scoped_id(const struct fb_iface *f, uint8_t id[DEVICE_ID_MAX])
+static size_t scoped_id(const struct fb_iface *state, uint8_t id[DEVICE_ID_MAX])
 {
-	return app_nf_scoped_id(chip_id, chip_id_len, (unsigned int)(f - fbs), id, DEVICE_ID_MAX);
+	return app_nf_scoped_id(chip_id, chip_id_len, (unsigned int)(state - fbs), id, DEVICE_ID_MAX);
 }
 
 /* The interface's ULA, derived where it is used: it takes no RAM per interface. */
-static struct net_in6_addr ula_of(const struct fb_iface *f)
+static struct net_in6_addr ula_of(const struct fb_iface *state)
 {
 	uint8_t id[DEVICE_ID_MAX];
-	size_t id_len = scoped_id(f, id);
+	size_t id_len = scoped_id(state, id);
 	struct net_in6_addr ula;
 
 	app_nf_ula_address(id, id_len, ula.s6_addr);
@@ -85,9 +85,9 @@ static bool is_link_local_ipv6(const struct net_in6_addr *address)
 
 #if defined(CONFIG_NET_IPV4)
 /* Any lease counts while waiting (its probe time is no silence); only a preferred one withdraws an active board */
-static bool has_lease(struct fb_iface *f, bool preferred_only)
+static bool has_lease(struct fb_iface *state, bool preferred_only)
 {
-	struct net_if_ipv4 *ipv4 = f->iface->config.ip.ipv4;
+	struct net_if_ipv4 *ipv4 = state->iface->config.ip.ipv4;
 
 	if (ipv4 == NULL) {
 		return false;
@@ -103,37 +103,37 @@ static bool has_lease(struct fb_iface *f, bool preferred_only)
 	return false;
 }
 #else
-static bool has_lease(struct fb_iface *f, bool preferred_only)
+static bool has_lease(struct fb_iface *state, bool preferred_only)
 {
-	ARG_UNUSED(f);
+	ARG_UNUSED(state);
 	ARG_UNUSED(preferred_only);
 	return false;
 }
 #endif
 
-static bool has_default_router(struct fb_iface *f)
+static bool has_default_router(struct fb_iface *state)
 {
-	return net_if_ipv6_router_find_default(f->iface, NULL) != NULL;
+	return net_if_ipv6_router_find_default(state->iface, NULL) != NULL;
 }
 
 /* A prefix that is neither link-local nor ours: a router's, or another board's */
-static bool is_foreign_prefix(struct fb_iface *f, const struct net_if_ipv6_prefix *prefix)
+static bool is_foreign_prefix(struct fb_iface *state, const struct net_if_ipv6_prefix *prefix)
 {
-	struct net_in6_addr ula = ula_of(f);
+	struct net_in6_addr ula = ula_of(state);
 
 	return prefix->is_used && !is_link_local_ipv6(&prefix->prefix) &&
 	       memcmp(prefix->prefix.s6_addr, ula.s6_addr, APP_NF_IPV6_PREFIX_LEN) != 0;
 }
 
-static bool has_foreign_prefix(struct fb_iface *f)
+static bool has_foreign_prefix(struct fb_iface *state)
 {
-	struct net_if_ipv6 *ipv6 = f->iface->config.ip.ipv6;
+	struct net_if_ipv6 *ipv6 = state->iface->config.ip.ipv6;
 
 	if (ipv6 == NULL) {
 		return false;
 	}
 	for (int i = 0; i < NET_IF_MAX_IPV6_PREFIX; i++) {
-		if (is_foreign_prefix(f, &ipv6->prefix[i])) {
+		if (is_foreign_prefix(state, &ipv6->prefix[i])) {
 			return true;
 		}
 	}
@@ -145,13 +145,13 @@ static bool has_foreign_prefix(struct fb_iface *f)
  * autoconfigured addresses). A board moved from a LAN to a direct cable would hear that old router and never take the
  * fallback, so what was learned before the link went down goes.
  */
-static void forget_learned_ipv6(struct fb_iface *f)
+static void forget_learned_ipv6(struct fb_iface *state)
 {
-	struct net_if_ipv6 *ipv6 = f->iface->config.ip.ipv6;
+	struct net_if_ipv6 *ipv6 = state->iface->config.ip.ipv6;
 	struct net_if_router *router;
 
 	for (int i = 0; i < CONFIG_NET_MAX_ROUTERS; i++) {
-		router = net_if_ipv6_router_find_default(f->iface, NULL);
+		router = net_if_ipv6_router_find_default(state->iface, NULL);
 		if (router == NULL) {
 			break;
 		}
@@ -165,20 +165,20 @@ static void forget_learned_ipv6(struct fb_iface *f)
 		struct net_in6_addr address = prefix->prefix;
 		uint8_t length_bits = prefix->len;
 
-		if (is_foreign_prefix(f, prefix)) {
-			(void)net_if_ipv6_prefix_rm(f->iface, &address, length_bits);
+		if (is_foreign_prefix(state, prefix)) {
+			(void)net_if_ipv6_prefix_rm(state->iface, &address, length_bits);
 		}
 	}
 }
 
-static bool link_is_up(struct fb_iface *f)
+static bool link_is_up(struct fb_iface *state)
 {
-	return net_if_is_up(f->iface) && net_if_is_carrier_ok(f->iface);
+	return net_if_is_up(state->iface) && net_if_is_carrier_ok(state->iface);
 }
 
-static bool link_local_is_ready(struct fb_iface *f)
+static bool link_local_is_ready(struct fb_iface *state)
 {
-	return net_if_ipv6_get_ll(f->iface, NET_ADDR_PREFERRED) != NULL;
+	return net_if_ipv6_get_ll(state->iface, NET_ADDR_PREFERRED) != NULL;
 }
 
 static void log_address(const char *what, int family, const void *address)
@@ -190,239 +190,239 @@ static void log_address(const char *what, int family, const void *address)
 	}
 }
 
-static void announce_prefix(struct fb_iface *f)
+static void announce_prefix(struct fb_iface *state)
 {
-	struct net_in6_addr prefix = ula_of(f);
+	struct net_in6_addr prefix = ula_of(state);
 	struct net_if_ipv6_prefix *entry;
 
 	memset(&prefix.s6_addr[APP_NF_IPV6_PREFIX_LEN], 0, APP_NF_IPV6_LEN - APP_NF_IPV6_PREFIX_LEN);
-	entry = net_if_ipv6_prefix_add(f->iface, &prefix, PREFIX_LEN_BITS, PREFIX_LIFETIME_S);
+	entry = net_if_ipv6_prefix_add(state->iface, &prefix, PREFIX_LEN_BITS, PREFIX_LIFETIME_S);
 	if (entry == NULL) {
 		LOG_WRN("no slot for the prefix (CONFIG_NET_IF_IPV6_PREFIX_COUNT)");
 		return;
 	}
 	net_if_ipv6_prefix_set_timer(entry, PREFIX_LIFETIME_S);
-	(void)net_if_ipv6_prefix_set_advertise(f->iface, &prefix, PREFIX_LEN_BITS, true);
-	f->announced = link_local_is_ready(f);
+	(void)net_if_ipv6_prefix_set_advertise(state->iface, &prefix, PREFIX_LEN_BITS, true);
+	state->announced = link_local_is_ready(state);
 }
 
-static void take_ipv6(struct fb_iface *f)
+static void take_ipv6(struct fb_iface *state)
 {
-	struct net_in6_addr ula = ula_of(f);
+	struct net_in6_addr ula = ula_of(state);
 
-	if (net_if_ipv6_addr_add(f->iface, &ula, NET_ADDR_MANUAL, 0) == NULL) {
+	if (net_if_ipv6_addr_add(state->iface, &ula, NET_ADDR_MANUAL, 0) == NULL) {
 		LOG_WRN("no slot for the IPv6 address (CONFIG_NET_IF_UNICAST_IPV6_ADDR_COUNT)");
 		return;
 	}
-	f->ipv6_held = true;
-	announce_prefix(f);
-	(void)net_if_ipv6_router_start(f->iface);
+	state->ipv6_held = true;
+	announce_prefix(state);
+	(void)net_if_ipv6_router_start(state->iface);
 	log_address("no router: IPv6 address", NET_AF_INET6, &ula);
 }
 
-static void drop_ipv6(struct fb_iface *f, bool link_is_up_now)
+static void drop_ipv6(struct fb_iface *state, bool link_is_up_now)
 {
-	struct net_in6_addr ula = ula_of(f);
+	struct net_in6_addr ula = ula_of(state);
 	struct net_in6_addr prefix = ula;
 
-	if (!f->ipv6_held) {
+	if (!state->ipv6_held) {
 		return;
 	}
 	memset(&prefix.s6_addr[APP_NF_IPV6_PREFIX_LEN], 0, APP_NF_IPV6_LEN - APP_NF_IPV6_PREFIX_LEN);
-	if (link_is_up_now && f->announced) {
+	if (link_is_up_now && state->announced) {
 		/*
 		 * A last RA with a lifetime of 1 s (some stacks round it to 0) deprecates the prefix of the hosts at once;
 		 * they may keep their address of it for the rest of its valid lifetime (RFC 4862 5.5.3 e), so a host may
 		 * still hold it for a while.
 		 */
-		struct net_if_ipv6_prefix *entry = net_if_ipv6_prefix_lookup(f->iface, &prefix, PREFIX_LEN_BITS);
+		struct net_if_ipv6_prefix *entry = net_if_ipv6_prefix_lookup(state->iface, &prefix, PREFIX_LEN_BITS);
 
 		if (entry != NULL) {
 			net_if_ipv6_prefix_set_timer(entry, WITHDRAWN_LIFETIME_S);
-			(void)net_if_ipv6_prefix_set_advertise(f->iface, &prefix, PREFIX_LEN_BITS, true);
+			(void)net_if_ipv6_prefix_set_advertise(state->iface, &prefix, PREFIX_LEN_BITS, true);
 		}
 	}
-	(void)net_if_ipv6_router_stop(f->iface);
-	(void)net_if_ipv6_prefix_rm(f->iface, &prefix, PREFIX_LEN_BITS);
-	(void)net_if_ipv6_addr_rm(f->iface, &ula);
-	f->ipv6_held = false;
-	f->announced = false;
+	(void)net_if_ipv6_router_stop(state->iface);
+	(void)net_if_ipv6_prefix_rm(state->iface, &prefix, PREFIX_LEN_BITS);
+	(void)net_if_ipv6_addr_rm(state->iface, &ula);
+	state->ipv6_held = false;
+	state->announced = false;
 }
 
 #if defined(CONFIG_NET_IPV4)
-static void take_ipv4(struct fb_iface *f)
+static void take_ipv4(struct fb_iface *state)
 {
 	static const struct net_in_addr netmask = {.s4_addr = {255, 255, 0, 0}};
 	uint8_t id[DEVICE_ID_MAX];
-	size_t id_len = scoped_id(f, id);
+	size_t id_len = scoped_id(state, id);
 	uint32_t address_bits;
 
-	app_nf_ipv4_candidate(id, id_len, f->machine.v4_attempt, f->ipv4.s4_addr);
-	memcpy(&address_bits, f->ipv4.s4_addr, sizeof(address_bits));
+	app_nf_ipv4_candidate(id, id_len, state->machine.v4_attempt, state->ipv4.s4_addr);
+	memcpy(&address_bits, state->ipv4.s4_addr, sizeof(address_bits));
 	/* before the add: its first event may come at once */
-	atomic_set(&f->candidate, (atomic_val_t)address_bits);
-	if (net_if_ipv4_addr_add(f->iface, &f->ipv4, NET_ADDR_MANUAL, 0) == NULL) {
-		atomic_set(&f->candidate, 0);
+	atomic_set(&state->candidate, (atomic_val_t)address_bits);
+	if (net_if_ipv4_addr_add(state->iface, &state->ipv4, NET_ADDR_MANUAL, 0) == NULL) {
+		atomic_set(&state->candidate, 0);
 		LOG_WRN("no slot for the IPv4 address (CONFIG_NET_IF_UNICAST_IPV4_ADDR_COUNT)");
 		return;
 	}
-	(void)net_if_ipv4_set_netmask_by_addr(f->iface, &f->ipv4, &netmask);
-	f->ipv4_held = true;
-	log_address("no router: IPv4 address", NET_AF_INET, &f->ipv4);
+	(void)net_if_ipv4_set_netmask_by_addr(state->iface, &state->ipv4, &netmask);
+	state->ipv4_held = true;
+	log_address("no router: IPv4 address", NET_AF_INET, &state->ipv4);
 }
 
-static void drop_ipv4(struct fb_iface *f)
+static void drop_ipv4(struct fb_iface *state)
 {
-	if (!f->ipv4_held) {
+	if (!state->ipv4_held) {
 		return;
 	}
-	(void)net_if_ipv4_addr_rm(f->iface, &f->ipv4);
-	atomic_set(&f->candidate, 0);
-	f->ipv4_held = false;
+	(void)net_if_ipv4_addr_rm(state->iface, &state->ipv4);
+	atomic_set(&state->candidate, 0);
+	state->ipv4_held = false;
 }
 
-static void replace_ipv4(struct fb_iface *f)
+static void replace_ipv4(struct fb_iface *state)
 {
-	drop_ipv4(f);
-	take_ipv4(f);
+	drop_ipv4(state);
+	take_ipv4(state);
 }
 #else
-static void take_ipv4(struct fb_iface *f)
+static void take_ipv4(struct fb_iface *state)
 {
-	ARG_UNUSED(f);
+	ARG_UNUSED(state);
 }
 
-static void drop_ipv4(struct fb_iface *f)
+static void drop_ipv4(struct fb_iface *state)
 {
-	ARG_UNUSED(f);
+	ARG_UNUSED(state);
 }
 
-static void replace_ipv4(struct fb_iface *f)
+static void replace_ipv4(struct fb_iface *state)
 {
-	ARG_UNUSED(f);
+	ARG_UNUSED(state);
 }
 #endif
 
 /* A timer that fired before the change of plan is stale: it must not be taken for the new one */
-static void arm_timer(struct fb_iface *f, uint32_t delay_ms)
+static void arm_timer(struct fb_iface *state, uint32_t delay_ms)
 {
-	f->timer_due = false;
-	k_work_reschedule(&f->timer_work, K_MSEC(delay_ms));
+	state->timer_due = false;
+	k_work_reschedule(&state->timer_work, K_MSEC(delay_ms));
 }
 
-static void cancel_timer(struct fb_iface *f)
+static void cancel_timer(struct fb_iface *state)
 {
-	f->timer_due = false;
-	(void)k_work_cancel_delayable(&f->timer_work);
+	state->timer_due = false;
+	(void)k_work_cancel_delayable(&state->timer_work);
 }
 
-static void run_step(struct fb_iface *f, const struct app_nf_step *step)
+static void run_step(struct fb_iface *state, const struct app_nf_step *step)
 {
 	switch (step->action) {
 	case APP_NF_ARM_TIMER:
-		arm_timer(f, step->delay_ms);
+		arm_timer(state, step->delay_ms);
 		break;
 	case APP_NF_CANCEL_TIMER:
-		cancel_timer(f);
+		cancel_timer(state);
 		break;
 	case APP_NF_TAKE:
-		take_ipv6(f);
-		take_ipv4(f);
-		arm_timer(f, step->delay_ms);
+		take_ipv6(state);
+		take_ipv4(state);
+		arm_timer(state, step->delay_ms);
 		break;
 	case APP_NF_RENEW:
-		announce_prefix(f);
-		arm_timer(f, step->delay_ms);
+		announce_prefix(state);
+		arm_timer(state, step->delay_ms);
 		break;
 	case APP_NF_WITHDRAW:
-		cancel_timer(f);
+		cancel_timer(state);
 		LOG_INF("router or link gone: dropping the fallback addresses");
-		drop_ipv6(f, link_is_up(f));
-		drop_ipv4(f);
+		drop_ipv6(state, link_is_up(state));
+		drop_ipv4(state);
 		if (step->delay_ms != 0U) {
-			arm_timer(f, step->delay_ms);
+			arm_timer(state, step->delay_ms);
 		}
 		break;
 	case APP_NF_NEXT_V4:
-		replace_ipv4(f);
+		replace_ipv4(state);
 		break;
 	case APP_NF_NOTHING:
 		break;
 	}
 }
 
-static void feed(struct fb_iface *f, enum app_nf_event event)
+static void feed(struct fb_iface *state, enum app_nf_event event)
 {
-	struct app_nf_step step = app_nf_handle(&f->machine, event);
+	struct app_nf_step step = app_nf_handle(&state->machine, event);
 
-	run_step(f, &step);
+	run_step(state, &step);
 }
 
 /* A link that went down since the last run counts even if it is up again: what it learned before is stale */
-static void feed_link(struct fb_iface *f)
+static void feed_link(struct fb_iface *state)
 {
-	bool link_ok = link_is_up(f);
-	bool went_down = atomic_set(&f->went_down, 0) != 0 || !link_ok;
+	bool link_ok = link_is_up(state);
+	bool went_down = atomic_set(&state->went_down, 0) != 0 || !link_ok;
 
 	if (went_down) {
-		forget_learned_ipv6(f);
-		if (f->machine.state != APP_NF_DOWN) {
-			feed(f, APP_NF_LINK_DOWN);
+		forget_learned_ipv6(state);
+		if (state->machine.state != APP_NF_DOWN) {
+			feed(state, APP_NF_LINK_DOWN);
 		}
 	}
-	if (link_ok && f->machine.state == APP_NF_DOWN) {
-		feed(f, APP_NF_LINK_UP);
+	if (link_ok && state->machine.state == APP_NF_DOWN) {
+		feed(state, APP_NF_LINK_UP);
 	}
 }
 
-static void feed_heard(struct fb_iface *f)
+static void feed_heard(struct fb_iface *state)
 {
-	bool active = f->machine.state == APP_NF_ACTIVE;
+	bool active = state->machine.state == APP_NF_ACTIVE;
 
-	if (f->machine.state == APP_NF_DOWN) {
+	if (state->machine.state == APP_NF_DOWN) {
 		return;
 	}
-	if (has_lease(f, active) || has_default_router(f)) {
-		feed(f, APP_NF_HEARD_ROUTER);
-	} else if (has_foreign_prefix(f)) {
-		feed(f, APP_NF_HEARD_PREFIX);
+	if (has_lease(state, active) || has_default_router(state)) {
+		feed(state, APP_NF_HEARD_ROUTER);
+	} else if (has_foreign_prefix(state)) {
+		feed(state, APP_NF_HEARD_PREFIX);
 	} else {
-		feed(f, APP_NF_SILENCE);
+		feed(state, APP_NF_SILENCE);
 	}
 }
 
 static void handle_events(struct k_work *work)
 {
-	struct fb_iface *f = CONTAINER_OF(work, struct fb_iface, event_work);
+	struct fb_iface *state = CONTAINER_OF(work, struct fb_iface, event_work);
 	enum app_nf_state state_before_heard;
 
-	feed_link(f);
-	state_before_heard = f->machine.state;
-	feed_heard(f);
-	if (atomic_set(&f->refused, 0) != 0 && f->ipv4_held) {
-		feed(f, APP_NF_V4_REFUSED);
+	feed_link(state);
+	state_before_heard = state->machine.state;
+	feed_heard(state);
+	if (atomic_set(&state->refused, 0) != 0 && state->ipv4_held) {
+		feed(state, APP_NF_V4_REFUSED);
 	}
 	/* a timer set for the state before what was heard is not the timer of the state after it */
-	if (f->timer_due && f->machine.state == state_before_heard) {
-		f->timer_due = false;
-		feed(f, APP_NF_TIMER);
+	if (state->timer_due && state->machine.state == state_before_heard) {
+		state->timer_due = false;
+		feed(state, APP_NF_TIMER);
 	}
 	/* the first RA waits for DAD of the link-local address: send it when that is done */
-	if (f->machine.state == APP_NF_ACTIVE && f->ipv6_held && !f->announced && link_local_is_ready(f)) {
-		announce_prefix(f);
+	if (state->machine.state == APP_NF_ACTIVE && state->ipv6_held && !state->announced && link_local_is_ready(state)) {
+		announce_prefix(state);
 	}
 }
 
 static void handle_timer(struct k_work *work)
 {
-	struct fb_iface *f = CONTAINER_OF(k_work_delayable_from_work(work), struct fb_iface, timer_work);
+	struct fb_iface *state = CONTAINER_OF(k_work_delayable_from_work(work), struct fb_iface, timer_work);
 
-	f->timer_due = true;
-	k_work_submit(&f->event_work);
+	state->timer_due = true;
+	k_work_submit(&state->event_work);
 }
 
 /* The ACD events carry the address they are about: ours, or a DHCP address or an earlier candidate */
-static bool is_about_our_candidate(const struct fb_iface *f, const struct net_mgmt_event_callback *callback)
+static bool is_about_our_candidate(const struct fb_iface *state, const struct net_mgmt_event_callback *callback)
 {
 	uint32_t reported_bits;
 
@@ -430,7 +430,7 @@ static bool is_about_our_candidate(const struct fb_iface *f, const struct net_mg
 		return false;
 	}
 	memcpy(&reported_bits, callback->info, sizeof(reported_bits));
-	return reported_bits != 0U && reported_bits == (uint32_t)atomic_get(&f->candidate);
+	return reported_bits != 0U && reported_bits == (uint32_t)atomic_get(&state->candidate);
 }
 
 /* The interfaces the slots hold, as the other CPU's callbacks may see them (published with a release store). */
@@ -453,19 +453,19 @@ static struct fb_iface *slot_of(const struct net_if *iface)
 
 static void on_event(struct net_mgmt_event_callback *callback, uint64_t event, struct net_if *iface)
 {
-	struct fb_iface *f = slot_of(iface);
+	struct fb_iface *state = slot_of(iface);
 
-	if (f == NULL) {
+	if (state == NULL) {
 		return;
 	}
 	if (event == NET_EVENT_IF_DOWN) {
-		(void)atomic_set(&f->went_down, 1);
+		(void)atomic_set(&state->went_down, 1);
 	}
 	if ((event == NET_EVENT_IPV4_ACD_FAILED || event == NET_EVENT_IPV4_ACD_CONFLICT) &&
-	    is_about_our_candidate(f, callback)) {
-		(void)atomic_set(&f->refused, 1);
+	    is_about_our_candidate(state, callback)) {
+		(void)atomic_set(&state->refused, 1);
 	}
-	k_work_submit(&f->event_work);
+	k_work_submit(&state->event_work);
 }
 
 /* One set of callbacks for all interfaces: the events name the one they are about. */
@@ -511,7 +511,7 @@ static void load_device_id(const struct net_if *iface)
 
 int app_net_fallback_start(struct net_if *iface)
 {
-	struct fb_iface *f = NULL;
+	struct fb_iface *state = NULL;
 	uint8_t id[DEVICE_ID_MAX];
 	size_t id_len;
 	size_t slot;
@@ -526,18 +526,18 @@ int app_net_fallback_start(struct net_if *iface)
 	if (slot == APP_NF_NO_SLOT) {
 		return -EALREADY;
 	}
-	f = &fbs[slot];
+	state = &fbs[slot];
 	load_device_id(iface);
 	/* the first interface keeps the addresses a board with one has always had */
-	id_len = scoped_id(f, id);
-	app_nf_init(&f->machine, id, id_len);
-	k_work_init(&f->event_work, handle_events);
-	k_work_init_delayable(&f->timer_work, handle_timer);
+	id_len = scoped_id(state, id);
+	app_nf_init(&state->machine, id, id_len);
+	k_work_init(&state->event_work, handle_events);
+	k_work_init_delayable(&state->timer_work, handle_timer);
 	/* the callbacks run on the other CPU too: everything above is written before they can see the slot */
-	__atomic_store_n(&f->iface, iface, __ATOMIC_RELEASE);
+	__atomic_store_n(&state->iface, iface, __ATOMIC_RELEASE);
 	register_events();
 	/* the interface may be up already, and a lease may have come */
-	k_work_submit(&f->event_work);
+	k_work_submit(&state->event_work);
 	return 0;
 }
 

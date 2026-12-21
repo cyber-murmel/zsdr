@@ -1044,3 +1044,16 @@ cd75f756	apps/ubertooth	#include "../../../tests/unit/ubertooth/src/txref.h"	The
 73c4c518	lib/zsdr	"ZSDR_S31_BURST_KEEP too small for the 80 MS/s start's burst"	New BUILD_ASSERT text: the burst region kept out of TCM group 3
 73c4c518	lib/zsdr	"kept region past the aperture"	New BUILD_ASSERT text: the burst region kept out of TCM group 3
 73c4c518	lib/zsdr	#include "zsdr_burst_region.h"	The new header of the burst region kept out of TCM group 3
+ead6d62df0188f928132c25a3945d6e54c42e163	apps/multiapp	"address fallback not started: %d"	Split in two by interface: the fallback starts once for the Ethernet and once for the USB network
+ead6d62df0188f928132c25a3945d6e54c42e163	apps/multiapp	"USB network MAC not set: %d"	New: the S31 sets a stable MAC from the chip ID for the USB network (app_net_mac_set())
+ead6d62df0188f928132c25a3945d6e54c42e163	apps/multiapp	"address fallback not started on Ethernet: %d"	Replaces the one text: names the interface that failed
+ead6d62df0188f928132c25a3945d6e54c42e163	apps/multiapp	"address fallback not started on the USB network: %d"	Replaces the one text: names the interface that failed
+ead6d62df0188f928132c25a3945d6e54c42e163	apps/multiapp	#include "vrt_iface.h"	The interface vrt_49_2 answers on, shared with the host (CDC-NCM beside the Ethernet)
+ead6d62df0188f928132c25a3945d6e54c42e163	apps/vrt_49_2	#include "vrt_iface.h"	The interface vrt_49_2 answers on (client's interface, not the first Ethernet one)
+ead6d62df0188f928132c25a3945d6e54c42e163	apps/vrt_49_2	#include <zephyr/device.h>	For the interface lookup of vrt_iface.h
+ead6d62df0188f928132c25a3945d6e54c42e163	apps/vrt_49_2	#include <zephyr/devicetree.h>	For the interface lookup of vrt_iface.h
+ead6d62df0188f928132c25a3945d6e54c42e163	apps/zsdr-web	"flash yes: format the flash volume (erases it)"	New shell command text: formats the flash volume that holds the page (the web build has no stick)
+ead6d62df0188f928132c25a3945d6e54c42e163	apps/zsdr-web	"no page: %s is not mounted"	New message: the page comes from the flash volume, which may be unmounted
+ead6d62df0188f928132c25a3945d6e54c42e163	apps/zsdr-web	"this erases the volume: `zsdr_web mkfs flash yes`"	New confirmation text of the flash volume format
+ead6d62df0188f928132c25a3945d6e54c42e163	apps/zsdr-web	#include <zephyr/devicetree.h>	For the flash volume's mount point of the page
+ead6d62df0188f928132c25a3945d6e54c42e163	lib/app_common	#include <zephyr/net/ethernet_mgmt.h>	The fallback sets a stable MAC for the USB network interface
