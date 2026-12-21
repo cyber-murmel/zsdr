@@ -3,6 +3,7 @@
 /info, the control round trip with the settings epoch, VRT data packets, and install_www.py."""
 
 import gzip
+from pathlib import Path
 import json
 import re
 import struct
@@ -295,6 +296,49 @@ def test_install_www_gzip_only_writes_the_compressible_files_as_gz_alone(tmp_pat
     # the default keeps both
     both = load_install().install(dist, tmp_path / "both")
     assert tmp_path / "both" / "index.html" in both and tmp_path / "both" / "index.html.gz" in both
+
+
+def tiny_dist(tmp_path):
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "index.html").write_bytes(b"<html>" + b"a" * 4000)
+    (dist / "zsdr_core.wasm").write_bytes(b"\0asm" * 3000)
+    return dist
+
+
+def test_install_www_gzip_only_removes_a_stale_plain_file_with_a_gz_twin(tmp_path):
+    dist, out = tiny_dist(tmp_path), tmp_path / "out"
+    load_install().install(dist, out)   # an earlier install with the originals
+    assert (out / "index.html").exists()
+    load_install().install(dist, out, gzip_only=True)
+    assert not (out / "index.html").exists() and not (out / "zsdr_core.wasm").exists()
+    assert (out / "index.html.gz").is_file() and (out / "zsdr_core.wasm.gz").is_file()
+
+
+def test_install_www_gzip_only_refuses_a_dist_without_the_required_files(tmp_path):
+    dist = tiny_dist(tmp_path)
+    (dist / "zsdr_core.wasm").unlink()
+    with pytest.raises(SystemExit, match="zsdr_core.wasm"):
+        load_install().install(dist, tmp_path / "out", gzip_only=True)
+    assert not (tmp_path / "out").exists()
+
+
+def run_install_cli(tmp_path, *flags):
+    dist = tiny_dist(tmp_path)
+    tool = Path(__file__).resolve().parents[2] / "apps/zsdr-web/tools/install_www.py"
+    subprocess.run([sys.executable, str(tool), *flags, "--www", str(dist), str(tmp_path / "t")], check=True,
+                   capture_output=True)
+    return tmp_path / "t"
+
+
+def test_install_www_cli_is_gzip_only_for_the_multiapp_layout(tmp_path):
+    target = run_install_cli(tmp_path) / "zsdr-web"
+    assert (target / "index.html.gz").is_file() and not (target / "index.html").exists()
+
+
+def test_install_www_cli_keeps_the_originals_on_request_and_for_standalone(tmp_path):
+    assert (run_install_cli(tmp_path, "--with-originals") / "zsdr-web" / "index.html").is_file()
+    assert (run_install_cli(tmp_path / "s", "--standalone") / "index.html").is_file() if (tmp_path / "s").mkdir() is None else False
 
 
 def test_install_www_refuses_unbuilt_dist(tmp_path):
