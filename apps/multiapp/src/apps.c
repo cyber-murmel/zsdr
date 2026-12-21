@@ -394,7 +394,8 @@ void app_usb_classes(struct usbd_context *ctx)
 		(void)usbd_unregister_class(ctx, "cdc_ncm_0", USBD_SPEED_FS, 1);
 		CLASS_DROP_HS(ctx, "cdc_ncm_0");
 	}
-	if ((usb_profile & MULTIAPP_USB_VENDOR) == 0U) {
+	/* The web build has no osmosdr (src/osmosdr_none.c): there is no class to drop. */
+	if (!IS_ENABLED(CONFIG_MULTIAPP_WEB) && (usb_profile & MULTIAPP_USB_VENDOR) == 0U) {
 		(void)usbd_unregister_class(ctx, "iq_osmosdr", USBD_SPEED_FS, 1);
 		CLASS_DROP_HS(ctx, "iq_osmosdr");
 	}
