@@ -45,11 +45,15 @@ static void find_system_thread(const struct k_thread *thread, void *user_data)
 #endif
 
 #if defined(CONFIG_SCHED_CPU_MASK)
+static void pin_self_handler(struct k_work *work);
+
+/* One request at a time: the lock keeps a second caller from overwriting the request a first one still waits on. */
+static K_MUTEX_DEFINE(pin_self_lock);
+static K_SEM_DEFINE(pin_self_done, 0, 1);
+static K_WORK_DEFINE(pin_self_work, pin_self_handler);
 static struct {
 	k_tid_t tid;
 	int cpu;
-	struct k_sem done;
-	struct k_work work;
 } pin_self;
 
 static void pin_self_handler(struct k_work *work)
@@ -58,7 +62,7 @@ static void pin_self_handler(struct k_work *work)
 	while (k_thread_cpu_pin(pin_self.tid, pin_self.cpu) != 0) {
 		k_sleep(K_MSEC(1));
 	}
-	k_sem_give(&pin_self.done);
+	k_sem_give(&pin_self_done);
 }
 #endif
 
@@ -68,13 +72,13 @@ void app_cpu_pin_self(int cpu)
 	if (cpu < 0 || arch_num_cpus() < 2) {
 		return;
 	}
+	(void)k_mutex_lock(&pin_self_lock, K_FOREVER);
 	pin_self.tid = k_current_get();
 	pin_self.cpu = cpu;
-	k_sem_init(&pin_self.done, 0, 1);
-	k_work_init(&pin_self.work, pin_self_handler);
 	/* Only a thread that waits can be pinned, so this one waits while the work queue does it. */
-	(void)k_work_submit(&pin_self.work);
-	(void)k_sem_take(&pin_self.done, K_FOREVER);
+	(void)k_work_submit(&pin_self_work);
+	(void)k_sem_take(&pin_self_done, K_FOREVER);
+	(void)k_mutex_unlock(&pin_self_lock);
 #else
 	ARG_UNUSED(cpu);
 #endif
