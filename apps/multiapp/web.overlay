@@ -7,6 +7,16 @@
 
 /delete-node/ &cdc_acm_uart0;
 
+&usb_otg {
+	/*
+	 * NCM is the only class: its notification takes EP1 (16 words), its stream the first FIFO of 128 words or more
+	 * that is left. The board's table puts CDC-ACM's 128 words at EP2, so NCM's stream would get 128 words, 16 MB/s at
+	 * most. Here EP2 has 288 words. With RX (256) and EP0 (32) the 384 words below make 672 of the 896 the controller
+	 * has (tests/host/test_multiapp_drive.py models the assignment).
+	 */
+	g-tx-fifo-size = <16 288 16 16 16 16 16>;
+};
+
 / {
 	chosen {
 		zephyr,shell-uart = &uart0;

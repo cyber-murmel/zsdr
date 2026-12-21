@@ -873,9 +873,9 @@ class Controller:
             return False
         return kind != "bulk" or bytes_ >= bulk_bytes
 
-    def assign(self, profile):
+    def assign(self, profile, classes=("cdc_acm_0", "dfu_dfu")):
         """First fit in registration order: {(class, n): (ep, words)} or None if a class has no endpoint."""
-        classes = ["cdc_acm_0", "dfu_dfu"]
+        classes = list(classes)
         if profile & NCM:
             classes.append("cdc_ncm_0")
         if profile & VENDOR:
@@ -901,6 +901,13 @@ def s31():
     overlay = MULTIAPP / "boards/esp32s31_function_coreboard_esp32s31_hpcore.overlay"
     return Controller(usb_otg("modules/zephyr/dts/riscv/espressif/esp32s31/esp32s31_common.dtsi", overlay),
                       hs=True)
+
+
+def s31_web():
+    """The web build: the board's overlay, then web.overlay's table over it."""
+    c = s31()
+    c.fifo = dt_values((MULTIAPP / "web.overlay").read_text(), "g-tx-fifo-size")
+    return c
 
 
 def s3():
@@ -1194,3 +1201,19 @@ def test_the_host_registers_the_drive_for_the_profile_it_keeps():
     assert "MULTIAPP_USB_OWN_DISKS" in classes
     # Every comparison of profiles goes through profile_of().
     assert "app->usb" not in apps.replace("multiapp_usb_profile(app->usb", "")
+
+
+def test_the_web_build_gives_ncm_a_stream_fifo_of_at_least_256_words():
+    c = s31_web()
+    got = c.assign(0, classes=("cdc_ncm_0",))
+    assert got is not None
+    assert got[("cdc_ncm_0", 1)][1] >= 256, got
+    # the table is the board's whole FIFO memory at most: RX, EP0 and every IN FIFO
+    assert c.rx + 32 + sum(c.fifo) <= 896
+
+
+def test_the_boards_table_would_leave_the_web_builds_ncm_stream_at_128_words():
+    # the reason web.overlay has its own table: without CDC-ACM the board's first 128-word FIFO goes to NCM
+    c = s31()
+    got = c.assign(0, classes=("cdc_ncm_0",))
+    assert got is not None and got[("cdc_ncm_0", 1)][1] == 128
