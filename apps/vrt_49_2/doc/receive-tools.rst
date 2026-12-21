@@ -13,6 +13,14 @@ Previous: `The transmit path of apps/vrt_49_2 (former txstream_eth) <transmit.rs
 The host tool ``vrt_udp``, how to build the tools, and the tests of the receive path. Read it to capture the stream on a
 host or to see what was verified on the board. It is part of `the receive path <receive.rst>`__.
 
+Find the board
+**************
+
+The multiapp web build announces the stream over DNS-SD while vrt_49_2 runs: service ``_vita49._udp`` on UDP 4992
+(``CONFIG_APP_VRT_PORT``), instance ``zsdr<mac>``. ``avahi-browse -rt _vita49._udp`` lists the boards with address and
+port. The TXT keys are ``txtvers=1``, ``proto=vita49.2`` and ``tx=0`` (``tx=1`` would mean a transmit mode, which this
+build lacks). The announcement ends when the app stops.
+
 Host tool
 *********
 

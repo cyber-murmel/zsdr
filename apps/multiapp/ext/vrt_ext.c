@@ -24,6 +24,9 @@
 
 LOG_MODULE_DECLARE(vrt, LOG_LEVEL_INF);
 
+/* The host's _vita49._udp record says tx=0 (web.c). */
+BUILD_ASSERT(!IS_ENABLED(CONFIG_APP_VRT_TX), "the host announces a receive only vrt_49_2");
+
 /* The first IPv4 address of the board, "" when it has none yet (the page asks again). */
 static void ipv4_text(char *text, size_t size)
 {
@@ -94,6 +97,8 @@ void vrt_ext_register(void)
 	if (ret != 0) {
 		LOG_ERR("web callbacks: %d", ret);
 	}
+	/* the control port is bound: net_init() has run */
+	multiapp_web_announce_vita49(CONFIG_APP_VRT_PORT);
 }
 
 /*
@@ -102,6 +107,9 @@ void vrt_ext_register(void)
  */
 int multiapp_app_stop(void)
 {
+	/* before the control port closes: no answer may point a client at a dead port */
+	multiapp_web_announce_vita49(0);
+
 	int ret = multiapp_web_unregister(&web_app);
 
 	if (ret != 0) {

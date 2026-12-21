@@ -25,8 +25,10 @@
 LOG_MODULE_REGISTER(zsdr_web, LOG_LEVEL_INF);
 
 #define HTTP_PORT 80
-#define APP_HTTP_SD_PORT HTTP_PORT
-#include "app_http_sd.h"
+#include "app_dns_sd.h"
+
+/* TXT: one key, "path=/" (length byte first) */
+APP_DNS_SD_DEFINE(http_sd, "_http", "_tcp", "\x06" "path=/", HTTP_PORT);
 
 static uint16_t http_port = HTTP_PORT;
 /* the same bytes for every request: the JSON is made once at start */

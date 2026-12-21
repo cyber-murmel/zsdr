@@ -295,8 +295,24 @@ static int ws_setup(int ws_socket, struct http_request_ctx *request_ctx, void *u
 
 static uint16_t http_port = HTTP_PORT;
 
-#define APP_HTTP_SD_PORT HTTP_PORT
-#include "app_http_sd.h"
+#include "app_dns_sd.h"
+
+/* TXT: one key, "path=/" (length byte first) */
+APP_DNS_SD_DEFINE(http_sd, "_http", "_tcp", "\x06" "path=/", HTTP_PORT);
+/*
+ * VITA 49.2 on the command port of vrt_49_2: closed until the extension opens it (multiapp_web_announce_vita49()).
+ * TXT: txtvers=1, proto=vita49.2, tx=0 (the web build's vrt_49_2 is receive only, ext/vrt_ext.c asserts it).
+ */
+APP_DNS_SD_DEFINE(vita49_sd, "_vita49", "_udp", "\x09" "txtvers=1" "\x0e" "proto=vita49.2" "\x04" "tx=0", 0);
+
+void multiapp_web_announce_vita49(uint16_t port)
+{
+#ifdef CONFIG_MDNS_RESPONDER_DNS_SD
+	app_dns_sd_set_port(&vita49_sd, port);
+#else
+	ARG_UNUSED(port);
+#endif
+}
 
 /* The page's files: the service's fallback (set up in multiapp_web_start() from usb_disk.c's root). */
 static struct http_resource_detail_static_fs page_detail = {

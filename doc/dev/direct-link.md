@@ -23,6 +23,8 @@ Both come from the chip's device ID and stay the same for a board. The log shows
 
 The web images, multiapp's web build and zsdr-web, also advertise their HTTP server over DNS-SD as `_http._tcp`, with instance `zsdr<mac>` and TXT `path=/`. `avahi-browse -rt _http._tcp` lists every board with its address and port. So do GUI browsers: Avahi Discovery (`avahi-discover`), or Bonjour Browser and the Safari Bonjour list on macOS.
 
+While vrt_49_2 runs in multiapp's web build, the board also advertises its VITA 49.2 stream as `_vita49._udp` on UDP 4992. The TXT keys are `txtvers=1`, `proto=vita49.2` and `tx=0`. `avahi-browse -rt _vita49._udp` lists those boards. The announcement ends when the app stops.
+
 On a direct link `http://[fd...::1]/` opens it too. A browser cannot open the board's `fe80::...` address, because a URL has no place for the interface it needs.
 
 ## Set up the host

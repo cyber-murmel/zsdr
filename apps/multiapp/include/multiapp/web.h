@@ -30,6 +30,7 @@
 #define MULTIAPP_WEB_H_
 
 #include <stdbool.h>
+#include <stdint.h>
 #include <stddef.h>
 
 struct multiapp_web_app {
@@ -55,6 +56,13 @@ int multiapp_web_register(const struct multiapp_web_app *app);
 
 /** Remove them, once none of them runs. -EBUSY after MULTIAPP_WEB_UNREGISTER_TIMEOUT_MS: the stop fails then. */
 int multiapp_web_unregister(const struct multiapp_web_app *app);
+
+/**
+ * Announce the VITA 49.2 stream over DNS-SD (_vita49._udp) on UDP @p port, or stop announcing it with 0. Only
+ * vrt_49_2 calls it: once its control port is bound, and at the start of its stop before the socket closes. The host
+ * owns the record (a loaded extension cannot add one); without the DNS-SD responder the call does nothing.
+ */
+void multiapp_web_announce_vita49(uint16_t port);
 
 #define MULTIAPP_WEB_UNREGISTER_TIMEOUT_MS 3000
 

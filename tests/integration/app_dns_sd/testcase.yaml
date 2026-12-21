@@ -7,6 +7,6 @@ common:
     - native_sim/native/64
   timeout: 60
 tests:
-  integration.zsdr.app_http_sd:
+  integration.zsdr.app_dns_sd:
     integration_platforms:
       - native_sim
