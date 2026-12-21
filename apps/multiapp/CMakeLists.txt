@@ -722,7 +722,7 @@ add_custom_command(OUTPUT ${vrt_sum_o}
   VERBATIM)
 set_source_files_properties(${vrt_sum_o} PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
 # USB 1: MULTIAPP_USB_NCM. Its stream also goes over the USB network (the class takes the big IN FIFO osmosdr's stream
-# has: the board overlay), the Ethernet is live as well.
+# has: web.overlay), the Ethernet is live as well. Only the web build has this extension and the class.
 multiapp_extension(vrt_49_2 APP ${apps_dir}/vrt_49_2 APP_KCONFIG ${apps_dir}/vrt_49_2/Kconfig.s31
   APP_CONF ${CMAKE_CURRENT_LIST_DIR}/vrt_web.conf STACK 4096 USB 1 INTERNAL BANK2 REQUIRES sdr
   INCLUDES ${vrt} ${apps_dir}/../include ${apps_dir}/../lib/zsdr/src/txs ${apps_dir}/../lib/app_common/include

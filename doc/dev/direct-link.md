@@ -44,7 +44,7 @@ A profile with `ipv6.method link-local` ignores the board's prefix. `ipv4.link-l
 
 ## Over USB (CoreBoard S31)
 
-The OTG port of the CoreBoard is a USB network card (CDC-NCM) in `multiapp` with the `USB 1` profile of `vrt_49_2` and in the web build. It needs no router and no Ethernet cable, and runs beside the Ethernet port: each of the two interfaces falls back to a link-local address on its own.
+The OTG port of the CoreBoard is a USB network card (CDC-NCM) in the web build. The plain S31 `multiapp` has no USB network. It needs no router and no Ethernet cable, and runs beside the Ethernet port: each of the two interfaces falls back to a link-local address on its own.
 
 - The OTG HS port is the USB-A socket J4, and the board drives its VBUS whenever it has power.
   Use a cable with VBUS cut from J4 to a USB port of the host (tape pin 1 of the plug, or a cable made for it).

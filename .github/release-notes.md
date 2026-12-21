@@ -195,5 +195,5 @@ Its apps use the USB-A socket J4 (high speed) or the RJ45 for data.
   0x7b0000 and over 0x7e0000, the `calibration` partition. Run the crystal calibration again after flashing it.
 - The CoreBoard's S31 flash layout moved: two 2 MiB update slots, `storage` at 0x420000, `calibration` at 0x450000 and the FAT
   volume at 0x460000 (to the end of the 16 MB). Flash `merged.bin` at 0x0 once; a crystal calibration made before is lost,
-  run it again. The USB network (CDC-NCM) is new on the OTG port of `multiapp` and the web build.
+  run it again. The USB network (CDC-NCM) is new on the OTG port of the web build.
   The standalone S31 images (`osmosdr`, `vrt_49_2`, `zsdr-web`, `rfprobe`) use the same table: flash their `merged.bin` at 0x0 once.

@@ -81,7 +81,7 @@ never runs the ring, so bank 0 is free in its boots.
 | Class | In the profile of | IN endpoints |
 | --- | --- | --- |
 | CDC-ACM (shell) | every boot | 2 |
-| CDC-NCM | vrt_49_2 | 2 |
+| CDC-NCM | vrt_49_2 (S3), the web build (S31, alone) | 2 |
 | vendor bulk (`usb_sdr.c`) | osmosdr (S3 and S31) | 1 |
 | MSC (the volume as a drive) | every boot but vrt_49_2's, and the boots without an app | 1 |
 | DFU | every boot | 0 |
@@ -102,12 +102,13 @@ controller is high-speed capable). The endpoints each profile ends up with:
 
 - S3 (OTG FS): FIFOs `<32 32 32 24>` words for EP1 to EP4, so every one takes a 64-byte bulk
   packet, and the fourth takes MSC next to osmosdr's three.
-- S31 (OTG HS): `g-tx-fifo-size = <16 128 16 288 128 16 16>`. RX (256) and EP0 (32) and these 608
+- S31 (OTG HS): `g-tx-fifo-size = <16 128 288 128 16 16 16>`. RX (256) and EP0 (32) and these 608
   words are the 896 the controller has, and no FIFO is deeper than its power-on 512. EP1's 16
-  words make it interrupt-only (CDC-ACM's notification); EP2's 128 are one 512-byte packet, the
-  least a bulk IN endpoint has (CDC-ACM's data); EP3's 16 take NCM's notification, so that EP4's
-  288 words go to its stream (or osmosdr's, which needs 256); the drive takes EP5. The web build
-  has NCM alone and its own table `<16 288 16 16 16 16 16>` (`web.overlay`).
+  words make it interrupt-only (CDC's notification); EP3's 288 keep osmosdr's stream above the
+  256 words it needs; EP4's 128 are one 512-byte packet, the least a bulk IN endpoint has.
+  The plain S31 build has no NCM: its two buffer pools (17 KB) would leave the MicroPython arena
+  short of internal RAM. The web build has NCM alone (no CDC-ACM) and its own table
+  `<16 288 16 16 16 16 16>` in `web.overlay`, with the `cdc_ncm_eth0` node.
   The earlier table is in [History](#history).
 - `tests/host/test_multiapp_drive.py` does this arithmetic from the devicetree's FIFO tables
   and the apps' masks, and also shows that `vrt_49_2` has no room for the drive.

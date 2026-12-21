@@ -42,10 +42,5 @@ if(BOARD MATCHES "^esp32s31_function_coreboard")
             CACHE INTERNAL "multiapp's extra Kconfig fragments")
       endif()
     endforeach()
-    # The USB network (vrt_49_2's profile), after the net fragments whose stack it needs.
-    if(NOT "${multiapp_EXTRA_CONF_FILE}" MATCHES "/ncm\\.conf")
-      set(multiapp_EXTRA_CONF_FILE ${multiapp_EXTRA_CONF_FILE} ${CMAKE_CURRENT_LIST_DIR}/ncm.conf
-          CACHE INTERNAL "multiapp's extra Kconfig fragments")
-    endif()
   endif()
 endif()

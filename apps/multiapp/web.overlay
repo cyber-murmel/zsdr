@@ -2,15 +2,25 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * The web build of multiapp (SB_CONFIG_MULTIAPP_WEB, web.conf): the OTG port is a USB device with the network class
- * only (CDC-NCM, the board overlay's cdc_ncm_eth0), so no CDC-ACM shell on it; the shell is on UART0 again.
+ * only (CDC-NCM, cdc_ncm_eth0 below), so no CDC-ACM shell on it; the shell is on UART0 again.
  */
 
 /delete-node/ &cdc_acm_uart0;
 
 &usb_otg {
 	/*
+	 * The USB network function; the host side gets MAC 00:00:5e:00:53:01. The board's own MAC is set from the chip's
+	 * ID (app_net_mac_set(), main.c): the same one at every boot. Only this build has it (the plain build has no NCM:
+	 * its buffer pools would not leave the MicroPython arena its internal RAM).
+	 */
+	cdc_ncm_eth0: cdc_ncm_eth0 {
+		compatible = "zephyr,cdc-ncm-ethernet";
+		remote-mac-address = "00005E005301";
+	};
+
+	/*
 	 * NCM is the only class: its notification takes EP1 (16 words), its stream the first FIFO of 128 words or more
-	 * that is left. The board's table puts CDC-ACM's 128 words at EP2, so NCM's stream would get 128 words, 16 MB/s at
+	 * that is left. The board's table has CDC-ACM's 128 words at EP2, so NCM's stream would get 128 words, 16 MB/s at
 	 * most. Here EP2 has 288 words. With RX (256) and EP0 (32) the 384 words below make 672 of the 896 the controller
 	 * has (tests/host/test_multiapp_drive.py models the assignment).
 	 */
