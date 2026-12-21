@@ -46,7 +46,7 @@ def size_reports(build_dir, app, out):
 
 def fat_offset(zephyr_dir):
     """Flash offset of multiapp's FAT volume: the devicetree's fat_partition (the one mkfat.py's size comes
-    from), at 0x400000 on the ESP32-S3 (apps/multiapp/boards/partitions.dtsi) and 0x800000 on the ESP32-S31
+    from), at 0x400000 on the ESP32-S3 (apps/multiapp/boards/partitions.dtsi) and 0x460000 on the ESP32-S31
     (partitions_s31.dtsi): the build's zephyr.dts says which."""
     dts = (zephyr_dir / "zephyr.dts").read_text()
     node = re.search(r"\bfat_partition:\s*partition@[0-9a-fA-F]+\s*\{[^}]*?\breg\s*=\s*<\s*(0x[0-9a-fA-F]+)\s", dts)

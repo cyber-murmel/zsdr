@@ -2,35 +2,73 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * Flash layout of multiapp on a 16 MB ESP32-S31 board, for the application and its MCUboot
- * (lib/app_common/sysbuild/mcuboot_s31.overlay), which must agree on it: MCUboot at 0x2000 and the application in
- * the lower 8 MB (Espressif's 8 MB table: two 3840 KiB slots), the upper 8 MB the FAT volume, as
- * apps/micropython has it on these chips. The crystal calibration has a partition of its own in
- * the table's free space (settings on ZMS), so that the device never writes the FAT volume, which
- * the PC may have as a USB drive.
+ * (lib/app_common/sysbuild/mcuboot_s31.overlay), which must agree on it: MCUboot at 0x2000, two 2 MiB slots, and
+ * the rest of the 16 MB, 11.6 MB, the FAT volume (the apps' files, and the web build's page, 7.5 MB as .gz, which
+ * has no stick to come from). The largest image is 1.1 MB (the web build): 2 MiB hold it with room. Espressif's
+ * 8 MB table is not used: its two 3840 KiB slots took what the volume needs. Its first entries (MCUboot, "sys")
+ * and its "storage" and "coredump" partitions are kept as they were named. The crystal calibration has a
+ * partition of its own (settings on ZMS), so that the device never writes the FAT volume, which the PC may have
+ * as a USB drive.
  */
 
 &flash0 {
 	/delete-node/ partitions;
 };
 
-#include <espressif/partitions_0x2000_default_8M.dtsi>
-
 &flash0 {
 	partitions {
-		/*
-		 * 16 KiB, four erase sectors, right after Espressif's 192 KiB "storage" (which ends at
-		 * 0x7e0000) and below the coredump at 0x7ff000: the table leaves 124 KiB there unused.
-		 */
-		cal_partition: partition@7e0000 {
+		ranges;
+		#address-cells = <1>;
+		#size-cells = <1>;
+
+		boot_partition: partition@2000 {
 			compatible = "zephyr,mapped-partition";
-			label = "calibration";
-			reg = <0x7e0000 DT_SIZE_K(16)>;
+			label = "mcuboot";
+			reg = <0x2000 DT_SIZE_K(56)>;
 		};
 
-		fat_partition: partition@800000 {
+		sys_partition: partition@10000 {
+			compatible = "zephyr,mapped-partition";
+			label = "sys";
+			reg = <0x10000 DT_SIZE_K(64)>;
+		};
+
+		slot0_partition: partition@20000 {
+			compatible = "zephyr,mapped-partition";
+			label = "image-0";
+			reg = <0x20000 DT_SIZE_M(2)>;
+		};
+
+		slot1_partition: partition@220000 {
+			compatible = "zephyr,mapped-partition";
+			label = "image-1";
+			reg = <0x220000 DT_SIZE_M(2)>;
+		};
+
+		storage_partition: partition@420000 {
+			compatible = "zephyr,mapped-partition";
+			label = "storage";
+			reg = <0x420000 DT_SIZE_K(192)>;
+		};
+
+		/* 16 KiB, four erase sectors. */
+		cal_partition: partition@450000 {
+			compatible = "zephyr,mapped-partition";
+			label = "calibration";
+			reg = <0x450000 DT_SIZE_K(16)>;
+		};
+
+		coredump_partition: partition@454000 {
+			compatible = "zephyr,mapped-partition";
+			label = "coredump";
+			reg = <0x454000 DT_SIZE_K(4)>;
+		};
+
+		/* To the end of the 16 MB: 0xba0000 bytes. */
+		fat_partition: partition@460000 {
 			compatible = "zephyr,mapped-partition";
 			label = "fat";
-			reg = <0x800000 DT_SIZE_M(8)>;
+			reg = <0x460000 0xba0000>;
 		};
 	};
 };

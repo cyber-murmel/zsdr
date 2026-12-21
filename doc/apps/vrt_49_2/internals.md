@@ -87,7 +87,7 @@ The sizes of the default image, from `scripts/tcm_groups.py --hdx`, are in the [
 
 The image boots through MCUboot (sysbuild, `sysbuild.conf`). `west flash` writes MCUboot at 0x2000 and the signed image into slot 0 at 0x20000. The release's `merged.bin` holds both, to write at 0x0.
 
-The flash layout and MCUboot's trimmed configuration are `apps/multiapp`'s (`sysbuild.cmake`, `boards/`): Espressif's 8 MB table, two 3840 KiB slots, MCUboot in 56 KB, ED25519. The image is signed with MCUboot's public development key (`root-ed25519.pem` in its tree) unless `-DSB_CONFIG_BOOT_SIGNATURE_KEY_FILE=<key>` names another. Any image signed with that key is accepted by this bootloader.
+The flash layout and MCUboot's trimmed configuration are `apps/multiapp`'s (`sysbuild.cmake`, `boards/`): two 2 MiB slots (lib/app_common/dts/partitions_s31.dtsi), MCUboot in 56 KB, ED25519. The image is signed with MCUboot's public development key (`root-ed25519.pem` in its tree) unless `-DSB_CONFIG_BOOT_SIGNATURE_KEY_FILE=<key>` names another. Any image signed with that key is accepted by this bootloader.
 
 The app has no update path of its own: no USB device, no MCUmgr, no image confirmation. A new image is flashed again, `west dfu` does not apply, and slot 1 stays empty.
 

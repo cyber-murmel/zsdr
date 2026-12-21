@@ -54,7 +54,7 @@ Steps for a XIAO ESP32S3 with [multiapp](../../apps/multiapp/README.rst); the RE
 - The release's ESP32-S31 `merged.bin` holds both and is written at the start of flash. The one of `apps/multiapp` also holds the FAT volume. It is padded with 0xFF over the calibration partition and the old storage partition, so it erases the crystal calibration: calibrate again after it.
 - On the ESP32-S31, `apps/multiapp`, `osmosdr` and `rfprobe` keep the calibration in the `calibration` partition. A calibration stored in the old FAT file is not read: recalibrate after updating. The offsets are in [Flash layout](../dev/flash-layout.md#esp32-s31).
 - Most ESP32-S31 apps share one MCUboot image and the flash layout of `apps/multiapp`. Its files are `lib/app_common/sysbuild/mcuboot_s31.cmake`, `Kconfig.s31` and `lib/app_common/dts/partitions_s31.dtsi`.
-- That layout is Espressif's 8 MB table with two slots. It adds a `calibration` partition and the FAT volume; sizes and offsets are in [Flash layout](../dev/flash-layout.md#esp32-s31).
+- That layout is our own table: two 2 MiB slots, a `calibration` partition and the FAT volume as the rest of the flash; sizes and offsets are in [Flash layout](../dev/flash-layout.md#esp32-s31).
 - Two apps do not include `mcuboot_s31.cmake`. Their own `sysbuild.cmake` sets MCUboot up: `apps/multiapp` and `apps/micropython`.
 - `apps/multiapp` has its own signing key option (`lib/app_common/sysbuild/Kconfig.signing`).
 - `apps/micropython` on the VIEWE board uses `sysbuild/mcuboot_p4.overlay` and `lib/app_common/dts/partitions_p4.dtsi`. That is the same 8 MB table without the `calibration` partition, so its MCUboot image differs from the others'.

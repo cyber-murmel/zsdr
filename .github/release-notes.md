@@ -153,8 +153,8 @@ Its apps use the USB-A socket J4 (high speed) or the RJ45 for data.
   network becomes `zsdr-2.local`, the third `zsdr-3.local`, and each redirects to its own `zsdr<mac>.local`. The board takes an address by DHCP or IPv6 autoconfiguration, without a router
   it gives itself one ([direct link](https://zsdr.computer-in.love/dev/direct-link.html)),
   and logs it on its UART (the shell is on UART0 in this build). The page of `zsdr-web` is
-  not in the image: unpack `zsdr-usb-stick-@TAG@.zip` in the root of a FAT stick, plug the stick into the USB-A
-  socket J4 and the list links `/zsdr-web/`. Without the stick `vrt_49_2` works and `zsdr-web` answers that its page is
+  is not in the image: the OTG port is the USB network of the board (CDC-NCM, it has no USB-A host and no stick any more).
+  The page goes into the flash volume (11.6 MB, gzip files only) with `apps/zsdr-web/tools/install_www.py --gzip-only`, and the list links `/zsdr-web/`. Without the page `vrt_49_2` works and `zsdr-web` answers that its page is
   not on the board. This build has no SSH, no MicroPython and no `osmosdr`, and `vrt_49_2` receives only (8 bit I and Q
   up to 40 MS/s, 4 bit I and Q at 80 MS/s; at 40 and 80 MS/s a loss of up to 0.5 % is accepted): for transmit flash the
   standalone `vrt_49_2` below. It is bench only, like `multiapp` (below).
@@ -196,3 +196,6 @@ Its apps use the USB-A socket J4 (high speed) or the RJ45 for data.
   This is fixed in this release. If you flashed that file, flash this release's `multiapp` image.
   Written at 0x0, this release's `multiapp` image erases the crystal calibration: it is padded with 0xFF over
   0x7b0000 and over 0x7e0000, the `calibration` partition. Run the crystal calibration again after flashing it.
+- The CoreBoard's S31 flash layout moved: two 2 MiB update slots, `storage` at 0x420000, `calibration` at 0x450000 and the FAT
+  volume at 0x460000 (to the end of the 16 MB). Flash `merged.bin` at 0x0 once; a crystal calibration made before is lost,
+  run it again. The USB network (CDC-NCM) is new on the OTG port of `multiapp` and the web build.

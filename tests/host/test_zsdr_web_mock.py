@@ -275,6 +275,28 @@ def test_install_www(tmp_path, www):
     assert tmp_path / "zsdr_core.wasm.gz" in written
 
 
+def test_install_www_gzip_only_writes_the_compressible_files_as_gz_alone(tmp_path):
+    # A made-up dist: the real one needs the Qt and emscripten toolchain.
+    dist, out = tmp_path / "dist", tmp_path / "out"
+    dist.mkdir()
+    files = {"index.html": b"<html>" + b"a" * 4000, "zsdr_core.wasm": b"\0asm" * 3000, "app.js": b"x = 1;\n" * 500,
+             "logo.png": bytes(range(256))}
+    for name, data in files.items():
+        (dist / name).write_bytes(data)
+    written = load_install().install(dist, out, gzip_only=True)
+    for name, data in files.items():
+        if name.endswith(".png"):
+            assert (out / name).read_bytes() == data
+            assert not (out / (name + ".gz")).exists()
+        else:
+            assert not (out / name).exists(), name
+            assert gzip.decompress((out / (name + ".gz")).read_bytes()) == data
+    assert out / "index.html.gz" in written and out / "index.html" not in written
+    # the default keeps both
+    both = load_install().install(dist, tmp_path / "both")
+    assert tmp_path / "both" / "index.html" in both and tmp_path / "both" / "index.html.gz" in both
+
+
 def test_install_www_refuses_unbuilt_dist(tmp_path):
     empty = tmp_path / "dist"
     empty.mkdir()

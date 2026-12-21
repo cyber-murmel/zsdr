@@ -73,7 +73,7 @@ The libc uses thread-local storage, and llext relocates no TLS access: `CONFIG_C
 - It is built from its own sources as `INTERNAL BANK2`, so its 104 KB of USB batches, which carry 40 MB/s, are internal RAM, and in TCM group 3 (the bank, 0x2F060000 up to the ROM boot stack at 0x2F07AFB0) as the loader's `bank2_heap` (`src/bank2.h`).
 - The boot of an app that does not capture lends the group out, and `zsdr_bank2_reserve()` keeps the capture, loop transmit, ring and transmit paths off it (-EBUSY). The radio module stays in the module heap.
 - `ext/usbd_prelude.h` gives it the loader's USB device where it brings up its own, and `CONFIG_APP_USB_MSG_HOOK` passes it the device's messages (a suspend stops the stream).
-- Its crystal calibration lives in Zephyr settings on ZMS in a partition of its own, `calibration` (`cal_partition`, 16 KiB, four erase sectors, at 0x7e0000 in `lib/app_common/dts/partitions_s31.dtsi`; chosen as `zephyr,settings-partition` in `socs/esp32s31_hpcore.overlay`).
+- Its crystal calibration lives in Zephyr settings on ZMS in a partition of its own, `calibration` (`cal_partition`, 16 KiB, four erase sectors, at 0x450000 in `lib/app_common/dts/partitions_s31.dtsi`; chosen as `zephyr,settings-partition` in `socs/esp32s31_hpcore.overlay`).
 - The FAT volume is not involved: the device never writes it, GET_CAL never reads it, and SET_CAL on the USB thread writes the partition, which the host cannot see ([The calibration partition](../multiapp-internals-swapping.md#the-calibration-partition)). `ext.h` registers the settings handlers as the extension loads.
 - `west dfu --storage` writes the volume anew; the calibration stays.
 

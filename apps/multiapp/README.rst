@@ -67,8 +67,8 @@ ESP32-S31
 - The radio is one module, ``sdr`` (`Modules <../../doc/apps/multiapp/adding-an-app.md>`__).
 - J4's VBUS is the board's own: connect it with VBUS cut, as `osmosdr <../osmosdr/doc/s31.rst>`__ explains.
 - The shell is on a CDC-ACM port of J4; the console and the log stay on the UART port.
-- Flash is 16 MB. The lower 8 MB hold MCUboot and two 3840 KiB slots (Espressif's table).
-- A 16 KiB ``calibration`` partition holds the crystal calibration. The FAT volume is in the upper 8 MB (offsets in `Flash layout <../../doc/dev/flash-layout.md>`__).
+- Flash is 16 MB. MCUboot and two 2 MiB slots come first.
+- A 16 KiB ``calibration`` partition holds the crystal calibration. The FAT volume is the rest of the flash, 11.6 MB (offsets in `Flash layout <../../doc/dev/flash-layout.md>`__).
 - Host tools and the SoapySDR module find its stream as they find the standalone app's (``zsdr_usb -s <serial> info``).
 - The release's front runner is the web build, ``-DSB_CONFIG_MULTIAPP_WEB=y``.
   A browser page starts ``vrt_49_2`` or ``zsdr_web`` (`The web build <../../doc/apps/multiapp/web-build.md>`__).

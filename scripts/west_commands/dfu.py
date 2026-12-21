@@ -220,7 +220,7 @@ class Dfu(WestCommand):
         series = soc_series(b)
         if series == "esp32s3" or not (b / "mcuboot" / "zephyr").is_dir():
             return
-        hint = ("The ESP32-S31 has MCUboot at 0x2000 and its volume at 0x800000: write MCUboot and the image "
+        hint = ("The ESP32-S31 has MCUboot at 0x2000 and its volume at 0x460000: write MCUboot and the image "
                 "with west flash and the volume with west dfu --storage, or the release's .bin file at 0x0 "
                 "with esptool (multiapp's erases the crystal calibration)."
                 if series == "esp32s31" else "Write it with west flash.")

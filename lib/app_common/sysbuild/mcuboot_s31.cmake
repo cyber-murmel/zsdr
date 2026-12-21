@@ -2,7 +2,7 @@
 #
 # MCUboot of an image on an ESP32-S31 board (include() it from the app's sysbuild.cmake): the flash layout
 # and the trimmed configuration of apps/multiapp, which every S31 image shares with it: MCUboot at 0x2000 in
-# 56 KB, two 3840 KiB slots, ED25519 verification (Kconfig.s31, or the app's sysbuild.conf). The app's board
+# 56 KB, two 2 MiB slots, ED25519 verification (Kconfig.s31, or the app's sysbuild.conf). The app's board
 # overlay includes the same layout (lib/app_common/dts/partitions_s31.dtsi): MCUboot and the image must
 # agree on it.
 if(BOARD_QUALIFIERS MATCHES "esp32s31")

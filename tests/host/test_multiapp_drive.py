@@ -1075,28 +1075,29 @@ def partitions(text):
 
 
 def s31_table():
-    vendor = partitions(workspace_file(
-        "modules/zephyr/dts/vendor/espressif/partitions_0x2000_default_8M.dtsi").read_text())
-    ours = partitions((REPO / "lib/app_common/dts/partitions_s31.dtsi").read_text())
-    return vendor, ours
+    return partitions((REPO / "lib/app_common/dts/partitions_s31.dtsi").read_text())
 
 
-def test_the_calibration_partition_sits_in_free_flash_and_moves_nothing():
-    vendor, ours = s31_table()
-    table = {**vendor, **ours}
-    assert ours["calibration"] == (0x7E0000, 16 * 1024)
-    # Four erase sectors of 4 KiB: ZMS wants at least two.
-    assert ours["calibration"][1] % 4096 == 0 and ours["calibration"][1] >= 2 * 4096
-    # The FAT volume starts where it did, the application's slots and MCUboot are Espressif's.
-    assert ours["fat"] == (0x800000, 8 * 1024 * 1024)
+def test_the_s31_table_has_two_small_slots_and_the_rest_for_the_volume():
+    table = s31_table()
     assert table["mcuboot"] == (0x2000, 56 * 1024)
-    assert table["image-0"] == (0x20000, 3840 * 1024) and table["image-1"] == (0x3E0000, 3840 * 1024)
-    # Nothing overlaps anything, and the new partition is in the lower 8 MB.
-    spans = sorted((start, start + size, label) for label, (start, size) in table.items())
+    assert table["image-0"] == (0x20000, 2 * 1024 * 1024) and table["image-1"] == (0x220000, 2 * 1024 * 1024)
+    # The volume ends with the flash: the web page (7.5 MB as .gz) and the apps' files are on it.
+    start, size = table["fat"]
+    assert start + size == 16 * 1024 * 1024 and size >= 11 * 1024 * 1024
+    # Nothing overlaps anything, the volume is the last.
+    spans = sorted((s0, s0 + size0, label) for label, (s0, size0) in table.items())
     for (s0, e0, l0), (s1, e1, l1) in zip(spans, spans[1:]):
         assert e0 <= s1, (l0, l1)
-    assert ours["calibration"][0] + ours["calibration"][1] <= 0x800000
     assert spans[-1][2] == "fat"
+
+
+def test_the_calibration_partition_is_four_erase_sectors_below_the_volume():
+    table = s31_table()
+    assert table["calibration"][1] == 16 * 1024
+    # Four erase sectors of 4 KiB: ZMS wants at least two.
+    assert table["calibration"][1] % 4096 == 0 and table["calibration"][1] >= 2 * 4096
+    assert table["calibration"][0] + table["calibration"][1] <= table["fat"][0]
 
 
 def test_the_s31_host_keeps_the_calibration_in_that_partition_with_zms():

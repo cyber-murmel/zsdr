@@ -2,7 +2,7 @@
 
 ### The volume
 
-- A FAT volume in the upper 4 MB (ESP32-S3) or 8 MB (ESP32-S31) of the flash holds `<name>.llext` (`src/drive.c`). The S3 board's
+- A FAT volume in the upper 4 MB (ESP32-S3) or the last 11.6 MB (ESP32-S31) of the flash holds `<name>.llext` (`src/drive.c`). The S3 board's
   4 MB partition table leaves that part out (partition `fat` at 0x400000, flash disk `FLASH`).
 - The loader mounts it read-only at boot, before USB starts and before an app runs, and compares
   every file with the built-in copy (`multiapp list`: the boot's scan, not what the host copied
@@ -61,9 +61,9 @@
 
 - On the ESP32-S31 the crystal calibration (`zsdr/cal`, `lib/zsdr/src/zsdr_calstore.c`) is a
   Zephyr settings record on ZMS in `cal_partition`, so that nothing of the device writes the FAT
-  volume. The table's 124 KiB of free flash between Espressif's `storage` (to 0x7e0000) and the
-  coredump (0x7ff000) hold it: 16 KiB at 0x7e0000. MCUboot's slots and the FAT start (0x800000) did
-  not move; MCUboot's overlay includes the same table. `tests/host/test_multiapp_drive.py` checks
+  volume. It sits between `storage` (to 0x450000) and the
+  coredump (0x454000): 16 KiB at 0x450000. The table is ours since the slots shrank to 2 MiB
+  (calibration at 0x7e0000, FAT at 0x800000 before); MCUboot's overlay includes the same table. `tests/host/test_multiapp_drive.py` checks
   that nothing overlaps.
 - ZMS, not NVS: both sit on the ESP32 flash driver (4096-byte erase pages, the page layout, a
   4-byte write block), and ZMS is the newer. A blank partition is formatted at the first mount,

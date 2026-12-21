@@ -78,7 +78,7 @@ The image has no software reset: it has no `CONFIG_REBOOT`, and a fatal error ha
 
 With `CONFIG_REBOOT=y` nothing else is needed. `CMakeLists.txt` includes `lib/app_common/reboot_s31.cmake`, which then wraps `sys_arch_reboot()`. The wrapper (`lib/app_common/src/reboot_s31.c`) stops the MAC.
 
-The flash layout and MCUboot's trimmed configuration are `apps/multiapp`'s, and `boards/` includes the layout too: Espressif's 8 MB table, two 3840 KiB slots, MCUboot in 56 KB, ED25519. The image is signed with MCUboot's public development key (`root-ed25519.pem` in its tree) unless `-DSB_CONFIG_BOOT_SIGNATURE_KEY_FILE=<key>` names another. The release's `merged.bin` holds MCUboot and the image, to write at 0x0. The offsets are in the [flash layout](../dev/flash-layout.md).
+The flash layout and MCUboot's trimmed configuration are `apps/multiapp`'s, and `boards/` includes the layout too: two 2 MiB slots (lib/app_common/dts/partitions_s31.dtsi), MCUboot in 56 KB, ED25519. The image is signed with MCUboot's public development key (`root-ed25519.pem` in its tree) unless `-DSB_CONFIG_BOOT_SIGNATURE_KEY_FILE=<key>` names another. The release's `merged.bin` holds MCUboot and the image, to write at 0x0. The offsets are in the [flash layout](../dev/flash-layout.md).
 
 ## Real time
 

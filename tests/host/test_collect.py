@@ -83,11 +83,11 @@ def flash_args(tmp_path, monkeypatch, dts, mcuboot_address, app_address, chip, a
 
 
 def test_fat_volume_follows_the_partition_of_the_board(tmp_path, monkeypatch):
-    """The ESP32-S31's table (lib/app_common/dts/partitions_s31.dtsi) has it at 0x800000: 0x400000 is in
+    """The ESP32-S31's table (lib/app_common/dts/partitions_s31.dtsi) has it at 0x460000: 0x400000 is in
     the update slot there, and the image written at 0x400000 covers the slot and the real partition."""
-    offsets = flash_args(tmp_path, monkeypatch, DTS.format(unit="800000", offset="0x800000", size="0x800000"),
+    offsets = flash_args(tmp_path, monkeypatch, DTS.format(unit="460000", offset="0x460000", size="0xba0000"),
                          "0x2000", "0x10000", "esp32s31")
-    assert offsets == {"mcuboot.bin": "0x2000", "multiapp.bin": "0x10000", "multiapp_fat.img": "0x800000"}
+    assert offsets == {"mcuboot.bin": "0x2000", "multiapp.bin": "0x10000", "multiapp_fat.img": "0x460000"}
 
 
 def test_fat_volume_on_the_esp32s3(tmp_path, monkeypatch):
@@ -113,7 +113,7 @@ def test_fat_offset_reads_what_the_dtsi_says(tmp_path, dtsi):
     assert collect.fat_offset(tmp_path) == node.group(2)
 
 
-S31_DTS = DTS.format(unit="800000", offset="0x800000", size="0x800000")
+S31_DTS = DTS.format(unit="460000", offset="0x460000", size="0xba0000")
 CODE = (0x2F000000, 0xE844, 0xE880)
 
 
@@ -138,7 +138,7 @@ def test_loaded_content_over_mcuboot_stops_an_s31_image(tmp_path, monkeypatch, s
     app = elf(CODE, segment)
     if fits:
         offsets = flash_args(tmp_path, monkeypatch, S31_DTS, "0x2000", "0x20000", "esp32s31", app)
-        assert offsets["multiapp_fat.img"] == "0x800000"
+        assert offsets["multiapp_fat.img"] == "0x460000"
     else:
         with pytest.raises(SystemExit, match=r"loaded content at 0x2f\w+\+0x\w+ is in the SRAM of MCUboot and the ROM, "
                                              r"0x2f03f250\.\.0x2f080000"):
