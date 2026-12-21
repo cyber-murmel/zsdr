@@ -1058,11 +1058,14 @@ ead6d62df0188f928132c25a3945d6e54c42e163	apps/zsdr-web	"this erases the volume: 
 ead6d62df0188f928132c25a3945d6e54c42e163	apps/zsdr-web	#include <zephyr/devicetree.h>	For the flash volume's mount point of the page
 ead6d62df0188f928132c25a3945d6e54c42e163	lib/app_common	#include <zephyr/net/ethernet_mgmt.h>	The fallback sets a stable MAC for the USB network interface
 ead6d62df0188f928132c25a3945d6e54c42e163	apps/vrt_49_2	", no carrier"	New suffix of the stream's status line: the USB network has no carrier
-ead6d62df0188f928132c25a3945d6e54c42e163	apps/vrt_49_2	"USB network, IPv4 sender: %d"	New log of the USB network's IPv4 sender (ncm_tx.c)
-ead6d62df0188f928132c25a3945d6e54c42e163	apps/vrt_49_2	"USB network, IPv6 sender: %d"	New log of the USB network's IPv6 sender (ncm_tx.c)
+ead6d62df0188f928132c25a3945d6e54c42e163	apps/vrt_49_2	"USB network, %s sender: %d"	New log of a USB network sender that could not be opened (ncm_tx.c), one line for both families
 ead6d62df0188f928132c25a3945d6e54c42e163	apps/vrt_49_2	"stream to %s port %u over the USB network, packets of %u bytes"	New log: a stream whose client came in over the USB network
 ead6d62df0188f928132c25a3945d6e54c42e163	apps/vrt_49_2	"the USB network carries the receive mode only"	New refusal text: the transmit mode is Ethernet only
 ead6d62df0188f928132c25a3945d6e54c42e163	apps/vrt_49_2	"the sending contexts share the control port: CONFIG_NET_CONTEXT_REUSEPORT (multiapp/ncm.conf)"	New build assert text: the USB sender's sockets bind the control port
-ead6d62df0188f928132c25a3945d6e54c42e163	apps/vrt_49_2	"usb network: %ld sent, %ld while down, %ld errors (last %ld)%s"	New status line of the USB network's send counters
+ead6d62df0188f928132c25a3945d6e54c42e163	apps/vrt_49_2	"usb network: %ld sent, %ld while down, %ld shed (pool), %ld errors (last %ld)%s"	New status line of the USB network's send counters
+ead6d62df0188f928132c25a3945d6e54c42e163	apps/vrt_49_2	"usb network: no sender context (error %ld): the replies and the stream over it fail"	New status warning: the sender contexts could not be opened
+ead6d62df0188f928132c25a3945d6e54c42e163	apps/vrt_49_2	"NET_CONTEXT_PRIORITY and NET_TC_TX_COUNT >= 2 give the USB network its own queue (multiapp/ncm.conf)"	New build assert text: the USB stream has a transmit queue of its own
 ead6d62df0188f928132c25a3945d6e54c42e163	apps/vrt_49_2	#include "ncm_tx.h"	The USB network's sender (ncm_tx.c)
+ead6d62df0188f928132c25a3945d6e54c42e163	apps/vrt_49_2	#include "ncm_budget.h"	The share of the stack's transmit packets the USB network stream may hold
 ead6d62df0188f928132c25a3945d6e54c42e163	apps/vrt_49_2	#include "vrt_xport.h"	The transport a client's interface maps to (Ethernet raw path or USB network sockets)
+ead6d62df0188f928132c25a3945d6e54c42e163	apps/vrt_49_2	#include <zephyr/net/socket.h>	The source address hint of the USB network sender (ZSOCK_IP_PKTINFO, ncm_tx.c)
