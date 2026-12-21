@@ -1057,3 +1057,12 @@ ead6d62df0188f928132c25a3945d6e54c42e163	apps/zsdr-web	"no page: %s is not mount
 ead6d62df0188f928132c25a3945d6e54c42e163	apps/zsdr-web	"this erases the volume: `zsdr_web mkfs flash yes`"	New confirmation text of the flash volume format
 ead6d62df0188f928132c25a3945d6e54c42e163	apps/zsdr-web	#include <zephyr/devicetree.h>	For the flash volume's mount point of the page
 ead6d62df0188f928132c25a3945d6e54c42e163	lib/app_common	#include <zephyr/net/ethernet_mgmt.h>	The fallback sets a stable MAC for the USB network interface
+ead6d62df0188f928132c25a3945d6e54c42e163	apps/vrt_49_2	", no carrier"	New suffix of the stream's status line: the USB network has no carrier
+ead6d62df0188f928132c25a3945d6e54c42e163	apps/vrt_49_2	"USB network, IPv4 sender: %d"	New log of the USB network's IPv4 sender (ncm_tx.c)
+ead6d62df0188f928132c25a3945d6e54c42e163	apps/vrt_49_2	"USB network, IPv6 sender: %d"	New log of the USB network's IPv6 sender (ncm_tx.c)
+ead6d62df0188f928132c25a3945d6e54c42e163	apps/vrt_49_2	"stream to %s port %u over the USB network, packets of %u bytes"	New log: a stream whose client came in over the USB network
+ead6d62df0188f928132c25a3945d6e54c42e163	apps/vrt_49_2	"the USB network carries the receive mode only"	New refusal text: the transmit mode is Ethernet only
+ead6d62df0188f928132c25a3945d6e54c42e163	apps/vrt_49_2	"the sending contexts share the control port: CONFIG_NET_CONTEXT_REUSEPORT (multiapp/ncm.conf)"	New build assert text: the USB sender's sockets bind the control port
+ead6d62df0188f928132c25a3945d6e54c42e163	apps/vrt_49_2	"usb network: %ld sent, %ld while down, %ld errors (last %ld)%s"	New status line of the USB network's send counters
+ead6d62df0188f928132c25a3945d6e54c42e163	apps/vrt_49_2	#include "ncm_tx.h"	The USB network's sender (ncm_tx.c)
+ead6d62df0188f928132c25a3945d6e54c42e163	apps/vrt_49_2	#include "vrt_xport.h"	The transport a client's interface maps to (Ethernet raw path or USB network sockets)

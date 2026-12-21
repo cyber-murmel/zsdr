@@ -137,6 +137,7 @@ NET = COMMON + textwrap.dedent("""\
         return 0;
     }
     static int net_context_put(struct net_context *c) { (void)c; puts_done++; note('p'); return 0; }
+    static void ncm_tx_close(void) { }   /* the USB network's send path (ncm_tx.c): not under test */
     static void note_quit(void) { note(ctl_quit != 0 ? 'Q' : 'q'); }
     @PART@
     static void run(const char *name, bool started, int active_ms, int join_ret)
