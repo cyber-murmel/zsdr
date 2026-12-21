@@ -9,6 +9,8 @@
 #include <string.h>
 
 #include <zephyr/kernel.h>
+#include <zephyr/device.h>
+#include <zephyr/devicetree.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/net/http/server.h>
 #include <zephyr/net/http/service.h>
@@ -167,7 +169,7 @@ int main(void)
 	(void)zsdr_web_start();
 #if defined(CONFIG_APP_NET_FALLBACK) && !defined(LL_EXTENSION_BUILD)
 	/* as an extension of multiapp the host makes the call */
-	int fallback_ret = app_net_fallback_start(net_if_get_first_by_type(&NET_L2_GET_NAME(ETHERNET)));
+	int fallback_ret = app_net_fallback_start(net_if_lookup_by_dev(DEVICE_DT_GET(DT_NODELABEL(eth))));
 
 	if (fallback_ret != 0) {
 		LOG_WRN("address fallback not started: %d", fallback_ret);
