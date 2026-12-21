@@ -21,6 +21,7 @@
 
 #include "peer.h"
 #include "vrt_app.h"
+#include "vrt_iface.h"
 
 LOG_MODULE_DECLARE(vrt, LOG_LEVEL_INF);
 
@@ -30,7 +31,7 @@ BUILD_ASSERT(!IS_ENABLED(CONFIG_APP_VRT_TX), "the host announces a receive only 
 /* The first IPv4 address of the board, "" when it has none yet (the page asks again). */
 static void ipv4_text(char *text, size_t size)
 {
-	struct net_if *iface = net_if_get_first_by_type(&NET_L2_GET_NAME(ETHERNET));
+	struct net_if *iface = vrt_eth_iface();
 
 	text[0] = '\0';
 	if (iface == NULL || iface->config.ip.ipv4 == NULL) {

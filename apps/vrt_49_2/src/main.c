@@ -24,6 +24,7 @@
 #include "mode.h"
 #include "net.h"
 #include "vrt_app.h"
+#include "vrt_iface.h"
 #if defined(CONFIG_MULTIAPP_WEB)
 #include <multiapp/main_gate.h>
 #endif
@@ -85,7 +86,7 @@ static int bring_up(void)
 int main(void)
 #endif
 {
-	struct net_if *iface = net_if_get_first_by_type(&NET_L2_GET_NAME(ETHERNET));
+	struct net_if *iface = vrt_eth_iface();
 	const struct device *eth;
 	int ret;
 
