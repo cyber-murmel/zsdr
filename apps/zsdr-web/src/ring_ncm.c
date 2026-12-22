@@ -39,6 +39,8 @@ int ring_ncm_send(const struct device *ncm, const struct dwmac_tx_frame *frames,
 	}
 	taken = usbd_cdc_ncm_send_frames(ncm, copy, n);
 	if (taken < 0) {
+		/* -EACCES (the host has the data interface off) or -EMSGSIZE: the batch is lost. It is released as sent,
+		 * not kept: the sender's retransmission timer resends the segments once the link is up. */
 		taken = (int)n;
 	}
 	for (int i = 0; i < taken; i++) {

@@ -1447,9 +1447,12 @@ ZTEST(zsdr_web_ring, test_rt_loss_flag_reaches_tx_and_stamp)
 
 /* ---- the ACK frame matcher ---- */
 
+/* the stack's receive sequence number that the caller of ap_parse() reads */
+#define RCV_NXT 0x1000U
+
 static struct ap_conn conn4(void)
 {
-	struct ap_conn c = {.v6 = false, .local_port = 80, .remote_port = 51234, .rcv_nxt = 0x1000};
+	struct ap_conn c = {.v6 = false, .local_port = 80, .remote_port = 51234};
 
 	memcpy(c.local_ip, IP4_US, 4);
 	memcpy(c.remote_ip, IP4_PEER, 4);
@@ -1459,7 +1462,7 @@ static struct ap_conn conn4(void)
 
 static struct ap_conn conn6(void)
 {
-	struct ap_conn c = {.v6 = true, .local_port = 80, .remote_port = 51234, .rcv_nxt = 0x1000};
+	struct ap_conn c = {.v6 = true, .local_port = 80, .remote_port = 51234};
 
 	memcpy(c.local_ip, IP6_US, 16);
 	memcpy(c.remote_ip, IP6_PEER, 16);
@@ -1519,10 +1522,10 @@ static unsigned int mkframe(uint8_t *f, const struct ap_conn *c, const struct fo
 	tcp[1] = (uint8_t)(o->sport ? o->sport : c->remote_port);
 	tcp[2] = (uint8_t)((o->dport ? o->dport : c->local_port) >> 8);
 	tcp[3] = (uint8_t)(o->dport ? o->dport : c->local_port);
-	tcp[4] = (uint8_t)((o->seq ? o->seq : c->rcv_nxt) >> 24);
-	tcp[5] = (uint8_t)((o->seq ? o->seq : c->rcv_nxt) >> 16);
-	tcp[6] = (uint8_t)((o->seq ? o->seq : c->rcv_nxt) >> 8);
-	tcp[7] = (uint8_t)(o->seq ? o->seq : c->rcv_nxt);
+	tcp[4] = (uint8_t)((o->seq ? o->seq : RCV_NXT) >> 24);
+	tcp[5] = (uint8_t)((o->seq ? o->seq : RCV_NXT) >> 16);
+	tcp[6] = (uint8_t)((o->seq ? o->seq : RCV_NXT) >> 8);
+	tcp[7] = (uint8_t)(o->seq ? o->seq : RCV_NXT);
 	tcp[8] = 0x00;
 	tcp[9] = 0x01;
 	tcp[10] = 0xa0;
@@ -1555,7 +1558,7 @@ static void check_plain(const struct ap_conn *c)
 	struct fopt o = {0};
 	const unsigned int n = mkframe(fb, c, &o);
 
-	zassert_equal(ap_parse(fb, (uint16_t)n, c, &a), AP_ACK);
+	zassert_equal(ap_parse(fb, (uint16_t)n, c, RCV_NXT, &a), AP_ACK);
 	zassert_equal(a.seq, 0x1000U);
 	zassert_equal(a.ack, 0x0001a010U);
 	zassert_equal(a.win, 0xfeffU);
@@ -1593,16 +1596,16 @@ ZTEST(zsdr_web_ring, test_ap_sealed_conn_same_verdicts)
 		for (int csum_error = 0; csum_error < 3; csum_error++) {
 			o.csum_error = csum_error;
 			n = mkframe(fb, sealed, &o);
-			zassert_equal(ap_parse(fb, (uint16_t)n, sealed, &a), csum_error == 0 ? AP_ACK : AP_BADSUM);
-			zassert_equal(ap_parse(fb, (uint16_t)n, &unsealed, &a), AP_PASS, "not sealed: not claimed");
+			zassert_equal(ap_parse(fb, (uint16_t)n, sealed, RCV_NXT, &a), csum_error == 0 ? AP_ACK : AP_BADSUM);
+			zassert_equal(ap_parse(fb, (uint16_t)n, &unsealed, RCV_NXT, &a), AP_PASS, "not sealed: not claimed");
 		}
 		/* a padded frame: the Ethernet padding is not in the sum, the verdict and the fields stay */
 		o = (struct fopt){0};
 		n = mkframe(fb, sealed, &o);
-		zassert_equal(ap_parse(fb, (uint16_t)n, sealed, &a), AP_ACK);
+		zassert_equal(ap_parse(fb, (uint16_t)n, sealed, RCV_NXT, &a), AP_ACK);
 		o = (struct fopt){.pad = 6};
 		n = mkframe(fb, sealed, &o);
-		zassert_equal(ap_parse(fb, (uint16_t)n, sealed, &b), AP_ACK);
+		zassert_equal(ap_parse(fb, (uint16_t)n, sealed, RCV_NXT, &b), AP_ACK);
 		zassert_equal(a.seq, b.seq);
 		zassert_equal(a.ack, b.ack);
 		zassert_equal(a.win, b.win);
@@ -1610,18 +1613,18 @@ ZTEST(zsdr_web_ring, test_ap_sealed_conn_same_verdicts)
 		/* a SACK block: the option bytes are in the sum, a wrong sum is caught */
 		o = (struct fopt){.opts = sack_opts, .nopts = sizeof(sack_opts)};
 		n = mkframe(fb, sealed, &o);
-		zassert_equal(ap_parse(fb, (uint16_t)n, sealed, &a), AP_ACK);
+		zassert_equal(ap_parse(fb, (uint16_t)n, sealed, RCV_NXT, &a), AP_ACK);
 		zassert_equal(a.nsack, 1);
 		zassert_equal(a.sack[0][0], 0x1000U);
 		zassert_equal(a.sack[0][1], 0x2000U);
 		o.csum_error = 1;
 		n = mkframe(fb, sealed, &o);
-		zassert_equal(ap_parse(fb, (uint16_t)n, sealed, &a), AP_BADSUM);
+		zassert_equal(ap_parse(fb, (uint16_t)n, sealed, RCV_NXT, &a), AP_BADSUM);
 		/* the frame of another connection (other peer address) is not claimed by this one */
 		o = (struct fopt){0};
 		n = mkframe(fb, &other, &o);
-		zassert_equal(ap_parse(fb, (uint16_t)n, sealed, &a), AP_PASS);
-		zassert_equal(ap_parse(fb, (uint16_t)n, &other, &a), AP_ACK);
+		zassert_equal(ap_parse(fb, (uint16_t)n, sealed, RCV_NXT, &a), AP_PASS);
+		zassert_equal(ap_parse(fb, (uint16_t)n, &other, RCV_NXT, &a), AP_ACK);
 	}
 }
 
@@ -1633,11 +1636,11 @@ ZTEST(zsdr_web_ring, test_ap_padded_frame_and_truncation)
 	const unsigned int n = mkframe(fb, &c, &o);
 
 	zassert_equal(n, 60U);
-	zassert_equal(ap_parse(fb, (uint16_t)n, &c, &a), AP_ACK);
+	zassert_equal(ap_parse(fb, (uint16_t)n, &c, RCV_NXT, &a), AP_ACK);
 	/* cut short: the IP length claims more than there is */
-	zassert_equal(ap_parse(fb, 50, &c, &a), AP_PASS);
-	zassert_equal(ap_parse(fb, 20, &c, &a), AP_PASS);
-	zassert_equal(ap_parse(fb, 0, &c, &a), AP_PASS);
+	zassert_equal(ap_parse(fb, 50, &c, RCV_NXT, &a), AP_PASS);
+	zassert_equal(ap_parse(fb, 20, &c, RCV_NXT, &a), AP_PASS);
+	zassert_equal(ap_parse(fb, 0, &c, RCV_NXT, &a), AP_PASS);
 }
 
 ZTEST(zsdr_web_ring, test_ap_sack_blocks)
@@ -1656,7 +1659,7 @@ ZTEST(zsdr_web_ring, test_ap_sack_blocks)
 	o.opts = two;
 	o.nopts = sizeof(two);
 	n = mkframe(fb, &c, &o);
-	zassert_equal(ap_parse(fb, (uint16_t)n, &c, &a), AP_ACK);
+	zassert_equal(ap_parse(fb, (uint16_t)n, &c, RCV_NXT, &a), AP_ACK);
 	zassert_equal(a.nsack, 2);
 	zassert_equal(a.sack[0][0], 0x1000U);
 	zassert_equal(a.sack[0][1], 0x2000U);
@@ -1669,7 +1672,7 @@ ZTEST(zsdr_web_ring, test_ap_sack_blocks)
 	o.opts = opts4;
 	o.nopts = sizeof(opts4);
 	n = mkframe(fb, &c, &o);
-	zassert_equal(ap_parse(fb, (uint16_t)n, &c, &a), AP_ACK);
+	zassert_equal(ap_parse(fb, (uint16_t)n, &c, RCV_NXT, &a), AP_ACK);
 	zassert_equal(a.nsack, 4);
 	/* five blocks do not exist; a block length that is no multiple of 8 */
 	uint8_t bad[20] = {1, 1, 5, 17};
@@ -1677,20 +1680,20 @@ ZTEST(zsdr_web_ring, test_ap_sack_blocks)
 	o.opts = bad;
 	o.nopts = 20;
 	n = mkframe(fb, &c, &o);
-	zassert_equal(ap_parse(fb, (uint16_t)n, &c, &a), AP_FLAGS);
+	zassert_equal(ap_parse(fb, (uint16_t)n, &c, RCV_NXT, &a), AP_FLAGS);
 	/* an option that runs over the end */
 	uint8_t over[4] = {1, 1, 5, 18};
 
 	o.opts = over;
 	o.nopts = 4;
 	n = mkframe(fb, &c, &o);
-	zassert_equal(ap_parse(fb, (uint16_t)n, &c, &a), AP_FLAGS);
+	zassert_equal(ap_parse(fb, (uint16_t)n, &c, RCV_NXT, &a), AP_FLAGS);
 	/* EOL ends the options */
 	uint8_t eol[4] = {1, 0, 0xff, 0xff};
 
 	o.opts = eol;
 	n = mkframe(fb, &c, &o);
-	zassert_equal(ap_parse(fb, (uint16_t)n, &c, &a), AP_ACK);
+	zassert_equal(ap_parse(fb, (uint16_t)n, &c, RCV_NXT, &a), AP_ACK);
 	zassert_equal(a.nsack, 0);
 }
 
@@ -1703,11 +1706,11 @@ ZTEST(zsdr_web_ring, test_ap_timestamps_and_unknown_options_go_to_the_stack)
 	struct fopt o = {.opts = ts, .nopts = sizeof(ts)};
 	unsigned int n = mkframe(fb, &c, &o);
 
-	zassert_equal(ap_parse(fb, (uint16_t)n, &c, &a), AP_FLAGS);
+	zassert_equal(ap_parse(fb, (uint16_t)n, &c, RCV_NXT, &a), AP_FLAGS);
 	o.opts = mss;
 	o.nopts = sizeof(mss);
 	n = mkframe(fb, &c, &o);
-	zassert_equal(ap_parse(fb, (uint16_t)n, &c, &a), AP_FLAGS);
+	zassert_equal(ap_parse(fb, (uint16_t)n, &c, RCV_NXT, &a), AP_FLAGS);
 }
 
 ZTEST(zsdr_web_ring, test_ap_not_a_pure_in_sequence_ack)
@@ -1717,32 +1720,32 @@ ZTEST(zsdr_web_ring, test_ap_not_a_pure_in_sequence_ack)
 	struct fopt o = {.paylen = 10};
 	unsigned int n = mkframe(fb, &c, &o);
 
-	zassert_equal(ap_parse(fb, (uint16_t)n, &c, &a), AP_FLAGS, "payload");
+	zassert_equal(ap_parse(fb, (uint16_t)n, &c, RCV_NXT, &a), AP_FLAGS, "payload");
 	o = (struct fopt){.flags = TF_ACK | TF_FIN};
 	n = mkframe(fb, &c, &o);
-	zassert_equal(ap_parse(fb, (uint16_t)n, &c, &a), AP_FLAGS, "FIN");
+	zassert_equal(ap_parse(fb, (uint16_t)n, &c, RCV_NXT, &a), AP_FLAGS, "FIN");
 	o.flags = TF_ACK | TF_PSH;
 	n = mkframe(fb, &c, &o);
-	zassert_equal(ap_parse(fb, (uint16_t)n, &c, &a), AP_FLAGS, "PSH");
+	zassert_equal(ap_parse(fb, (uint16_t)n, &c, RCV_NXT, &a), AP_FLAGS, "PSH");
 	o.flags = TF_ACK | TF_RST;
 	n = mkframe(fb, &c, &o);
-	zassert_equal(ap_parse(fb, (uint16_t)n, &c, &a), AP_FLAGS, "RST");
+	zassert_equal(ap_parse(fb, (uint16_t)n, &c, RCV_NXT, &a), AP_FLAGS, "RST");
 	o.flags = TF_SYN | TF_ACK;
 	n = mkframe(fb, &c, &o);
-	zassert_equal(ap_parse(fb, (uint16_t)n, &c, &a), AP_FLAGS, "SYN");
+	zassert_equal(ap_parse(fb, (uint16_t)n, &c, RCV_NXT, &a), AP_FLAGS, "SYN");
 	o.flags = 0x50; /* ACK + ECE */
 	n = mkframe(fb, &c, &o);
-	zassert_equal(ap_parse(fb, (uint16_t)n, &c, &a), AP_FLAGS, "ECE");
+	zassert_equal(ap_parse(fb, (uint16_t)n, &c, RCV_NXT, &a), AP_FLAGS, "ECE");
 	o = (struct fopt){.flags = TF_ACK, .seq = 0x1001};
 	n = mkframe(fb, &c, &o);
-	zassert_equal(ap_parse(fb, (uint16_t)n, &c, &a), AP_SEQ, "seq above rcv_nxt");
+	zassert_equal(ap_parse(fb, (uint16_t)n, &c, RCV_NXT, &a), AP_SEQ, "seq above rcv_nxt");
 	o.seq = 0xfff;
 	n = mkframe(fb, &c, &o);
-	zassert_equal(ap_parse(fb, (uint16_t)n, &c, &a), AP_SEQ, "seq below rcv_nxt");
+	zassert_equal(ap_parse(fb, (uint16_t)n, &c, RCV_NXT, &a), AP_SEQ, "seq below rcv_nxt");
 	/* the same for IPv6 */
 	o = (struct fopt){.paylen = 4};
 	n = mkframe(fb, &c6, &o);
-	zassert_equal(ap_parse(fb, (uint16_t)n, &c6, &a), AP_FLAGS, "v6 payload");
+	zassert_equal(ap_parse(fb, (uint16_t)n, &c6, RCV_NXT, &a), AP_FLAGS, "v6 payload");
 }
 
 ZTEST(zsdr_web_ring, test_ap_wrong_tuple_family_and_ip_options)
@@ -1752,40 +1755,40 @@ ZTEST(zsdr_web_ring, test_ap_wrong_tuple_family_and_ip_options)
 	struct fopt o = {.sport = 51235};
 	unsigned int n = mkframe(fb, &c, &o);
 
-	zassert_equal(ap_parse(fb, (uint16_t)n, &c, &a), AP_PASS, "source port");
+	zassert_equal(ap_parse(fb, (uint16_t)n, &c, RCV_NXT, &a), AP_PASS, "source port");
 	o = (struct fopt){.dport = 8080};
 	n = mkframe(fb, &c, &o);
-	zassert_equal(ap_parse(fb, (uint16_t)n, &c, &a), AP_PASS, "destination port");
+	zassert_equal(ap_parse(fb, (uint16_t)n, &c, RCV_NXT, &a), AP_PASS, "destination port");
 	o = (struct fopt){0};
 	n = mkframe(fb, &c, &o);
 	c.remote_ip[3]++;
-	zassert_equal(ap_parse(fb, (uint16_t)n, &c, &a), AP_PASS, "other peer address");
+	zassert_equal(ap_parse(fb, (uint16_t)n, &c, RCV_NXT, &a), AP_PASS, "other peer address");
 	c = conn4();
-	zassert_equal(ap_parse(fb, (uint16_t)n, &c6, &a), AP_PASS, "IPv4 frame, IPv6 connection");
+	zassert_equal(ap_parse(fb, (uint16_t)n, &c6, RCV_NXT, &a), AP_PASS, "IPv4 frame, IPv6 connection");
 	n = mkframe(fb, &c6, &o);
-	zassert_equal(ap_parse(fb, (uint16_t)n, &c, &a), AP_PASS, "IPv6 frame, IPv4 connection");
+	zassert_equal(ap_parse(fb, (uint16_t)n, &c, RCV_NXT, &a), AP_PASS, "IPv6 frame, IPv4 connection");
 	c6.remote_ip[15] ^= 1;
-	zassert_equal(ap_parse(fb, (uint16_t)n, &c6, &a), AP_PASS, "other IPv6 peer");
+	zassert_equal(ap_parse(fb, (uint16_t)n, &c6, RCV_NXT, &a), AP_PASS, "other IPv6 peer");
 	/* IPv4 options: header length 6 goes to the stack */
 	c = conn4();
 	o = (struct fopt){.ihl_extra = 4};
 	n = mkframe(fb, &c, &o);
-	zassert_equal(ap_parse(fb, (uint16_t)n, &c, &a), AP_PASS, "IHL 6");
+	zassert_equal(ap_parse(fb, (uint16_t)n, &c, RCV_NXT, &a), AP_PASS, "IHL 6");
 	/* a fragment */
 	o = (struct fopt){0};
 	n = mkframe(fb, &c, &o);
 	fb[TF_ETH_LEN + 6] = 0x20; /* MF */
-	zassert_equal(ap_parse(fb, (uint16_t)n, &c, &a), AP_PASS, "fragment");
+	zassert_equal(ap_parse(fb, (uint16_t)n, &c, RCV_NXT, &a), AP_PASS, "fragment");
 	/* IPv6 with an extension header (next header not TCP) */
 	n = mkframe(fb, &c6, &o);
 	c6 = conn6();
 	fb[TF_ETH_LEN + 6] = 0;
-	zassert_equal(ap_parse(fb, (uint16_t)n, &c6, &a), AP_PASS, "hop by hop");
+	zassert_equal(ap_parse(fb, (uint16_t)n, &c6, RCV_NXT, &a), AP_PASS, "hop by hop");
 	/* not IP at all (ARP) */
 	n = mkframe(fb, &c, &o);
 	fb[12] = 0x08;
 	fb[13] = 0x06;
-	zassert_equal(ap_parse(fb, (uint16_t)n, &c, &a), AP_PASS, "ARP");
+	zassert_equal(ap_parse(fb, (uint16_t)n, &c, RCV_NXT, &a), AP_PASS, "ARP");
 }
 
 ZTEST(zsdr_web_ring, test_ap_bad_checksum)
@@ -1795,14 +1798,14 @@ ZTEST(zsdr_web_ring, test_ap_bad_checksum)
 	struct fopt o = {.csum_error = 1};
 	unsigned int n = mkframe(fb, &c, &o);
 
-	zassert_equal(ap_parse(fb, (uint16_t)n, &c, &a), AP_BADSUM);
+	zassert_equal(ap_parse(fb, (uint16_t)n, &c, RCV_NXT, &a), AP_BADSUM);
 	n = mkframe(fb, &c6, &o);
-	zassert_equal(ap_parse(fb, (uint16_t)n, &c6, &a), AP_BADSUM);
+	zassert_equal(ap_parse(fb, (uint16_t)n, &c6, RCV_NXT, &a), AP_BADSUM);
 	/* a flipped bit in the payload-less segment: the ACK number */
 	o.csum_error = 0;
 	n = mkframe(fb, &c, &o);
 	fb[TF_ETH_LEN + TF_IP4_LEN + 11] ^= 0x01;
-	zassert_equal(ap_parse(fb, (uint16_t)n, &c, &a), AP_BADSUM);
+	zassert_equal(ap_parse(fb, (uint16_t)n, &c, RCV_NXT, &a), AP_BADSUM);
 }
 
 ZTEST(zsdr_web_ring, test_drop_off_and_rate)

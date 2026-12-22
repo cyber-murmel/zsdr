@@ -64,7 +64,7 @@ void ap_conn_seal(struct ap_conn *conn)
 }
 
 WS_ISR_FN(ap_parse) enum ap_res ap_parse(const uint8_t *frame, uint16_t frame_bytes, const struct ap_conn *conn,
-			       struct rt_ack *out)
+					 uint32_t rcv_nxt, struct rt_ack *out)
 {
 	const uint8_t *ip_header, *tcp;
 	const size_t address_bytes = conn->v6 ? 16U : 4U;
@@ -115,7 +115,7 @@ WS_ISR_FN(ap_parse) enum ap_res ap_parse(const uint8_t *frame, uint16_t frame_by
 	if (tcp_header_bytes < TF_TCP_LEN || tcp_header_bytes != tcp_len_bytes || tcp[13] != TF_ACK) {
 		return AP_FLAGS;
 	}
-	if (be32(tcp + 4) != conn->rcv_nxt) {
+	if (be32(tcp + 4) != rcv_nxt) {
 		return AP_SEQ;
 	}
 	if (!parse_options(tcp + TF_TCP_LEN, tcp_header_bytes - TF_TCP_LEN, out)) {

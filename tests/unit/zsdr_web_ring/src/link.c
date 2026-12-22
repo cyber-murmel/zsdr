@@ -65,7 +65,7 @@ ZTEST_SUITE(zsdr_web_link_ncm, NULL, NULL, before, NULL, NULL);
 
 static struct dwmac_tx_frame make_frame(uintptr_t tag)
 {
-	static uint8_t hdr[8][66], seg[8][1388];
+	static uint8_t hdr[16][66], seg[16][1388];
 	const unsigned int i = (unsigned int)tag;
 	struct dwmac_tx_frame f = {
 		.b1 = hdr[i], .l1 = sizeof(hdr[i]), .b2 = seg[i], .l2 = sizeof(seg[i]), .done = done, .arg = (void *)tag,
@@ -133,4 +133,31 @@ ZTEST(zsdr_web_link_ncm, test_empty_batch_and_header_only_frame)
 	frames[0].l2 = 0U;
 	zassert_equal(ring_ncm_send(DEV_A, frames, 1), 1);
 	zassert_equal(stub_frames[0].l2, 0);
+}
+
+ZTEST(zsdr_web_link_ncm, test_batch_is_capped_at_eight)
+{
+	struct dwmac_tx_frame frames[10];
+
+	for (unsigned int i = 0; i < ARRAY_SIZE(frames); i++) {
+		frames[i] = make_frame(i);
+	}
+	/* the stub would take them all: the copy holds 8, the rest stays with the caller */
+	stub_take = 16;
+	zassert_equal(ring_ncm_send(DEV_A, frames, 10), 8);
+	zassert_equal(stub_n, 8);
+	zassert_equal(done_n, 8);
+	zassert_equal(done_args[7], (void *)7);
+}
+
+ZTEST(zsdr_web_link_ncm, test_error_on_a_capped_batch_releases_only_the_copied)
+{
+	struct dwmac_tx_frame frames[10];
+
+	for (unsigned int i = 0; i < ARRAY_SIZE(frames); i++) {
+		frames[i] = make_frame(i);
+	}
+	stub_take = -EACCES;
+	zassert_equal(ring_ncm_send(DEV_A, frames, 10), 8);
+	zassert_equal(done_n, 8);
 }

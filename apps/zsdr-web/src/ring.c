@@ -18,6 +18,12 @@
 #include <zephyr/cache.h>
 #include <zephyr/drivers/ethernet/eth_dwmac_fast.h>
 #include <zephyr/kernel.h>
+/* The USB network is the devicetree node cdc_ncm_eth0 (an overlay of the multiapp). A build without it (the
+ * standalone app) has no ring sender on USB, whatever the option says: the option is a Kconfig symbol and the
+ * multiapp's Kconfig reader cannot test a node. */
+#if defined(CONFIG_ZSDR_WEB_RING_NCM) && !DT_NODE_EXISTS(DT_NODELABEL(cdc_ncm_eth0))
+#undef CONFIG_ZSDR_WEB_RING_NCM
+#endif
 #include <zephyr/logging/log.h>
 #include <zephyr/net/ethernet.h>
 #include <zephyr/net/net_if.h>
@@ -181,7 +187,7 @@ struct isr_stats {
 /* The self measurement (cyc_*) times one claimed ACK in ISR_TIME_EVERY; a power of 2: the test is a mask. */
 #define ISR_TIME_EVERY 8U
 BUILD_ASSERT((ISR_TIME_EVERY & (ISR_TIME_EVERY - 1U)) == 0U, "ISR_TIME_EVERY must be a power of 2");
-static struct isr_stats isr_st; /* the interrupt writes, the shell reads */
+static struct isr_stats isr_st; /* interrupt and USB hook write (lost updates are benign), the shell reads */
 static struct ap_conn apc;      /* written before isr_armed is set */
 static atomic_t isr_armed;
 static bool isr_on = IS_ENABLED(CONFIG_ZSDR_WEB_RING_ISR_ACK);
@@ -267,8 +273,8 @@ static ALWAYS_INLINE bool ack_claim(const struct dwmac_rx_frame *frame, const bo
 	int32_t since;
 	enum rt_ack_res res;
 
-	apc.rcv_nxt = (uint32_t)atomic_get(&ext.rcv_nxt);
-	switch (ap_parse(frame->data, frame->len, &apc, &peer_ack)) {
+	/* apc is read only here: the interrupt (CPU0) and the USB hook thread both come through, rcv_nxt is an argument */
+	switch (ap_parse(frame->data, frame->len, &apc, (uint32_t)atomic_get(&ext.rcv_nxt), &peer_ack)) {
 	case AP_ACK:
 		break;
 	case AP_FLAGS:
@@ -304,7 +310,12 @@ static ALWAYS_INLINE bool ack_claim(const struct dwmac_rx_frame *frame, const bo
 		sys_slist_append(&rx_spent, &frame->buf->node);
 	}
 	k_spin_unlock(&lock, key);
-	isr_woke = true;
+	/* the wake flag is the interrupt's alone (rx_batch() clears it): the USB hook gives the semaphore itself. The
+	 * counters are diagnostics: an update lost when the two contexts meet is benign (they can only run together
+	 * when both links carry the connection's ACKs, which one connection does not do). */
+	if (own) {
+		isr_woke = true;
+	}
 	isr_st.claimed++;
 	/* only one ACK in ISR_TIME_EVERY is timed: a read of the timer costs 1 us, a sixth of an ACK */
 	if ((isr_st.claimed & (ISR_TIME_EVERY - 1U)) == 0U) {
