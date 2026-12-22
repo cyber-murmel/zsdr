@@ -757,7 +757,7 @@ multiapp_extension(zsdr_web APP ${apps_dir}/zsdr-web APP_KCONFIG ${apps_dir}/zsd
   INCLUDES ${zweb} ${vrt} ${apps_dir}/../include ${apps_dir}/../lib/app_common/include
            ${ZEPHYR_BASE}/subsys/net/lib/websocket
   SOURCES ${zweb}/app.c ${zweb}/ext_main.c ${zweb}/radio.c ${zweb}/verify.c ${zweb}/stream.c ${zweb}/slot.c ${zweb}/ctl.c
-          ${zweb}/pack.c ${zweb}/pack_hot.c ${zweb}/ring.c ${zweb}/ring_tcp.c ${zweb}/tcpframe.c
+          ${zweb}/pack.c ${zweb}/pack_hot.c ${zweb}/ring.c ${zweb}/ring_ncm.c ${zweb}/ring_tcp.c ${zweb}/tcpframe.c
           ${zweb}/ackparse.c ${zweb}/macdiag.c ${vrt}/vrt_pkt.c ${vrt}/vrt_cmd.c ${zweb_pie_o})
 llext_compile_options(zsdr_web_ext -O2 -falign-functions=16)
 # The list page and vrt_49_2's page, gzipped into the image; usb_disk.c is zsdr-web's drive code (the flash and the stick), shared.

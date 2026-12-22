@@ -49,6 +49,16 @@ config ZSDR_WEB_SPILL_SLOTS
 	help
 	  The sender keeps at most RT_MAX_INFLIGHT (64) segments in flight, so more than that is unused.
 
+config ZSDR_WEB_RING_NCM
+	bool "Ring sender over the USB network (CDC-NCM)"
+	default y
+	depends on ZSDR_WEB_RING && USBD_CDC_NCM_FAST
+	help
+	  A connection on the USB network gets the ring sender too: its frames go through the class's fast send
+	  (usbd_cdc_ncm_send_frames(), copied into the NTBs, src/ring_ncm.c) and its pure ACKs are claimed in the class's
+	  receive hook, not by the stack. Without it only the Ethernet connection does, and the USB one goes through the
+	  stack's TCP.
+
 config ZSDR_WEB_RING_ISR_ACK
 	bool "Claim the peer's pure ACKs in the MAC interrupt"
 	default y

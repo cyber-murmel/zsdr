@@ -1069,3 +1069,13 @@ ead6d62df0188f928132c25a3945d6e54c42e163	apps/vrt_49_2	#include "ncm_tx.h"	The U
 ead6d62df0188f928132c25a3945d6e54c42e163	apps/vrt_49_2	#include "ncm_budget.h"	The share of the stack's transmit packets the USB network stream may hold
 ead6d62df0188f928132c25a3945d6e54c42e163	apps/vrt_49_2	#include "vrt_xport.h"	The transport a client's interface maps to (Ethernet raw path or USB network sockets)
 ead6d62df0188f928132c25a3945d6e54c42e163	apps/vrt_49_2	#include <zephyr/net/socket.h>	The source address hint of the USB network sender (ZSOCK_IP_PKTINFO, ncm_tx.c)
+ead6d62df0188f928132c25a3945d6e54c42e163	apps/zsdr-web	"ring sender: mss %u, peer window %u, sack %d, %s"	The log names the link of the sender (USB or Ethernet)
+ead6d62df0188f928132c25a3945d6e54c42e163	apps/zsdr-web	"rx hook not set: no ring sender"	The message names the link whose hook is missing
+ead6d62df0188f928132c25a3945d6e54c42e163	apps/zsdr-web	"Ethernet"	Link name in the ring sender log
+ead6d62df0188f928132c25a3945d6e54c42e163	apps/zsdr-web	"USB"	Link name in the ring sender log
+ead6d62df0188f928132c25a3945d6e54c42e163	apps/zsdr-web	"hooks not set: no ring sender on the USB network"	Message for the USB network link
+ead6d62df0188f928132c25a3945d6e54c42e163	apps/zsdr-web	"ring sender: %s, mss %u, peer window %u, sack %d, %s"	The log names the link of the sender (USB or Ethernet)
+ead6d62df0188f928132c25a3945d6e54c42e163	apps/zsdr-web	"rx hook not set: no ring sender on the Ethernet"	Message for the Ethernet link
+ead6d62df0188f928132c25a3945d6e54c42e163	apps/zsdr-web	#include "ring_link.h"	Picks the sender link (Ethernet or USB network) of an interface
+ead6d62df0188f928132c25a3945d6e54c42e163	apps/zsdr-web	#include <stddef.h>	NULL for the unset link devices of ring_link.h
+ead6d62df0188f928132c25a3945d6e54c42e163	apps/zsdr-web	#include <zephyr/usb/class/usbd_cdc_ncm_fast.h>	The fast frame send of the USB network class

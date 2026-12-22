@@ -24,6 +24,9 @@
 #include <zephyr/net/socket.h>
 #include <zephyr/net/tcp_ext_tx.h>
 #include <zephyr/net/websocket.h>
+#ifdef CONFIG_ZSDR_WEB_RING_NCM
+#include <zephyr/usb/class/usbd_cdc_ncm_fast.h>
+#endif
 #include <zephyr/shell/shell.h>
 #include <zephyr/sys/atomic.h>
 #include <zephyr/sys/fdtable.h>
@@ -39,6 +42,7 @@
 #include "pack.h"
 #include "radio.h"
 #include "ring.h"
+#include "ring_link.h"
 #include "ring_tcp.h"
 #include "stream.h"
 #include "tcpframe.h"
@@ -115,7 +119,8 @@ static unsigned int hdr_n;
 static struct tf_tmpl tmpl;
 static struct net_tcp_ext ext;
 static struct net_context *conn;
-static const struct device *eth;
+static const struct device *eth; /* the Ethernet MAC, NULL without its hook */
+static const struct device *ncm;  /* the CDC-NCM function, NULL without its hooks */
 static bool rt_ready; /* under lock */
 static bool rt_inited; /* rt and pool were set up by an attach at least once */
 static struct rt_ack pend_ack; /* the latest ack before rt_ready (under lock) */
@@ -252,10 +257,9 @@ static bool peer_find(const uint8_t *address, bool is_v6, uint8_t *mac)
 }
 
 #if defined(CONFIG_ZSDR_WEB_RING_ISR_ACK)
-/* A pure in sequence ACK of the attached connection: into the sender, the frame is ours. Interrupt context, CPU0.
- * flatten: the atomic and spinlock helpers of the headers are not always inlined, and an out of line one is a call
- * into the flash (an instruction cache miss in the interrupt). */
-WS_ISR_FN(isr_ack) __attribute__((flatten)) static bool isr_ack(const struct dwmac_rx_frame *frame)
+/* The claim of a pure in sequence ACK of the attached connection, for the MAC's interrupt (isr_ack(), `own`: the
+ * receive buffer goes to rx_spent) and for the USB network's receive hook (ncm_rx_hook(), no buffer of ours). */
+static ALWAYS_INLINE bool ack_claim(const struct dwmac_rx_frame *frame, const bool own)
 {
 	struct rt_ack peer_ack;
 	k_spinlock_key_t key;
@@ -296,7 +300,9 @@ WS_ISR_FN(isr_ack) __attribute__((flatten)) static bool isr_ack(const struct dwm
 		return false;
 	}
 	atomic_set(&ext.snd_una, (atomic_val_t)rt.una);
-	sys_slist_append(&rx_spent, &frame->buf->node);
+	if (own) {
+		sys_slist_append(&rx_spent, &frame->buf->node);
+	}
 	k_spin_unlock(&lock, key);
 	isr_woke = true;
 	isr_st.claimed++;
@@ -311,6 +317,14 @@ WS_ISR_FN(isr_ack) __attribute__((flatten)) static bool isr_ack(const struct dwm
 		}
 	}
 	return true;
+}
+
+/* A pure in sequence ACK of the attached connection: into the sender, the frame is ours. Interrupt context, CPU0.
+ * flatten: the atomic and spinlock helpers of the headers are not always inlined, and an out of line one is a call
+ * into the flash (an instruction cache miss in the interrupt). */
+WS_ISR_FN(isr_ack) __attribute__((flatten)) static bool isr_ack(const struct dwmac_rx_frame *frame)
+{
+	return ack_claim(frame, true);
 }
 
 /* once per interrupt that claimed ACKs: one wake of the sender. flatten: the semaphore wrapper of the headers is
@@ -331,22 +345,13 @@ static void rx_batch(const struct device *dev, unsigned int claimed, void *user)
 #define RX_BATCH NULL
 #endif
 
-/* The frames to port 80 (the page and the stream): the source MAC of the peer or of the router in front of it. Claims
- * the pure ACKs of the attached connection (isr_ack()), nothing else. */
-WS_ISR_FN(rx_hook) static bool rx_hook(const struct device *dev, const struct dwmac_rx_frame *frame, void *user)
+/* learns the peer's MAC from a frame to port 80; the frame is never claimed */
+static ALWAYS_INLINE bool peer_learn_frame(const uint8_t *bytes, uint16_t len)
 {
-	const uint8_t *bytes = frame->data;
 	const uint8_t *ip_header, *tcp;
 	uint16_t type;
 
-	ARG_UNUSED(dev);
-	ARG_UNUSED(user);
-#if defined(CONFIG_ZSDR_WEB_RING_ISR_ACK)
-	if (isr_on && __atomic_load_n(&isr_armed, __ATOMIC_SEQ_CST) != 0 && isr_ack(frame)) {
-		return true;
-	}
-#endif
-	if (frame->len < TF_HDR4_LEN) {
+	if (len < TF_HDR4_LEN) {
 		return false;
 	}
 	type = (uint16_t)((bytes[12] << 8) | bytes[13]);
@@ -354,14 +359,14 @@ WS_ISR_FN(rx_hook) static bool rx_hook(const struct device *dev, const struct dw
 	if (type == 0x0800U) {
 		const unsigned int ihl = (ip_header[0] & 0xfU) * 4U;
 
-		if ((ip_header[0] >> 4) != 4U || ip_header[9] != 6U || frame->len < TF_ETH_LEN + ihl + TF_TCP_LEN) {
+		if ((ip_header[0] >> 4) != 4U || ip_header[9] != 6U || len < TF_ETH_LEN + ihl + TF_TCP_LEN) {
 			return false;
 		}
 		tcp = ip_header + ihl;
 		if (((tcp[2] << 8) | tcp[3]) == 80) {
 			peer_learn(ip_header + 12, false, bytes + 6);
 		}
-	} else if (type == 0x86ddU && frame->len >= TF_HDR6_LEN) {
+	} else if (type == 0x86ddU && len >= TF_HDR6_LEN) {
 		if (ip_header[6] != 6U) {
 			return false;
 		}
@@ -373,18 +378,69 @@ WS_ISR_FN(rx_hook) static bool rx_hook(const struct device *dev, const struct dw
 	return false;
 }
 
+/* The frames to port 80 (the page and the stream): the source MAC of the peer or of the router in front of it. Claims
+ * the pure ACKs of the attached connection (isr_ack()), nothing else. */
+WS_ISR_FN(rx_hook) static bool rx_hook(const struct device *dev, const struct dwmac_rx_frame *frame, void *user)
+{
+	const uint8_t *bytes = frame->data;
+
+	ARG_UNUSED(dev);
+	ARG_UNUSED(user);
+#if defined(CONFIG_ZSDR_WEB_RING_ISR_ACK)
+	if (isr_on && __atomic_load_n(&isr_armed, __ATOMIC_SEQ_CST) != 0 && isr_ack(frame)) {
+		return true;
+	}
+#endif
+	return peer_learn_frame(bytes, frame->len);
+}
+
+#ifdef CONFIG_ZSDR_WEB_RING_NCM
+/* The USB network's receive hook, in the USB thread: the pure ACKs of the attached connection go straight to the sender
+ * (the ACK does not wait for the stack's receive queue), the rest only teaches the peers' MACs. */
+static bool ncm_rx_hook(const struct device *dev, const uint8_t *frame, uint16_t len, void *user)
+{
+	ARG_UNUSED(dev);
+	ARG_UNUSED(user);
+#if defined(CONFIG_ZSDR_WEB_RING_ISR_ACK)
+	const struct dwmac_rx_frame claim = {.data = frame, .len = len};
+
+	if (isr_on && __atomic_load_n(&isr_armed, __ATOMIC_SEQ_CST) != 0 && ack_claim(&claim, false)) {
+		k_sem_give(&wake);
+		return true;
+	}
+#endif
+	return peer_learn_frame(frame, len);
+}
+
+/* an IN transfer is done: room in the NTBs */
+static void ncm_tx_ready(const struct device *dev, void *user)
+{
+	ARG_UNUSED(dev);
+	ARG_UNUSED(user);
+	k_sem_give(&wake);
+}
+#endif
+
 static int ring_init(void)
 {
-	struct net_if *iface = net_if_get_default();
+	const struct device *mac = DEVICE_DT_GET(DT_NODELABEL(eth));
 
-	if (iface == NULL) {
-		return 0;
+	if (device_is_ready(mac) && dwmac_rx_hook_set(mac, rx_hook, RX_BATCH, NULL) == 0) {
+		eth = mac;
+	} else {
+		LOG_WRN("rx hook not set: no ring sender on the Ethernet");
 	}
-	eth = net_if_get_device(iface);
-	if (dwmac_rx_hook_set(eth, rx_hook, RX_BATCH, NULL) != 0) {
-		LOG_WRN("rx hook not set: no ring sender");
-		eth = NULL;
+#ifdef CONFIG_ZSDR_WEB_RING_NCM
+	{
+		const struct device *usb = DEVICE_DT_GET(DT_NODELABEL(cdc_ncm_eth0));
+
+		if (device_is_ready(usb) && usbd_cdc_ncm_fast_set(usb, ncm_rx_hook, ncm_tx_ready, NULL) == 0) {
+			ncm = usb;
+		} else {
+			LOG_WRN("hooks not set: no ring sender on the USB network");
+		}
 	}
+#endif
 	return 0;
 }
 
@@ -535,7 +591,7 @@ static void tx_done(void *arg)
 }
 
 /* one frame of the batch: the header stamped, the descriptor of the MAC filled in */
-static void build_frame(struct dwmac_tx_frame *frame, const struct rt_tx *plan, uint8_t hid)
+static ALWAYS_INLINE void build_frame(struct dwmac_tx_frame *frame, const struct rt_tx *plan, uint8_t hid)
 {
 	uint8_t *header = hdr_buf[hid];
 	uint16_t slot = NO_SLOT;
@@ -611,7 +667,7 @@ struct ctx_progress {
 };
 
 /* A context packet or nothing, ordered behind the control path's replies (stream.c control()). */
-static void context_tick(struct radio_state *state, struct ctx_progress *ctx)
+static ALWAYS_INLINE void context_tick(struct radio_state *state, struct ctx_progress *ctx)
 {
 	static uint32_t words[STREAM_CTX_WORDS];
 	static uint8_t frame[4 + STREAM_CTX_WORDS * 4U];
@@ -706,8 +762,33 @@ static ALWAYS_INLINE void release_frames_if_detached(struct dwmac_tx_frame *fram
 	*frame_count = 0U;
 }
 
-/* hands the frames to the MAC, keeps the ones it took no descriptor for; returns how many went out */
-static ALWAYS_INLINE int send_frames(struct dwmac_tx_frame *frames, unsigned int *frame_count)
+/*
+ * The link's calls, with the kind as a constant of the loop that uses them (ring_run()): each sender loop has only its
+ * own link's calls in it.
+ */
+static ALWAYS_INLINE int link_send(const enum ring_link_kind kind, struct dwmac_tx_frame *frames, unsigned int count)
+{
+#ifdef CONFIG_ZSDR_WEB_RING_NCM
+	if (kind == RING_LINK_NCM) {
+		return ring_ncm_send(ncm, frames, count);
+	}
+#endif
+	return dwmac_send_frames(eth, frames, count);
+}
+
+static ALWAYS_INLINE unsigned int link_tx_free(const enum ring_link_kind kind)
+{
+#ifdef CONFIG_ZSDR_WEB_RING_NCM
+	if (kind == RING_LINK_NCM) {
+		return usbd_cdc_ncm_tx_free(ncm);
+	}
+#endif
+	return dwmac_tx_free(eth);
+}
+
+/* hands the frames to the link, keeps the ones it took no room for; returns how many went out */
+static ALWAYS_INLINE int send_frames(const enum ring_link_kind kind, struct dwmac_tx_frame *frames,
+				     unsigned int *frame_count)
 {
 	int sent;
 
@@ -719,7 +800,7 @@ static ALWAYS_INLINE int send_frames(struct dwmac_tx_frame *frames, unsigned int
 	}
 	atomic_add(&outstanding, (atomic_val_t)*frame_count);
 	*frame_count = drop_filter(frames, *frame_count);
-	sent = *frame_count != 0U ? dwmac_send_frames(eth, frames, *frame_count) : 0;
+	sent = *frame_count != 0U ? link_send(kind, frames, *frame_count) : 0;
 	if (sent < (int)*frame_count) {
 		atomic_sub(&outstanding, (atomic_val_t)(*frame_count - (unsigned int)sent));
 		memmove(frames, frames + sent, (*frame_count - (unsigned int)sent) * sizeof(frames[0]));
@@ -732,7 +813,8 @@ static ALWAYS_INLINE int send_frames(struct dwmac_tx_frame *frames, unsigned int
 }
 
 /* new frames, while the MAC has descriptors and we have headers; a dead peer aborts the connection */
-static ALWAYS_INLINE void build_burst(struct dwmac_tx_frame *frames, unsigned int *frame_count)
+static ALWAYS_INLINE void build_burst(const enum ring_link_kind kind, struct dwmac_tx_frame *frames,
+				      unsigned int *frame_count)
 {
 	for (unsigned int burst = 0U; burst < BATCH; burst++) {
 		const uint32_t now_ms = k_uptime_get_32();
@@ -740,7 +822,7 @@ static ALWAYS_INLINE void build_burst(struct dwmac_tx_frame *frames, unsigned in
 		struct rt_tx plan;
 		uint8_t hid;
 
-		if (dwmac_tx_free(eth) <= burst) {
+		if (link_tx_free(kind) <= burst) {
 			st.desc_waits++;
 			break;
 		}
@@ -819,15 +901,13 @@ static void rx_spent_release(void)
 	}
 }
 
-static void ring_entry(void *p1, void *p2, void *p3)
+/* the sender loop of one link; the thread entries below give it the kind as a constant */
+static ALWAYS_INLINE void ring_run(const enum ring_link_kind kind)
 {
-	static struct dwmac_tx_frame frames[BATCH];
+	static struct dwmac_tx_frame frames[BATCH]; /* one sender thread at a time */
 	unsigned int frame_count = 0U;
 	struct ctx_progress ctx = {0};
 
-	ARG_UNUSED(p1);
-	ARG_UNUSED(p2);
-	ARG_UNUSED(p3);
 	while (atomic_get(&stop) == 0 && atomic_get(&closed) == 0) {
 		bool draining = atomic_get(&drain) != 0;
 		bool did = false;
@@ -841,14 +921,14 @@ static void ring_entry(void *p1, void *p2, void *p3)
 		refresh_settings(&ctx, &draining);
 		release_frames_if_detached(frames, &frame_count);
 		if (frame_count != 0U) {
-			did = send_frames(frames, &frame_count) > 0;
+			did = send_frames(kind, frames, &frame_count) > 0;
 		}
 		while (frame_count == 0U) {
-			build_burst(frames, &frame_count);
+			build_burst(kind, frames, &frame_count);
 			if (frame_count == 0U) {
 				break;
 			}
-			did = send_frames(frames, &frame_count) > 0 || did;
+			did = send_frames(kind, frames, &frame_count) > 0 || did;
 			if (frame_count != 0U) {
 				break;
 			}
@@ -868,6 +948,24 @@ static void ring_entry(void *p1, void *p2, void *p3)
 		}
 	}
 }
+
+static void ring_entry(void *p1, void *p2, void *p3)
+{
+	ARG_UNUSED(p1);
+	ARG_UNUSED(p2);
+	ARG_UNUSED(p3);
+	ring_run(RING_LINK_DWMAC);
+}
+
+#ifdef CONFIG_ZSDR_WEB_RING_NCM
+static void ring_entry_ncm(void *p1, void *p2, void *p3)
+{
+	ARG_UNUSED(p1);
+	ARG_UNUSED(p2);
+	ARG_UNUSED(p3);
+	ring_run(RING_LINK_NCM);
+}
+#endif
 
 /* ---- attach and detach ---- */
 
@@ -918,7 +1016,7 @@ static struct net_context *context_of(int ws_sock)
 /* the connection is free to take and has a net_context; sets conn */
 static int find_attachable_connection(int ws_sock)
 {
-	if (eth == NULL) {
+	if (eth == NULL && ncm == NULL) {
 		return -ENODEV;
 	}
 	if (atomic_get(&is_active) != 0) {
@@ -1036,11 +1134,18 @@ static void arm_sender(const struct net_tcp_ext_info *info, const struct tcp_end
 	k_spin_unlock(&lock, key);
 }
 
-static void start_sender_thread(void)
+static void start_sender_thread(const enum ring_link_kind kind)
 {
+	k_thread_entry_t entry = ring_entry;
+
+#ifdef CONFIG_ZSDR_WEB_RING_NCM
+	if (kind == RING_LINK_NCM) {
+		entry = ring_entry_ncm;
+	}
+#endif
 	atomic_set(&is_active, 1);
 	thread_started = true;
-	k_thread_create(&thread, stack, K_THREAD_STACK_SIZEOF(stack), ring_entry, NULL, NULL, NULL,
+	k_thread_create(&thread, stack, K_THREAD_STACK_SIZEOF(stack), entry, NULL, NULL, NULL,
 			K_PRIO_PREEMPT(PRIO), 0,
 			K_FOREVER);
 	k_thread_name_set(&thread, "ws_ring");
@@ -1055,6 +1160,7 @@ int ring_attach(int ws_sock)
 	uint8_t peer_mac[6];
 	struct net_linkaddr *lladdr;
 	bool is_v6;
+	enum ring_link_kind kind;
 	int ret = find_attachable_connection(ws_sock);
 
 	if (ret != 0) {
@@ -1068,10 +1174,11 @@ int ring_attach(int ws_sock)
 	}
 	is_v6 = info.remote.ss_family == NET_AF_INET6;
 	endpoints = read_endpoints(&info, is_v6);
+	kind = ring_link_pick(net_if_get_device(info.iface), eth, ncm);
 	lladdr = net_if_get_link_addr(info.iface);
 	if (info.mss < MSS_MIN || lladdr == NULL || lladdr->len != 6U ||
 	    !peer_find(endpoints.dst_ip, is_v6, peer_mac) ||
-	    net_if_get_device(info.iface) != eth) {
+	    kind == RING_LINK_NONE) {
 		LOG_INF("no ring sender: mss %u, peer mac %s", info.mss, lladdr == NULL ? "?" : "unknown");
 		/* nothing was sent: hand the connection back as it was */
 		(void)net_tcp_ext_detach(conn, info.peer_win);
@@ -1083,9 +1190,9 @@ int ring_attach(int ws_sock)
 	memset(&st, 0, sizeof(st));
 	dropped_frames = 0U; /* the drop rate stays: `ring drop` is set before a client connects */
 	arm_sender(&info, &endpoints, is_v6);
-	start_sender_thread();
-	LOG_INF("ring sender: mss %u, peer window %u, sack %d, %s", info.mss, info.peer_win, info.sack_perm,
-		is_v6 ? "IPv6" : "IPv4");
+	start_sender_thread(kind);
+	LOG_INF("ring sender: %s, mss %u, peer window %u, sack %d, %s", kind == RING_LINK_NCM ? "USB" : "Ethernet",
+		info.mss, info.peer_win, info.sack_perm, is_v6 ? "IPv6" : "IPv4");
 	return 0;
 }
 
@@ -1236,6 +1343,12 @@ int ring_stop(void)
 		(void)dwmac_rx_hook_set(eth, NULL, NULL, NULL);
 		eth = NULL;
 	}
+#ifdef CONFIG_ZSDR_WEB_RING_NCM
+	if (ncm != NULL) {
+		(void)usbd_cdc_ncm_fast_set(ncm, NULL, NULL, NULL);
+		ncm = NULL;
+	}
+#endif
 	atomic_clear(&isr_armed);
 	rx_spent_release();
 	while (atomic_get(&outstanding) != 0 && waited_ms < STOP_FRAMES_MS) {
