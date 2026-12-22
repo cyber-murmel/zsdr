@@ -1160,7 +1160,12 @@ static void start_sender_thread(const enum ring_link_kind kind)
 			K_PRIO_PREEMPT(PRIO), 0,
 			K_FOREVER);
 	k_thread_name_set(&thread, "ws_ring");
-	(void)k_thread_cpu_pin(&thread, 0);
+	int cpu = 0;
+
+	if (IS_ENABLED(CONFIG_ZSDR_WEB_RING_NCM_CPU1) && kind == RING_LINK_NCM) {
+		cpu = 1;
+	}
+	(void)k_thread_cpu_pin(&thread, cpu);
 	k_thread_start(&thread);
 }
 

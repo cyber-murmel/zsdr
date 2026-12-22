@@ -59,6 +59,14 @@ config ZSDR_WEB_RING_NCM
 	  receive hook, not by the stack. Without it only the Ethernet connection does, and the USB one goes through the
 	  stack's TCP.
 
+config ZSDR_WEB_RING_NCM_CPU1
+	bool "Ring sender of the USB network on CPU1"
+	default y
+	depends on ZSDR_WEB_RING_NCM && SMP && SOC_SERIES_ESP32S31 && SCHED_CPU_MASK
+	help
+	  The USB threads are cooperative and run on CPU0. Beside them the sender starved the watchdog's CPU0 feeder at
+	  20 MS/s (no feed for 10 s, after about a minute), so CPU1, which holds only the radio thread, takes it.
+
 config ZSDR_WEB_RING_ISR_ACK
 	bool "Claim the peer's pure ACKs in the MAC interrupt"
 	default y
