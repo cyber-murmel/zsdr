@@ -96,7 +96,7 @@ MA_EXPECT_INTERNAL = ("app_stack", "usbd_stack", "udc_dwc2_stack_0", "z_interrup
                       "_k_thread_stack_usbd_msc", "multiapp_fat_fs", "flashdisk0_cache",
                       "net_buf_data_rx_bufs", "net_buf_data_tx_bufs", "dwmac_rx_descs", "dwmac_tx_descs",
                       "dwmac_instance", "_system_heap")
-MA_PSRAM_OK = ("net_buf_data_mdns_msg_pool", "net_buf_data_dns_msg_pool")
+MA_PSRAM_OK = ("net_buf_data_mdns_msg_pool", "net_buf_data_dns_msg_pool", "net_buf_data_dns_qname_pool")
 
 
 # MicroPython's extension (--mp-ext): its data and bss are in PSRAM, so a thread of it with a stack there must never touch the

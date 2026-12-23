@@ -33,6 +33,9 @@
 	*(.noinit.*subsys/net/lib/sockets/sockets_service.c.*)
 	*(.noinit.*subsys/net/lib/dns/mdns_responder.c.5)
 	*(.noinit.*subsys/net/lib/dns/dispatcher.c.1)
+	/* the resolver's data pools, same kind (net_buf_data_dns_msg_pool and net_buf_data_dns_qname_pool of resolve.c) */
+	*(.noinit.*subsys/net/lib/dns/resolve.c.5)
+	*(.noinit.*subsys/net/lib/dns/resolve.c.7)
 	/* the mbedTLS heap of the SSH server (ssh.conf: MBEDTLS_HEAP_CUSTOM_SECTION): a plain byte buffer that
 	 * mbedTLS formats at POST_KERNEL, after PSRAM works. Never k_heap: this one is mbedTLS's own allocator. */
 	*(.mbedtls_heap)
