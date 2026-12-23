@@ -21,7 +21,7 @@ This page lists the flash offsets and partitions the guide pages leave out: wher
 - `apps/multiapp`'s release `merged.bin` also holds the FAT volume. It is padded with 0xFF over the `storage` and `calibration` partitions, so it erases the crystal calibration: calibrate again after it.
 - `apps/micropython` on the VIEWE board uses `sysbuild/mcuboot_p4.overlay` and `lib/app_common/dts/partitions_p4.dtsi`: the same 8 MB table without the `calibration` partition.
 - `apps/multiapp`, `osmosdr` and `rfprobe` keep its calibration in the `calibration` partition, so the device never writes the FAT volume. A calibration stored earlier in the FAT file `/FLASH:/settings` is not read: recalibrate after updating.
-- To write an S31 by hand: MCUboot and the image with `west flash`, the volume with `west dfu --storage`, or the release's `.bin` at 0x0 with `esptool`.
+- To write an S31 by hand: MCUboot and the image with `west flash`, the volume with `west dfu --storage` (the plain multiapp has the DFU class), or the release's `.bin` at 0x0 with `esptool`. The web build has no DFU class, and `west flash` writes no volume: its volume is `multiapp_fat.img` written with `esptool write-flash 0x460000` ([Web build](../apps/multiapp/web-build.md#build-and-flash)).
 
 ## ESP32-S3
 

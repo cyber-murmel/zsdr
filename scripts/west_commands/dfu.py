@@ -222,7 +222,8 @@ class Dfu(WestCommand):
             return
         hint = ("The ESP32-S31 has MCUboot at 0x2000 and its volume at 0x460000: write MCUboot and the image "
                 "with west flash and the volume with west dfu --storage, or the release's .bin file at 0x0 "
-                "with esptool (multiapp's erases the crystal calibration)."
+                "with esptool (multiapp's erases the crystal calibration). The web build has no DFU class: its volume "
+                "is written with esptool write-flash at the volume's offset, never with --storage."
                 if series == "esp32s31" else "Write it with west flash.")
         self.die(f"{b}: --esptool is the ESP32-S3's (the app hands over its USB-Serial-JTAG with the shell "
                  f"command usj, MCUboot goes to 0x0, the image to 0x20000, the volume to 0x400000), and this "

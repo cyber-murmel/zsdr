@@ -81,6 +81,7 @@ def test_refusal_describes_the_esp32s31_for_its_build(tmp_path, cmd):
     assert "ESP32-S31 has MCUboot at 0x2000" in str(died.value) and s31_volume_offset() in str(died.value)
     assert "west dfu --storage" in str(died.value)
     assert "erases the crystal calibration" in str(died.value)
+    assert "The web build has no DFU class" in str(died.value) and "esptool write-flash" in str(died.value)
 
 
 @pytest.mark.parametrize("series", ["esp32p4", "esp32c6", None])

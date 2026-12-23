@@ -48,7 +48,13 @@ To put the page into the flash volume, build it first (`make -C web/zsdr-qt` in 
 '-Dmultiapp_CONFIG_MULTIAPP_WWW_DIST="/path/to/web/zsdr-qt/dist"'
 ```
 
-- `multiapp_fat.img` holds the page as `www/zsdr-web/`, gzip only: 7.5 MB of the 11.6 MB volume. `west flash` or `west dfu --storage` writes it.
+- `multiapp_fat.img` holds the page as `www/zsdr-web/`, gzip only: 7.5 MB of the 11.6 MB volume. `west flash` writes MCUboot and the signed image only, and this build has no DFU class, so `west dfu --storage` has nothing to talk to. Write the volume with esptool at the volume's offset, in `build/multiapp-web/multiapp/`:
+
+  ```console
+  esptool --chip esp32s31 --port /dev/serial/by-id/usb-Silicon_Labs_CP2102N_* write-flash 0x460000 build/multiapp-web/multiapp/multiapp_fat.img
+  ```
+
+  The release's `merged.bin` holds the volume too (below). Over the network only the page's files go (`install_www.py` and MCUmgr, [First use](#first-use)); the volume itself does not.
 - The build fails when the dist lacks `index.html` or `zsdr_core.wasm`, or when the volume is too small.
 - Without the setting the volume has no page, and `/zsdr-web/` says so.
 - The release gives the page to the web image. Its `merged.bin` holds `multiapp_fat.img` at the volume's offset, which the build reads from the devicetree, so the release file is written at 0 and needs nothing else.
