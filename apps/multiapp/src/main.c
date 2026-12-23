@@ -17,6 +17,7 @@
 #if defined(CONFIG_APP_NET_FALLBACK)
 #include "app_net_fallback.h"
 #include <zephyr/device.h>
+#include <zephyr/net/dhcpv4.h>
 #include <zephyr/net/ethernet.h>
 #endif
 #include "gitver.h"
@@ -44,6 +45,18 @@ static struct net_if *usb_network_iface(void)
 #endif
 }
 
+/* The client net_config_init() started on main. A USB network class turns the automatic init off (NET_CONFIG_AUTO_INIT),
+ * and nothing else asks for a lease: the Ethernet needs one, the USB network must not have one (the PC at the other end
+ * is no DHCP server unless the user made it one). A lease takes the fallback's IPv4 address away (app_net_fallback.h). */
+static void start_dhcp_client(struct net_if *ethernet)
+{
+	if (!IS_ENABLED(CONFIG_NET_DHCPV4) || IS_ENABLED(CONFIG_NET_CONFIG_AUTO_INIT)) {
+		return;
+	}
+	LOG_INF("Running dhcpv4 client on Ethernet");
+	net_dhcpv4_start(ethernet);
+}
+
 /* Each interface a board has takes the fallback addresses by itself (app_net_fallback.h): Ethernet first. The order
  * matters: the slot an interface gets at its start scopes its ID, so its ULA and IPv4 candidate follow the order of the
  * starts (the Ethernet's are the board's own, as with one interface): keep this order. The start itself is safe for
@@ -58,6 +71,7 @@ static void start_fallbacks(void)
 		/* the default interface (the watchdog, the host name, the VRT extension) is the Ethernet MAC, not the first
 		 * one to register */
 		net_if_set_default(ethernet);
+		start_dhcp_client(ethernet);
 		ret = app_net_fallback_start(ethernet);
 		if (ret != 0) {
 			LOG_WRN("address fallback not started on Ethernet: %d", ret);

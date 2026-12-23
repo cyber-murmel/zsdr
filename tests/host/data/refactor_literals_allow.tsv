@@ -1079,3 +1079,5 @@ ead6d62df0188f928132c25a3945d6e54c42e163	apps/zsdr-web	"rx hook not set: no ring
 ead6d62df0188f928132c25a3945d6e54c42e163	apps/zsdr-web	#include "ring_link.h"	Picks the sender link (Ethernet or USB network) of an interface
 ead6d62df0188f928132c25a3945d6e54c42e163	apps/zsdr-web	#include <zephyr/usb/class/usbd_cdc_ncm_fast.h>	The fast frame send of the USB network class
 ead6d62df018	apps/zsdr-web	"a burst goes to either link in one call"	Message of a new BUILD_ASSERT in ring.c (BATCH equals RING_NCM_MAX_BATCH); never in the image
+ead6d62df018	apps/multiapp	"Running dhcpv4 client on Ethernet"	Message of the DHCP client start, which the network auto init no longer does
+ead6d62df018	apps/multiapp	#include <zephyr/net/dhcpv4.h>	The DHCP client is started by the application
