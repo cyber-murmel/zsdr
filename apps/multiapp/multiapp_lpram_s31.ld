@@ -40,6 +40,11 @@
 	*(.noinit.*console_mux.c.*)
 	/* and the stack of the thread that makes the host key and reads the key file (src/sshd.c) */
 	*(.noinit.*sshd.c.*)
+#if defined(CONFIG_MULTIAPP_WEB)
+	/* the extension signature check (src/extsig.c): 6 KB for a calculation that runs once per loaded extension.
+	 * Web image only, its USB path needs the internal RAM; in the plain image the LP RAM is full without it. */
+	*(.noinit.*src/extsig.c.*)
+#endif
 	. = ALIGN(16);
 	__multiapp_lpram_end = .;
 } > lp_ram_seg

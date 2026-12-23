@@ -114,6 +114,9 @@ MA_EXPECT_INTERNAL = ("app_stack", "usbd_stack", "udc_dwc2_stack_0", "z_interrup
 MA_PSRAM_OK = ("net_buf_data_mdns_msg_pool", "net_buf_data_dns_msg_pool", "net_buf_data_dns_qname_pool")
 # The web build also requires these (the resolver's pools, patterns .5 and .7 of resolve.c in net_psram_s31.ld), in every copy
 MA_WEB_EXPECT_PSRAM = ("net_buf_data_dns_msg_pool", "net_buf_data_dns_qname_pool")
+# and the stack of the extension signature check, whose 6 KB of internal RAM its USB path needs (the plain image's LP RAM
+# is full without it)
+MA_WEB_EXPECT_LP = ("_k_thread_stack_verify_tid",)
 IRAM_LO, IRAM_HI = BASE, BASE + GROUP
 # Functions of usb_iram_s31.ld without a symbol of their own in the image: name -> why that is fine
 IRAM_INLINED_OK = {}
@@ -269,7 +272,8 @@ MA_USB_DEVICE_NAMES = ("usbd_stack", "udc_dwc2_stack_0", "_k_thread_stack_usbd_m
 def check_multiapp(allsyms, usb_device=True):
     """Problems of the multiapp host's placement (symbols only, no PSRAM section needed).
     usb_device=False: the web build (CONFIG_MULTIAPP_WEB) has no USB device stack, so its objects are not expected,
-    and the data pools of its DNS resolver (MA_WEB_EXPECT_PSRAM) must all be in PSRAM."""
+    and the data pools of its DNS resolver (MA_WEB_EXPECT_PSRAM) must all be in PSRAM,
+    the stacks of MA_WEB_EXPECT_LP in LP RAM."""
     bad = []
     ps = lambda a: PSRAM_LO <= a < PSRAM_HI
     lp = lambda a: LPRAM_LO <= a < LPRAM_HI
@@ -304,6 +308,9 @@ def check_multiapp(allsyms, usb_device=True):
             bad.append(f"{name} not found (a linker pattern or a name changed)")
         elif not all(ps(a) for a, _ in allsyms[name]):
             bad.append(f"{name} has a copy outside PSRAM (a __COUNTER__ shift of resolve.c: net_psram_s31.ld)")
+    for name in MA_WEB_EXPECT_LP if not usb_device else ():
+        if name not in allsyms or not all(lp(a) for a, _ in allsyms[name]):
+            bad.append(f"{name} is not in LP RAM (multiapp_lpram_s31.ld)")
     for name in MA_OPTIONAL_LP:
         if name in allsyms and not all(lp(a) for a, _ in allsyms[name]):
             bad.append(f"{name} is not in LP RAM")
@@ -578,11 +585,15 @@ def selftest():
     assert check_multiapp({**ma, "net_buf_data_rx_bufs": [(0x50000000, 3000)]}), "RX buffers in PSRAM"
     no_usb = {k: v for k, v in ma.items() if k not in MA_USB_DEVICE_NAMES}
     assert check_multiapp(no_usb), "the default build needs the USB device objects"
-    ma_web = {**ma, "net_buf_data_dns_qname_pool": [(0x50000200, 64)]}
+    ma_web = {**ma, "net_buf_data_dns_qname_pool": [(0x50000200, 64)], **{n: [(0x2E000100, 64)] for n in MA_WEB_EXPECT_LP}}
     assert check_multiapp(ma_web, usb_device=False) == [], check_multiapp(ma_web, usb_device=False)
     assert check_multiapp(ma, usb_device=False), "web: the resolver's name pool is required"
     assert check_multiapp({k: v for k, v in ma_web.items() if k not in MA_USB_DEVICE_NAMES}, usb_device=False) == [], \
         "the web build has no USB device objects"
+    for name in MA_WEB_EXPECT_LP:
+        internal = {**ma_web, name: [(0x2F060000, 64)]}
+        assert check_multiapp(internal, usb_device=False), f"web: {name} stayed internal"
+        assert check_multiapp({**ma, name: internal[name]}) == [], f"default build: {name} may stay internal"
     for pool in MA_WEB_EXPECT_PSRAM:
         dns = {**ma_web, pool: [(0x50000100, 64), (0x2F060000, 64)]}
         assert check_multiapp(dns, usb_device=False), f"web: one internal copy of {pool} must fail"

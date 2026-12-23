@@ -296,11 +296,16 @@ def test_another_function_with_a_clone_like_prefix_is_no_clone():
     assert tg.check_iram_ld(allsyms, tg.parse_iram_ld(USB_LD.read_text())) == []
 
 
-def test_the_resolver_pools_of_the_web_build_must_all_be_in_psram():
+def web_symbols():
+    """Symbols of a web image with every object where the check wants it."""
     ma = {n: [(0x2F060000, 8)] for n in tg.MA_EXPECT_INTERNAL + tg.MA_FLASH_STACKS if n not in tg.MA_OPTIONAL_LP}
-    ma.update({n: [(0x2E000100, 64)] for n in tg.MA_EXPECT_LP})
+    ma.update({n: [(0x2E000100, 64)] for n in tg.MA_EXPECT_LP + tg.MA_WEB_EXPECT_LP})
     ma.update({n: [(0x50000100, 64)] for n in tg.MA_EXPECT_PSRAM + tg.MA_WEB_EXPECT_PSRAM})
-    web = {k: v for k, v in ma.items() if k not in tg.MA_USB_DEVICE_NAMES}
+    return {k: v for k, v in ma.items() if k not in tg.MA_USB_DEVICE_NAMES}
+
+
+def test_the_resolver_pools_of_the_web_build_must_all_be_in_psram():
+    web = web_symbols()
     assert tg.check_multiapp(web, usb_device=False) == []
     for pool in tg.MA_WEB_EXPECT_PSRAM:
         one_internal = {**web, pool: [(0x50000100, 64), (0x2F060000, 64)]}
@@ -308,11 +313,18 @@ def test_the_resolver_pools_of_the_web_build_must_all_be_in_psram():
         assert tg.check_multiapp({k: v for k, v in web.items() if k != pool}, usb_device=False), pool
 
 
+def test_the_signature_check_stack_is_in_lp_ram_only_in_the_web_build():
+    web = web_symbols()
+    for name in tg.MA_WEB_EXPECT_LP:
+        assert tg.check_multiapp({**web, name: [(0x2F060000, 64)]}, usb_device=False), name
+        plain = {n: [(0x2F060000, 8)] for n in tg.MA_EXPECT_INTERNAL + tg.MA_FLASH_STACKS if n not in tg.MA_OPTIONAL_LP}
+        plain.update({n: [(0x2E000100, 64)] for n in tg.MA_EXPECT_LP})
+        plain.update({n: [(0x50000100, 64)] for n in tg.MA_EXPECT_PSRAM})
+        assert tg.check_multiapp({**plain, name: [(0x2F060000, 64)]}) == [], name
+
+
 def test_each_optional_psram_entry_names_its_own_hint():
-    ma = {n: [(0x2F060000, 8)] for n in tg.MA_EXPECT_INTERNAL + tg.MA_FLASH_STACKS if n not in tg.MA_OPTIONAL_LP}
-    ma.update({n: [(0x2E000100, 64)] for n in tg.MA_EXPECT_LP})
-    ma.update({n: [(0x50000100, 64)] for n in tg.MA_EXPECT_PSRAM + tg.MA_WEB_EXPECT_PSRAM})
-    web = {k: v for k, v in ma.items() if k not in tg.MA_USB_DEVICE_NAMES}
+    web = web_symbols()
     for name in tg.MA_OPTIONAL_PSRAM:
         bad = tg.check_multiapp({**web, name: [(0x2F060000, 8)]}, usb_device=False)
         assert len(bad) == 1 and name in bad[0], bad

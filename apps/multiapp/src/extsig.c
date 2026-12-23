@@ -27,8 +27,9 @@ extern int ED25519_verify(const uint8_t *message, size_t message_len, const uint
 /*
  * The verifier's frame is 3136 bytes (-fstack-usage) and its callees and SHA-512 add some 1.3 KB: more
  * than the main thread (4096, 1736 used) or the shell has. So it runs on a worker of its own, a stack of
- * 6 KiB in internal RAM (group 0 has room; never PSRAM, the worker may run while the flash is busy), and
- * the caller, from whichever thread, waits for it. One at a time.
+ * 6 KiB in internal RAM (group 0 has room) or, in the web image, in the LP RAM (multiapp_lpram_s31.ld: no DMA
+ * from this stack). Never PSRAM, the worker may run while the flash is busy.
+ * The caller, from whichever thread, waits for it. One at a time.
  */
 #define VERIFY_STACK 6144
 
