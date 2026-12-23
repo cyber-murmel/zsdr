@@ -16,4 +16,16 @@
 #define WS_ISR_FN(fn)
 #endif
 
+/*
+ * The sender's per-frame path (rt_poll, the frame stamp, the hand-over to the link, the thread's loop): category
+ * PACED_CHUNK, which the SoC's rules (lib/zsdr/place/esp32s31.h) put in IRAM. The cache misses of a flash-resident path cost per
+ * frame what the 20 MS/s stream does not have to spare. WS_SEND_FN(fn) stands before the definition of function fn.
+ */
+#if defined(CONFIG_SOC_FAMILY_ESPRESSIF_ESP32)
+#include <zsdr/zsdr_place.h>
+#define WS_SEND_FN(fn) ZSDR_CODE(PACED_CHUNK, fn)
+#else
+#define WS_SEND_FN(fn)
+#endif
+
 #endif

@@ -489,7 +489,7 @@ bool rt_retarget(struct rt *sender, uint16_t from, uint16_t target)
 	return false;
 }
 
-void rt_reap(struct rt *sender)
+WS_SEND_FN(rt_reap) void rt_reap(struct rt *sender)
 {
 	while (sender->done != 0U) {
 		const unsigned int oldest = (sender->head + RT_MAX_INFLIGHT - sender->done) % RT_MAX_INFLIGHT;
@@ -726,7 +726,7 @@ static ALWAYS_INLINE void poll_persist(struct rt *sender, uint32_t now_ms, struc
 	out->seq = sender->una - 1U;
 }
 
-void rt_poll(struct rt *sender, uint32_t now_ms, struct rt_tx *out)
+WS_SEND_FN(rt_poll) void rt_poll(struct rt *sender, uint32_t now_ms, struct rt_tx *out)
 {
 	struct rs_item item;
 	uint32_t end_seq;

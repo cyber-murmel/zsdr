@@ -1,16 +1,18 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include <string.h>
 
+#include <zephyr/toolchain.h>
+
 #include "tcpframe.h"
 #include "ws_isr.h"
 
-static void put16(uint8_t *bytes, uint16_t value)
+static ALWAYS_INLINE void put16(uint8_t *bytes, uint16_t value)
 {
 	bytes[0] = (uint8_t)(value >> 8);
 	bytes[1] = (uint8_t)value;
 }
 
-static void put32(uint8_t *bytes, uint32_t value)
+static ALWAYS_INLINE void put32(uint8_t *bytes, uint32_t value)
 {
 	put16(bytes, (uint16_t)(value >> 16));
 	put16(bytes + 2, (uint16_t)value);
@@ -147,7 +149,7 @@ void tf_tmpl_init(struct tf_tmpl *tmpl, const uint8_t dst_mac[6], const uint8_t 
 	tmpl->tcp_base = (uint32_t)cs_fold(tf_pseudo_sum(src_ip, dst_ip, is_ipv6) + cs_sum(header, 4) + 0x5000U);
 }
 
-size_t tf_stamp(const struct tf_tmpl *tmpl, uint8_t *out, uint32_t seq, uint32_t ack, uint16_t win, uint8_t flags,
+WS_SEND_FN(tf_stamp) size_t tf_stamp(const struct tf_tmpl *tmpl, uint8_t *out, uint32_t seq, uint32_t ack, uint16_t win, uint8_t flags,
 		uint16_t payload_bytes, uint64_t paysum, uint16_t ip_id)
 {
 	uint8_t *ip_header = out + TF_ETH_LEN;

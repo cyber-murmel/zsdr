@@ -960,7 +960,7 @@ static ALWAYS_INLINE void ring_run(const enum ring_link_kind kind)
 	}
 }
 
-static void ring_entry(void *p1, void *p2, void *p3)
+WS_SEND_FN(ring_entry) static void ring_entry(void *p1, void *p2, void *p3)
 {
 	ARG_UNUSED(p1);
 	ARG_UNUSED(p2);
@@ -969,7 +969,7 @@ static void ring_entry(void *p1, void *p2, void *p3)
 }
 
 #ifdef CONFIG_ZSDR_WEB_RING_NCM
-static void ring_entry_ncm(void *p1, void *p2, void *p3)
+WS_SEND_FN(ring_entry_ncm) static void ring_entry_ncm(void *p1, void *p2, void *p3)
 {
 	ARG_UNUSED(p1);
 	ARG_UNUSED(p2);

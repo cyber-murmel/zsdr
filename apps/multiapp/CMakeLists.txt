@@ -651,6 +651,20 @@ set_source_files_properties(src/reboot_s31.c PROPERTIES INCLUDE_DIRECTORIES
 zephyr_link_libraries(-Wl,--wrap=sys_arch_reboot)
 # Stacks and plain buffers in the LP RAM (not behind the cache, so safe in flash operations).
 zephyr_linker_sources(RAM_SECTIONS multiapp_lpram_s31.ld)
+# The USB NCM send path in IRAM (web image only).
+if(CONFIG_MULTIAPP_WEB AND CONFIG_USBD_CDC_NCM_CLASS)
+  zephyr_linker_sources(RAMFUNC_SECTION usb_iram_s31.ld)
+  # and at -O2 like the extension, not the -Os of the image. A source option, which the compiler sees after the
+  # image's -Os (a target option comes before it and loses).
+  set(usb_path_sources
+      ${ZEPHYR_BASE}/subsys/usb/device_next/class/usbd_cdc_ncm.c
+      ${ZEPHYR_BASE}/subsys/usb/device_next/usbd_core.c
+      ${ZEPHYR_BASE}/subsys/usb/device_next/usbd_endpoint.c
+      ${ZEPHYR_BASE}/drivers/usb/udc/udc_dwc2.c
+      ${ZEPHYR_BASE}/drivers/usb/udc/udc_common.c)
+  set_source_files_properties(${usb_path_sources} TARGET_DIRECTORY subsys__usb__device_next drivers__usb__udc
+    PROPERTIES COMPILE_OPTIONS -O2)
+endif()
 # After the link: the DMA buffers internal, no k_heap or slab in PSRAM, no stack of a flash thread in PSRAM.
 set(placement_web)
 if(CONFIG_MULTIAPP_WEB)

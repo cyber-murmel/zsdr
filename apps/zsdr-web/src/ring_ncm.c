@@ -2,6 +2,7 @@
 /* The ring sender's frames through the USB network (ring_link.h). */
 
 #include "ring_link.h"
+#include "ws_isr.h"
 
 #ifdef CONFIG_ZSDR_WEB_RING_NCM
 
@@ -13,7 +14,7 @@
 #define LINE_BYTES 64U
 #define MAX_BATCH  8U
 
-int ring_ncm_send(const struct device *ncm, const struct dwmac_tx_frame *frames, unsigned int n)
+WS_SEND_FN(ring_ncm_send) int ring_ncm_send(const struct device *ncm, const struct dwmac_tx_frame *frames, unsigned int n)
 {
 	struct usbd_cdc_ncm_frame copy[MAX_BATCH];
 	int taken;
