@@ -219,3 +219,64 @@ def test_the_script_runs_as_a_program(tmp_path):
     import sys
     r = subprocess.run([sys.executable, str(REPO / "scripts/tcm_groups.py"), "--selftest"], capture_output=True, text=True)
     assert r.returncode == 0 and "ok" in r.stdout
+
+
+USB_LD = REPO / "apps/multiapp/usb_iram_s31.ld"
+
+
+def usb_iram_symbols():
+    """A symbol in IRAM for every function the real linker snippet names (the wildcard one as its plain name)."""
+    names = [p.rstrip("*") for p in tg.parse_iram_ld(USB_LD.read_text())]
+    return {n: [(G0 + 0x100 * (i + 1), 64)] for i, n in enumerate(names)}
+
+
+def test_the_ld_file_names_its_functions():
+    names = tg.parse_iram_ld(USB_LD.read_text())
+    assert "usbd_cdc_ncm_send_frames" in names and "dwc2_tx_fifo_write" in names
+    assert "cdc_ncm_tx_kick*" in names
+    assert not any("not_a" in n or "*/" in n for n in names)
+
+
+def test_every_function_of_the_ld_file_in_iram_passes():
+    assert tg.check_iram_ld(usb_iram_symbols(), tg.parse_iram_ld(USB_LD.read_text())) == []
+
+
+def test_a_missing_symbol_of_the_ld_file_fails():
+    allsyms = usb_iram_symbols()
+    del allsyms["dwc2_tx_fifo_write"]
+    bad = tg.check_iram_ld(allsyms, tg.parse_iram_ld(USB_LD.read_text()))
+    assert len(bad) == 1 and "dwc2_tx_fifo_write has no symbol" in bad[0]
+
+
+def test_a_renamed_function_or_a_clone_fails():
+    allsyms = usb_iram_symbols()
+    allsyms["dwc2_tx_fifo_write.isra.0"] = allsyms.pop("dwc2_tx_fifo_write")
+    bad = tg.check_iram_ld(allsyms, tg.parse_iram_ld(USB_LD.read_text()))
+    assert len(bad) == 1 and "only dwc2_tx_fifo_write.isra.0" in bad[0]
+
+
+def test_a_function_left_in_flash_fails():
+    allsyms = usb_iram_symbols()
+    allsyms["net_buf_unref"] = [(0x40001000, 64)]
+    bad = tg.check_iram_ld(allsyms, tg.parse_iram_ld(USB_LD.read_text()))
+    assert len(bad) == 1 and "net_buf_unref" in bad[0] and "not in IRAM" in bad[0]
+
+
+def test_an_inlined_function_needs_an_allowed_entry_with_a_reason():
+    allsyms = usb_iram_symbols()
+    del allsyms["cdc_ncm_out_start"]
+    patterns = tg.parse_iram_ld(USB_LD.read_text())
+    assert tg.check_iram_ld(allsyms, patterns)
+    assert tg.check_iram_ld(allsyms, patterns, {"cdc_ncm_out_start": "inlined into its one caller"}) == []
+
+
+def test_the_resolver_pools_of_the_web_build_must_all_be_in_psram():
+    ma = {n: [(0x2F060000, 8)] for n in tg.MA_EXPECT_INTERNAL + tg.MA_FLASH_STACKS if n not in tg.MA_OPTIONAL_LP}
+    ma.update({n: [(0x2E000100, 64)] for n in tg.MA_EXPECT_LP})
+    ma.update({n: [(0x50000100, 64)] for n in tg.MA_EXPECT_PSRAM + tg.MA_WEB_EXPECT_PSRAM})
+    web = {k: v for k, v in ma.items() if k not in tg.MA_USB_DEVICE_NAMES}
+    assert tg.check_multiapp(web, usb_device=False) == []
+    for pool in tg.MA_WEB_EXPECT_PSRAM:
+        one_internal = {**web, pool: [(0x50000100, 64), (0x2F060000, 64)]}
+        assert tg.check_multiapp(one_internal, usb_device=False), pool
+        assert tg.check_multiapp({k: v for k, v in web.items() if k != pool}, usb_device=False), pool
