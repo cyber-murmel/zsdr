@@ -668,7 +668,9 @@ endif()
 # After the link: the DMA buffers internal, no k_heap or slab in PSRAM, no stack of a flash thread in PSRAM.
 set(placement_web)
 if(CONFIG_MULTIAPP_WEB)
-  set(placement_web --web)
+  # the libc arena of the web image: nothing was ever allocated in it, but 2 KB must stay free (the NTB pools and
+  # the stacks take the rest of the internal RAM)
+  set(placement_web --web --arena-min 2048)
   # the region of the 80 MS/s start's bursts at the foot of group 3 (web.conf): free of the image, or the link fails
   if(CONFIG_ZSDR_S31_BURST_KEEP)
     list(APPEND placement_web --burst-keep ${CONFIG_ZSDR_S31_BURST_KEEP})

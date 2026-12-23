@@ -20,7 +20,14 @@ Built and run on the CoreBoard (cb1, cb2). Shared fragments in `lib/app_common/n
 - `apps/multiapp/net_psram_s31.ld` (a `RAM_SECTIONS` snippet, the technique of
   `lib/zsdr/zsdr_txmem_s31.ld`) puts the network management and RX stacks, the TCP work queue
   and sockets service stacks, the log and esp_timer stacks and the two DNS message data pools into
-  PSRAM (PSRAM is accessible only after `PRE_KERNEL_1` priority 40).
+  PSRAM (PSRAM is accessible only after `PRE_KERNEL_1` priority 40). In the web build it also holds
+  the HTTP server's context (`server_ctx`, 12512 B: eight clients with their buffers and inactivity
+  timers), to make room for the two 16 KB send NTBs of the USB network. The timers are kernel objects
+  that the timer interrupt walks, which is safe in PSRAM because a flash operation
+  (`spi_flash_disable_interrupts_caches_and_other_cpu`, hal `cache_utils.c`) runs with the local
+  interrupts off, the other core parked in `esp_mp_stall.c` and the external cache (flash and PSRAM)
+  suspended: no interrupt can touch PSRAM while the flash is written. `http_server_init()` memsets the context, so
+  the section is not zeroed. Not tested on the board yet.
 - `apps/multiapp/multiapp_lpram_s31.ld` puts cold stacks and buffers in LP RAM (below).
 - `apps/multiapp/src/reboot_s31.c` stops the receive ring's DMA before every reset (below).
 - `scripts/tcm_groups.py --multiapp`, run after the link, checks the placement.

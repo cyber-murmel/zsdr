@@ -39,6 +39,13 @@
 	/* the mbedTLS heap of the SSH server (ssh.conf: MBEDTLS_HEAP_CUSTOM_SECTION): a plain byte buffer that
 	 * mbedTLS formats at POST_KERNEL, after PSRAM works. Never k_heap: this one is mbedTLS's own allocator. */
 	*(.mbedtls_heap)
+	/* the HTTP server's context (12.5 KB: 8 clients with buffers, parser state and fds). Plain bss, not zeroed here:
+	 * http_server_init() memsets its fds and clients before every start. Its kernel objects (the clients'
+	 * inactivity timers, delayable work) are walked by the timer interrupt, which cannot run while the flash is
+	 * written: that guard (spi_flash_disable_interrupts_caches_and_other_cpu) has the interrupts off and the other
+	 * core parked, with the cache (PSRAM too) suspended. See doc/dev/_network-services-host/01-phase-1-network-host.md. */
+	. = ALIGN(64);
+	*libsubsys__net__lib__http.a:http_server_core.c.obj(.bss.server_ctx)
 	. = ALIGN(64);
 } > ext_dram_seg
 #endif

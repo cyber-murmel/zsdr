@@ -100,7 +100,11 @@ MA_OPTIONAL_LP = ("buf32", "smp_work_queue_stack", "net_buf_data_pkt_pool", "ssh
 # Only with SSH (lib/app_common/net/ssh.conf): the mbedTLS heap is a static buffer in PSRAM (formatted at POST_KERNEL,
 # after PSRAM works, used by the server and sshd_work only), the server's object (kernel objects inside: a thread,
 # a message queue) and the session's shell instance stay internal; the two stacks above are the LP RAM's
-MA_OPTIONAL_PSRAM = ("_mbedtls_heap",)
+# and the HTTP server's context of the web build (net_psram_s31.ld)
+MA_OPTIONAL_PSRAM = {
+    "_mbedtls_heap": "ssh.conf, MBEDTLS_HEAP_CUSTOM_SECTION: net_psram_s31.ld did not catch it",
+    "server_ctx": "the pattern in apps/multiapp/net_psram_s31.ld did not catch it",
+}
 MA_OPTIONAL_INTERNAL = ("ssh_server_instances", "ssh_sh_ctx")
 MA_LP_OK = ("net_buf_data_pkt_pool",)
 MA_EXPECT_INTERNAL = ("app_stack", "usbd_stack", "udc_dwc2_stack_0", "z_interrupt_stacks", "z_idle_stacks",
@@ -303,9 +307,9 @@ def check_multiapp(allsyms, usb_device=True):
     for name in MA_OPTIONAL_LP:
         if name in allsyms and not all(lp(a) for a, _ in allsyms[name]):
             bad.append(f"{name} is not in LP RAM")
-    for name in MA_OPTIONAL_PSRAM:
+    for name, hint in MA_OPTIONAL_PSRAM.items():
         if name in allsyms and not all(ps(a) for a, _ in allsyms[name]):
-            bad.append(f"{name} is not in PSRAM (ssh.conf, MBEDTLS_HEAP_CUSTOM_SECTION: net_psram_s31.ld did not catch it)")
+            bad.append(f"{name} is not in PSRAM ({hint})")
     for name in MA_OPTIONAL_INTERNAL:
         if name in allsyms and not all(BASE <= a < BASE + 8 * GROUP for a, _ in allsyms[name]):
             bad.append(f"{name} is not in internal RAM")

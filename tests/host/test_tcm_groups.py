@@ -308,6 +308,20 @@ def test_the_resolver_pools_of_the_web_build_must_all_be_in_psram():
         assert tg.check_multiapp({k: v for k, v in web.items() if k != pool}, usb_device=False), pool
 
 
+def test_each_optional_psram_entry_names_its_own_hint():
+    ma = {n: [(0x2F060000, 8)] for n in tg.MA_EXPECT_INTERNAL + tg.MA_FLASH_STACKS if n not in tg.MA_OPTIONAL_LP}
+    ma.update({n: [(0x2E000100, 64)] for n in tg.MA_EXPECT_LP})
+    ma.update({n: [(0x50000100, 64)] for n in tg.MA_EXPECT_PSRAM + tg.MA_WEB_EXPECT_PSRAM})
+    web = {k: v for k, v in ma.items() if k not in tg.MA_USB_DEVICE_NAMES}
+    for name in tg.MA_OPTIONAL_PSRAM:
+        bad = tg.check_multiapp({**web, name: [(0x2F060000, 8)]}, usb_device=False)
+        assert len(bad) == 1 and name in bad[0], bad
+    server = tg.check_multiapp({**web, "server_ctx": [(0x2F060000, 8)]}, usb_device=False)
+    assert "net_psram_s31.ld" in server[0] and "ssh.conf" not in server[0]
+    ssh = tg.check_multiapp({**web, "_mbedtls_heap": [(0x2F060000, 8)]}, usb_device=False)
+    assert "ssh.conf" in ssh[0]
+
+
 def test_the_arena_check_of_the_web_image():
     assert tg.check_arena({"_end": 0x2F04F800, "_heap_sentry": 0x2F050000}, 2048) == []
     assert tg.check_arena({"_end": 0x2F04F801, "_heap_sentry": 0x2F050000}, 2048), "one byte short"
