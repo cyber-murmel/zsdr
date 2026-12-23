@@ -35,7 +35,10 @@ would go unnoticed.
 that file names (its .text.NAME patterns are read from the file) has its symbol in the IRAM range, in every copy. The
 linker ignores a pattern that matches nothing, so a rename or a clone suffix (.isra.0, .constprop.0) would put the
 function back in flash with the build green. A function the compiler inlined away everywhere has no symbol: it needs
-an entry with its reason in IRAM_INLINED_OK.
+an entry with its reason in IRAM_INLINED_OK. A clone of a listed function (NAME.part.N, .isra.N, .constprop.N and
+combinations) outside IRAM fails too, also when NAME itself is in IRAM (an exact .text.NAME pattern does not match the
+clone's section); an IRAM_INLINED_OK entry for NAME excuses its clones. The .cold parts (the unlikely paths the
+compiler splits off) may stay in flash without an entry.
 --burst-keep BYTES (with --multiapp --web, CONFIG_ZSDR_S31_BURST_KEEP of web.conf): the region at the foot of group 3 that the
 host keeps out of the BANK2 heap for the library's bursts (zsdr_burst_region.h). It must be a whole number of words, hold the
 80 MS/s start's longest burst (BURST_KEEP_MIN: the engine's 256 settling words, 768 lead, 2048 reference, 4 guard words and a
@@ -315,8 +318,25 @@ def parse_iram_ld(text):
     return re.findall(r"\.text\.([\w.$*]+)", text)
 
 
+CLONE_SUFFIX = re.compile(r"(\.(?:part|isra|constprop)\.\d+|\.cold(?:\.\d+)?)+$")
+
+
+def is_cold_part(name):
+    """True for a compiler's .cold part (alone or combined with another clone suffix)."""
+    suffix = CLONE_SUFFIX.search(name)
+    return suffix is not None and ".cold" in suffix.group(0)
+
+
+def clones_of(allsyms, pat):
+    """The symbols that are compiler clones of the function a pattern names (a wildcard pattern matches them itself)."""
+    if pat.endswith("*"):
+        return []
+    return [n for n in allsyms if n.startswith(pat + ".") and CLONE_SUFFIX.fullmatch(n[len(pat):])]
+
+
 def check_iram_ld(allsyms, patterns, allowed=None):
-    """Problems of the functions a snippet puts in IRAM: a pattern with no symbol (not allowed), or a copy outside it."""
+    """Problems of the functions a snippet puts in IRAM: a pattern with no symbol (not allowed), or a copy or clone
+    (not a .cold part) outside it."""
     allowed = IRAM_INLINED_OK if allowed is None else allowed
     bad = []
     for pat in patterns:
@@ -325,8 +345,10 @@ def check_iram_ld(allsyms, patterns, allowed=None):
             clones = sorted(n for n in allsyms if n.startswith(pat.rstrip("*") + "."))
             hint = f" (only {', '.join(clones[:3])}: a clone is not matched)" if clones else ""
             bad.append(f"{pat} has no symbol{hint}: renamed, or inlined away (IRAM_INLINED_OK)")
+        if pat not in allowed:
+            found += [(n, a) for n in clones_of(allsyms, pat) for a, _ in allsyms[n]]
         for n, a in found:
-            if not IRAM_LO <= a < IRAM_HI:
+            if not IRAM_LO <= a < IRAM_HI and not is_cold_part(n):
                 bad.append(f"{n} {a:#x} is not in IRAM (a pattern of the ld file missed it)")
     return bad
 

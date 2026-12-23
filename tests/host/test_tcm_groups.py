@@ -270,6 +270,32 @@ def test_an_inlined_function_needs_an_allowed_entry_with_a_reason():
     assert tg.check_iram_ld(allsyms, patterns, {"cdc_ncm_out_start": "inlined into its one caller"}) == []
 
 
+def test_a_clone_in_flash_beside_its_original_in_iram_fails():
+    patterns = tg.parse_iram_ld(USB_LD.read_text())
+    for suffix in (".part.0", ".constprop.1", ".isra.0.constprop.2"):
+        allsyms = usb_iram_symbols()
+        allsyms["dwc2_tx_fifo_write" + suffix] = [(0x40001000, 64)]
+        bad = tg.check_iram_ld(allsyms, patterns)
+        assert len(bad) == 1 and "dwc2_tx_fifo_write" + suffix in bad[0] and "not in IRAM" in bad[0]
+
+
+def test_a_clone_in_iram_a_cold_part_in_flash_and_an_allowed_clone_pass():
+    patterns = tg.parse_iram_ld(USB_LD.read_text())
+    allsyms = usb_iram_symbols()
+    allsyms["dwc2_tx_fifo_write.part.0"] = [(G0 + 0x8000, 64)]
+    allsyms["dwc2_tx_fifo_write.cold"] = [(0x40001000, 64)]
+    allsyms["dwc2_tx_fifo_write.part.0.cold"] = [(0x40001100, 64)]
+    assert tg.check_iram_ld(allsyms, patterns) == []
+    allsyms["dwc2_tx_fifo_write.isra.0"] = [(0x40001200, 64)]
+    assert tg.check_iram_ld(allsyms, patterns, {"dwc2_tx_fifo_write": "its clone is a cold helper"}) == []
+
+
+def test_another_function_with_a_clone_like_prefix_is_no_clone():
+    allsyms = usb_iram_symbols()
+    allsyms["dwc2_tx_fifo_write.other"] = [(0x40001000, 64)]
+    assert tg.check_iram_ld(allsyms, tg.parse_iram_ld(USB_LD.read_text())) == []
+
+
 def test_the_resolver_pools_of_the_web_build_must_all_be_in_psram():
     ma = {n: [(0x2F060000, 8)] for n in tg.MA_EXPECT_INTERNAL + tg.MA_FLASH_STACKS if n not in tg.MA_OPTIONAL_LP}
     ma.update({n: [(0x2E000100, 64)] for n in tg.MA_EXPECT_LP})
