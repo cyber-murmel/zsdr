@@ -7,6 +7,7 @@
  * takes both back with an advertisement of a 1 s lifetime; link down removes both.
  */
 
+#include <errno.h>
 #include <string.h>
 
 #include <zephyr/drivers/hwinfo.h>
@@ -64,9 +65,20 @@ static void dummy_iface_init(struct net_if *iface)
 	ethernet_init(iface);
 }
 
+/* the MAC itself is set by the Ethernet management code (net_if_set_link_addr()) once the driver agrees */
+static int dummy_set_config(const struct device *dev, struct net_if *net_iface, enum ethernet_config_type type,
+			    const struct ethernet_config *config)
+{
+	ARG_UNUSED(dev);
+	ARG_UNUSED(net_iface);
+	ARG_UNUSED(config);
+	return type == ETHERNET_CONFIG_TYPE_MAC_ADDRESS ? 0 : -ENOTSUP;
+}
+
 static const struct ethernet_api dummy_api = {
 	.iface_api.init = dummy_iface_init,
 	.send = capture_send,
+	.set_config = dummy_set_config,
 };
 
 static int dummy_init(const struct device *dev)
@@ -431,4 +443,31 @@ ZTEST(app_nf, test_link_down_removes_both_and_link_up_starts_over)
 	k_msleep(SILENCE_WAIT_MS);
 	zassert_true(has_fallback_ipv6());
 	zassert_true(has_fallback_ipv4());
+}
+
+/* app_net_mac_set(): the MAC from the chip's ID, only on an interface that is down, and it leaves it down (the caller
+ * brings it up: the USB network is announced only after that) */
+ZTEST(app_nf, test_mac_set_needs_the_interface_down_and_leaves_it_down)
+{
+	uint8_t expected[APP_NF_MAC_LEN];
+	const struct net_linkaddr *link;
+
+	app_nf_mac_address(device_id, device_id_len, expected);
+	zassert_equal(app_net_mac_set(NULL), -EINVAL);
+
+	zassert_true(net_if_is_admin_up(iface), "the stack brings the interface up");
+	zassert_equal(app_net_mac_set(iface), -EACCES, "an interface that is up keeps its MAC");
+	zassert_mem_equal(net_if_get_link_addr(iface)->addr, mac, sizeof(mac));
+	zassert_true(net_if_is_admin_up(iface));
+
+	zassert_ok(net_if_down(iface));
+	zassert_ok(app_net_mac_set(iface));
+	link = net_if_get_link_addr(iface);
+	zassert_equal(link->len, sizeof(expected));
+	zassert_mem_equal(link->addr, expected, sizeof(expected), "the MAC derived from the chip's ID");
+	zassert_false(net_if_is_admin_up(iface), "the function does not bring the interface up");
+
+	/* back to the dummy's own MAC and up, for the cases that follow */
+	zassert_ok(net_if_set_link_addr(iface, mac, sizeof(mac), NET_LINK_ETHERNET));
+	zassert_ok(net_if_up(iface));
 }
