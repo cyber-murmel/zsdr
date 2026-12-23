@@ -353,6 +353,16 @@ def check_iram_ld(allsyms, patterns, allowed=None):
     return bad
 
 
+def check_arena(syms, minimum, note=None):
+    """Problems of the libc arena (_end up to _heap_sentry): under minimum bytes, or its symbols missing."""
+    if "_end" not in syms or "_heap_sentry" not in syms:
+        return ["libc arena symbols _end and _heap_sentry not found"]
+    arena = syms["_heap_sentry"] - syms["_end"]
+    if arena < minimum:
+        return [f"libc arena {arena} B < {minimum} B" + (f" = {note}" if note else "")]
+    return []
+
+
 BURST_KEEP_MIN = (256 + 768 + 2048 + 4 + 64) * 4
 GRP3 = BASE + 3 * GROUP
 
@@ -585,6 +595,10 @@ def selftest():
     assert check_iram_ld({k: v for k, v in iram.items() if k != "f_two"}, ld, {"f_two": "inlined"}) == []
     assert module_heap_slack.__doc__
     web = [s for s in secs if s[0] != ".zsdr_grp3"]
+    assert check_arena({"_end": 0x2F04F300, "_heap_sentry": 0x2F050000}, 2048) == [], "arena of 3328 B"
+    assert check_arena({"_end": 0x2F04F800, "_heap_sentry": 0x2F050000}, 2048) == [], "arena of exactly 2048 B"
+    assert check_arena({"_end": 0x2F04FB00, "_heap_sentry": 0x2F050000}, 2048), "arena of 1280 B"
+    assert check_arena({}, 2048), "no arena symbols"
     assert check_burst_keep(web, 0) == [], "no kept region"
     assert check_burst_keep(web, 13312) == [], check_burst_keep(web, 13312)
     assert check_burst_keep(web, BURST_KEEP_MIN) == [], "the least that holds the burst"
@@ -642,7 +656,8 @@ def main():
                          "an app without BANK2 (rfprobe, capture): fails below 1536 bytes of slack")
     ap.add_argument("--mp-ext", metavar="LLEXT", help="the MicroPython extension: no thread stack of it in PSRAM "
                     "but the known ones")
-    ap.add_argument("--arena-min", type=int, metavar="BYTES", help="with --mp-ext: the libc arena must have at least this")
+    ap.add_argument("--arena-min", type=int, metavar="BYTES",
+                    help="with --mp-ext or --multiapp: the libc arena must have at least this")
     ap.add_argument("--arena-note", help="with --arena-min: what the minimum is made of (in the messages)")
     ap.add_argument("--selftest", action="store_true")
     a = ap.parse_args()
@@ -672,6 +687,8 @@ def main():
               f"{syms['_heap_sentry'] - syms['_end']} B")
     if a.multiapp:
         bad = check_multiapp(parse_all_symbols(symtext), usb_device=not a.web)
+        if a.arena_min is not None and not a.mp_ext:
+            bad += check_arena(syms, a.arena_min, a.arena_note)
         if bad:
             print("FAIL: " + "; ".join(bad))
             return 1

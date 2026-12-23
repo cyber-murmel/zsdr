@@ -306,3 +306,9 @@ def test_the_resolver_pools_of_the_web_build_must_all_be_in_psram():
         one_internal = {**web, pool: [(0x50000100, 64), (0x2F060000, 64)]}
         assert tg.check_multiapp(one_internal, usb_device=False), pool
         assert tg.check_multiapp({k: v for k, v in web.items() if k != pool}, usb_device=False), pool
+
+
+def test_the_arena_check_of_the_web_image():
+    assert tg.check_arena({"_end": 0x2F04F800, "_heap_sentry": 0x2F050000}, 2048) == []
+    assert tg.check_arena({"_end": 0x2F04F801, "_heap_sentry": 0x2F050000}, 2048), "one byte short"
+    assert tg.check_arena({}, 2048), "no arena symbols"
