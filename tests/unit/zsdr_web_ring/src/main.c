@@ -1311,6 +1311,51 @@ ZTEST(zsdr_web_ring, test_rt_give_up_without_room_after_the_stall_time)
 	zassert_false(rt_give_up(&rt, RT_STALL_MS + 1U), "once");
 }
 
+/* the count limit, with the stall clock kept young: the 9th expiry ends the stream without a retransmission */
+ZTEST(zsdr_web_ring, test_rt_give_up_on_the_rto_count_limit)
+{
+	rt_setup(1000, 65535, false);
+	feed(1);
+	drain(0);
+	rt.stall_start = rt.rto_at;
+	rt.rto_count = RT_MAX_RTOS - 1U;
+	zassert_false(rt_give_up(&rt, rt.rto_at), "one RTO left");
+	rt.rto_count = RT_MAX_RTOS;
+	zassert_true(rt_give_up(&rt, rt.rto_at));
+	zassert_true(rt.aborted);
+	zassert_equal(rt.st.rtos, 0U, "nothing was retransmitted");
+}
+
+/* the decision of the sender loop: only a round without progress (no room, or frames left that the link took none of)
+ * evaluates the limits */
+ZTEST(zsdr_web_ring, test_rt_no_progress_without_room)
+{
+	zassert_true(rt_no_progress(0U, 0U, false), "no room");
+	zassert_true(rt_no_progress(0U, 3U, false), "no room, frames left");
+}
+
+ZTEST(zsdr_web_ring, test_rt_progress_room_zero_something_sent)
+{
+	zassert_false(rt_no_progress(0U, 0U, true), "the round filled the link: progress");
+	zassert_false(rt_no_progress(0U, 3U, true));
+}
+
+ZTEST(zsdr_web_ring, test_rt_no_progress_frames_left_nothing_sent)
+{
+	zassert_true(rt_no_progress(1U, 3U, false), "frames left, none taken");
+}
+
+ZTEST(zsdr_web_ring, test_rt_progress_frames_left_something_sent)
+{
+	zassert_false(rt_no_progress(1U, 3U, true), "the link took some");
+}
+
+ZTEST(zsdr_web_ring, test_rt_progress_room_nothing_left)
+{
+	zassert_false(rt_no_progress(1U, 0U, false), "room and nothing left");
+	zassert_false(rt_no_progress(8U, 0U, true));
+}
+
 ZTEST(zsdr_web_ring, test_rt_no_give_up_when_the_room_returns_before)
 {
 	rt_setup(1000, 65535, false);

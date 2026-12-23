@@ -334,6 +334,15 @@ void rt_poll(struct rt *sender, uint32_t now_ms, struct rt_tx *out);
  * for lack of room in the link: nothing is retransmitted or probed. True: the peer is gone, the sender is aborted. */
 bool rt_give_up(struct rt *sender, uint32_t now_ms);
 
+/** True when the link made no progress in a round: nothing sent, and either no room for a new frame (room 0) or frames
+ * left over (frames_left). A round that sent something made progress, also when it filled the link. Then the caller
+ * evaluates rt_give_up(); inline, for a hot path that pays a branch on `sent` and a compare. */
+static inline __attribute__((always_inline)) bool rt_no_progress(unsigned int room, unsigned int frames_left,
+								  bool sent)
+{
+	return !sent && (room == 0U || frames_left != 0U);
+}
+
 /** Milliseconds until rt_poll() has something to do for a timer (0: now, UINT32_MAX: nothing armed). */
 uint32_t rt_wait_ms(const struct rt *sender, uint32_t now_ms);
 

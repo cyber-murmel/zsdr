@@ -887,10 +887,10 @@ static void abort_dead_peer(void)
 	atomic_set(&stop, 1);
 }
 
-/* No room in the link (the USB bus is suspended, the PC sleeps): rt_poll() is not reached, so the give-up limits are
- * evaluated here, or a dead stream would never end. True: the peer is gone and the connection is aborted. */
-static bool peer_gone_without_room(uint32_t now_ms)
+/* The give-up limits, evaluated under the lock; the connection is aborted when the peer is gone. */
+static bool peer_gone(void)
 {
+	const uint32_t now_ms = k_uptime_get_32();
 	k_spinlock_key_t key = k_spin_lock(&lock);
 	const bool gone = !detached && rt_give_up(&rt, now_ms);
 
@@ -901,17 +901,30 @@ static bool peer_gone_without_room(uint32_t now_ms)
 	return gone;
 }
 
+/* No progress in the link (the USB bus is suspended, the PC sleeps): rt_poll() is not reached, so the give-up limits
+ * are evaluated here, or a dead stream would never end. They need an RTO armed, or the persist timer while the window
+ * is shut. So two kinds of stream stay until the bus resumes: one with nothing in flight and nothing probed, and one
+ * whose window reopened just before the suspend (its thread wakes every 1 ms until then). A round that sent something
+ * made progress: it costs the branch of rt_no_progress(), reads no clock and takes no lock (peer_gone() does both).
+ * True: the peer is gone and the connection is aborted. */
+static ALWAYS_INLINE bool peer_gone_without_progress(unsigned int room, unsigned int frames_left, bool sent)
+{
+	return rt_no_progress(room, frames_left, sent) && peer_gone();
+}
+
 /* New frames, while the link has room (the MAC's descriptors, the frames of the USB link's NTB) and we have headers; a
  * dead peer aborts the connection. The link's room and the clock are read once: the burst is far shorter than a tick
- * of the timers; the room is an upper bound, the stack's own frames (DHCP, ND, HTTP) can take places before the send. The clock comes second, as the USB link's room can wait for the lock of a send.
+ * of the timers; the room is an upper bound, the stack's own frames (DHCP, ND, HTTP) can take places before the send.
+ * The clock comes second, as the USB link's room can wait for the lock of a send.
+ * `sent`: the link took frames earlier in this round, which is progress also when it is full now.
  * True: nothing more to send until an event that gives `wake` (data, an ACK, a finished IN transfer). */
 static ALWAYS_INLINE bool build_burst(const enum ring_link_kind kind, struct dwmac_tx_frame *frames,
-				      unsigned int *frame_count)
+				      unsigned int *frame_count, bool sent)
 {
 	const unsigned int room = link_tx_free(kind);
 	const uint32_t now_ms = k_uptime_get_32();
 
-	if (room == 0U && peer_gone_without_room(now_ms)) {
+	if (peer_gone_without_progress(room, 0U, sent)) {
 		return false;
 	}
 	for (unsigned int burst = 0U; burst < BATCH; burst++) {
@@ -1019,7 +1032,7 @@ static ALWAYS_INLINE void ring_run(const enum ring_link_kind kind)
 			did = send_frames(kind, frames, &frame_count) > 0;
 		}
 		while (frame_count == 0U) {
-			starved = build_burst(kind, frames, &frame_count);
+			starved = build_burst(kind, frames, &frame_count, did);
 			if (frame_count == 0U) {
 				break;
 			}
@@ -1027,6 +1040,10 @@ static ALWAYS_INLINE void ring_run(const enum ring_link_kind kind)
 			if (starved) {
 				break;
 			}
+		}
+		/* the room was checked in build_burst(); with frames left only "nothing sent" counts */
+		if (peer_gone_without_progress(1U, frame_count, did)) {
+			break;
 		}
 		wait_ms = close_round(frame_count, &idle);
 		if (draining && idle) {
