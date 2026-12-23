@@ -155,6 +155,16 @@ void rs_tx_done(struct rs_pool *pool, uint16_t id);
 /** Free all unsent slots; sent ones follow as they are acknowledged or by rs_acked(). */
 void rs_drop_unsent(struct rs_pool *pool);
 
+/* An overload: a node was dropped within RS_OVERLOAD_MS and at least RS_OVERLOAD_UNSENT data slots wait to be sent. */
+#define RS_OVERLOAD_MS     50U
+#define RS_OVERLOAD_UNSENT 12U
+
+/**
+ * Whether a spill copy helps now, `since_drop_ms` after the last dropped node. It bridges a late ACK. When the link is
+ * slower than the radio it only takes CPU time from the sender: the next node takes the freed slot and waits as well.
+ */
+bool rs_spill_helps(const struct rs_pool *pool, uint32_t since_drop_ms);
+
 /**
  * Starts moving the newest sent data slot, that the MAC no longer reads and no ACK covers yet, to a free spill slot:
  * true with `job` set, false when there is none or no spill slot is free. The caller copies the segment to the spill
@@ -258,6 +268,7 @@ struct rt {
 	bool rto_armed;
 	bool persist_armed;
 	bool aborted;
+	bool may_have_lost;     /* false: no segment in flight has RTS_LOST (set with the flag, cleared by an empty search) */
 	bool abort_zero_window; /* the abort was the shut window (RT_ZERO_WINDOW_MS), not the RTOs: for the log line */
 	struct rt_stats st;
 	uint32_t persist_at, persist_ms;

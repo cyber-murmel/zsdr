@@ -261,6 +261,11 @@ static int find_spill_candidate(const struct rs_pool *pool, const struct rt *win
 	return -1;
 }
 
+bool rs_spill_helps(const struct rs_pool *pool, uint32_t since_drop_ms)
+{
+	return pool->rd_n < RS_OVERLOAD_UNSENT || since_drop_ms > RS_OVERLOAD_MS;
+}
+
 bool rs_spill_pick(struct rs_pool *pool, const struct rt *window, struct rs_spill *job)
 {
 	int from;
@@ -395,6 +400,13 @@ WS_ISR_FN(rtt_sample) static void rtt_sample(struct rt *sender, uint32_t rtt_ms)
 	}
 }
 
+/* to be sent again by rt_poll() */
+WS_ISR_FN(mark_lost) static ALWAYS_INLINE void mark_lost(struct rt *sender, struct rt_seg *seg)
+{
+	seg->flags |= RTS_LOST;
+	sender->may_have_lost = true;
+}
+
 /* the first segment not SACKed and not retransmitted yet (-1: none) */
 WS_ISR_FN(first_hole) static int first_hole(struct rt *sender)
 {
@@ -446,7 +458,7 @@ WS_ISR_FN(sack_lost) static void sack_lost(struct rt *sender)
 		if ((seg->flags & RTS_SACKED) != 0U) {
 			above++;
 		} else if (above >= 3U && (seg->flags & (RTS_RETX | RTS_LOST)) == 0U) {
-			seg->flags |= RTS_LOST;
+			mark_lost(sender, seg);
 			sender->st.retx_sack++;
 			enter_recovery(sender);
 		}
@@ -458,7 +470,7 @@ WS_ISR_FN(mark_hole) static void mark_hole(struct rt *sender, uint32_t *counter)
 	const int hole = first_hole(sender);
 
 	if (hole >= 0) {
-		seg_at(sender, (unsigned int)hole)->flags |= RTS_LOST;
+		mark_lost(sender, seg_at(sender, (unsigned int)hole));
 		(*counter)++;
 	}
 }
@@ -516,7 +528,7 @@ WS_ISR_FN(advance_recovery) static ALWAYS_INLINE void advance_recovery(struct rt
 	}
 	head = seg_at(sender, 0);
 	if (sender->cnt != 0U && (head->flags & (RTS_RETX | RTS_SACKED)) == 0U) {
-		head->flags |= RTS_LOST;
+		mark_lost(sender, head);
 		sender->st.retx_partial++;
 	}
 }
@@ -637,6 +649,9 @@ static ALWAYS_INLINE bool poll_timeout(struct rt *sender, uint32_t now_ms, struc
 /* a lost segment, the oldest first, once (true: out is set) */
 static ALWAYS_INLINE bool poll_lost_segment(struct rt *sender, struct rt_tx *out)
 {
+	if (!sender->may_have_lost) {
+		return false;
+	}
 	for (unsigned int i = 0; i < sender->cnt; i++) {
 		struct rt_seg *seg = seg_at(sender, i);
 
@@ -653,6 +668,7 @@ static ALWAYS_INLINE bool poll_lost_segment(struct rt *sender, struct rt_tx *out
 		out->len = seg->len;
 		return true;
 	}
+	sender->may_have_lost = false;
 	return false;
 }
 
@@ -764,7 +780,7 @@ uint32_t rt_wait_ms(const struct rt *sender, uint32_t now_ms)
 	if (sender->aborted) {
 		return wait_ms;
 	}
-	for (unsigned int i = 0; i < sender->cnt; i++) {
+	for (unsigned int i = 0; sender->may_have_lost && i < sender->cnt; i++) {
 		const struct rt_seg *seg = &sender->seg[(sender->head + i) % RT_MAX_INFLIGHT];
 
 		if ((seg->flags & (RTS_LOST | RTS_SACKED)) == RTS_LOST) {

@@ -1929,6 +1929,17 @@ ZTEST(zsdr_web_ring, test_spill_picks_only_sent_not_held_cells)
 	zassert_equal(sp_slots[job.to].state, RS_TAKEN);
 }
 
+ZTEST(zsdr_web_ring, test_spill_helps_unless_overloaded)
+{
+	sp_setup();
+	sp_pool.rd_n = RS_OVERLOAD_UNSENT;
+	zassert_false(rs_spill_helps(&sp_pool, 0U), "nodes are dropped and enough waits to be sent");
+	zassert_false(rs_spill_helps(&sp_pool, RS_OVERLOAD_MS));
+	zassert_true(rs_spill_helps(&sp_pool, RS_OVERLOAD_MS + 1U), "a late ACK without recent drops is bridged");
+	sp_pool.rd_n = RS_OVERLOAD_UNSENT - 1U;
+	zassert_true(rs_spill_helps(&sp_pool, 0U), "the sender is about to run dry");
+}
+
 ZTEST(zsdr_web_ring, test_spill_takes_the_newest_sent_cell)
 {
 	struct rs_spill job;

@@ -157,6 +157,7 @@ static struct ws_pack pack;
 static bool pack_init;
 static bool run_ready;
 static uint32_t cur_gen, last_run_gen, prod_seq;
+static uint32_t last_drop_ms; /* uptime of the last node dropped for want of a cell */
 static bool have_last_run;
 static uint64_t run_offset;
 
@@ -199,9 +200,15 @@ static bool isr_woke; /* a claimed ACK since the batch's wake (interrupt only) *
  * interrupt makes no call into the flash (net_buf is linked there) */
 static sys_slist_t rx_spent = SYS_SLIST_STATIC_INIT(&rx_spent);
 
+/* a staging cell: internal RAM, which no cache covers (the other slots are in PSRAM) */
+static inline bool slot_is_cell(uint16_t id)
+{
+	return IS_ENABLED(CONFIG_ZSDR_WEB_STAGING) && id < NCELL;
+}
+
 static inline uint8_t *seg_of(uint16_t id)
 {
-	if (IS_ENABLED(CONFIG_ZSDR_WEB_STAGING) && id < NCELL) {
+	if (slot_is_cell(id)) {
 		return &cell_buf[id][TCP_OFF];
 	}
 	return &slot_buf[id - NCELL][TCP_OFF];
@@ -582,22 +589,58 @@ static const struct net_tcp_ext_ops ops = {
 
 /* ---- the sender thread ---- */
 
-static void tx_done(void *arg)
+/* a sent frame's slot and header are free again (under lock); arg is the frame's */
+static ALWAYS_INLINE void tx_release_locked(const void *arg)
 {
 	const uint32_t packed = (uint32_t)(uintptr_t)arg;
 	const uint16_t slot = (uint16_t)(packed & 0xffffU);
-	const uint8_t hid = (uint8_t)(packed >> 16);
-	k_spinlock_key_t key = k_spin_lock(&lock);
-	const bool blocked = ctl_blocked;
 
 	if (slot != NO_SLOT) {
 		rs_tx_done(&pool, slot);
 	}
-	hdr_put(hid);
-	k_spin_unlock(&lock, key);
-	atomic_dec(&outstanding);
+	hdr_put((uint8_t)(packed >> 16));
+}
+
+/* after the release of count frames; blocked is ctl_blocked as read under the lock */
+static ALWAYS_INLINE void tx_released(unsigned int count, bool blocked)
+{
+	atomic_sub(&outstanding, (atomic_val_t)count);
 	if (blocked || atomic_get(&drain) != 0) {
 		k_sem_give(&wake);
+	}
+}
+
+static void tx_done(void *arg)
+{
+	k_spinlock_key_t key = k_spin_lock(&lock);
+	const bool blocked = ctl_blocked;
+
+	tx_release_locked(arg);
+	k_spin_unlock(&lock, key);
+	tx_released(1U, blocked);
+}
+
+/* tx_done() of a whole batch under one lock */
+static ALWAYS_INLINE void tx_done_batch(const struct dwmac_tx_frame *frames, unsigned int count)
+{
+	k_spinlock_key_t key = k_spin_lock(&lock);
+	const bool blocked = ctl_blocked;
+
+	for (unsigned int i = 0U; i < count; i++) {
+		tx_release_locked(frames[i].arg);
+	}
+	k_spin_unlock(&lock, key);
+	tx_released(count, blocked);
+}
+
+/* the CPU of this core is about to copy the frame's segment: the producer on the other core wrote it back, this core
+ * may still hold old lines of it */
+static ALWAYS_INLINE void segment_before_copy(const struct dwmac_tx_frame *frame, uint16_t slot)
+{
+	if (frame->b2 != NULL && !slot_is_cell(slot)) {
+		const uintptr_t start = ROUND_DOWN((uintptr_t)frame->b2, 64U);
+
+		sys_cache_data_invd_range((void *)start, ROUND_UP((uintptr_t)frame->b2 + frame->l2, 64U) - start);
 	}
 }
 
@@ -767,9 +810,7 @@ static ALWAYS_INLINE void release_frames_if_detached(struct dwmac_tx_frame *fram
 	}
 	/* the stack has the transmit side back: these never go out; release them as a sent frame is */
 	atomic_add(&outstanding, (atomic_val_t)*frame_count);
-	for (unsigned int i = 0; i < *frame_count; i++) {
-		tx_done(frames[i].arg);
-	}
+	tx_done_batch(frames, *frame_count);
 	*frame_count = 0U;
 }
 
@@ -781,7 +822,10 @@ static ALWAYS_INLINE int link_send(const enum ring_link_kind kind, struct dwmac_
 {
 #ifdef CONFIG_ZSDR_WEB_RING_NCM
 	if (kind == RING_LINK_NCM) {
-		return ring_ncm_send(ncm, frames, count);
+		const int taken = ring_ncm_send(ncm, frames, count);
+
+		tx_done_batch(frames, (unsigned int)taken);
+		return taken;
 	}
 #endif
 	return dwmac_send_frames(eth, frames, count);
@@ -823,19 +867,24 @@ static ALWAYS_INLINE int send_frames(const enum ring_link_kind kind, struct dwma
 	return sent;
 }
 
-/* new frames, while the MAC has descriptors and we have headers; a dead peer aborts the connection */
-static ALWAYS_INLINE void build_burst(const enum ring_link_kind kind, struct dwmac_tx_frame *frames,
+/* New frames, while the MAC has descriptors and we have headers; a dead peer aborts the connection. The clock and the
+ * link's room are read once: the burst is far shorter than a tick of the timers, and only the caller fills the room.
+ * True: nothing more to send until an event that gives `wake` (data, an ACK, a finished IN transfer). */
+static ALWAYS_INLINE bool build_burst(const enum ring_link_kind kind, struct dwmac_tx_frame *frames,
 				      unsigned int *frame_count)
 {
+	const uint32_t now_ms = k_uptime_get_32();
+	const unsigned int room = link_tx_free(kind);
+
 	for (unsigned int burst = 0U; burst < BATCH; burst++) {
-		const uint32_t now_ms = k_uptime_get_32();
 		k_spinlock_key_t key;
 		struct rt_tx plan;
 		uint8_t hid;
 
-		if (link_tx_free(kind) <= burst) {
+		if (room <= burst) {
 			st.desc_waits++;
-			break;
+			/* the MAC's descriptors come back without a wake */
+			return kind == RING_LINK_NCM && room == 0U;
 		}
 		key = k_spin_lock(&lock);
 		if (hdr_n == 0U || detached) {
@@ -849,7 +898,7 @@ static ALWAYS_INLINE void build_burst(const enum ring_link_kind kind, struct dwm
 		hid = plan.kind == RT_TX_NONE || plan.kind == RT_TX_ABORT ? 0U : hdr_free[--hdr_n];
 		k_spin_unlock(&lock, key);
 		if (plan.kind == RT_TX_NONE) {
-			break;
+			return true;
 		}
 		if (plan.kind == RT_TX_ABORT) {
 			if (rt.abort_zero_window) {
@@ -864,8 +913,12 @@ static ALWAYS_INLINE void build_burst(const enum ring_link_kind kind, struct dwm
 			break;
 		}
 		build_frame(&frames[*frame_count], &plan, hid);
+		if (kind == RING_LINK_NCM) {
+			segment_before_copy(&frames[*frame_count], plan.slot);
+		}
 		(*frame_count)++;
 	}
+	return false;
 }
 
 /* room in the control slots again: the blocked send may go on (without our lock, the stack's comes first). Returns the
@@ -922,6 +975,7 @@ static ALWAYS_INLINE void ring_run(const enum ring_link_kind kind)
 	while (atomic_get(&stop) == 0 && atomic_get(&closed) == 0) {
 		bool draining = atomic_get(&drain) != 0;
 		bool did = false;
+		bool starved = false;
 		bool idle;
 		uint32_t wait_ms;
 
@@ -935,12 +989,12 @@ static ALWAYS_INLINE void ring_run(const enum ring_link_kind kind)
 			did = send_frames(kind, frames, &frame_count) > 0;
 		}
 		while (frame_count == 0U) {
-			build_burst(kind, frames, &frame_count);
+			starved = build_burst(kind, frames, &frame_count);
 			if (frame_count == 0U) {
 				break;
 			}
 			did = send_frames(kind, frames, &frame_count) > 0 || did;
-			if (frame_count != 0U) {
+			if (starved) {
 				break;
 			}
 		}
@@ -948,7 +1002,7 @@ static ALWAYS_INLINE void ring_run(const enum ring_link_kind kind)
 		if (draining && idle) {
 			break;
 		}
-		if (!did) {
+		if (!did || (starved && frame_count == 0U)) {
 			/*
 			 * at least 1 ms: wait is 0 while something is due that this round could not send (no descriptor
 			 * or header)
@@ -1415,15 +1469,19 @@ static void reap_acked_cells(void)
  * Under ACK pressure the cells run out: a sent segment that no ACK covers yet moves to a PSRAM spill slot, which frees
  * its cell (the pack stays in internal RAM, the copy is paid only now). The copy runs outside the lock with the cell
  * held; the sender's window then names the spill slot. The write back makes the copy readable for a retransmission
- * by the MAC (frame->b2_flushed). Runs on the radio core, which has the headroom (the ring thread is the busier one).
+ * by the MAC (frame->b2_flushed). Runs on the radio core. Over USB the ring thread runs there too, at a lower priority,
+ * so in an overload the copies are left out (rs_spill_helps()).
  */
 static void spill_cells_for_node(void)
 {
+	const uint32_t since_drop_ms = k_uptime_get_32() - last_drop_ms;
+
 	for (;;) {
 		struct rs_spill job;
 		k_spinlock_key_t key = k_spin_lock(&lock);
 		/* only on an attached connection: a reset (find_attachable_connection()) never meets a held cell */
-		const bool picked = rt_ready && pool.free_n[RS_DATA] < PER_NODE && rs_spill_pick(&pool, &rt, &job);
+		const bool picked = rt_ready && pool.free_n[RS_DATA] < PER_NODE &&
+				    rs_spill_helps(&pool, since_drop_ms) && rs_spill_pick(&pool, &rt, &job);
 
 		if (picked) {
 			atomic_inc(&outstanding); /* the hold counts like a frame of the MAC: attach waits for it */
@@ -1471,6 +1529,9 @@ void ring_node(const uint8_t *payload, uint64_t index, bool (*valid)(void *arg),
 		 */
 		k_spin_unlock(&lock, key);
 		st.node_drops++;
+		if (NSPILL != 0U) {
+			last_drop_ms = k_uptime_get_32();
+		}
 		ws_pack_loss(&pack);
 		return;
 	}

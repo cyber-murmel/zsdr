@@ -36,9 +36,9 @@ static inline enum ring_link_kind ring_link_pick(const struct device *iface_dev,
 }
 
 /*
- * The frames through the USB network's fast send, then `done` of each frame it took (it copied them, so the buffers
- * are free on return). A failure of the function (the host has the data interface off, a frame too big) drops
- * the whole batch the same way: the segments are lost, the sender retransmits them. Returns the frames consumed
+ * The frames through the USB network's fast send. It copies them, so the caller releases the consumed ones on return;
+ * their `done` is not called. The segments must be readable by this core (the caller invalidates cached ones).
+ * A failure of the function (the host has the data interface off, a frame too big) drops the whole batch: the segments are lost, the sender retransmits them. Returns the frames consumed
  * (taken or dropped), at most n; fewer than n only when the NTB is full.
  */
 int ring_ncm_send(const struct device *ncm, const struct dwmac_tx_frame *frames, unsigned int n);

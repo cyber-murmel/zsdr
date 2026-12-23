@@ -38,8 +38,7 @@ ZTEST(zsdr_web_link, test_pick_missing_links)
 static int stub_take;     /* what the stub returns: the frames taken, or an error */
 static unsigned int stub_n;
 static struct usbd_cdc_ncm_frame stub_frames[8];
-static unsigned int done_n;
-static void *done_args[8];
+static unsigned int done_n; /* stays 0: the caller releases the frames, in one batch */
 
 int usbd_cdc_ncm_send_frames(const struct device *dev, const struct usbd_cdc_ncm_frame *frames, unsigned int n)
 {
@@ -51,7 +50,8 @@ int usbd_cdc_ncm_send_frames(const struct device *dev, const struct usbd_cdc_ncm
 
 static void done(void *arg)
 {
-	done_args[done_n++] = arg;
+	ARG_UNUSED(arg);
+	done_n++;
 }
 
 static void before(void *fixture)
@@ -74,7 +74,7 @@ static struct dwmac_tx_frame make_frame(uintptr_t tag)
 	return f;
 }
 
-ZTEST(zsdr_web_link_ncm, test_all_taken_done_in_order)
+ZTEST(zsdr_web_link_ncm, test_all_taken_in_order)
 {
 	struct dwmac_tx_frame frames[3] = {make_frame(0), make_frame(1), make_frame(2)};
 
@@ -87,9 +87,7 @@ ZTEST(zsdr_web_link_ncm, test_all_taken_done_in_order)
 		zassert_equal(stub_frames[i].b2, frames[i].b2);
 		zassert_equal(stub_frames[i].l2, frames[i].l2);
 	}
-	zassert_equal(done_n, 3);
-	zassert_equal(done_args[0], (void *)0);
-	zassert_equal(done_args[2], (void *)2);
+	zassert_equal(done_n, 0);
 }
 
 ZTEST(zsdr_web_link_ncm, test_partial_leaves_the_rest)
@@ -98,8 +96,8 @@ ZTEST(zsdr_web_link_ncm, test_partial_leaves_the_rest)
 
 	stub_take = 2;
 	zassert_equal(ring_ncm_send(DEV_A, frames, 3), 2);
-	/* the third is not released: the caller keeps it for the next round */
-	zassert_equal(done_n, 2);
+	/* the third is not consumed: the caller keeps it for the next round */
+	zassert_equal(done_n, 0);
 }
 
 ZTEST(zsdr_web_link_ncm, test_none_taken)
@@ -115,10 +113,10 @@ ZTEST(zsdr_web_link_ncm, test_error_drops_the_batch)
 {
 	struct dwmac_tx_frame frames[2] = {make_frame(0), make_frame(1)};
 
-	/* the host has the data interface off: lost segments, released as sent ones (the sender retransmits) */
+	/* the host has the data interface off: lost segments, consumed as sent ones (the sender retransmits) */
 	stub_take = -EACCES;
 	zassert_equal(ring_ncm_send(DEV_A, frames, 2), 2);
-	zassert_equal(done_n, 2);
+	zassert_equal(done_n, 0);
 }
 
 ZTEST(zsdr_web_link_ncm, test_empty_batch_and_header_only_frame)
@@ -146,11 +144,10 @@ ZTEST(zsdr_web_link_ncm, test_batch_is_capped_at_eight)
 	stub_take = 16;
 	zassert_equal(ring_ncm_send(DEV_A, frames, 10), 8);
 	zassert_equal(stub_n, 8);
-	zassert_equal(done_n, 8);
-	zassert_equal(done_args[7], (void *)7);
+	zassert_equal(done_n, 0);
 }
 
-ZTEST(zsdr_web_link_ncm, test_error_on_a_capped_batch_releases_only_the_copied)
+ZTEST(zsdr_web_link_ncm, test_error_on_a_capped_batch_consumes_only_the_copied)
 {
 	struct dwmac_tx_frame frames[10];
 
@@ -159,5 +156,5 @@ ZTEST(zsdr_web_link_ncm, test_error_on_a_capped_batch_releases_only_the_copied)
 	}
 	stub_take = -EACCES;
 	zassert_equal(ring_ncm_send(DEV_A, frames, 10), 8);
-	zassert_equal(done_n, 8);
+	zassert_equal(done_n, 0);
 }

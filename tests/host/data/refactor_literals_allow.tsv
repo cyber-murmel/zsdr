@@ -1077,5 +1077,4 @@ ead6d62df0188f928132c25a3945d6e54c42e163	apps/zsdr-web	"hooks not set: no ring s
 ead6d62df0188f928132c25a3945d6e54c42e163	apps/zsdr-web	"ring sender: %s, mss %u, peer window %u, sack %d, %s"	The log names the link of the sender (USB or Ethernet)
 ead6d62df0188f928132c25a3945d6e54c42e163	apps/zsdr-web	"rx hook not set: no ring sender on the Ethernet"	Message for the Ethernet link
 ead6d62df0188f928132c25a3945d6e54c42e163	apps/zsdr-web	#include "ring_link.h"	Picks the sender link (Ethernet or USB network) of an interface
-ead6d62df0188f928132c25a3945d6e54c42e163	apps/zsdr-web	#include <stddef.h>	NULL for the unset link devices of ring_link.h
 ead6d62df0188f928132c25a3945d6e54c42e163	apps/zsdr-web	#include <zephyr/usb/class/usbd_cdc_ncm_fast.h>	The fast frame send of the USB network class
