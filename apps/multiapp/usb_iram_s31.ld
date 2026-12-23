@@ -12,5 +12,5 @@
 *libdrivers__usb__udc.a:udc_common.c.obj(.text.udc_submit_ep_event .text.udc_ep_enqueue)
 *libsubsys__usb__device_next.a:usbd_endpoint.c.obj(.text.usbd_ep_enqueue)
 *libsubsys__usb__device_next.a:usbd_cdc_ncm.c.obj(.text.usbd_cdc_ncm_request .text.usbd_cdc_ncm_send_frames
-	.text.cdc_ncm_send .text.cdc_ncm_tx_kick* .text.usbd_cdc_ncm_tx_free .text.cdc_ncm_ntb_alloc .text.cdc_ncm_out_start)
+	.text.cdc_ncm_send .text.cdc_ncm_tx_kick* .text.usbd_cdc_ncm_tx_free .text.cdc_ncm_ntb_alloc* .text.cdc_ncm_out_start)
 *liblib__net_buf.a:buf.c.obj(.text.net_buf_alloc_len .text.net_buf_unref)

@@ -28,7 +28,14 @@ pools (the MAC's and the USB classes'; MCUmgr's two, CPU copies, are in LP RAM w
 PSRAM, no slab or interrupt/idle stack in LP RAM, no stack of a thread that touches the flash in PSRAM, the stream's
 threads (app, USB device, UDC, CDC-ACM) internal, and that each pattern of the two linker snippets still hits the
 object it names (they match counter-suffixed sections). osmosdr's USB batch buffers are in the module heap, not
-checked here.
+checked here. With --web the DNS resolver's data pools are in PSRAM too: every copy of net_buf_data_dns_msg_pool and
+net_buf_data_dns_qname_pool (the dispatcher's and the resolver's), or a shifted __COUNTER__ pattern of net_psram_s31.ld
+would go unnoticed.
+--iram-ld FILE (with --multiapp, the web build with the USB NCM class: apps/multiapp/usb_iram_s31.ld): every function
+that file names (its .text.NAME patterns are read from the file) has its symbol in the IRAM range, in every copy. The
+linker ignores a pattern that matches nothing, so a rename or a clone suffix (.isra.0, .constprop.0) would put the
+function back in flash with the build green. A function the compiler inlined away everywhere has no symbol: it needs
+an entry with its reason in IRAM_INLINED_OK.
 --burst-keep BYTES (with --multiapp --web, CONFIG_ZSDR_S31_BURST_KEEP of web.conf): the region at the foot of group 3 that the
 host keeps out of the BANK2 heap for the library's bursts (zsdr_burst_region.h). It must be a whole number of words, hold the
 80 MS/s start's longest burst (BURST_KEEP_MIN: the engine's 256 settling words, 768 lead, 2048 reference, 4 guard words and a
@@ -38,6 +45,7 @@ readelf comes from $READELF or the PATH (riscv64-zephyr-elf-readelf, or any read
 """
 
 import argparse
+import fnmatch
 import os
 import re
 import shutil
@@ -97,6 +105,11 @@ MA_EXPECT_INTERNAL = ("app_stack", "usbd_stack", "udc_dwc2_stack_0", "z_interrup
                       "net_buf_data_rx_bufs", "net_buf_data_tx_bufs", "dwmac_rx_descs", "dwmac_tx_descs",
                       "dwmac_instance", "_system_heap")
 MA_PSRAM_OK = ("net_buf_data_mdns_msg_pool", "net_buf_data_dns_msg_pool", "net_buf_data_dns_qname_pool")
+# The web build also requires these (the resolver's pools, patterns .5 and .7 of resolve.c in net_psram_s31.ld), in every copy
+MA_WEB_EXPECT_PSRAM = ("net_buf_data_dns_msg_pool", "net_buf_data_dns_qname_pool")
+IRAM_LO, IRAM_HI = BASE, BASE + GROUP
+# Functions of usb_iram_s31.ld without a symbol of their own in the image: name -> why that is fine
+IRAM_INLINED_OK = {}
 
 
 # MicroPython's extension (--mp-ext): its data and bss are in PSRAM, so a thread of it with a stack there must never touch the
@@ -249,7 +262,7 @@ MA_USB_DEVICE_NAMES = ("usbd_stack", "udc_dwc2_stack_0", "_k_thread_stack_usbd_m
 def check_multiapp(allsyms, usb_device=True):
     """Problems of the multiapp host's placement (symbols only, no PSRAM section needed).
     usb_device=False: the web build (CONFIG_MULTIAPP_WEB) has no USB device stack, so its objects are not expected,
-    and its DNS resolver adds a second pool of a MA_PSRAM_OK name in internal RAM (one in PSRAM is enough)."""
+    and the data pools of its DNS resolver (MA_WEB_EXPECT_PSRAM) must all be in PSRAM."""
     bad = []
     ps = lambda a: PSRAM_LO <= a < PSRAM_HI
     lp = lambda a: LPRAM_LO <= a < LPRAM_HI
@@ -277,12 +290,13 @@ def check_multiapp(allsyms, usb_device=True):
                 continue
             if name not in allsyms:
                 bad.append(f"{name} not found (a linker pattern or a name changed)")
-            elif name in MA_PSRAM_OK and not usb_device:
-                # web build only: the DNS resolver has a pool of the same name in internal RAM, one is enough
-                if not any(test(a) for a, _ in allsyms[name]):
-                    bad.append(f"{name} is not in {where}")
             elif not all(test(a) for a, _ in allsyms[name]):
                 bad.append(f"{name} is not in {where}")
+    for name in MA_WEB_EXPECT_PSRAM if not usb_device else ():
+        if name not in allsyms:
+            bad.append(f"{name} not found (a linker pattern or a name changed)")
+        elif not all(ps(a) for a, _ in allsyms[name]):
+            bad.append(f"{name} has a copy outside PSRAM (a __COUNTER__ shift of resolve.c: net_psram_s31.ld)")
     for name in MA_OPTIONAL_LP:
         if name in allsyms and not all(lp(a) for a, _ in allsyms[name]):
             bad.append(f"{name} is not in LP RAM")
@@ -292,6 +306,28 @@ def check_multiapp(allsyms, usb_device=True):
     for name in MA_OPTIONAL_INTERNAL:
         if name in allsyms and not all(BASE <= a < BASE + 8 * GROUP for a, _ in allsyms[name]):
             bad.append(f"{name} is not in internal RAM")
+    return bad
+
+
+def parse_iram_ld(text):
+    """The function section patterns (.text.NAME, NAME may end in *) of a linker snippet, without its comments."""
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    return re.findall(r"\.text\.([\w.$*]+)", text)
+
+
+def check_iram_ld(allsyms, patterns, allowed=None):
+    """Problems of the functions a snippet puts in IRAM: a pattern with no symbol (not allowed), or a copy outside it."""
+    allowed = IRAM_INLINED_OK if allowed is None else allowed
+    bad = []
+    for pat in patterns:
+        found = [(n, a) for n, lst in allsyms.items() if fnmatch.fnmatchcase(n, pat) for a, _ in lst]
+        if not found and pat not in allowed:
+            clones = sorted(n for n in allsyms if n.startswith(pat.rstrip("*") + "."))
+            hint = f" (only {', '.join(clones[:3])}: a clone is not matched)" if clones else ""
+            bad.append(f"{pat} has no symbol{hint}: renamed, or inlined away (IRAM_INLINED_OK)")
+        for n, a in found:
+            if not IRAM_LO <= a < IRAM_HI:
+                bad.append(f"{n} {a:#x} is not in IRAM (a pattern of the ld file missed it)")
     return bad
 
 
@@ -504,14 +540,27 @@ def selftest():
     assert check_multiapp({**ma, "shell_uart_stack": [(0x50000000, 4096)]}), "flash thread stack in PSRAM"
     assert check_multiapp({**ma, "app_stack": [(0x2E000400, 4096)]}), "stream stack in LP RAM"
     assert check_multiapp({**ma, "net_buf_data_rx_bufs": [(0x50000000, 3000)]}), "RX buffers in PSRAM"
-    assert check_multiapp(ma, usb_device=False) == [], check_multiapp(ma, usb_device=False)
     no_usb = {k: v for k, v in ma.items() if k not in MA_USB_DEVICE_NAMES}
     assert check_multiapp(no_usb), "the default build needs the USB device objects"
-    assert check_multiapp(no_usb, usb_device=False) == [], "the web build has none"
-    dns = {**ma, "net_buf_data_dns_msg_pool": [(0x50000100, 64), (0x2F060000, 64)]}
-    assert check_multiapp(dns, usb_device=False) == [], "web: a pool in PSRAM and one internal"
-    assert check_multiapp(dns), "default build: every pool of the name must be in PSRAM"
-    assert check_multiapp({**ma, "net_buf_data_dns_msg_pool": [(0x2F060000, 64)]}, usb_device=False), "web: none in PSRAM"
+    ma_web = {**ma, "net_buf_data_dns_qname_pool": [(0x50000200, 64)]}
+    assert check_multiapp(ma_web, usb_device=False) == [], check_multiapp(ma_web, usb_device=False)
+    assert check_multiapp(ma, usb_device=False), "web: the resolver's name pool is required"
+    assert check_multiapp({k: v for k, v in ma_web.items() if k not in MA_USB_DEVICE_NAMES}, usb_device=False) == [], \
+        "the web build has no USB device objects"
+    for pool in MA_WEB_EXPECT_PSRAM:
+        dns = {**ma_web, pool: [(0x50000100, 64), (0x2F060000, 64)]}
+        assert check_multiapp(dns, usb_device=False), f"web: one internal copy of {pool} must fail"
+        if pool in MA_EXPECT_PSRAM:
+            assert check_multiapp(dns), f"default build: every pool of the name must be in PSRAM ({pool})"
+        assert check_multiapp({**ma_web, pool: [(0x2F060000, 64)]}, usb_device=False), "web: none in PSRAM"
+    ld = parse_iram_ld("/* .text.not_a_function */ *a.o(.text.f_one .text.f_two\n\t.text.f_kick*)")
+    assert ld == ["f_one", "f_two", "f_kick*"], ld
+    iram = {"f_one": [(0x2F000100, 8)], "f_two": [(0x2F000200, 8)], "f_kick": [(0x2F000300, 8)]}
+    assert check_iram_ld(iram, ld) == []
+    assert check_iram_ld({k: v for k, v in iram.items() if k != "f_two"}, ld), "a missing symbol"
+    assert check_iram_ld({**iram, "f_two": [(0x40001000, 8)]}, ld), "a function in flash"
+    assert check_iram_ld({"f_one": iram["f_one"], "f_two.isra.0": iram["f_two"], "f_kick": iram["f_kick"]}, ld), "a clone"
+    assert check_iram_ld({k: v for k, v in iram.items() if k != "f_two"}, ld, {"f_two": "inlined"}) == []
     assert module_heap_slack.__doc__
     web = [s for s in secs if s[0] != ".zsdr_grp3"]
     assert check_burst_keep(web, 0) == [], "no kept region"
@@ -562,6 +611,8 @@ def main():
                     help="with --hdx: an object that must be in the receive mode's section (repeatable)")
     ap.add_argument("--multiapp", action="store_true")
     ap.add_argument("--web", action="store_true", help="with --multiapp: the web build, no USB device stack")
+    ap.add_argument("--iram-ld", metavar="FILE",
+                    help="with --multiapp: a linker snippet whose .text.NAME functions must be in IRAM")
     ap.add_argument("--burst-keep", type=int, default=0, metavar="BYTES",
                     help="with --multiapp --web: CONFIG_ZSDR_S31_BURST_KEEP, the bytes of group 3 kept for bursts")
     ap.add_argument("--module-heap", metavar="SIZE:LLEXT[:LLEXT...]",
@@ -604,6 +655,13 @@ def main():
             return 1
         print("PASS: net_buf pools and MAC descriptors internal, no k_heap or slab in PSRAM, no flash thread "
               "stack in PSRAM, the stream's stacks internal, the snippets' patterns hit their objects")
+    if a.multiapp and a.iram_ld:
+        patterns = parse_iram_ld(Path(a.iram_ld).read_text())
+        bad = check_iram_ld(parse_all_symbols(symtext), patterns) if patterns else [f"{a.iram_ld} names no function"]
+        if bad:
+            print("FAIL: " + "; ".join(bad))
+            return 1
+        print(f"PASS: the {len(patterns)} functions of {Path(a.iram_ld).name} are in IRAM")
     if a.multiapp and a.burst_keep:
         bad = check_burst_keep(secs, a.burst_keep)
         if bad:

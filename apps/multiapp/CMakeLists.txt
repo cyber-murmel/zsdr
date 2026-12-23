@@ -673,6 +673,10 @@ if(CONFIG_MULTIAPP_WEB)
   if(CONFIG_ZSDR_S31_BURST_KEEP)
     list(APPEND placement_web --burst-keep ${CONFIG_ZSDR_S31_BURST_KEEP})
   endif()
+  # every function of the USB send path's linker snippet is in IRAM (a pattern that matches nothing is not an error)
+  if(CONFIG_USBD_CDC_NCM_CLASS)
+    list(APPEND placement_web --iram-ld ${CMAKE_CURRENT_LIST_DIR}/usb_iram_s31.ld)
+  endif()
 endif()
 add_custom_target(multiapp_placement ALL
   COMMAND ${CMAKE_COMMAND} -E env READELF=${CMAKE_READELF}
