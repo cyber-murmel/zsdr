@@ -558,7 +558,6 @@ int app_net_mac_set(struct net_if *iface)
 {
 	uint8_t mac[APP_NF_MAC_LEN];
 	struct ethernet_req_params params = {0};
-	int ret;
 
 	if (iface == NULL) {
 		return -EINVAL;
@@ -566,9 +565,5 @@ int app_net_mac_set(struct net_if *iface)
 	load_device_id(iface);
 	app_nf_mac_address(chip_id, chip_id_len, mac);
 	memcpy(params.mac_address.addr, mac, sizeof(mac));
-	/* the MAC may only change while the interface is down */
-	(void)net_if_down(iface);
-	ret = net_mgmt(NET_REQUEST_ETHERNET_SET_MAC_ADDRESS, iface, &params, sizeof(params));
-	(void)net_if_up(iface);
-	return ret;
+	return net_mgmt(NET_REQUEST_ETHERNET_SET_MAC_ADDRESS, iface, &params, sizeof(params));
 }

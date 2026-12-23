@@ -23,8 +23,9 @@ int app_net_fallback_start(struct net_if *iface);
 
 /*
  * Give an Ethernet interface a MAC address derived from the chip's ID: the same at every boot, locally administered.
- * For the USB network, whose driver picks a random one at every boot. Takes the interface down and up again, so call it
- * before the interface has users. Returns 0 or a negative errno.
+ * For the USB network, whose driver picks a random one at every boot. The MAC may only change while the interface is
+ * down: the caller takes it down and up again (the MAC renames the board, so it can put the name back before the
+ * interface comes up). Returns 0 or a negative errno.
  */
 int app_net_mac_set(struct net_if *iface);
 

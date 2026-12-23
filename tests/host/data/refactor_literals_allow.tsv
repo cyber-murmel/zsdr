@@ -1081,3 +1081,5 @@ ead6d62df0188f928132c25a3945d6e54c42e163	apps/zsdr-web	#include <zephyr/usb/clas
 ead6d62df018	apps/zsdr-web	"a burst goes to either link in one call"	Message of a new BUILD_ASSERT in ring.c (BATCH equals RING_NCM_MAX_BATCH); never in the image
 ead6d62df018	apps/multiapp	"Running dhcpv4 client on Ethernet"	Message of the DHCP client start, which the network auto init no longer does
 ead6d62df018	apps/multiapp	#include <zephyr/net/dhcpv4.h>	The DHCP client is started by the application
+ead6d62df018	apps/multiapp	"host name not set from the link address: %d"	Message of the new host name step
+ead6d62df018	apps/multiapp	#include <zephyr/net/hostname.h>	The host name is set from the Ethernet MAC

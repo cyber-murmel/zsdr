@@ -19,6 +19,7 @@
 #include <zephyr/device.h>
 #include <zephyr/net/dhcpv4.h>
 #include <zephyr/net/ethernet.h>
+#include <zephyr/net/hostname.h>
 #endif
 #include "gitver.h"
 #include "watchdog.h"
@@ -57,20 +58,73 @@ static void start_dhcp_client(struct net_if *ethernet)
 	net_dhcpv4_start(ethernet);
 }
 
+/* The name has the postfix of the first link address any interface sets, and the USB network sets a random one
+ * before the Ethernet driver comes up: with NET_HOSTNAME_UNIQUE_UPDATE the last setting wins, and this one is the
+ * last (it also undoes the USB network's own MAC, set before it). The Ethernet is the board's identity, the USB network the
+ * name of a board without one. The mDNS responder, the DNS-SD record and the Host check read the name at each use. */
+static void name_after(struct net_if *iface)
+{
+	const struct net_linkaddr *link = net_if_get_link_addr(iface);
+	int ret;
+
+	if (!IS_ENABLED(CONFIG_NET_HOSTNAME_UNIQUE_UPDATE)) {
+		return;
+	}
+	ret = net_hostname_set_postfix(link->addr, link->len);
+	if (ret != 0) {
+		LOG_WRN("host name not set from the link address: %d", ret);
+	}
+}
+
+/* A PC remembers the board by its MAC: the USB network gets one from the chip ID, not a new random one at every boot.
+ * The interface stays down: the caller brings it up once the name is final. */
+static void usb_network_mac_set_down(struct net_if *usb)
+{
+	int ret;
+
+	/* the MAC may only change while the interface is down */
+	(void)net_if_down(usb);
+	ret = app_net_mac_set(usb);
+	if (ret != 0) {
+		LOG_WRN("USB network MAC not set: %d", ret);
+	}
+}
+
 /* Each interface a board has takes the fallback addresses by itself (app_net_fallback.h): Ethernet first. The order
  * matters: the slot an interface gets at its start scopes its ID, so its ULA and IPv4 candidate follow the order of the
  * starts (the Ethernet's are the board's own, as with one interface): keep this order. The start itself is safe for
- * concurrent callers. */
+ * concurrent callers.
+ * The USB network's MAC comes first and the interface stays down until the name is back: the MAC renames the board
+ * and every event of the interface going up would carry that name to the DNS-SD record and the Host check. */
 static void start_fallbacks(void)
 {
 	struct net_if *const ethernet = ethernet_iface();
-	struct net_if *const usb = usb_network_iface();
+	struct net_if *usb = usb_network_iface();
+	bool usb_down = false;
 	int ret;
 
+	if (usb != NULL && !multiapp_usb_network_wanted()) {
+		/* the class is not registered: the interface reads up with no host behind it and must take no address */
+		(void)net_if_down(usb);
+		usb = NULL;
+	}
+	if (usb != NULL && IS_ENABLED(CONFIG_SOC_SERIES_ESP32S31)) {
+		usb_network_mac_set_down(usb);
+		usb_down = true;
+	}
+	/* the Ethernet is the board's identity, the USB network the name of a board without one */
 	if (ethernet != NULL) {
 		/* the default interface (the watchdog, the host name, the VRT extension) is the Ethernet MAC, not the first
 		 * one to register */
 		net_if_set_default(ethernet);
+		name_after(ethernet);
+	} else if (usb != NULL) {
+		name_after(usb);
+	}
+	if (usb_down) {
+		(void)net_if_up(usb);
+	}
+	if (ethernet != NULL) {
 		start_dhcp_client(ethernet);
 		ret = app_net_fallback_start(ethernet);
 		if (ret != 0) {
@@ -79,18 +133,6 @@ static void start_fallbacks(void)
 	}
 	if (usb == NULL) {
 		return;
-	}
-	if (!multiapp_usb_network_wanted()) {
-		/* the class is not registered: the interface reads up with no host behind it and must take no address */
-		(void)net_if_down(usb);
-		return;
-	}
-	if (IS_ENABLED(CONFIG_SOC_SERIES_ESP32S31)) {
-		/* a PC remembers the board by its MAC: not a new random one at every boot */
-		ret = app_net_mac_set(usb);
-		if (ret != 0) {
-			LOG_WRN("USB network MAC not set: %d", ret);
-		}
 	}
 	ret = app_net_fallback_start(usb);
 	if (ret != 0) {
