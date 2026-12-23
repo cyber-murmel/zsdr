@@ -10,18 +10,16 @@
 #include <zephyr/sys/util.h>
 #include <zephyr/usb/class/usbd_cdc_ncm_fast.h>
 
-#define MAX_BATCH 8U
-
 WS_SEND_FN(ring_ncm_send) int ring_ncm_send(const struct device *ncm, const struct dwmac_tx_frame *frames, unsigned int n)
 {
-	struct usbd_cdc_ncm_frame copy[MAX_BATCH];
+	struct usbd_cdc_ncm_frame copy[RING_NCM_MAX_BATCH];
 	int taken;
 
 	if (n == 0U) {
 		return 0;
 	}
-	if (n > MAX_BATCH) {
-		n = MAX_BATCH;
+	if (n > RING_NCM_MAX_BATCH) {
+		n = RING_NCM_MAX_BATCH;
 	}
 	for (unsigned int i = 0; i < n; i++) {
 		copy[i].b1 = frames[i].b1;

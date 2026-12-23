@@ -187,6 +187,7 @@ struct isr_stats {
 };
 /* The self measurement (cyc_*) times one claimed ACK in ISR_TIME_EVERY; a power of 2: the test is a mask. */
 #define ISR_TIME_EVERY 8U
+BUILD_ASSERT(BATCH == RING_NCM_MAX_BATCH, "a burst goes to either link in one call");
 BUILD_ASSERT((ISR_TIME_EVERY & (ISR_TIME_EVERY - 1U)) == 0U, "ISR_TIME_EVERY must be a power of 2");
 static struct isr_stats isr_st; /* interrupt and USB hook write (lost updates are benign), the shell reads */
 static struct ap_conn apc;      /* written before isr_armed is set */
@@ -620,21 +621,27 @@ static void tx_done(void *arg)
 	tx_released(1U, blocked);
 }
 
-/* tx_done() of a whole batch under one lock */
-static ALWAYS_INLINE void tx_done_batch(const struct dwmac_tx_frame *frames, unsigned int count)
+/* tx_done() of a whole batch under one lock; a batch the link took nothing of (0 or an error) frees nothing, so it
+ * takes no lock and wakes nobody */
+static ALWAYS_INLINE void tx_done_batch(const struct dwmac_tx_frame *frames, int count)
 {
-	k_spinlock_key_t key = k_spin_lock(&lock);
-	const bool blocked = ctl_blocked;
+	k_spinlock_key_t key;
+	bool blocked;
 
-	for (unsigned int i = 0U; i < count; i++) {
+	if (count <= 0) {
+		return;
+	}
+	key = k_spin_lock(&lock);
+	blocked = ctl_blocked;
+	for (int i = 0; i < count; i++) {
 		tx_release_locked(frames[i].arg);
 	}
 	k_spin_unlock(&lock, key);
-	tx_released(count, blocked);
+	tx_released((unsigned int)count, blocked);
 }
 
-/* the CPU of this core is about to copy the frame's segment: the producer on the other core wrote it back, this core
- * may still hold old lines of it */
+/* The USB link's CPU copy reads the frame's segment through this core's cache. Who filled a PSRAM slot (a thread that
+ * sends control bytes, or the spill copy) wrote it back, perhaps on the other core: this core may hold old lines. */
 static ALWAYS_INLINE void segment_before_copy(const struct dwmac_tx_frame *frame, uint16_t slot)
 {
 	if (frame->b2 != NULL && !slot_is_cell(slot)) {
@@ -810,7 +817,7 @@ static ALWAYS_INLINE void release_frames_if_detached(struct dwmac_tx_frame *fram
 	}
 	/* the stack has the transmit side back: these never go out; release them as a sent frame is */
 	atomic_add(&outstanding, (atomic_val_t)*frame_count);
-	tx_done_batch(frames, *frame_count);
+	tx_done_batch(frames, (int)*frame_count);
 	*frame_count = 0U;
 }
 
@@ -824,7 +831,7 @@ static ALWAYS_INLINE int link_send(const enum ring_link_kind kind, struct dwmac_
 	if (kind == RING_LINK_NCM) {
 		const int taken = ring_ncm_send(ncm, frames, count);
 
-		tx_done_batch(frames, (unsigned int)taken);
+		tx_done_batch(frames, taken);
 		return taken;
 	}
 #endif
@@ -867,14 +874,15 @@ static ALWAYS_INLINE int send_frames(const enum ring_link_kind kind, struct dwma
 	return sent;
 }
 
-/* New frames, while the MAC has descriptors and we have headers; a dead peer aborts the connection. The clock and the
- * link's room are read once: the burst is far shorter than a tick of the timers, and only the caller fills the room.
+/* New frames, while the link has room (the MAC's descriptors, the frames of the USB link's NTB) and we have headers; a
+ * dead peer aborts the connection. The link's room and the clock are read once: the burst is far shorter than a tick
+ * of the timers, and only the caller fills the room. The clock comes second, as the USB link's room can wait for the lock of a send.
  * True: nothing more to send until an event that gives `wake` (data, an ACK, a finished IN transfer). */
 static ALWAYS_INLINE bool build_burst(const enum ring_link_kind kind, struct dwmac_tx_frame *frames,
 				      unsigned int *frame_count)
 {
-	const uint32_t now_ms = k_uptime_get_32();
 	const unsigned int room = link_tx_free(kind);
+	const uint32_t now_ms = k_uptime_get_32();
 
 	for (unsigned int burst = 0U; burst < BATCH; burst++) {
 		k_spinlock_key_t key;
@@ -893,7 +901,7 @@ static ALWAYS_INLINE bool build_burst(const enum ring_link_kind kind, struct dwm
 		}
 		rt_set_rcv(&rt, (uint32_t)atomic_get(&ext.rcv_nxt), (uint16_t)atomic_get(&ext.rcv_wnd));
 		rt_poll(&rt, now_ms, &plan);
-		/* published before the frame can reach the MAC */
+		/* published before the frame can reach the link */
 		atomic_set(&ext.snd_nxt, (atomic_val_t)rt.nxt);
 		hid = plan.kind == RT_TX_NONE || plan.kind == RT_TX_ABORT ? 0U : hdr_free[--hdr_n];
 		k_spin_unlock(&lock, key);

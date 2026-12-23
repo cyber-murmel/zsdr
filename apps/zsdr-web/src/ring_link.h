@@ -35,11 +35,14 @@ static inline enum ring_link_kind ring_link_pick(const struct device *iface_dev,
 	return RING_LINK_NONE;
 }
 
+#define RING_NCM_MAX_BATCH 8U /* the most frames one ring_ncm_send() takes */
+
 /*
  * The frames through the USB network's fast send. It copies them, so the caller releases the consumed ones on return;
  * their `done` is not called. The segments must be readable by this core (the caller invalidates cached ones).
- * A failure of the function (the host has the data interface off, a frame too big) drops the whole batch: the segments are lost, the sender retransmits them. Returns the frames consumed
- * (taken or dropped), at most n; fewer than n only when the NTB is full.
+ * A failure of the function (the host has the data interface off, a frame too big) drops the whole batch: the
+ * segments are lost, the sender retransmits them. Returns the frames consumed (taken or dropped), at most n and
+ * RING_NCM_MAX_BATCH; fewer only when the NTB is full.
  */
 int ring_ncm_send(const struct device *ncm, const struct dwmac_tx_frame *frames, unsigned int n);
 

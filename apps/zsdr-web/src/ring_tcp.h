@@ -155,9 +155,18 @@ void rs_tx_done(struct rs_pool *pool, uint16_t id);
 /** Free all unsent slots; sent ones follow as they are acknowledged or by rs_acked(). */
 void rs_drop_unsent(struct rs_pool *pool);
 
-/* An overload: a node was dropped within RS_OVERLOAD_MS and at least RS_OVERLOAD_UNSENT data slots wait to be sent. */
-#define RS_OVERLOAD_MS     50U
-#define RS_OVERLOAD_UNSENT 12U
+/* An overload: a node was dropped within RS_OVERLOAD_MS and at least RS_OVERLOAD_UNSENT data slots wait to be sent:
+ * two of the USB link's blocks and two frames, so that the next block is always there. Never less than for blocks of
+ * five frames, the measured case, which the Ethernet (no blocks) shares. */
+#define RS_OVERLOAD_MS                       50U
+#define RS_OVERLOAD_MIN_BLOCK                5U
+#define RS_OVERLOAD_UNSENT_FOR(block_frames) \
+	(2U * ((block_frames) > RS_OVERLOAD_MIN_BLOCK ? (block_frames) : RS_OVERLOAD_MIN_BLOCK) + 2U)
+#ifdef CONFIG_USBD_CDC_NCM_SEND_MAX_DGRAM_PER_NTB
+#define RS_OVERLOAD_UNSENT RS_OVERLOAD_UNSENT_FOR(CONFIG_USBD_CDC_NCM_SEND_MAX_DGRAM_PER_NTB)
+#else
+#define RS_OVERLOAD_UNSENT RS_OVERLOAD_UNSENT_FOR(RS_OVERLOAD_MIN_BLOCK)
+#endif
 
 /**
  * Whether a spill copy helps now, `since_drop_ms` after the last dropped node. It bridges a late ACK. When the link is

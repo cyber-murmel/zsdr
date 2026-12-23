@@ -1033,6 +1033,74 @@ ZTEST(zsdr_web_ring, test_rt_wait_is_zero_while_a_lost_segment_waits)
 	zassert_true(rt_wait_ms(&rt, 1) > 0U);
 }
 
+/* `count` ACKs that repeat `ack_seq` without new data */
+static void repeat_ack(uint32_t ack_seq, unsigned int count)
+{
+	const struct rt_ack same = {.seq = 5000, .ack = ack_seq, .win = 65535, .flags = 0x10};
+
+	for (unsigned int i = 0; i < count; i++) {
+		rt_ack_in(&rt, &same, 1);
+	}
+}
+
+ZTEST(zsdr_web_ring, test_may_have_lost_is_set_by_a_loss_and_cleared_by_an_empty_search)
+{
+	struct rt_tx tx;
+
+	rt_setup(1000, 65535, false);
+	zassert_false(rt.may_have_lost, "nothing sent yet");
+	feed(6);
+	drain(0);
+	repeat_ack(seq_of(1), 3);
+	zassert_false(rt.may_have_lost, "one new ACK and two duplicates are no loss");
+	repeat_ack(seq_of(1), 1);
+	zassert_true(rt.may_have_lost, "the third duplicate marks the first segment");
+
+	rt_poll(&rt, 1, &tx);
+	zassert_equal(tx.kind, RT_TX_RETX);
+	zassert_equal(tx.seq, seq_of(1));
+	rs_tx_done(&bpool, tx.slot);
+	zassert_true(rt.may_have_lost, "another segment may be lost: only a search that finds none tells");
+	zassert_true(rt_wait_ms(&rt, 1) > 0U, "the set hint alone does not ask for a poll");
+
+	rt_poll(&rt, 1, &tx);
+	zassert_equal(tx.kind, RT_TX_NONE);
+	zassert_false(rt.may_have_lost, "the search found none");
+}
+
+ZTEST(zsdr_web_ring, test_may_have_lost_outlives_the_ack_of_the_lost_segment)
+{
+	rt_setup(1000, 65535, false);
+	feed(6);
+	drain(0);
+	repeat_ack(seq_of(1), 4);
+	zassert_true(rt.may_have_lost);
+
+	repeat_ack(seq_of(6), 1); /* all arrived after all, before the retransmission */
+	zassert_true(rt_wait_ms(&rt, 1) > 0U, "nothing lost is left");
+	zassert_equal(drain(1), 0U, "nothing to send again");
+	zassert_false(rt.may_have_lost);
+}
+
+ZTEST(zsdr_web_ring, test_may_have_lost_is_set_again_by_a_later_loss)
+{
+	rt_setup(1000, 65535, false);
+	feed(6);
+	drain(0);
+	repeat_ack(seq_of(1), 4);
+	zassert_equal(drain(1), 1U);
+	zassert_false(rt.may_have_lost);
+
+	repeat_ack(seq_of(6), 1); /* the recovery ends */
+	feed(6);
+	zassert_equal(drain(1), 6U);
+	repeat_ack(seq_of(6), 3);
+	zassert_true(rt.may_have_lost);
+	zassert_equal(rt_wait_ms(&rt, 1), 0U);
+	zassert_equal(drain(1), 1U, "the second loss is sent again too");
+	zassert_equal(sent[0].seq, seq_of(6));
+}
+
 ZTEST(zsdr_web_ring, test_rt_rto_forgets_sack_and_recovers_to_nxt)
 {
 	static const unsigned int b[][2] = {{2, 4}};
@@ -1938,6 +2006,13 @@ ZTEST(zsdr_web_ring, test_spill_helps_unless_overloaded)
 	zassert_true(rs_spill_helps(&sp_pool, RS_OVERLOAD_MS + 1U), "a late ACK without recent drops is bridged");
 	sp_pool.rd_n = RS_OVERLOAD_UNSENT - 1U;
 	zassert_true(rs_spill_helps(&sp_pool, 0U), "the sender is about to run dry");
+}
+
+ZTEST(zsdr_web_ring, test_overload_threshold_follows_the_block)
+{
+	zassert_equal(RS_OVERLOAD_UNSENT_FOR(1U), 12U, "small blocks and the Ethernet keep the measured value");
+	zassert_equal(RS_OVERLOAD_UNSENT_FOR(5U), 12U, "8 KB blocks");
+	zassert_equal(RS_OVERLOAD_UNSENT_FOR(11U), 24U, "16 KB blocks: two of them and two frames");
 }
 
 ZTEST(zsdr_web_ring, test_spill_takes_the_newest_sent_cell)
