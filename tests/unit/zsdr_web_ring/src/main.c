@@ -2086,11 +2086,16 @@ ZTEST(zsdr_web_ring, test_overload_threshold_follows_the_block)
 {
 	zassert_equal(RS_OVERLOAD_UNSENT_FOR(1U), 12U, "small blocks and the Ethernet keep the measured value");
 	zassert_equal(RS_OVERLOAD_UNSENT_FOR(5U), 12U, "8 KB blocks");
-	zassert_equal(RS_OVERLOAD_UNSENT_FOR(11U), 12U, "16 KB blocks: capped at a third of the 36 cells");
-	zassert_true(RS_OVERLOAD_UNSENT_FOR(11U) <= CONFIG_ZSDR_WEB_STAGING_CELLS / 3U);
-	zassert_true(RS_OVERLOAD_UNSENT <= CONFIG_ZSDR_WEB_STAGING_CELLS / 3U, "the same value for both links");
+#ifdef CONFIG_ZSDR_WEB_STAGING_CELLS
+	/* the shipped pool: capped at a third of the cells, for both links */
+	zassert_equal(RS_OVERLOAD_UNSENT_FOR(11U), CONFIG_ZSDR_WEB_STAGING_CELLS / 3U);
+	zassert_true(RS_OVERLOAD_UNSENT <= CONFIG_ZSDR_WEB_STAGING_CELLS / 3U);
+#else
+	zassert_equal(RS_OVERLOAD_UNSENT_FOR(11U), 24U, "16 KB blocks: two of them and two frames");
+#endif
 }
 
+#ifdef CONFIG_ZSDR_WEB_STAGING_CELLS
 /* 16 KB blocks (11 frames), a drop, then one block leaves: what waits stays at the threshold, so no spill copies */
 ZTEST(zsdr_web_ring, test_no_spill_after_a_block_leaves_in_an_overload)
 {
@@ -2099,6 +2104,7 @@ ZTEST(zsdr_web_ring, test_no_spill_after_a_block_leaves_in_an_overload)
 
 	sp_setup();
 	sp_pool.rd_n = waiting;
+	zassert_equal(RS_OVERLOAD_UNSENT_FOR(block), 12U, "36 cells: a third");
 	zassert_true(waiting >= RS_OVERLOAD_UNSENT_FOR(block), "13 waiting frames are still an overload");
 	zassert_true(RS_OVERLOAD_UNSENT_FOR(block) + 2U * block <= CONFIG_ZSDR_WEB_STAGING_CELLS,
 		     "the threshold and the blocks in flight fit the cells");
@@ -2106,6 +2112,7 @@ ZTEST(zsdr_web_ring, test_no_spill_after_a_block_leaves_in_an_overload)
 		zassert_false(rs_spill_helps(&sp_pool, 0U));
 	}
 }
+#endif
 
 ZTEST(zsdr_web_ring, test_spill_takes_the_newest_sent_cell)
 {
