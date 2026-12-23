@@ -49,7 +49,7 @@ In a multiapp web image this overwrote the code of the loaded extension in group
 
 Evidence:
 
-- *measured* bench 2026-12-22, snapshots of the TCM groups around each step of `zsdr_s31_diag_start()`; the queue itself is inferred
+- *measured* bench 2026-12-22, snapshots of the TCM groups around each step of `zsdr_s31_diag_start()`; the queue itself and the index as the place of its words are inferred (a probe of 2026-12-23 around the index DUMP_MODE_REG showed before the stop did not find them there)
 - *working* `lib/zsdr/src/zsdr_priv.h`:234-249 (bits), `lib/zsdr/src/zsdr_s31.c`:492-503 (setup), `lib/zsdr/src/zsdr_s31.c`:538-581 (diag ring)
 - *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
 - DUMP_RUN: *working* `lib/zsdr/src/zsdr_s31.c:577-581`
