@@ -605,6 +605,12 @@ WS_ISR_FN(rt_ack_in) enum rt_ack_res rt_ack_in(struct rt *sender, const struct r
 	return res;
 }
 
+/* the RTO rule's limits: too many RTOs, or no progress for RT_STALL_MS */
+static ALWAYS_INLINE bool rto_limit_reached(const struct rt *sender, uint32_t now_ms)
+{
+	return sender->rto_count >= RT_MAX_RTOS || elapsed_ms(now_ms, sender->stall_start) >= RT_STALL_MS;
+}
+
 /* the RTO fired: give up, or back off and retransmit the head with the SACK state forgotten (true: out is set) */
 static ALWAYS_INLINE bool poll_timeout(struct rt *sender, uint32_t now_ms, struct rt_tx *out)
 {
@@ -614,7 +620,7 @@ static ALWAYS_INLINE bool poll_timeout(struct rt *sender, uint32_t now_ms, struc
 		return false;
 	}
 	head = seg_at(sender, 0);
-	if (sender->rto_count >= RT_MAX_RTOS || elapsed_ms(now_ms, sender->stall_start) >= RT_STALL_MS) {
+	if (rto_limit_reached(sender, now_ms)) {
 		sender->aborted = true;
 		sender->st.aborts++;
 		out->kind = RT_TX_ABORT;
@@ -742,10 +748,59 @@ static ALWAYS_INLINE void poll_persist(struct rt *sender, uint32_t now_ms, struc
 	out->seq = sender->una - 1U;
 }
 
+/* Does the next item fit into the window? `queued` tells whether there is one: nothing to send is not a shut window.
+ * An item larger than the window counts as shut. Forced inline: rt_poll() is hot. */
+static inline __attribute__((always_inline)) bool next_item_fits(struct rt *sender, struct rs_item *item,
+								  uint32_t *end_seq, bool *queued)
+{
+	*queued = sender->ops->peek(sender->user, item);
+	if (!*queued) {
+		return false;
+	}
+	*end_seq = sender->nxt + item->len;
+	return sdiff(*end_seq, sender->una + sender->wnd) <= 0;
+}
+
+/* The window is shut for the stream: data waits, and the next item does not fit (a window update that reopened it
+ * leaves persist_armed set until rt_poll() runs, so the flag alone does not tell). */
+static bool window_shut(struct rt *sender)
+{
+	struct rs_item item;
+	uint32_t end_seq;
+	bool queued;
+
+	return sender->persist_armed && sender->cnt < RT_MAX_INFLIGHT && !next_item_fits(sender, &item, &end_seq, &queued) &&
+	       queued;
+}
+
+bool rt_give_up(struct rt *sender, uint32_t now_ms)
+{
+	bool give_up = false;
+
+	if (sender->aborted) {
+		return false;
+	}
+	if (sender->cnt != 0U && sender->rto_armed && sdiff(now_ms, sender->rto_at) >= 0 &&
+	    rto_limit_reached(sender, now_ms)) {
+		give_up = true;
+	} else if (sender->persist_armed && elapsed_ms(now_ms, sender->persist_since) >= RT_ZERO_WINDOW_MS &&
+		   window_shut(sender)) {
+		sender->abort_zero_window = true;
+		give_up = true;
+	}
+	if (give_up) {
+		sender->aborted = true;
+		sender->st.aborts++;
+	}
+	return give_up;
+}
+
 WS_SEND_FN(rt_poll) void rt_poll(struct rt *sender, uint32_t now_ms, struct rt_tx *out)
 {
 	struct rs_item item;
 	uint32_t end_seq;
+	bool queued;
+	bool fits;
 
 	out->kind = RT_TX_NONE;
 	out->loss = false;
@@ -759,12 +814,16 @@ WS_SEND_FN(rt_poll) void rt_poll(struct rt *sender, uint32_t now_ms, struct rt_t
 	if (poll_timeout(sender, now_ms, out) || poll_lost_segment(sender, out)) {
 		return;
 	}
-	if (sender->cnt >= RT_MAX_INFLIGHT || !sender->ops->peek(sender->user, &item)) {
+	if (sender->cnt >= RT_MAX_INFLIGHT) {
 		sender->persist_armed = false;
 		return;
 	}
-	end_seq = sender->nxt + item.len;
-	if (sdiff(end_seq, sender->una + sender->wnd) <= 0) {
+	fits = next_item_fits(sender, &item, &end_seq, &queued);
+	if (!queued) {
+		sender->persist_armed = false;
+		return;
+	}
+	if (fits) {
 		poll_send_new(sender, &item, end_seq, now_ms, out);
 		return;
 	}

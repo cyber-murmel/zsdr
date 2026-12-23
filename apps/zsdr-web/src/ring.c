@@ -874,9 +874,36 @@ static ALWAYS_INLINE int send_frames(const enum ring_link_kind kind, struct dwma
 	return sent;
 }
 
+/* the sender gave up on the peer (rt.aborted): log, abort the connection, stop the thread */
+static void abort_dead_peer(void)
+{
+	if (rt.abort_zero_window) {
+		LOG_WRN("peer gone: its window stayed shut for %u s with data waiting, abort", RT_ZERO_WINDOW_MS / 1000U);
+	} else {
+		LOG_WRN("peer gone: abort");
+	}
+	thread_aborted = true;
+	abort_lost_race = net_tcp_ext_abort(conn, -ETIMEDOUT) == -ENOENT;
+	atomic_set(&stop, 1);
+}
+
+/* No room in the link (the USB bus is suspended, the PC sleeps): rt_poll() is not reached, so the give-up limits are
+ * evaluated here, or a dead stream would never end. True: the peer is gone and the connection is aborted. */
+static bool peer_gone_without_room(uint32_t now_ms)
+{
+	k_spinlock_key_t key = k_spin_lock(&lock);
+	const bool gone = !detached && rt_give_up(&rt, now_ms);
+
+	k_spin_unlock(&lock, key);
+	if (gone) {
+		abort_dead_peer();
+	}
+	return gone;
+}
+
 /* New frames, while the link has room (the MAC's descriptors, the frames of the USB link's NTB) and we have headers; a
  * dead peer aborts the connection. The link's room and the clock are read once: the burst is far shorter than a tick
- * of the timers, and only the caller fills the room. The clock comes second, as the USB link's room can wait for the lock of a send.
+ * of the timers; the room is an upper bound, the stack's own frames (DHCP, ND, HTTP) can take places before the send. The clock comes second, as the USB link's room can wait for the lock of a send.
  * True: nothing more to send until an event that gives `wake` (data, an ACK, a finished IN transfer). */
 static ALWAYS_INLINE bool build_burst(const enum ring_link_kind kind, struct dwmac_tx_frame *frames,
 				      unsigned int *frame_count)
@@ -884,6 +911,9 @@ static ALWAYS_INLINE bool build_burst(const enum ring_link_kind kind, struct dwm
 	const unsigned int room = link_tx_free(kind);
 	const uint32_t now_ms = k_uptime_get_32();
 
+	if (room == 0U && peer_gone_without_room(now_ms)) {
+		return false;
+	}
 	for (unsigned int burst = 0U; burst < BATCH; burst++) {
 		k_spinlock_key_t key;
 		struct rt_tx plan;
@@ -909,15 +939,7 @@ static ALWAYS_INLINE bool build_burst(const enum ring_link_kind kind, struct dwm
 			return true;
 		}
 		if (plan.kind == RT_TX_ABORT) {
-			if (rt.abort_zero_window) {
-				LOG_WRN("peer gone: its window stayed shut for %u s with data waiting, abort",
-					RT_ZERO_WINDOW_MS / 1000U);
-			} else {
-				LOG_WRN("peer gone: abort");
-			}
-			thread_aborted = true;
-			abort_lost_race = net_tcp_ext_abort(conn, -ETIMEDOUT) == -ENOENT;
-			atomic_set(&stop, 1);
+			abort_dead_peer();
 			break;
 		}
 		build_frame(&frames[*frame_count], &plan, hid);

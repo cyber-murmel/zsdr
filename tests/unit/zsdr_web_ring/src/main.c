@@ -1292,6 +1292,80 @@ ZTEST(zsdr_web_ring, test_rt_abort_10s_without_progress)
 	zassert_equal(sent[0].kind, RT_TX_ABORT);
 }
 
+/* the link has no room (USB bus suspended): rt_poll() is not called, rt_give_up() alone ends a dead stream */
+ZTEST(zsdr_web_ring, test_rt_give_up_without_room_after_the_stall_time)
+{
+	rt_setup(1000, 65535, false);
+	feed(1);
+	drain(0);
+	zassert_equal(rt.cnt, 1U, "a segment in flight");
+	zassert_false(rt_give_up(&rt, 1U), "RTO not due yet");
+	zassert_false(rt_give_up(&rt, rt.rto_at - 1U), "RTO not due yet");
+	zassert_false(rt_give_up(&rt, RT_STALL_MS - 1U), "the limits are not reached: no frame is planned either");
+	zassert_false(rt.aborted);
+	zassert_true(rt_give_up(&rt, RT_STALL_MS));
+	zassert_true(rt.aborted);
+	zassert_false(rt.abort_zero_window);
+	zassert_equal(rt.st.aborts, 1U);
+	zassert_equal(rt.st.rtos, 0U, "nothing was retransmitted");
+	zassert_false(rt_give_up(&rt, RT_STALL_MS + 1U), "once");
+}
+
+ZTEST(zsdr_web_ring, test_rt_no_give_up_when_the_room_returns_before)
+{
+	rt_setup(1000, 65535, false);
+	feed(1);
+	drain(0);
+	zassert_false(rt_give_up(&rt, RT_STALL_MS - 100U));
+	/* the room is back: the normal poll runs the RTO rule and retransmits */
+	zassert_equal(drain(RT_STALL_MS - 100U), 1U);
+	zassert_equal(sent[0].kind, RT_TX_RETX);
+	zassert_false(rt.aborted);
+	zassert_false(rt_give_up(&rt, RT_STALL_MS - 99U));
+}
+
+ZTEST(zsdr_web_ring, test_rt_give_up_without_room_on_a_shut_window)
+{
+	rt_setup(1000, 0, false);
+	feed(1);
+	zassert_equal(drain(0), 0U, "window shut: persist timer armed");
+	zassert_true(rt.persist_armed);
+	zassert_false(rt_give_up(&rt, RT_ZERO_WINDOW_MS - 1U));
+	zassert_true(rt_give_up(&rt, RT_ZERO_WINDOW_MS));
+	zassert_true(rt.abort_zero_window);
+}
+
+/* a window update that reopened the window before the 10 s: the stream is not ended for the link having no room */
+static void give_up_after_window_update(uint16_t win, bool expect_gone)
+{
+	rt_setup(1000, 0, false);
+	feed(1);
+	zassert_equal(drain(0), 0U, "window shut: persist timer armed");
+	zassert_true(rt.persist_armed);
+	rt_ack_in(&rt, &(struct rt_ack){.seq = 5000, .ack = rt.una, .win = win, .flags = 0x10}, RT_ZERO_WINDOW_MS - 1U);
+	zassert_true(rt.persist_armed, "only rt_poll() clears it");
+	zassert_equal(rt_give_up(&rt, RT_ZERO_WINDOW_MS), expect_gone);
+}
+
+ZTEST(zsdr_web_ring, test_rt_give_up_not_after_the_window_reopened)
+{
+	give_up_after_window_update(65535, false);
+}
+
+ZTEST(zsdr_web_ring, test_rt_give_up_when_the_window_is_smaller_than_the_item)
+{
+	give_up_after_window_update(1, true);
+}
+
+ZTEST(zsdr_web_ring, test_rt_give_up_not_with_nothing_to_send)
+{
+	rt_setup(1000, 0, false);
+	/* the data is gone, the flag was not cleared yet: nothing to send is not a shut window */
+	rt.persist_armed = true;
+	rt.persist_since = 0U;
+	zassert_false(rt_give_up(&rt, RT_ZERO_WINDOW_MS));
+}
+
 ZTEST(zsdr_web_ring, test_rt_old_and_high_acks_ignored)
 {
 	rt_setup(1000, 65535, false);
@@ -2012,7 +2086,25 @@ ZTEST(zsdr_web_ring, test_overload_threshold_follows_the_block)
 {
 	zassert_equal(RS_OVERLOAD_UNSENT_FOR(1U), 12U, "small blocks and the Ethernet keep the measured value");
 	zassert_equal(RS_OVERLOAD_UNSENT_FOR(5U), 12U, "8 KB blocks");
-	zassert_equal(RS_OVERLOAD_UNSENT_FOR(11U), 24U, "16 KB blocks: two of them and two frames");
+	zassert_equal(RS_OVERLOAD_UNSENT_FOR(11U), 12U, "16 KB blocks: capped at a third of the 36 cells");
+	zassert_true(RS_OVERLOAD_UNSENT_FOR(11U) <= CONFIG_ZSDR_WEB_STAGING_CELLS / 3U);
+	zassert_true(RS_OVERLOAD_UNSENT <= CONFIG_ZSDR_WEB_STAGING_CELLS / 3U, "the same value for both links");
+}
+
+/* 16 KB blocks (11 frames), a drop, then one block leaves: what waits stays at the threshold, so no spill copies */
+ZTEST(zsdr_web_ring, test_no_spill_after_a_block_leaves_in_an_overload)
+{
+	const unsigned int block = 11U;
+	const unsigned int waiting = 2U * block + 2U - block; /* two blocks and two frames, one block gone */
+
+	sp_setup();
+	sp_pool.rd_n = waiting;
+	zassert_true(waiting >= RS_OVERLOAD_UNSENT_FOR(block), "13 waiting frames are still an overload");
+	zassert_true(RS_OVERLOAD_UNSENT_FOR(block) + 2U * block <= CONFIG_ZSDR_WEB_STAGING_CELLS,
+		     "the threshold and the blocks in flight fit the cells");
+	if (RS_OVERLOAD_UNSENT == RS_OVERLOAD_UNSENT_FOR(block)) {
+		zassert_false(rs_spill_helps(&sp_pool, 0U));
+	}
 }
 
 ZTEST(zsdr_web_ring, test_spill_takes_the_newest_sent_cell)

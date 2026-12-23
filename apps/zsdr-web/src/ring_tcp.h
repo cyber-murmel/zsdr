@@ -157,11 +157,20 @@ void rs_drop_unsent(struct rs_pool *pool);
 
 /* An overload: a node was dropped within RS_OVERLOAD_MS and at least RS_OVERLOAD_UNSENT data slots wait to be sent:
  * two of the USB link's blocks and two frames, so that the next block is always there. Never less than for blocks of
- * five frames, the measured case, which the Ethernet (no blocks) shares. */
+ * five frames, the measured case (12), which the Ethernet (no blocks) shares. The threshold is one value per image, for
+ * both links, and at most a third of the staging cells: more would leave the cells too few for it plus the blocks in
+ * flight, and the spill copies would return in an overload with every block that leaves. */
 #define RS_OVERLOAD_MS                       50U
 #define RS_OVERLOAD_MIN_BLOCK                5U
-#define RS_OVERLOAD_UNSENT_FOR(block_frames) \
+#define RS_OVERLOAD_WANT_FOR(block_frames) \
 	(2U * ((block_frames) > RS_OVERLOAD_MIN_BLOCK ? (block_frames) : RS_OVERLOAD_MIN_BLOCK) + 2U)
+#ifdef CONFIG_ZSDR_WEB_STAGING_CELLS
+#define RS_OVERLOAD_CAP (CONFIG_ZSDR_WEB_STAGING_CELLS / 3U)
+#define RS_OVERLOAD_UNSENT_FOR(block_frames) \
+	(RS_OVERLOAD_WANT_FOR(block_frames) < RS_OVERLOAD_CAP ? RS_OVERLOAD_WANT_FOR(block_frames) : RS_OVERLOAD_CAP)
+#else
+#define RS_OVERLOAD_UNSENT_FOR(block_frames) RS_OVERLOAD_WANT_FOR(block_frames)
+#endif
 #ifdef CONFIG_USBD_CDC_NCM_SEND_MAX_DGRAM_PER_NTB
 #define RS_OVERLOAD_UNSENT RS_OVERLOAD_UNSENT_FOR(CONFIG_USBD_CDC_NCM_SEND_MAX_DGRAM_PER_NTB)
 #else
@@ -248,7 +257,7 @@ struct rt_stats {
 };
 
 /*
- * The fields the interrupt's ACK path reads and writes come first (they end at offset 108: two cache lines of the PSRAM
+ * The fields the interrupt's ACK path reads and writes come first (they end at offset 112: two cache lines of the PSRAM
  * when the struct is 64 byte aligned), the segment ring after them: an in sequence ACK touches those two lines and the
  * line of the oldest segment.
  */
@@ -285,6 +294,9 @@ struct rt {
 	struct rt_seg seg[RT_MAX_INFLIGHT];
 };
 
+/* the hot part (the ACK counters of struct rt_stats end at 112 for 32 bit pointers) stays in two cache lines */
+_Static_assert(offsetof(struct rt, st.tx_new) <= 128, "the hot fields of struct rt outgrew two cache lines");
+
 enum rt_tx_kind {
 	RT_TX_NONE,
 	RT_TX_NEW,   /* first transmission of the slot */
@@ -320,6 +332,10 @@ enum rt_ack_res rt_ack_in(struct rt *sender, const struct rt_ack *peer_ack, uint
 
 /** The next frame to send, or RT_TX_NONE. Retransmissions come before new data. */
 void rt_poll(struct rt *sender, uint32_t now_ms, struct rt_tx *out);
+
+/** Only the give-up limits of rt_poll() (the RTOs and the stall time, the shut window), for a caller that cannot send
+ * for lack of room in the link: nothing is retransmitted or probed. True: the peer is gone, the sender is aborted. */
+bool rt_give_up(struct rt *sender, uint32_t now_ms);
 
 /** Milliseconds until rt_poll() has something to do for a timer (0: now, UINT32_MAX: nothing armed). */
 uint32_t rt_wait_ms(const struct rt *sender, uint32_t now_ms);
