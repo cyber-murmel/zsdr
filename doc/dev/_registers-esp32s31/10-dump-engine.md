@@ -42,9 +42,14 @@ DUMP_MODE_REG's index stuck at 0 while streaming: that was an artifact of the se
 write of COUNT, which stopped the engine. A later stream read 0x03c00000 (RUN 0) mid-stream
 over `devmem`, while d_run1 had 0x83c23fff: the state differs between streams, and the 136 TU
 freezes occur in every stream.
+The engine's write queue keeps words over a stop: the next RUN writes them into the group it owns at
+that moment, some 8 I/Q words at the old write index after a run, and 6 or 7 random words at random
+addresses of the group after a power-on or a flash. A RUN without a group drops them (`dump_flush()`).
+In a multiapp web image this overwrote the code of the loaded extension in group 3.
 
 Evidence:
 
+- *measured* bench 2026-12-22, snapshots of the TCM groups around each step of `zsdr_s31_diag_start()`; the queue itself is inferred
 - *working* `lib/zsdr/src/zsdr_priv.h`:234-249 (bits), `lib/zsdr/src/zsdr_s31.c`:492-503 (setup), `lib/zsdr/src/zsdr_s31.c`:538-581 (diag ring)
 - *measured* bench 2026-12-19, tmp/web-rx80/d_stop1.txt and d_run1.txt (not in the repository)
 - DUMP_RUN: *working* `lib/zsdr/src/zsdr_s31.c:577-581`

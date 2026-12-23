@@ -488,6 +488,28 @@ static ALWAYS_INLINE void group_give(unsigned int key)
 #define SETUP_USAGE DUMP_USAGE_OWN
 #endif
 
+/*
+ * A run of the engine without a group. Its write queue keeps words from the run before (some 8 I/Q words at the old
+ * write index) and comes up from a power-on with random words at random addresses, and the next run writes them out:
+ * measured in a group owned at that moment, all over it, once in the code of an extension loaded there. Without a
+ * group they are lost. The index starts at 0 here (DONE), so what this run may leave queued falls on the engine's own
+ * first words. ctrl: the control word, without RUN, of the run that comes next.
+ */
+#define FLUSH_SPINS 64U
+static ALWAYS_INLINE void dump_flush(uint32_t ctrl)
+{
+	REG_WRITE(DUMP_USAGE_REG, 0U);
+	__asm__ volatile("fence" ::: "memory");
+	REG_WRITE(DUMP_CTRL_REG, ctrl | DUMP_CTRL_DONE);
+	REG_WRITE(DUMP_CTRL_REG, ctrl);
+	REG_WRITE(DUMP_CTRL_REG, ctrl | DUMP_CTRL_RUN);
+	for (volatile unsigned int j = 0; j < FLUSH_SPINS; j++) {
+		__asm__ volatile("nop");
+	}
+	REG_WRITE(DUMP_CTRL_REG, ctrl);
+	__asm__ volatile("fence" ::: "memory");
+}
+
 ZSDR_CODE(NOCACHE, dump_setup)
 static __noinline void dump_setup(void)
 {
@@ -499,8 +521,7 @@ static __noinline void dump_setup(void)
 	REG_WRITE(DUMP_CTRL_REG,
 		  dump_reset_ctrl | DUMP_CAPACITY | DUMP_CTRL_CIRCULAR | DUMP_CTRL_DONE);
 	REG_WRITE(DUMP_CTRL_REG, dump_reset_ctrl | DUMP_CAPACITY | DUMP_CTRL_CIRCULAR);
-	REG_WRITE(DUMP_USAGE_REG, 0U);
-	__asm__ volatile("fence" ::: "memory");
+	dump_flush(dump_reset_ctrl | DUMP_CAPACITY | DUMP_CTRL_CIRCULAR);
 	group_give(key);
 }
 
@@ -551,6 +572,9 @@ ZSDR_CODE(NOCACHE, zsdr_s31_diag_start) void zsdr_s31_diag_start(void)
 	__asm__ volatile("fence" ::: "memory");
 	dump_regs();
 	ctrl = dump_reset_ctrl | DIAG_RING_WORDS | DUMP_CTRL_CIRCULAR;
+	dump_flush(ctrl);
+	REG_WRITE(DUMP_USAGE_REG, DIAG_USAGE);
+	__asm__ volatile("fence" ::: "memory");
 	diag_ctrl = ctrl | DUMP_CTRL_RUN;
 	REG_WRITE(DUMP_CTRL_REG, ctrl | DUMP_CTRL_DONE);
 	REG_WRITE(DUMP_CTRL_REG, ctrl);
@@ -711,10 +735,10 @@ static __noinline int dump_run(size_t words, uint32_t capacity, unsigned int rat
 	 * fall nowhere), and a burst after it gives it a group below. It would write words at its index, wherever that is, in the
 	 * group for as long as the three register writes after the usage take (some 15 words): in the half duplex layout that is
 	 * group 1, the receive mode's data, and the words land on whatever is there (the sentinel of a thread's stack, a
-	 * descriptor of the ring). Stopped first, it writes nothing until the trigger.
+	 * descriptor of the ring). Stopped first and its queue flushed, it writes nothing until the trigger.
 	 */
 	REG_CLR_BIT(DUMP_CTRL_REG, DUMP_CTRL_RUN);
-	__asm__ volatile("fence" ::: "memory");
+	dump_flush(ctrl);
 	REG_WRITE(DUMP_USAGE_REG, usage);
 	__asm__ volatile("fence" ::: "memory");
 	REG_WRITE(DUMP_MODE_REG, (REG_READ(DUMP_MODE_REG) & ~(DUMP_MODE_SOURCE | DUMP_MODE_RATE)) |
@@ -1002,6 +1026,7 @@ int zsdr_s31_ring_start(unsigned int rate_code, uint32_t words)
 	zsdr_s31_rx_on();
 	ctrl = dump_reset_ctrl | FIELD_PREP(DUMP_CTRL_COUNT, words) | DUMP_CTRL_CIRCULAR;
 	key = irq_lock();
+	dump_flush(ctrl);
 	REG_WRITE(DUMP_MODE_REG, (REG_READ(DUMP_MODE_REG) & ~(DUMP_MODE_SOURCE | DUMP_MODE_RATE)) |
 					 FIELD_PREP(DUMP_MODE_RATE, rate_code) |
 					 FIELD_PREP(DUMP_MODE_SOURCE, DUMP_SOURCE_IQ));
