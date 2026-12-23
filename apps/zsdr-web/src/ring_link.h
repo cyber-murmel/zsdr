@@ -42,7 +42,8 @@ static inline enum ring_link_kind ring_link_pick(const struct device *iface_dev,
  * their `done` is not called. The segments must be readable by this core (the caller invalidates cached ones).
  * A failure of the function (the host has the data interface off, a frame too big) drops the whole batch: the
  * segments are lost, the sender retransmits them. Returns the frames consumed (taken or dropped), at most n and
- * RING_NCM_MAX_BATCH; fewer only when the NTB is full.
+ * RING_NCM_MAX_BATCH; fewer when the NTB is full (the stack's own frames can take places after the caller read the
+ * room), when no NTB buffer is free or when a kick fails after some frames: the caller keeps the rest.
  */
 int ring_ncm_send(const struct device *ncm, const struct dwmac_tx_frame *frames, unsigned int n);
 

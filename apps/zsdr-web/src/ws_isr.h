@@ -20,6 +20,13 @@
  * The sender's per-frame path (rt_poll, the frame stamp, the hand-over to the link, the thread's loop): category
  * PACED_CHUNK, which the SoC's rules (lib/zsdr/place/esp32s31.h) put in IRAM. The cache misses of a flash-resident path cost per
  * frame what the 20 MS/s stream does not have to spare. WS_SEND_FN(fn) stands before the definition of function fn.
+ * Tagged: ring_entry, ring_entry_ncm (the loops, with what the compiler inlined into them: build_burst, close_round,
+ * link_send, link_tx_free, the frame build), rt_poll, rt_reap, tf_stamp, ring_ncm_send. Left out, so in the flash (the
+ * .text of the module, 878 bytes together; measured on the web image): the pool functions rt_poll calls through the
+ * sender->ops pointers (ops_peek, ops_pop, ops_release, ops_tx_begin, which call rs_peek, rs_pop, rs_acked,
+ * rs_tx_begin), rs_tx_done (the MAC's completion), rt_set_rcv, rt_wait_ms and drop_filter (a clone, .constprop.0).
+ * Each can cost a cache miss per frame once the radio thread displaced its line; whether that is worth the IRAM is
+ * decided by the budget, not here.
  */
 #if defined(CONFIG_SOC_FAMILY_ESPRESSIF_ESP32)
 #include <zsdr/zsdr_place.h>

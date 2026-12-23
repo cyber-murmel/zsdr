@@ -294,9 +294,6 @@ struct rt {
 	struct rt_seg seg[RT_MAX_INFLIGHT];
 };
 
-/* the hot part (the ACK counters of struct rt_stats end at 112 for 32 bit pointers) stays in two cache lines */
-_Static_assert(offsetof(struct rt, st.tx_new) <= 128, "the hot fields of struct rt outgrew two cache lines");
-
 enum rt_tx_kind {
 	RT_TX_NONE,
 	RT_TX_NEW,   /* first transmission of the slot */

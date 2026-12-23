@@ -7,6 +7,9 @@
 #include "ring_tcp.h"
 #include "ws_isr.h"
 
+/* the hot part (the ACK counters of struct rt_stats end at 112 for 32 bit pointers) stays in two cache lines */
+BUILD_ASSERT(offsetof(struct rt, st.tx_new) <= 128);
+
 /* ---- the slot pool ---- */
 
 static uint16_t *free_stack(struct rs_pool *pool, unsigned int kind)
