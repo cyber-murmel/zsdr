@@ -61,11 +61,14 @@ config ZSDR_WEB_RING_NCM
 
 config ZSDR_WEB_RING_NCM_CPU1
 	bool "Ring sender of the USB network on CPU1"
-	default y
+	default n
 	depends on ZSDR_WEB_RING_NCM && SMP && SOC_SERIES_ESP32S31 && SCHED_CPU_MASK
 	help
-	  The USB threads are cooperative and run on CPU0. Beside them the sender starved the watchdog's CPU0 feeder at
-	  20 MS/s (no feed for 10 s, after about a minute), so CPU1, which holds only the radio thread, takes it.
+	  The USB threads are cooperative and run on CPU0, and so does the sender by default. At 50 us per frame it used
+	  to starve the watchdog's CPU0 feeder at 20 MS/s (no feed for 10 s); it now needs 15 to 16 us per frame, and a
+	  10 minute run at 20 MS/s on CPU0 was clean (no watchdog reset, CPU0 24 to 32 % idle). On CPU1 the sender
+	  competes with the radio thread: the node's loss was about 4.9 % there against 1.2 to 1.8 % on CPU0 (3 rotating
+	  rounds, with the 288 word FIFO and a diagnostic console poll, which raises all losses). Say y to pin it to CPU1.
 
 config ZSDR_WEB_RING_ISR_ACK
 	bool "Claim the peer's pure ACKs in the MAC interrupt"
