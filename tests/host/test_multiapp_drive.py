@@ -960,6 +960,13 @@ def test_the_osmosdr_class_name_is_the_one_the_model_orders():
     assert "dfu_dfu" < name < "msc_0"
 
 
+def test_osmosdr_asks_for_the_usb_device_through_the_null_check():
+    # usbd_shutdown() (west dfu) clears the class's context while the app's thread still cancels its transfers
+    src = (REPO / "apps/osmosdr/src/usb_sdr.c").read_text()
+    assert src.count("usbd_class_get_ctx(sdr_c_data)") == 1
+    assert "return sdr_c_data != NULL ? usbd_class_get_ctx(sdr_c_data) : NULL;" in src
+
+
 def test_osmosdr_keeps_its_stream_endpoint_and_the_drive_gets_the_next(harness):
     c = s31()
     profile = effective(harness, S31_APPS["osmosdr"])

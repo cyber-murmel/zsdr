@@ -112,6 +112,15 @@ static const struct usb_desc_header *const sdr_hs_desc[] = {
 static struct usbd_class_data *sdr_c_data;
 static atomic_t sdr_up;
 
+/*
+ * The USB device the class is in, or NULL. usbd_shutdown() (the switch to DFU mode) clears it while the app's thread
+ * still runs, so a caller reads it once and checks it.
+ */
+static struct usbd_context *device_context(void)
+{
+	return sdr_c_data != NULL ? usbd_class_get_ctx(sdr_c_data) : NULL;
+}
+
 bool usb_sdr_enabled(void)
 {
 	return atomic_get(&sdr_up) != 0;
@@ -156,25 +165,30 @@ int usb_sdr_submit_out(uint8_t *data, size_t cap)
 
 bool usb_sdr_high_speed(void)
 {
-	return sdr_c_data != NULL &&
-	       usbd_bus_speed(usbd_class_get_ctx(sdr_c_data)) == USBD_SPEED_HS;
+	const struct usbd_context *ctx = device_context();
+
+	return ctx != NULL && usbd_bus_speed(ctx) == USBD_SPEED_HS;
+}
+
+static void cancel_endpoint(uint8_t endpoint_address)
+{
+	struct usbd_context *ctx = device_context();
+
+	/* Without a device there is nothing to cancel: usbd_shutdown() purged the queues. */
+	if (ctx != NULL) {
+		(void)usbd_ep_dequeue(ctx, endpoint_address);
+	}
 }
 
 void usb_sdr_cancel_in(void)
 {
-	if (sdr_c_data == NULL) {
-		return;
-	}
-	(void)usbd_ep_dequeue(usbd_class_get_ctx(sdr_c_data), sdr_desc.in_ep.bEndpointAddress);
+	cancel_endpoint(sdr_desc.in_ep.bEndpointAddress);
 }
 
 void usb_sdr_cancel(void)
 {
-	if (sdr_c_data == NULL) {
-		return;
-	}
-	(void)usbd_ep_dequeue(usbd_class_get_ctx(sdr_c_data), sdr_desc.in_ep.bEndpointAddress);
-	(void)usbd_ep_dequeue(usbd_class_get_ctx(sdr_c_data), sdr_desc.out_ep.bEndpointAddress);
+	cancel_endpoint(sdr_desc.in_ep.bEndpointAddress);
+	cancel_endpoint(sdr_desc.out_ep.bEndpointAddress);
 }
 
 static int sdr_request(struct usbd_class_data *const c_data, struct net_buf *buf, int err)
