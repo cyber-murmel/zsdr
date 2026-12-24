@@ -1205,6 +1205,15 @@ def test_the_web_build_gives_ncm_a_stream_fifo_of_at_least_256_words():
     assert c.rx + 32 + sum(c.fifo) <= 896
 
 
+def test_the_web_build_gives_ncm_a_bulk_in_fifo_of_512_words_and_uses_all_the_ram():
+    # a block counts as complete once its last data is in the FIFO: 512 words cover the time to the next start
+    c = s31_web()
+    got = c.assign(0, classes=("cdc_ncm_0",))
+    assert got is not None
+    assert got[("cdc_ncm_0", 1)][1] == 512, got
+    assert c.rx + 32 + sum(c.fifo) == 896
+
+
 def test_the_boards_table_would_leave_the_web_builds_ncm_stream_at_128_words():
     # the reason web.overlay has its own table: without CDC-ACM the board's first 128-word FIFO goes to NCM
     c = s31()

@@ -108,7 +108,7 @@ controller is high-speed capable). The endpoints each profile ends up with:
   256 words it needs; EP4's 128 are one 512-byte packet, the least a bulk IN endpoint has.
   The plain S31 build has no NCM: its two buffer pools (17 KB) would leave the MicroPython arena
   short of internal RAM. The web build has NCM alone (no CDC-ACM) and its own table
-  `<16 288 16 16 16 16 16>` in `web.overlay`, with the `cdc_ncm_eth0` node.
+  `<16 512 16 16 16 16 16>` in `web.overlay`, with the `cdc_ncm_eth0` node.
   The earlier table is in [History](#history).
 - `tests/host/test_multiapp_drive.py` does this arithmetic from the devicetree's FIFO tables
   and the apps' masks, and also shows that `vrt_49_2` has no room for the drive.
