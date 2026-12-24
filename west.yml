@@ -41,10 +41,12 @@ manifest:
     # prepared-frame transmit and receive paths and PTP timestamps
     # (apps/vrt_49_2, tests/bench/ptp_chain), and the SSH server's ECDSA and
     # Ed25519 keys, exec requests, login grace and connection queue
-    # (apps/multiapp on the S31) (branch zsdr).
+    # (apps/multiapp on the S31), and for CDC-NCM on the S31's high speed
+    # port the DWC2 device driver's descriptor DMA and FIFO fixes, NTB
+    # building in place and a timeout for sends (branch zsdr).
     - name: zephyr
       remote: cyber-murmel
-      revision: 8930ceee6ea4865a41891fc9d9ff707447fda2ea # zsdr
+      revision: a2e7ddda8950276a026a8a2372f031d479005569 # zsdr
       path: modules/zephyr
       import:
         name-allowlist:
