@@ -46,21 +46,29 @@ The boards and their commands are at the end. The rest of these notes is for the
   [ESP32-S31 registers](https://zsdr.computer-in.love/dev/registers-esp32s31.html)), without
   Espressif's.
 
-## Changes in v0.4.3
+## Changes in v0.5.0
 
-A board can be opened from a browser without a router. This works on a direct cable, or on the USB network link
-of the S3 (see [direct link](https://zsdr.computer-in.love/dev/direct-link.html)):
+**ESP32-S31 CoreBoard: the flash layout changed.** Write the whole image at 0x0 once, with the web flasher or esptool. Do not
+update a board with an earlier release over USB DFU or MCUmgr: its old bootloader does not know the new layout.
+This erases the crystal calibration, so run it again. Details are under the CoreBoard's upgrade notes below.
 
-- Every image with a network waits a few seconds for a router. If none answers, the board announces a private IPv6
-  prefix and takes `::1` in it, so `http://[fd...::1]/` works without host setup. The ESP32-S31 images and the
-  S3's multiapp also take an IPv4 link-local address (`169.254.x.y`). Both go away when a router appears.
-- `http://zsdr.local/` redirects to the board's own name, `http://zsdr<mac>.local/`. Several boards on one network
-  probe for the name and rename to `zsdr-2.local`, `zsdr-3.local`, as macOS and Avahi do.
-- The web images (multiapp's web build and zsdr-web) advertise their HTTP server as `_http._tcp` and `vrt_49_2`
-  as `_vita49._udp` over DNS-SD, so `avahi-browse` and other DNS-SD browsers list the boards.
-- A board answers `.local` names over IPv4 as soon as its DHCP address has passed the conflict check, not only
-  over IPv6. It also asks for a router again after every link up, so a board moved from a direct cable to a LAN
-  finds the router.
+The CoreBoard's web build is now a network card on USB, so a browser can open it without an Ethernet cable:
+
+- The board's high speed OTG port (the USB-A socket J4) is a USB network (CDC-NCM) next to the Ethernet port. Both work at
+  the same time, without a router. The cable must not carry 5 V: see
+  [direct link](https://zsdr.computer-in.love/dev/direct-link.html) before you connect it.
+- `zsdr-web` receives 20 MS/s over USB with 8 bit I and Q. In four runs of one minute it lost 0.025 % or less. For 40 MS/s use
+  the Ethernet port.
+- The page of `zsdr-web` is part of the image. The web build needs no USB stick any more and does not read one.
+- `vrt_49_2` in the web build also serves clients over the USB network. This is not tested on a board yet.
+
+Fixes:
+
+- `west dfu` no longer crashes the CoreBoard while `osmosdr` runs. The ESP32-P4 boards share the code and get the same fix,
+  but it is not tested on them. The crash is in the firmware already on the board: with an older `multiapp`, start
+  another app before this one update.
+- A board that is still looking for a DHCP server asks at its shortest interval again after its link goes down and
+  up. Before, it could wait up to 64 s when the first request after the new link was lost.
 
 ## Renamed and removed images in this release
 
