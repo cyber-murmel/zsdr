@@ -27,7 +27,7 @@ Built and run on the CoreBoard (cb1, cb2). Shared fragments in `lib/app_common/n
   (`spi_flash_disable_interrupts_caches_and_other_cpu`, hal `cache_utils.c`) runs with the local
   interrupts off, the other core parked in `esp_mp_stall.c` and the external cache (flash and PSRAM)
   suspended: no interrupt can touch PSRAM while the flash is written. `http_server_init()` memsets the context, so
-  the section is not zeroed. Not tested on the board yet.
+  the section is not zeroed. It runs on a CoreBoard; flash writes with several HTTP clients connected are untested.
 - `apps/multiapp/multiapp_lpram_s31.ld` puts cold stacks and buffers in LP RAM (below).
 - `apps/multiapp/src/reboot_s31.c` stops the receive ring's DMA before every reset (below).
 - `scripts/tcm_groups.py --multiapp`, run after the link, checks the placement.

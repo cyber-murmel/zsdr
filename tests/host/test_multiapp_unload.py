@@ -686,11 +686,14 @@ def test_usb_profile_fits_compares_profiles_outside_the_web_build_only():
     assert "MULTIAPP_WEB" in kconfig
 
 
-def test_the_web_build_registers_no_usb_device_so_every_app_fits():
+def test_the_web_build_registers_the_ncm_class_only_so_every_app_fits():
     sysbuild = (MULTIAPP / "Kconfig.sysbuild").read_text()
     web_conf = (MULTIAPP / "web.conf").read_text()
-    assert "CONFIG_USB_DEVICE_STACK_NEXT=n" in web_conf or "USB_DEVICE" in web_conf
+    for line in ("CONFIG_USB_DEVICE_STACK_NEXT=y", "CONFIG_USBD_CDC_ACM_CLASS=n", "CONFIG_USBD_MSC_CLASS=n",
+                 "CONFIG_APP_USB_DFU=n"):
+        assert line in web_conf.splitlines(), line
     assert "MULTIAPP_WEB" in sysbuild
+    assert "CONFIG_USBD_CDC_NCM_CLASS=y" in (MULTIAPP / "ncm.conf").read_text().splitlines()
 
 
 def test_every_hello_of_the_s31_block_declares_no_usb_class():

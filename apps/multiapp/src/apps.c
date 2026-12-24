@@ -235,8 +235,9 @@ static uint32_t profile_of(const struct multiapp_embedded *app)
 }
 
 /*
- * Whether @p app can run in a boot that registered the classes of usb_profile. The web build registers no USB
- * device at all (the stick is a host port), so every app fits and the first start needs no reboot.
+ * Whether @p app can run in a boot that registered the classes of usb_profile. The web build registers the
+ * CDC-NCM class only, whatever the app (no CDC-ACM, mass storage or DFU), so every app fits and the first start
+ * needs no reboot.
  */
 static bool usb_profile_fits(const struct multiapp_embedded *app)
 {

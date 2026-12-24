@@ -301,22 +301,24 @@ def web_symbols():
     ma = {n: [(0x2F060000, 8)] for n in tg.MA_EXPECT_INTERNAL + tg.MA_FLASH_STACKS if n not in tg.MA_OPTIONAL_LP}
     ma.update({n: [(0x2E000100, 64)] for n in tg.MA_EXPECT_LP + tg.MA_WEB_EXPECT_LP})
     ma.update({n: [(0x50000100, 64)] for n in tg.MA_EXPECT_PSRAM + tg.MA_WEB_EXPECT_PSRAM})
-    return {k: v for k, v in ma.items() if k not in tg.MA_USB_DEVICE_NAMES}
+    return {k: v for k, v in ma.items() if k not in tg.MA_WEB_ABSENT}
 
 
 def test_the_resolver_pools_of_the_web_build_must_all_be_in_psram():
     web = web_symbols()
-    assert tg.check_multiapp(web, usb_device=False) == []
+    assert tg.check_multiapp(web, web=True) == []
+    for name in ("usbd_stack", "udc_dwc2_stack_0"):
+        assert tg.check_multiapp({k: v for k, v in web.items() if k != name}, web=True), name
     for pool in tg.MA_WEB_EXPECT_PSRAM:
         one_internal = {**web, pool: [(0x50000100, 64), (0x2F060000, 64)]}
-        assert tg.check_multiapp(one_internal, usb_device=False), pool
-        assert tg.check_multiapp({k: v for k, v in web.items() if k != pool}, usb_device=False), pool
+        assert tg.check_multiapp(one_internal, web=True), pool
+        assert tg.check_multiapp({k: v for k, v in web.items() if k != pool}, web=True), pool
 
 
 def test_the_signature_check_stack_is_in_lp_ram_only_in_the_web_build():
     web = web_symbols()
     for name in tg.MA_WEB_EXPECT_LP:
-        assert tg.check_multiapp({**web, name: [(0x2F060000, 64)]}, usb_device=False), name
+        assert tg.check_multiapp({**web, name: [(0x2F060000, 64)]}, web=True), name
         plain = {n: [(0x2F060000, 8)] for n in tg.MA_EXPECT_INTERNAL + tg.MA_FLASH_STACKS if n not in tg.MA_OPTIONAL_LP}
         plain.update({n: [(0x2E000100, 64)] for n in tg.MA_EXPECT_LP})
         plain.update({n: [(0x50000100, 64)] for n in tg.MA_EXPECT_PSRAM})
@@ -326,11 +328,11 @@ def test_the_signature_check_stack_is_in_lp_ram_only_in_the_web_build():
 def test_each_optional_psram_entry_names_its_own_hint():
     web = web_symbols()
     for name in tg.MA_OPTIONAL_PSRAM:
-        bad = tg.check_multiapp({**web, name: [(0x2F060000, 8)]}, usb_device=False)
+        bad = tg.check_multiapp({**web, name: [(0x2F060000, 8)]}, web=True)
         assert len(bad) == 1 and name in bad[0], bad
-    server = tg.check_multiapp({**web, "server_ctx": [(0x2F060000, 8)]}, usb_device=False)
+    server = tg.check_multiapp({**web, "server_ctx": [(0x2F060000, 8)]}, web=True)
     assert "net_psram_s31.ld" in server[0] and "ssh.conf" not in server[0]
-    ssh = tg.check_multiapp({**web, "_mbedtls_heap": [(0x2F060000, 8)]}, usb_device=False)
+    ssh = tg.check_multiapp({**web, "_mbedtls_heap": [(0x2F060000, 8)]}, web=True)
     assert "ssh.conf" in ssh[0]
 
 

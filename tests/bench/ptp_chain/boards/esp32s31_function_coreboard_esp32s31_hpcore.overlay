@@ -33,8 +33,8 @@
 };
 
 /*
- * The flash layout MCUboot and the image agree on (sysbuild.cmake), apps/multiapp's: Espressif's 8 MB
- * table at 0x2000 (two 2 MiB slots, the storage partition at 0x420000), the calibration and FAT
- * partitions it adds are not used here.
+ * The flash layout MCUboot and the image agree on (sysbuild.cmake), apps/multiapp's: the shared
+ * table (partitions_s31.dtsi) at 0x2000 (two 2 MiB slots, the storage partition at 0x420000), the calibration and FAT
+ * partitions in it are not used here.
  */
 #include "../../../../lib/app_common/dts/partitions_s31.dtsi"

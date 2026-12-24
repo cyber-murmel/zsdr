@@ -3,6 +3,7 @@
 FAT reader that walks directories."""
 
 import gzip
+import re
 import struct
 
 import pytest
@@ -10,6 +11,10 @@ import pytest
 from conftest import REPO, load
 
 mkfat = load("apps/multiapp/mkfat.py")
+S31_PARTITIONS = REPO / "lib/app_common/dts/partitions_s31.dtsi"
+# the volume of the web build: the size of the "fat" partition
+S31_VOLUME = int(re.search(r'label = "fat";\s*reg = <0x[0-9a-f]+ (0x[0-9a-f]+)>',
+                           S31_PARTITIONS.read_text()).group(1), 16)
 PREBUILT_DIST = REPO.parent.parent / "zsdr-web" / "zsdr" / "web" / "zsdr-qt" / "dist"
 
 
@@ -145,6 +150,6 @@ def test_real_page_fits_the_s31_volume(tmp_path):
     stage = tmp_path / "stage"
     stage.mkdir()
     tree = mkfat.stage_www(str(PREBUILT_DIST), str(stage))
-    img, _kind, _clusters, _data0, used = mkfat.build(0xB90000, [], "MULTIAPP", 1, 4096, [tree])
+    img, _kind, _clusters, _data0, used = mkfat.build(S31_VOLUME, [], "MULTIAPP", 1, 4096, [tree])
     assert Fat(bytes(img)).walk()["www/zsdr-web/zsdr_core.wasm.gz"]
-    assert used < 0xB90000
+    assert used < S31_VOLUME

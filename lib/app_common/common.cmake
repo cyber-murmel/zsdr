@@ -4,7 +4,7 @@
 # MCUboot (app_usb.h), system thread pinning (app_cpu.h), crash records
 # across resets (app_crash.h).
 
-# No USB device stack (the web build of multiapp, USB host only): no sample_usbd, no app_usb.c.
+# The USB device stack, where the build has it (the web build of multiapp has CDC-NCM only: no CDC-ACM, mass storage, DFU).
 if(CONFIG_USB_DEVICE_STACK_NEXT)
   include(${ZEPHYR_BASE}/samples/subsys/usb/common/common.cmake)
 endif()

@@ -266,13 +266,14 @@ def check_placement(allsyms, ext, in_psram=IN_PSRAM):
     return bad
 
 
-MA_USB_DEVICE_NAMES = ("usbd_stack", "udc_dwc2_stack_0", "_k_thread_stack_usbd_msc", "cdc_acm_stack")
+# the USB classes the web build leaves out (it has the device stack with CDC-NCM only: usbd_stack and udc_dwc2_stack_0 stay)
+MA_WEB_ABSENT = ("_k_thread_stack_usbd_msc", "cdc_acm_stack")
 
 
-def check_multiapp(allsyms, usb_device=True):
+def check_multiapp(allsyms, web=False):
     """Problems of the multiapp host's placement (symbols only, no PSRAM section needed).
-    usb_device=False: the web build (CONFIG_MULTIAPP_WEB) has no USB device stack, so its objects are not expected,
-    and the data pools of its DNS resolver (MA_WEB_EXPECT_PSRAM) must all be in PSRAM,
+    web=True: the web build (CONFIG_MULTIAPP_WEB) has the USB device stack with CDC-NCM only, so the objects of the
+    mass storage and CDC-ACM classes (MA_WEB_ABSENT) are not expected, and the data pools of its DNS resolver (MA_WEB_EXPECT_PSRAM) must all be in PSRAM,
     the stacks of MA_WEB_EXPECT_LP in LP RAM."""
     bad = []
     ps = lambda a: PSRAM_LO <= a < PSRAM_HI
@@ -297,18 +298,18 @@ def check_multiapp(allsyms, usb_device=True):
                                (MA_EXPECT_INTERNAL, "internal RAM",
                                 lambda a: BASE <= a < BASE + 8 * GROUP)):
         for name in names:
-            if not usb_device and name in MA_USB_DEVICE_NAMES:
+            if web and name in MA_WEB_ABSENT:
                 continue
             if name not in allsyms:
                 bad.append(f"{name} not found (a linker pattern or a name changed)")
             elif not all(test(a) for a, _ in allsyms[name]):
                 bad.append(f"{name} is not in {where}")
-    for name in MA_WEB_EXPECT_PSRAM if not usb_device else ():
+    for name in MA_WEB_EXPECT_PSRAM if web else ():
         if name not in allsyms:
             bad.append(f"{name} not found (a linker pattern or a name changed)")
         elif not all(ps(a) for a, _ in allsyms[name]):
             bad.append(f"{name} has a copy outside PSRAM (a __COUNTER__ shift of resolve.c: net_psram_s31.ld)")
-    for name in MA_WEB_EXPECT_LP if not usb_device else ():
+    for name in MA_WEB_EXPECT_LP if web else ():
         if name not in allsyms or not all(lp(a) for a, _ in allsyms[name]):
             bad.append(f"{name} is not in LP RAM (multiapp_lpram_s31.ld)")
     for name in MA_OPTIONAL_LP:
@@ -583,23 +584,24 @@ def selftest():
     assert check_multiapp({**ma, "shell_uart_stack": [(0x50000000, 4096)]}), "flash thread stack in PSRAM"
     assert check_multiapp({**ma, "app_stack": [(0x2E000400, 4096)]}), "stream stack in LP RAM"
     assert check_multiapp({**ma, "net_buf_data_rx_bufs": [(0x50000000, 3000)]}), "RX buffers in PSRAM"
-    no_usb = {k: v for k, v in ma.items() if k not in MA_USB_DEVICE_NAMES}
+    no_usb = {k: v for k, v in ma.items() if k not in MA_WEB_ABSENT}
     assert check_multiapp(no_usb), "the default build needs the USB device objects"
     ma_web = {**ma, "net_buf_data_dns_qname_pool": [(0x50000200, 64)], **{n: [(0x2E000100, 64)] for n in MA_WEB_EXPECT_LP}}
-    assert check_multiapp(ma_web, usb_device=False) == [], check_multiapp(ma_web, usb_device=False)
-    assert check_multiapp(ma, usb_device=False), "web: the resolver's name pool is required"
-    assert check_multiapp({k: v for k, v in ma_web.items() if k not in MA_USB_DEVICE_NAMES}, usb_device=False) == [], \
-        "the web build has no USB device objects"
+    assert check_multiapp(ma_web, web=True) == [], check_multiapp(ma_web, web=True)
+    assert check_multiapp(ma, web=True), "web: the resolver's name pool is required"
+    assert check_multiapp({k: v for k, v in ma_web.items() if k not in MA_WEB_ABSENT}, web=True) == [], \
+        "the web build has no mass storage and no CDC-ACM objects"
+    assert check_multiapp({k: v for k, v in ma_web.items() if k != "usbd_stack"}, web=True), "web: usbd_stack is required"
     for name in MA_WEB_EXPECT_LP:
         internal = {**ma_web, name: [(0x2F060000, 64)]}
-        assert check_multiapp(internal, usb_device=False), f"web: {name} stayed internal"
+        assert check_multiapp(internal, web=True), f"web: {name} stayed internal"
         assert check_multiapp({**ma, name: internal[name]}) == [], f"default build: {name} may stay internal"
     for pool in MA_WEB_EXPECT_PSRAM:
         dns = {**ma_web, pool: [(0x50000100, 64), (0x2F060000, 64)]}
-        assert check_multiapp(dns, usb_device=False), f"web: one internal copy of {pool} must fail"
+        assert check_multiapp(dns, web=True), f"web: one internal copy of {pool} must fail"
         if pool in MA_EXPECT_PSRAM:
             assert check_multiapp(dns), f"default build: every pool of the name must be in PSRAM ({pool})"
-        assert check_multiapp({**ma_web, pool: [(0x2F060000, 64)]}, usb_device=False), "web: none in PSRAM"
+        assert check_multiapp({**ma_web, pool: [(0x2F060000, 64)]}, web=True), "web: none in PSRAM"
     ld = parse_iram_ld("/* .text.not_a_function */ *a.o(.text.f_one .text.f_two\n\t.text.f_kick*)")
     assert ld == ["f_one", "f_two", "f_kick*"], ld
     iram = {"f_one": [(0x2F000100, 8)], "f_two": [(0x2F000200, 8)], "f_kick": [(0x2F000300, 8)]}
@@ -661,7 +663,7 @@ def main():
     ap.add_argument("--in-rx", action="append", default=[], metavar="NAME",
                     help="with --hdx: an object that must be in the receive mode's section (repeatable)")
     ap.add_argument("--multiapp", action="store_true")
-    ap.add_argument("--web", action="store_true", help="with --multiapp: the web build, no USB device stack")
+    ap.add_argument("--web", action="store_true", help="with --multiapp: the web build, USB device stack with CDC-NCM only")
     ap.add_argument("--iram-ld", metavar="FILE",
                     help="with --multiapp: a linker snippet whose .text.NAME functions must be in IRAM")
     ap.add_argument("--burst-keep", type=int, default=0, metavar="BYTES",
@@ -701,7 +703,7 @@ def main():
         print(f"libc arena {syms['_end']:#x}..{syms['_heap_sentry']:#x}: "
               f"{syms['_heap_sentry'] - syms['_end']} B")
     if a.multiapp:
-        bad = check_multiapp(parse_all_symbols(symtext), usb_device=not a.web)
+        bad = check_multiapp(parse_all_symbols(symtext), web=a.web)
         if a.arena_min is not None and not a.mp_ext:
             bad += check_arena(syms, a.arena_min, a.arena_note)
         if bad:

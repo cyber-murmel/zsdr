@@ -752,7 +752,7 @@ multiapp_extension(vrt_49_2 APP ${apps_dir}/vrt_49_2 APP_KCONFIG ${apps_dir}/vrt
           ${vrt}/sum_pie.c ${vrt_sum_o} ${CMAKE_CURRENT_LIST_DIR}/ext/vrt_ext.c)
 # -O2 as the standalone image (apps/vrt_49_2/sources.cmake), not the -Os of the extensions: the hot code is its own
 llext_compile_options(vrt_49_2_ext -O2)
-# zsdr-web: radio, stream and ring of apps/zsdr-web; the HTTP service, the stick and MCUmgr's gate are the host's. Its PIE
+# zsdr-web: radio, stream and ring of apps/zsdr-web; the HTTP service, the flash volume (the web build has no stick) and MCUmgr's gate are the host's. Its PIE
 # packer is assembled like vrt_49_2's sum without relaxation, in its own placement scope. Its data is in the BANK2 heap
 # (TCM group 3, shared with vrt_49_2, so a switch between them needs no reboot), the stream's buffer and the ring's
 # PSRAM slots in the host's PSRAM (src/ws_psram.h); the extension is called zsdr_web (a C identifier), its URL /zsdr-web/.
@@ -780,7 +780,7 @@ multiapp_extension(zsdr_web APP ${apps_dir}/zsdr-web APP_KCONFIG ${apps_dir}/zsd
           ${zweb}/pack.c ${zweb}/pack_hot.c ${zweb}/ring.c ${zweb}/ring_ncm.c ${zweb}/ring_tcp.c ${zweb}/tcpframe.c
           ${zweb}/ackparse.c ${zweb}/macdiag.c ${vrt}/vrt_pkt.c ${vrt}/vrt_cmd.c ${zweb_pie_o})
 llext_compile_options(zsdr_web_ext -O2 -falign-functions=16)
-# The list page and vrt_49_2's page, gzipped into the image; usb_disk.c is zsdr-web's drive code (the flash and the stick), shared.
+# The list page and vrt_49_2's page, gzipped into the image; usb_disk.c is zsdr-web's drive code (the flash volume; the stick only in the standalone image), shared.
 generate_inc_file_for_target(app ${CMAKE_CURRENT_LIST_DIR}/web/index.html
   ${ZEPHYR_BINARY_DIR}/include/generated/multiapp_index.html.gz.inc --gzip)
 generate_inc_file_for_target(app ${CMAKE_CURRENT_LIST_DIR}/web/vrt_49_2.html

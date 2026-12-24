@@ -1516,8 +1516,9 @@ static void reap_acked_cells(void)
  * Under ACK pressure the cells run out: a sent segment that no ACK covers yet moves to a PSRAM spill slot, which frees
  * its cell (the pack stays in internal RAM, the copy is paid only now). The copy runs outside the lock with the cell
  * held; the sender's window then names the spill slot. The write back makes the copy readable for a retransmission
- * by the MAC (frame->b2_flushed). Runs on the radio core. Over USB the ring thread runs there too, at a lower priority,
- * so in an overload the copies are left out (rs_spill_helps()).
+ * by the MAC (frame->b2_flushed). Runs on the radio core. In an overload (the link is slower than the radio) the
+ * copies are left out (rs_spill_helps()): they only take CPU time from the sender, and the next node waits as well.
+ * The USB sender runs on CPU0 by default; with ZSDR_WEB_RING_NCM_CPU1 it shares the radio core's CPU1.
  */
 static void spill_cells_for_node(void)
 {

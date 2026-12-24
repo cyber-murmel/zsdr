@@ -155,6 +155,8 @@ Its apps use the USB-A socket J4 (high speed) or the RJ45 for data.
   of the board (CDC-NCM, it has no USB-A host and no stick). This build has no SSH, no MicroPython and no `osmosdr`, and `vrt_49_2` receives only (8 bit I and Q
   up to 40 MS/s, 4 bit I and Q at 80 MS/s; at 40 and 80 MS/s a loss of up to 0.5 % is accepted): for transmit flash the
   standalone `vrt_49_2` below. It is bench only, like `multiapp` (below).
+  The standalone `zsdr-web` image (in the board's zip) comes without the page: put it into the flash volume as
+  [zsdr-web](https://zsdr.computer-in.love/dev/zsdr-web.html) says (`install_www.py --standalone`, then MCUmgr).
 - `vrt_49_2` (in the zip only, the standalone image): the receive and the transmit side in one image (it replaces `stream_eth` and `txstream_eth` of
   the earlier releases), **one at a time** on one UDP port with one subscriber. Receive: the gapless I/Q, 8 bit I and Q
   up to 40 MS/s, as VITA 49.2 signal data over UDP on the gigabit Ethernet; transmit: 20 or 40 MS/s from the PC to the
@@ -197,3 +199,5 @@ Its apps use the USB-A socket J4 (high speed) or the RJ45 for data.
   volume at 0x460000 (to the end of the 16 MB). Flash `merged.bin` at 0x0 once; a crystal calibration made before is lost,
   run it again. The USB network (CDC-NCM) is new on the OTG port of the web build.
   The standalone S31 images (`osmosdr`, `vrt_49_2`, `zsdr-web`, `rfprobe`) use the same table: flash their `merged.bin` at 0x0 once.
+  A board with an S31 image of an earlier release must not be updated over DFU or MCUmgr: the new layout does not match
+  its old MCUboot. Write `merged.bin` once, then updates work again.
