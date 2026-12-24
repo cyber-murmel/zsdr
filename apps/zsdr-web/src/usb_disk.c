@@ -162,6 +162,7 @@ static bool dir_exists(const char *path)
 	return fs_stat(path, &ent) == 0 && ent.type == FS_DIR_ENTRY_DIR;
 }
 
+#if defined(CONFIG_ZSDR_WEB_USB_STICK)
 static bool file_exists(const char *path)
 {
 	struct fs_dirent ent;
@@ -169,7 +170,6 @@ static bool file_exists(const char *path)
 	return fs_stat(path, &ent) == 0 && ent.type == FS_DIR_ENTRY_FILE;
 }
 
-#if defined(CONFIG_ZSDR_WEB_USB_STICK)
 static bool stick_ready(void)
 {
 	return disk_access_status(CONFIG_USBH_MSC_DISK_NAME) == DISK_STATUS_OK;

@@ -27,8 +27,10 @@
  * rs_tx_begin), rs_tx_done (the MAC's completion), rt_set_rcv, rt_wait_ms and drop_filter (a clone, .constprop.0).
  * Each can cost a cache miss per frame once the radio thread displaced its line; whether that is worth the IRAM is
  * decided by the budget, not here.
+ * Only with the USB sender (CONFIG_ZSDR_WEB_RING_NCM): the standalone image has Ethernet alone, and its build refuses
+ * code in IRAM that calls the flash (scripts/place/isr_calls.py), which this path does by the choice above.
  */
-#if defined(CONFIG_SOC_FAMILY_ESPRESSIF_ESP32)
+#if defined(CONFIG_ZSDR_WEB_RING_NCM) && defined(CONFIG_SOC_FAMILY_ESPRESSIF_ESP32)
 #include <zsdr/zsdr_place.h>
 #define WS_SEND_FN(fn) ZSDR_CODE(PACED_CHUNK, fn)
 #else
