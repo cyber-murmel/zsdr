@@ -30,6 +30,7 @@
 #include <zsdr/zsdr_place.h>
 
 #include "mode.h"
+#include "ncm_budget.h"
 #include "ncm_tx.h"
 #include "netframe.h"
 #include "sum_pie.h"
@@ -706,8 +707,10 @@ static void sender(void *p1, void *p2, void *p3)
 			}
 			return;
 		}
-		atomic_set(&waiting, npend != 0U);
-		if (k_sem_take(&work, npend != 0U ? K_MSEC(1) : K_MSEC(100)) != 0 &&
+		bool poll = npend != 0U || vrt_ncm_waits_for_mac(out_ncm, flush_pending);
+
+		atomic_set(&waiting, poll);
+		if (k_sem_take(&work, poll ? K_MSEC(1) : K_MSEC(100)) != 0 &&
 		    dwmac_tx_free(eth_dev) < CONFIG_DWMAC_NB_TX_DESCS - 1) {
 			/* frames are queued and nothing woke us: the MAC may have stopped, start it */
 			dwmac_tx_poll(eth_dev);
@@ -725,7 +728,10 @@ static void sender(void *p1, void *p2, void *p3)
 			continue;
 		}
 		if (out_ncm) {
-			send_data_ncm();
+			/* frames of the old (Ethernet) stream are still in the MAC: see vrt_ncm_may_send() */
+			if (vrt_ncm_may_send(out_ncm, flush_pending)) {
+				send_data_ncm();
+			}
 		} else {
 			send_data();
 		}

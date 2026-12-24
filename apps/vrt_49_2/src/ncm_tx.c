@@ -45,6 +45,8 @@ static struct {
 	atomic_t sent, down, errors, last_errno, shed, open_errno;
 } stats;
 static int64_t reopen_after;
+/* set while one thread reopens the missing contexts (ncm_tx_send()) */
+static atomic_t reopening;
 
 union address {
 	struct net_sockaddr_in6 v6;
@@ -205,8 +207,14 @@ int ncm_tx_send(const struct peer *dest, struct net_iovec *iov, size_t count)
 	int ret;
 
 	if (ctx == NULL && k_uptime_get() >= reopen_after) {
-		reopen_after = k_uptime_get() + REOPEN_MS;
-		(void)open_missing();
+		/* the sender and the control thread both get here: one opens, the other tries again later */
+		if (atomic_cas(&reopening, 0, 1)) {
+			if (contexts[dest->v6 ? CTX_V6 : CTX_V4] == NULL) {
+				reopen_after = k_uptime_get() + REOPEN_MS;
+				(void)open_missing();
+			}
+			atomic_set(&reopening, 0);
+		}
 		ctx = contexts[dest->v6 ? CTX_V6 : CTX_V4];
 	}
 	if (ctx == NULL) {

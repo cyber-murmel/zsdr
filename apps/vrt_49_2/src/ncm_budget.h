@@ -27,4 +27,21 @@ static inline bool vrt_ncm_budget_allows(size_t free_pkts, size_t reserve)
 	return free_pkts > reserve;
 }
 
+/*
+ * The handover from Ethernet to the USB network: frames of the old stream are still in the MAC (flush_pending, set by
+ * the subscription, ends when the last completes). Their completions set cells.released to old values, so the NCM
+ * path sends nothing until they are all in: it would raise released past cells the MAC still reads, and the late
+ * completions would then lower it again.
+ */
+static inline bool vrt_ncm_may_send(bool out_ncm, bool flush_pending)
+{
+	return !(out_ncm && flush_pending);
+}
+
+/* The sender polls every millisecond for that completion; flush_pending alone is set in every round without a subscriber. */
+static inline bool vrt_ncm_waits_for_mac(bool out_ncm, bool flush_pending)
+{
+	return out_ncm && flush_pending;
+}
+
 #endif /* VRT_NCM_BUDGET_H */
