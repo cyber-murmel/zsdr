@@ -324,6 +324,7 @@ def test_install_www_gzip_only_refuses_a_dist_without_the_required_files(tmp_pat
 
 
 def run_install_cli(tmp_path, *flags):
+    tmp_path.mkdir(exist_ok=True)
     dist = tiny_dist(tmp_path)
     tool = Path(__file__).resolve().parents[2] / "apps/zsdr-web/tools/install_www.py"
     subprocess.run([sys.executable, str(tool), *flags, "--www", str(dist), str(tmp_path / "t")], check=True,
@@ -331,14 +332,16 @@ def run_install_cli(tmp_path, *flags):
     return tmp_path / "t"
 
 
-def test_install_www_cli_is_gzip_only_for_the_multiapp_layout(tmp_path):
+def test_install_www_cli_is_gzip_only_for_both_layouts(tmp_path):
     target = run_install_cli(tmp_path) / "zsdr-web"
     assert (target / "index.html.gz").is_file() and not (target / "index.html").exists()
+    alone = run_install_cli(tmp_path / "s", "--standalone")
+    assert (alone / "index.html.gz").is_file() and not (alone / "index.html").exists()
 
 
-def test_install_www_cli_keeps_the_originals_on_request_and_for_standalone(tmp_path):
+def test_install_www_cli_keeps_the_originals_on_request(tmp_path):
     assert (run_install_cli(tmp_path, "--with-originals") / "zsdr-web" / "index.html").is_file()
-    assert (run_install_cli(tmp_path / "s", "--standalone") / "index.html").is_file() if (tmp_path / "s").mkdir() is None else False
+    assert (run_install_cli(tmp_path / "s", "--standalone", "--with-originals") / "index.html").is_file()
 
 
 def test_install_www_refuses_unbuilt_dist(tmp_path):
@@ -359,7 +362,7 @@ def test_install_www_writes_into_the_zsdr_web_folder_unless_standalone(tmp_path,
         target = folder.parent if flags == [] else folder
         subprocess.run([sys.executable, str(TOOLS / "install_www.py"), "--www", str(www), str(target), *flags],
                        check=True, capture_output=True)
-        assert (folder / "index.html").is_file()
+        assert (folder / "index.html.gz").is_file()
     assert not (tmp_path / "alone" / "zsdr-web").exists()
 
 
