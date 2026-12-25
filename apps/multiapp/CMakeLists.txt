@@ -653,7 +653,8 @@ zephyr_link_libraries(-Wl,--wrap=sys_arch_reboot)
 zephyr_linker_sources(RAM_SECTIONS multiapp_lpram_s31.ld)
 # The USB NCM send path in IRAM (web image only).
 if(CONFIG_MULTIAPP_WEB AND CONFIG_USBD_CDC_NCM_CLASS)
-  zephyr_linker_sources(RAMFUNC_SECTION usb_iram_s31.ld)
+  # The build fails on a function of the list that is not in IRAM, or when the list outgrows the budget.
+  zsdr_place_foreign(ZSDR_IRAM usb_iram_s31.ld BUDGET 14336)
   # and at -O2 like the extension, not the -Os of the image. A source option, which the compiler sees after the
   # image's -Os (a target option comes before it and loses).
   set(usb_path_sources
@@ -674,10 +675,6 @@ if(CONFIG_MULTIAPP_WEB)
   # the region of the 80 MS/s start's bursts at the foot of group 3 (web.conf): free of the image, or the link fails
   if(CONFIG_ZSDR_S31_BURST_KEEP)
     list(APPEND placement_web --burst-keep ${CONFIG_ZSDR_S31_BURST_KEEP})
-  endif()
-  # every function of the USB send path's linker snippet is in IRAM (a pattern that matches nothing is not an error)
-  if(CONFIG_USBD_CDC_NCM_CLASS)
-    list(APPEND placement_web --iram-ld ${CMAKE_CURRENT_LIST_DIR}/usb_iram_s31.ld)
   endif()
 endif()
 add_custom_target(multiapp_placement ALL

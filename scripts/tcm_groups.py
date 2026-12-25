@@ -31,14 +31,6 @@ object it names (they match counter-suffixed sections). osmosdr's USB batch buff
 checked here. With --web the DNS resolver's data pools are in PSRAM too: every copy of net_buf_data_dns_msg_pool and
 net_buf_data_dns_qname_pool (the dispatcher's and the resolver's), or a shifted __COUNTER__ pattern of net_psram_s31.ld
 would go unnoticed.
---iram-ld FILE (with --multiapp, the web build with the USB NCM class: apps/multiapp/usb_iram_s31.ld): every function
-that file names (its .text.NAME patterns are read from the file) has its symbol in the IRAM range, in every copy. The
-linker ignores a pattern that matches nothing, so a rename or a clone suffix (.isra.0, .constprop.0) would put the
-function back in flash with the build green. A function the compiler inlined away everywhere has no symbol: it needs
-an entry with its reason in IRAM_INLINED_OK. A clone of a listed function (NAME.part.N, .isra.N, .constprop.N and
-combinations) outside IRAM fails too, also when NAME itself is in IRAM (an exact .text.NAME pattern does not match the
-clone's section); an IRAM_INLINED_OK entry for NAME excuses its clones. The .cold parts (the unlikely paths the
-compiler splits off) may stay in flash without an entry.
 --burst-keep BYTES (with --multiapp --web, CONFIG_ZSDR_S31_BURST_KEEP of web.conf): the region at the foot of group 3 that the
 host keeps out of the BANK2 heap for the library's bursts (zsdr_burst_region.h). It must be a whole number of words, hold the
 80 MS/s start's longest burst (BURST_KEEP_MIN: the engine's 256 settling words, 768 lead, 2048 reference, 4 guard words and a
@@ -48,7 +40,6 @@ readelf comes from $READELF or the PATH (riscv64-zephyr-elf-readelf, or any read
 """
 
 import argparse
-import fnmatch
 import os
 import re
 import shutil
@@ -117,9 +108,6 @@ MA_WEB_EXPECT_PSRAM = ("net_buf_data_dns_msg_pool", "net_buf_data_dns_qname_pool
 # and the stack of the extension signature check, whose 6 KB of internal RAM its USB path needs (the plain image's LP RAM
 # is full without it)
 MA_WEB_EXPECT_LP = ("_k_thread_stack_verify_tid",)
-IRAM_LO, IRAM_HI = BASE, BASE + GROUP
-# Functions of usb_iram_s31.ld without a symbol of their own in the image: name -> why that is fine
-IRAM_INLINED_OK = {}
 
 
 # MicroPython's extension (--mp-ext): its data and bss are in PSRAM, so a thread of it with a stack there must never touch the
@@ -321,47 +309,6 @@ def check_multiapp(allsyms, web=False):
     for name in MA_OPTIONAL_INTERNAL:
         if name in allsyms and not all(BASE <= a < BASE + 8 * GROUP for a, _ in allsyms[name]):
             bad.append(f"{name} is not in internal RAM")
-    return bad
-
-
-def parse_iram_ld(text):
-    """The function section patterns (.text.NAME, NAME may end in *) of a linker snippet, without its comments."""
-    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
-    return re.findall(r"\.text\.([\w.$*]+)", text)
-
-
-CLONE_SUFFIX = re.compile(r"(\.(?:part|isra|constprop)\.\d+|\.cold(?:\.\d+)?)+$")
-
-
-def is_cold_part(name):
-    """True for a compiler's .cold part (alone or combined with another clone suffix)."""
-    suffix = CLONE_SUFFIX.search(name)
-    return suffix is not None and ".cold" in suffix.group(0)
-
-
-def clones_of(allsyms, pat):
-    """The symbols that are compiler clones of the function a pattern names (a wildcard pattern matches them itself)."""
-    if pat.endswith("*"):
-        return []
-    return [n for n in allsyms if n.startswith(pat + ".") and CLONE_SUFFIX.fullmatch(n[len(pat):])]
-
-
-def check_iram_ld(allsyms, patterns, allowed=None):
-    """Problems of the functions a snippet puts in IRAM: a pattern with no symbol (not allowed), or a copy or clone
-    (not a .cold part) outside it."""
-    allowed = IRAM_INLINED_OK if allowed is None else allowed
-    bad = []
-    for pat in patterns:
-        found = [(n, a) for n, lst in allsyms.items() if fnmatch.fnmatchcase(n, pat) for a, _ in lst]
-        if not found and pat not in allowed:
-            clones = sorted(n for n in allsyms if n.startswith(pat.rstrip("*") + "."))
-            hint = f" (only {', '.join(clones[:3])}: a clone is not matched)" if clones else ""
-            bad.append(f"{pat} has no symbol{hint}: renamed, or inlined away (IRAM_INLINED_OK)")
-        if pat not in allowed:
-            found += [(n, a) for n in clones_of(allsyms, pat) for a, _ in allsyms[n]]
-        for n, a in found:
-            if not IRAM_LO <= a < IRAM_HI and not is_cold_part(n):
-                bad.append(f"{n} {a:#x} is not in IRAM (a pattern of the ld file missed it)")
     return bad
 
 
@@ -602,14 +549,6 @@ def selftest():
         if pool in MA_EXPECT_PSRAM:
             assert check_multiapp(dns), f"default build: every pool of the name must be in PSRAM ({pool})"
         assert check_multiapp({**ma_web, pool: [(0x2F060000, 64)]}, web=True), "web: none in PSRAM"
-    ld = parse_iram_ld("/* .text.not_a_function */ *a.o(.text.f_one .text.f_two\n\t.text.f_kick*)")
-    assert ld == ["f_one", "f_two", "f_kick*"], ld
-    iram = {"f_one": [(0x2F000100, 8)], "f_two": [(0x2F000200, 8)], "f_kick": [(0x2F000300, 8)]}
-    assert check_iram_ld(iram, ld) == []
-    assert check_iram_ld({k: v for k, v in iram.items() if k != "f_two"}, ld), "a missing symbol"
-    assert check_iram_ld({**iram, "f_two": [(0x40001000, 8)]}, ld), "a function in flash"
-    assert check_iram_ld({"f_one": iram["f_one"], "f_two.isra.0": iram["f_two"], "f_kick": iram["f_kick"]}, ld), "a clone"
-    assert check_iram_ld({k: v for k, v in iram.items() if k != "f_two"}, ld, {"f_two": "inlined"}) == []
     assert module_heap_slack.__doc__
     web = [s for s in secs if s[0] != ".zsdr_grp3"]
     assert check_arena({"_end": 0x2F04F300, "_heap_sentry": 0x2F050000}, 2048) == [], "arena of 3328 B"
@@ -664,8 +603,6 @@ def main():
                     help="with --hdx: an object that must be in the receive mode's section (repeatable)")
     ap.add_argument("--multiapp", action="store_true")
     ap.add_argument("--web", action="store_true", help="with --multiapp: the web build, USB device stack with CDC-NCM only")
-    ap.add_argument("--iram-ld", metavar="FILE",
-                    help="with --multiapp: a linker snippet whose .text.NAME functions must be in IRAM")
     ap.add_argument("--burst-keep", type=int, default=0, metavar="BYTES",
                     help="with --multiapp --web: CONFIG_ZSDR_S31_BURST_KEEP, the bytes of group 3 kept for bursts")
     ap.add_argument("--module-heap", metavar="SIZE:LLEXT[:LLEXT...]",
@@ -711,13 +648,6 @@ def main():
             return 1
         print("PASS: net_buf pools and MAC descriptors internal, no k_heap or slab in PSRAM, no flash thread "
               "stack in PSRAM, the stream's stacks internal, the snippets' patterns hit their objects")
-    if a.multiapp and a.iram_ld:
-        patterns = parse_iram_ld(Path(a.iram_ld).read_text())
-        bad = check_iram_ld(parse_all_symbols(symtext), patterns) if patterns else [f"{a.iram_ld} names no function"]
-        if bad:
-            print("FAIL: " + "; ".join(bad))
-            return 1
-        print(f"PASS: the {len(patterns)} functions of {Path(a.iram_ld).name} are in IRAM")
     if a.multiapp and a.burst_keep:
         bad = check_burst_keep(secs, a.burst_keep)
         if bad:
