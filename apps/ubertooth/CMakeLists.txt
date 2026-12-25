@@ -57,8 +57,8 @@ if(CONFIG_APP_UBERTOOTH_GFSK_PROF)
 endif()
 
 # CPU 0's hot flash code as one block at a fixed instruction cache position (CONFIG_ZSDR_HOT_TEXT,
-# lib/zsdr/place.cmake): the list of hot_text_s3.ld.
-zsdr_hot_text(hot_text_s3.ld)
+# lib/zsdr/place.cmake): the list of hot_text_s3.ld (zsdr_place_foreign(), lib/zsdr/foreign.cmake).
+zsdr_place_foreign(ZSDR_HOTBLOCK hot_text_s3.ld)
 
 # The app's placement rules (place.h) apply to its own sources.
 target_compile_definitions(app PRIVATE ZSDR_PLACE_SCOPE=ubertooth)

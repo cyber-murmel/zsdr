@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * CPU 0's hot flash code in the BLE modes: the list of lib/zsdr's hot block
- * (CONFIG_ZSDR_HOT_TEXT, zsdr_hot_text() in CMakeLists.txt), one block at a fixed
+ * (CONFIG_ZSDR_HOT_TEXT, zsdr_place_foreign(ZSDR_HOTBLOCK ...) in CMakeLists.txt), one block at a fixed
  * instruction cache position ahead of the flash text's catch-all.
  *
  * The S3's instruction cache is 16 KB, 8 ways of 2 KB with 32 byte lines. Where its lines fall

@@ -4,9 +4,10 @@
  * Generated from lib/zsdr/hot_text.ld.in (place.cmake): the hot flash block
  * (CONFIG_ZSDR_HOT_TEXT) in the ESP32-S3 linker script's TEXT_SECTIONS, ahead of the flash
  * text's catch-all. Aligned to the instruction cache's way, its lines keep their cache sets
- * whatever code comes before or after it. The app's list first (zsdr_hot_text()), then what
- * the rules place in ZSDR_HOTBLOCK; no label or assignment in between, as the Xtensa linker
- * pools the literals of the statements up to the next one at the block's start.
+ * whatever code comes before or after it. The lists first (zsdr_place_foreign(ZSDR_HOTBLOCK
+ * ...), in the order of the calls), then what the rules place in ZSDR_HOTBLOCK; no label or
+ * assignment in between, as the Xtensa linker pools the literals of the statements up to the
+ * next one at the block's start.
  */
 
 . = ALIGN(CONFIG_ESP32S3_INSTRUCTION_CACHE_SIZE / CONFIG_ESP32S3_ICACHE_ASSOCIATED_WAYS);

@@ -9,7 +9,8 @@ Regions come from the Espressif linker scripts' output section names (IRAM, DRAM
 region, PSRAM, flash code and rodata, RTC); sections of other names are listed by themselves.
 The room left: below the receive banks (_libc_heap_size, which the zsdr bank snippets set to
 the gap up to the lowest bank), in the high region up to DRAM_USER_END (from the build's
-linker.cmd), and the flash hot block against its budget when the image has one.
+linker.cmd), and the flash hot block against its budget when the image has one, and with --foreign
+each list of zsdr_place_foreign() (region, functions, bytes, budget).
 
 With the build's compile_commands.json (--sources, found next to the build directory's zephyr/ by
 default) it adds the usage categories (include/zsdr/zsdr_place.h): every ZSDR_CODE(),
@@ -555,7 +556,9 @@ def inline_sites(elf_path, tags):
 
 
 def linked_sections(map_text):
-    """The linked input sections of a map, address order: (name, address, size, object)."""
+    """The linked input sections of a map, address order: (name, address, size, object); the
+    object is "dir/libx.a(y.c.obj)" or a plain object file. What the linker discarded (address 0)
+    and empty sections are left out."""
     at = map_text.find("Linker script and memory map")
     secs, cur = [], None
     for line in map_text[max(at, 0):].splitlines():
@@ -563,11 +566,12 @@ def linked_sections(map_text):
         if m:
             cur = m.group(1)
             continue
-        m = re.match(r"^ (\.\S+)?\s+0x([0-9a-f]+)\s+0x([0-9a-f]+)\s+(\S+\(\S+\))$", line)
+        m = re.match(r"^ (\.\S+)?\s+0x([0-9a-f]+)\s+0x([0-9a-f]+)\s+(\S+)$", line)
         if m:
             addr, size = int(m.group(2), 16), int(m.group(3), 16)
-            if addr and size:
-                secs.append((m.group(1) or cur, addr, size, m.group(4)))
+            name = m.group(1) or cur
+            if addr and size and name:
+                secs.append((name, addr, size, m.group(4)))
         cur = None
     return sorted(secs, key=lambda x: x[1])
 
@@ -681,7 +685,25 @@ def dram_user_end(elf_path):
     return None
 
 
-def report(elf_path, budget=None, tags=None, inlined=False, untagged_min=None, cc=None):
+def foreign_lines(manifest, elf_path):
+    """One line per foreign list (zsdr_place_foreign()): region, functions, bytes and budget; the
+    manifest has a line "region<TAB>budget<TAB>list file" for each."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import foreign
+
+    lines = []
+    for row in Path(manifest).read_text().splitlines():
+        region, budget, path = row.split("\t")
+        budget = int(budget) if budget else None
+        problems, stats = foreign.check_files(elf_path, Path(elf_path).with_suffix(".map"),
+                                              path, region, budget)
+        mark = f" ({len(problems)} problems)" if problems else ""
+        lines.append("  foreign " + foreign.summary(Path(path).name, region, stats, budget) + mark)
+    return lines
+
+
+def report(elf_path, budget=None, tags=None, inlined=False, untagged_min=None, cc=None,
+           foreign_manifest=None):
     secs, syms = load(elf_path)
     lines = [f"{elf_path}"]
     totals, spans, banks, other = {}, {}, [], []
@@ -727,6 +749,8 @@ def report(elf_path, budget=None, tags=None, inlined=False, untagged_min=None, c
             extra = f" of {budget} B" if budget else ""
             lines.append(f"  hot block: {size} B{extra} at 0x{syms[start]:08x}")
             break
+    if foreign_manifest and Path(foreign_manifest).is_file():
+        lines += foreign_lines(foreign_manifest, elf_path)
     if tags is not None:
         hot = next(((syms[a], syms[b]) for a, b in HOT_MARKERS if a in syms and b in syms), None)
         resolve(tags, elf_path, hot)
@@ -746,6 +770,7 @@ def main():
     ap.add_argument("--out")
     ap.add_argument("--sources")
     ap.add_argument("--manifest")
+    ap.add_argument("--foreign", help="zsdr_foreign.tsv: report the lists of zsdr_place_foreign()")
     ap.add_argument("--inlined", action="store_true")
     ap.add_argument("--untagged", type=int, metavar="BYTES")
     ap.add_argument("--quiet", action="store_true")
@@ -768,7 +793,7 @@ def run(args):
         budget = int(m.group(1)) if m else None
     cc = Path(args.sources) if args.sources else elf.parent.parent / "compile_commands.json"
     tags = scan_sources(cc) if cc.is_file() else None
-    text = report(elf, budget, tags, args.inlined, args.untagged, cc)
+    text = report(elf, budget, tags, args.inlined, args.untagged, cc, args.foreign)
     if not args.quiet:
         print(text)
     if args.out:

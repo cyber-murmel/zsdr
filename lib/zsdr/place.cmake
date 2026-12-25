@@ -8,10 +8,11 @@
 # (tests/regression: its image must be the app's).
 # Included by lib/zsdr and by lib/app_common (for SoCs the library does not build for).
 #
-# With CONFIG_ZSDR_HOT_TEXT (ESP32-S3) the hot flash block (hot_text.ld.in): what the rules
-# place in ZSDR_HOTBLOCK and the app's list, zsdr_hot_text(<list file>), whose statements
-# claim input sections from the flash text's catch-all (scripts/place/hot_text.py writes them from
-# profiles).
+# Code the rules cannot tag (Zephyr, the HAL, libraries) goes to a region through a list of
+# linker statements: zsdr_place_foreign(<region> <list file> [BUDGET <bytes>]), foreign.cmake. With
+# CONFIG_ZSDR_HOT_TEXT (ESP32-S3) the hot flash block (hot_text.ld.in) holds what the rules
+# place in ZSDR_HOTBLOCK and the lists of that region, whose statements claim input sections from
+# the flash text's catch-all (scripts/place/hot_text.py writes them from profiles).
 # It needs the TEXT_SECTIONS hook of the SoC's linker script: CMake stops without it, and so does
 # the link (hot_text_check.ld) should the snippet not reach the image.
 #
@@ -43,6 +44,7 @@ if(ZSDR_PLACE_REPORT)
     ${CMAKE_CURRENT_LIST_DIR}/../../scripts/place/place_report.py
     ${ZEPHYR_BINARY_DIR}/${CONFIG_KERNEL_BIN_NAME}.elf
     --sources ${CMAKE_BINARY_DIR}/compile_commands.json --inlined --untagged 1024
+    --foreign ${ZEPHYR_BINARY_DIR}/zsdr_foreign.tsv
     --out ${zsdr_place_report} --quiet)
   if(DEFINED logical_target_for_zephyr_elf)
     # From an app, after Zephyr has set its post-build steps: a target after the link.
@@ -74,11 +76,11 @@ if(zsdr_isr_calls_app IN_LIST zsdr_isr_calls_converted)
   endif()
 endif()
 
-# The hot flash block (hot_text.cmake).
-include(${CMAKE_CURRENT_LIST_DIR}/hot_text.cmake)
+# Foreign code in a region, and the hot flash block (foreign.cmake, hot_text.cmake).
+include(${CMAKE_CURRENT_LIST_DIR}/foreign.cmake)
 if(CONFIG_ZSDR_HOT_TEXT)
   zsdr_hot_text_hook_check(${SOC_LINKER_SCRIPT})
-  zsdr_hot_text_configure("/* No list: what the rules place in ZSDR_HOTBLOCK only. */")
+  zsdr_hot_text_configure()
   zephyr_linker_sources(TEXT_SECTIONS ${ZEPHYR_BINARY_DIR}/zsdr_hot_text.ld)
   zephyr_linker_sources(SECTIONS ${CMAKE_CURRENT_LIST_DIR}/hot_text_check.ld)
 endif()

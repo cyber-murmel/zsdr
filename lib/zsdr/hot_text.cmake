@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 # The hot flash block (CONFIG_ZSDR_HOT_TEXT, place.cmake): its wrapper
-# ${ZEPHYR_BINARY_DIR}/zsdr_hot_text.ld from hot_text.ld.in, which zsdr_hot_text() makes
-# again with the app's list, and the check of the SoC linker script's hook.
+# ${ZEPHYR_BINARY_DIR}/zsdr_hot_text.ld from hot_text.ld.in, which zsdr_place_foreign() makes
+# again with the lists, and the check of the SoC linker script's hook.
 
 include_guard(GLOBAL)
 
@@ -17,23 +17,18 @@ function(zsdr_hot_text_hook_check script)
   endif()
 endfunction()
 
-# The wrapper, with <include> where the app's list goes.
-function(zsdr_hot_text_configure include)
-  set(ZSDR_HOT_TEXT_INCLUDE "${include}")
+# The wrapper, which includes the lists of the apps' ZSDR_HOTBLOCK calls (zsdr_place_foreign(),
+# global property zsdr_hot_text_lists) in the order of the calls.
+function(zsdr_hot_text_configure)
+  get_property(lists GLOBAL PROPERTY zsdr_hot_text_lists)
+  set(includes "/* No list: what the rules place in ZSDR_HOTBLOCK only. */")
+  if(lists)
+    set(includes "")
+    foreach(list ${lists})
+      string(APPEND includes "#include \"${list}\"\n")
+    endforeach()
+  endif()
+  set(ZSDR_HOT_TEXT_INCLUDE "${includes}")
   configure_file(${CMAKE_CURRENT_FUNCTION_LIST_DIR}/hot_text.ld.in
                  ${ZEPHYR_BINARY_DIR}/zsdr_hot_text.ld @ONLY)
-endfunction()
-
-# zsdr_hot_text(<list file>): the app's hot flash functions, statements of input sections in
-# the order the block takes them, ahead of what the rules place there. Without
-# CONFIG_ZSDR_HOT_TEXT it does nothing.
-function(zsdr_hot_text list)
-  if(NOT CONFIG_ZSDR_HOT_TEXT)
-    return()
-  endif()
-  get_filename_component(list ${list} ABSOLUTE)
-  if(NOT EXISTS ${list})
-    message(FATAL_ERROR "zsdr_hot_text(): no ${list}")
-  endif()
-  zsdr_hot_text_configure("#include \"${list}\"")
 endfunction()

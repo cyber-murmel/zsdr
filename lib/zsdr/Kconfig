@@ -658,9 +658,10 @@ config ZSDR_HOT_TEXT
 	bool "Hot flash code as one block at a fixed instruction cache position"
 	depends on SOC_SERIES_ESP32S3
 	help
-	  The app's hottest flash functions (its list, zsdr_hot_text() in
-	  lib/zsdr/place.cmake, which scripts/place/hot_text.py writes from
-	  profiles) and the code its rules place in ZSDR_HOTBLOCK
+	  The app's hottest flash functions (its list, in a call of
+	  zsdr_place_foreign(ZSDR_HOTBLOCK ...), lib/zsdr/foreign.cmake,
+	  which scripts/place/hot_text.py writes from profiles) and the
+	  code its rules place in ZSDR_HOTBLOCK
 	  (zsdr_place.h) as one block of flash text aligned to the
 	  instruction cache's way: its lines keep their cache sets whatever
 	  code comes before or after it (doc/dev/code-placement.md). Needs the

@@ -27,7 +27,7 @@ MAP = """\
 
 
 def test_map_sections_and_literals():
-    secs = hot_text.map_sections(MAP)
+    secs = hot_text.map_sections(MAP, 0x42000000, 0x44000000)
     assert [s[0] for s in secs] == [".literal.le_run", ".text.le_run", ".text.le_run$constprop$0",
                                     ".text.acquire", ".text.zsdr_hot.7"]
     assert secs[0] == (".literal.le_run", 0x42000ff0, 0x10, "app/libapp.a(ubt_le.c.obj)")
@@ -105,8 +105,8 @@ def test_wrapper_keeps_the_block_statements_in_order(tmp_path):
     lst = tmp_path / "hot.ld"
     lst.write_text("    *libapp.a:x.c.obj(.text.x)\n")
     code, out = cmake_script(tmp_path, f"""
-        set(CONFIG_ZSDR_HOT_TEXT y)
-        zsdr_hot_text("{lst}")
+        set_property(GLOBAL APPEND PROPERTY zsdr_hot_text_lists "{lst}")
+        zsdr_hot_text_configure()
         """)
     assert code == 0, out
     text = (tmp_path / "zsdr_hot_text.ld").read_text()
@@ -122,10 +122,6 @@ def test_wrapper_keeps_the_block_statements_in_order(tmp_path):
                               "CONFIG_ZSDR_HOT_TEXT_BUDGET")
     # Inside an output section a statement needs its semicolon, or the next one is a syntax error.
     assert body[6].endswith(");")
-    # Without CONFIG_ZSDR_HOT_TEXT the app's call leaves the wrapper alone.
-    (tmp_path / "zsdr_hot_text.ld").unlink()
-    assert cmake_script(tmp_path, f'zsdr_hot_text("{lst}")\n')[0] == 0
-    assert not (tmp_path / "zsdr_hot_text.ld").exists()
 
 
 @pytest.mark.skipif(LD_CC is None, reason="no host C compiler")
@@ -142,3 +138,30 @@ def test_link_check_needs_the_block(tmp_path):
         results.append((r.returncode, r.stderr))
     assert results[0][0] == 0, results[0][1]
     assert results[1][0] != 0 and "no hot block" in results[1][1]
+
+
+def test_the_scan_range_covers_the_iram_above_or_below_the_flash():
+    s3 = {"flash": (0x42000020, 0x42020000), "IRAM": (0x40370000, 0x40378000)}
+    p4 = {"flash": (0x40000000, 0x40100000), "IRAM": (0x4FF00000, 0x4FF40000)}
+    assert hot_text.scan_range(s3, set()) == (0x42000020, 0x42020000)
+    assert hot_text.scan_range(p4, set()) == (0x40000000, 0x40100000)
+    assert hot_text.scan_range(s3, {"f"}) == (0x40370000, 0x42020000)
+    assert hot_text.scan_range(p4, {"f"}) == (0x40000000, 0x4FF40000)
+    # a function in the IRAM above the flash is in the sections read
+    text = (" .text.f        0x4ff00100       0x40 app/libapp.a(x.c.obj)\n"
+            " .text.g        0x40000100       0x40 app/libapp.a(x.c.obj)\n")
+    lo, hi = hot_text.scan_range(p4, {"f"})
+    assert [s[0] for s in hot_text.map_sections(text, lo, hi)] == [".text.g", ".text.f"]
+    lo, hi = hot_text.scan_range(p4, set())
+    assert [s[0] for s in hot_text.map_sections(text, lo, hi)] == [".text.g"]
+
+
+def test_an_existing_iram_list_keeps_its_functions_as_candidates(tmp_path, capsys):
+    path = tmp_path / "l.ld"
+    path.write_text("/* head */\n*libapp.a:x.c.obj(\n .literal.f .literal.f$* .text.f .text.f$*\n"
+                    " .text.g.isra.0 .rodata.t_*)\n")
+    assert hot_text.listed_functions(path) == {"f", "g"}
+    assert hot_text.listed_functions(tmp_path / "none.ld") == set()
+    path.write_text("#include \"x.ld\"\n")
+    with pytest.raises(SystemExit, match="--also"):
+        hot_text.listed_functions(path)
