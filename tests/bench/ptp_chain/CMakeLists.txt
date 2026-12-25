@@ -17,4 +17,4 @@ target_include_directories(app PRIVATE ${CMAKE_CURRENT_LIST_DIR}/../../../includ
 target_compile_options(app PRIVATE -O2)
 
 # The hook's helpers in IRAM (the hook itself by place.h)
-zephyr_linker_sources(RAMFUNC_SECTION ${CMAKE_CURRENT_LIST_DIR}/chain_ram.ld)
+zsdr_place_foreign(ZSDR_IRAM ${CMAKE_CURRENT_LIST_DIR}/chain_ram.ld BUDGET 1536)
