@@ -20,6 +20,8 @@
 
 #include <string.h>
 
+#include <zephyr/sys/dma_ring.h>
+
 #include <hal/dma_types.h>
 
 /**
@@ -38,13 +40,17 @@
 		_desc->dw0.owner = DMA_DESCRIPTOR_BUFFER_OWNER_DMA;                                \
 	} while (0)
 
-/** The descriptor after element @p index of array @p desc_array of @p count, the last wrapping to the first. */
+/**
+ * The descriptor after element @p index of array @p desc_array of @p count (at most 65535), the last
+ * wrapping to the first. The index step is dma_ring_next(); for the slab bookkeeping of a ring see
+ * include/zsdr/zsdr_dma_ring.h.
+ */
 #define ZSDR_DMA_RING_NEXT(desc_array, count, index)                                            \
 	({                                                                                         \
 		__typeof__(&(desc_array)[0]) _base = (desc_array);                                 \
 		__typeof__(count) _count = (count);                                                \
 		__typeof__(index) _index = (index);                                                \
-		&_base[(_index + 1U) % _count];                                                    \
+		&_base[dma_ring_next(_index, _count)];                                             \
 	})
 
 #endif /* ZSDR_DMA_DESC_H_ */

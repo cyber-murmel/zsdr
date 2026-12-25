@@ -1083,3 +1083,4 @@ ead6d62df018	apps/multiapp	"Running dhcpv4 client on Ethernet"	Message of the DH
 ead6d62df018	apps/multiapp	#include <zephyr/net/dhcpv4.h>	The DHCP client is started by the application
 ead6d62df018	apps/multiapp	"host name not set from the link address: %d"	Message of the new host name step
 ead6d62df018	apps/multiapp	#include <zephyr/net/hostname.h>	The host name is set from the Ethernet MAC
+c588f058	lib/zsdr	#include <zephyr/sys/dma_ring.h>	ZSDR_DMA_RING_NEXT takes its index step from the shared dma_ring_next() instead of a private modulo

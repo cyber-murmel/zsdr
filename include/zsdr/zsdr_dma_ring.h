@@ -21,6 +21,9 @@
  * Thread safety: the free pool is an atomic mask, so zsdr_dma_ring_put() may come from any thread
  * or interrupt while the ring's owner takes and swaps. take, swap and relink are the owner's alone
  * (they run under one lock, or in one thread).
+ *
+ * Not the descriptor index or ownership helpers: those are dma_ring_next() and friends in
+ * zephyr/sys/dma_ring.h, which lib/zsdr/src/zsdr_dma_desc.h uses to chain a ring of descriptors.
  */
 
 #ifndef ZSDR_ZSDR_DMA_RING_H_
