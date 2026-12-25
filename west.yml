@@ -46,7 +46,7 @@ manifest:
     # building in place and a timeout for sends (branch zsdr).
     - name: zephyr
       remote: cyber-murmel
-      revision: a2e7ddda8950276a026a8a2372f031d479005569 # zsdr
+      revision: 535ba7cfcbe85d38832d2ce2bcd117a3cdc2f717 # zsdr
       path: modules/zephyr
       import:
         name-allowlist:
