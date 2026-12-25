@@ -84,5 +84,5 @@ endforeach()
 # reprograms the system timer under it. The SoC's linker script does this itself with CONFIG_ESP32_PM_SLP_IRAM_OPT,
 # and a second match would not place the file twice, so the snippet is left out then.
 if(NOT CONFIG_ESP32_PM_SLP_IRAM_OPT)
-  zephyr_linker_sources(RAMFUNC_SECTION esp_timer_iram.ld)
+  zsdr_place_foreign(ZSDR_IRAM esp_timer_iram.ld BUDGET 192)
 endif()
