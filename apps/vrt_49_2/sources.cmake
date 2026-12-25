@@ -102,7 +102,7 @@ elseif(CONFIG_VRT_49_2_S31)
 
   # net_buf_unref() and what it calls run on CPU 1, per packet in a transmit run: IRAM, not the flash cache
   if(CONFIG_APP_VRT_TX)
-    zephyr_linker_sources(RAMFUNC_SECTION ${CMAKE_CURRENT_LIST_DIR}/ram_netbuf.ld)
+    zsdr_place_foreign(ZSDR_IRAM ${CMAKE_CURRENT_LIST_DIR}/ram_netbuf.ld BUDGET 320)
   endif()
   # Cold plain data out of group 0 into LP RAM (the shell's output buffer): group 0 is the transmit layout's 128 KiB
   zephyr_linker_sources(RAM_SECTIONS ${CMAKE_CURRENT_LIST_DIR}/hdx_lpram.ld)
