@@ -79,7 +79,7 @@ ways. How the block works is in [Code placement](../../dev/code-placement.md).
 - Its lines keep their sets whatever comes before or after. Built with and without an unrelated
   change (the clip guard's, 144 B of flash code), the block's functions kept their addresses and
   sizes.
-- The block is lib/zsdr's since (`CONFIG_ZSDR_HOT_TEXT`, `zsdr_hot_text()`).
+- The block is lib/zsdr's since (`CONFIG_ZSDR_HOT_TEXT`, `zsdr_place_foreign(ZSDR_HOTBLOCK ...)`).
 - `hot_text_s3.ld` holds the list, which `scripts/place/hot_text.py` makes from `prof dump`
   captures.
 - A function renamed falls back to the catch-all.

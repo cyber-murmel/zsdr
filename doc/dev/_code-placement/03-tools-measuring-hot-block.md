@@ -120,6 +120,77 @@ stack in the timer interrupt on CPU 0 and, through IPIs, on the other CPU (`perf
 - `scripts/place/icache.py <port>` reads the ESP32-S3 I-cache's access and miss counters through
   Zephyr's devmem shell (`CONFIG_DEVMEM_SHELL`), block by block.
 
+## Foreign code
+
+The rules of `zsdr_place.h` place code whose source carries a tag. Zephyr, the HAL and the
+libraries have none, and the fork carries no macros for them. Their hot functions go to a region
+through a list: linker script statements per object that claim input sections for it.
+
+### When what
+
+- Our own source, or a source we may tag: a rule and a tag ([Usage categories](#usage-categories)).
+  It moves with the code, the report names it, and a rename keeps it.
+- Foreign source, a few functions, a measured gain: a list, one call in the `CMakeLists.txt` of the
+  library or app that needs it.
+- A list is the exception: prove the gain on the board first, keep the reason in its comment.
+
+### The call
+
+`zsdr_place_foreign(<region> <list file> [BUDGET <bytes>])` (`lib/zsdr/foreign.cmake`):
+
+| Region | Where | Notes |
+| --- | --- | --- |
+| `ZSDR_IRAM` | the chip's IRAM text, through the `RAMFUNC_SECTION` hook | every Espressif linker script has it; CMake stops where it is missing |
+| `ZSDR_HOTBLOCK` | the S3's [hot block](#the-hot-block) | does nothing without `CONFIG_ZSDR_HOT_TEXT`; the budget defaults to `CONFIG_ZSDR_HOT_TEXT_BUDGET` |
+
+- Any other region is an error; any number of calls. `ZSDR_HOTBLOCK` lists enter the block in call
+  order, but Zephyr sorts the `ZSDR_IRAM` snippets by file path. Order matters only where two patterns
+  claim the same input section (first match wins): keep the lists of an image apart.
+- A list is a file of statements such as `*libzephyr.a:x.c.obj(.text.f .text.f.* .rodata.tab_*)`.
+  On Xtensa the literals need patterns too (`.literal.f`), and the linker pools them at the
+  block's start, so no label or assignment may stand between the statements. Rodata goes in the
+  same way (`.rodata.tab_*`) when the code must not read it through the flash cache.
+
+### What fails the build
+
+`scripts/place/foreign.py` runs after the link and reads the linker map, so it sees rodata, literals
+and the compiler's clones as well as functions:
+
+- A pattern that matches no input section of the image (renamed, discarded, inlined away). A
+  function the compiler inlined everywhere has a comment `zsdr-allow <pattern>: <reason>` in the list
+  (several per comment). An entry that is not needed fails: the pattern matches, or is exempt anyway.
+- A matched section outside the region (an earlier rule or script placed it).
+- A clone (`.text.f.isra.0` on RISC-V, `.text.f$constprop$0` on Xtensa) that no pattern claims and
+  that lies outside the region: add `.text.f.*` (Xtensa `.text.f$*`). A `.cold` part may stay in flash.
+  An allowed pattern gets the same check.
+- On Xtensa, the literal (`.literal.f`) of a matched function outside the region (a cache miss per
+  use), for the hot block too.
+- A list without a statement or with a preprocessor line (the check reads the raw text), and a
+  `zsdr_place_foreign()` call with unknown arguments or a `BUDGET` that is no positive number.
+- A list larger than its budget (the input sections it matches, text, literals and rodata).
+
+Exempt from the match rule: literal patterns and the clone patterns `f.*`, `f$*` of a pattern that
+is there. `zephyr/place_report.txt` lists every list: region, functions, bytes and budget.
+
+### A list from a profile
+
+`scripts/place/hot_text.py <build> <list file> <capture>...` writes a list for any chip. It reads the
+flash and IRAM ranges from the ELF's sections and the core's architecture from its header: Xtensa
+lists have literal patterns and `$` clones, RISC-V lists neither. `--region ZSDR_IRAM --budget N`
+makes a list for IRAM (the S3's default region is the hot block). Regenerating a `ZSDR_IRAM` list
+from an image that uses it: the listed functions run from the IRAM, so the tool counts them as
+candidates (like `--also`) and names the ones it leaves out. Check every list on the board.
+
+### Profilers
+
+- `CONFIG_ZSDR_CPU_PROF` samples with the ESP32-S3's debug assist: S3 only.
+- Zephyr's `PROFILING_PERF` (shell `perf record`, `perf printbuf`, which `prof_map.py` reads) has a
+  RISC-V backend (`subsys/profiling/perf/backends/perf_riscv.c`) that needs `ARCH_STACKWALK`, which
+  the RISC-V architecture of this tree provides. So it is meant to work on the S31's core
+  (a timer interrupt samples the stack). A small image for the S31 with `CONFIG_SHELL`, `CONFIG_PROFILING` and
+  `CONFIG_PROFILING_PERF` builds (checked 2026-12-25); nobody has run it on the board: builds, not run.
+  Expect it to bias towards interrupt-free code, as a timer sample does.
+
 ## The hot block
 
 `CONFIG_ZSDR_HOT_TEXT` (ESP32-S3) gathers an image's hottest flash code into one block of flash
@@ -128,8 +199,8 @@ whatever code comes before or after.
 
 ### Contents and budget
 
-- The block holds the app's list, `zsdr_hot_text(<list file>)` in its `CMakeLists.txt`, then
-  the code its rules place in `ZSDR_HOTBLOCK`.
+- The block holds the lists of the `ZSDR_HOTBLOCK` calls of `zsdr_place_foreign()` ([Foreign
+  code](#foreign-code)), then the code its rules place in `ZSDR_HOTBLOCK`.
 - `CONFIG_ZSDR_HOT_TEXT_BUDGET` (12 KB, text and literals) limits it, so that it takes 6 of the
   8 ways of each set and leaves 2 to the rest.
 - The list is linker script statements per object that claim input sections from the flash
@@ -139,6 +210,8 @@ whatever code comes before or after.
 
 ### Linker hook
 
+- The cache-way aligned block stays S3-only (its 16 KB instruction cache is shared and Ubertooth is
+  its only user); the S31 and the others use `ZSDR_IRAM`.
 - The block needs the TEXT_SECTIONS hook of the ESP32-S3 linker script (Zephyr commit "soc:
   espressif: let applications place code in esp32s3 flash text" in the zsdr fork). <!-- term-ok -->
 - CMake stops without it, and the link stops (`hot_text_check.ld`) should the block not reach the
@@ -147,7 +220,7 @@ whatever code comes before or after.
 ### Making the list
 
 `scripts/place/hot_text.py <build> <list file> <capture>...` writes the list from profiles of the
-image ([Measuring](#measuring)).
+image ([Measuring](#measuring), [A list from a profile](#a-list-from-a-profile)).
 
 - It takes the flash functions sampled, densest first (samples per byte), while their text and
   literals (sizes from the linked map) fit the budget less what the rules place there.
