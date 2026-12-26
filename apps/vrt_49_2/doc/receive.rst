@@ -205,8 +205,8 @@ acknowledge.
 ``CONFIG_APP_VRT_RX80_TRIES`` times and then gives up, see `the 80 MS/s page <../../../doc/apps/vrt_49_2/receive-80.md#start-and-the-synchronizer-edge>`__) is reported to the host in the context
 packet of that run: the state and event word has the Valid Data indicator enabled (bit 30) and clear (bit 18), so the word
 reads ``0x40000000`` plus the epoch, and no data packets follow. It goes out once when the run gives up and then with
-the periodic context (once a second) until a setting, the subscriber or the mode changes. A host that wants to tell a
-dead run from a quiet one reads that word of every context: the contexts of runs that flow do not enable the indicator.
+the periodic context (once a second) until a round of tries succeeds (``CONFIG_APP_VRT_RX80_RESTART_S``, or a change of
+a setting, the subscriber or the mode). A host that wants to tell a dead run from a quiet one reads that word of every context: the contexts of runs that flow do not enable the indicator.
 ``vrt_udp``, the GNU Radio source and the SoapySDR module do so (and the module falls back to 40 MS/s).
 
 The send path

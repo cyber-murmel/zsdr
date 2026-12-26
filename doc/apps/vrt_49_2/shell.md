@@ -21,7 +21,9 @@ inspect the receive path or to diagnose an 80 MS/s start. The window policy behi
     the start.
   - At 80 MS/s the library's start looks for the clean edge and on about 6 of 90 boots refuses at first (`-EIO`). The
     radio thread tries again `CONFIG_APP_VRT_RX80_TRIES` times, `CONFIG_APP_VRT_RX80_RETRY_MS` apart. Then it gives up
-    until a setting, the subscriber or the mode changes.
+    (`NOT RUNNING`), and begins another round of tries `CONFIG_APP_VRT_RX80_RESTART_S` seconds later (default 5, 0 never),
+    or at once when a setting, the subscriber or the mode changes. `-EINVAL` and `-ENOTSUP` are never tried again.
+    The failure stays in the status until a round succeeds; a round that fails again is not a new give-up.
   - A give-up is told to the subscriber with a context packet whose Valid Data indicator is enabled and clear
     (`vrt_cmd_context_failed()`), once and then with the periodic context.
 - `vrt mode`: the mode machine (starts, stops, runs, failures), the ownership register, the canary checks, the switch
@@ -51,7 +53,8 @@ These commands (`vrt lsb`, `vrt edge`, `vrt level`, `vrt refuse`) exist only wit
   - The window is chosen from a snapshot of the engine before the ring starts. The app reads the run's own first node <!-- term-ok -->
     instead of taking a second snapshot (the check's thread could, but the MAC would have to be held for it too).
 - `vrt refuse N`: a test. The next N starts of the ring at 80 MS/s are refused as the library refuses them, without
-  trying. N below the retry count shows the retries, N at or above it the give-up and its context packet.
+  trying. N below the retry count shows the retries, N at or above it the give-up and its context packet; a larger N is
+  refused again by the next round (`CONFIG_APP_VRT_RX80_RESTART_S`) until it is used up.
 
 ## Transmit commands
 

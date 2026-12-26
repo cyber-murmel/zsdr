@@ -52,4 +52,14 @@ static inline uint32_t vrt_hold_sleep_us(unsigned int lag, unsigned int ring_nod
 	return left * node_us;
 }
 
+/**
+ * Whether the radio thread begins another round of starts after a start of 80 MS/s gave up: the configuration's refusals
+ * (-EINVAL, -ENOTSUP) never do, `restart_s` 0 never does, and otherwise it is the time since the give-up that counts.
+ * A change of a setting does not wait for this: it has its own generation (radio_run()).
+ */
+static inline bool vrt_rx80_restart_due(int ret, int64_t since_giveup_ms, unsigned int restart_s)
+{
+	return restart_s != 0U && ret != -EINVAL && ret != -ENOTSUP && since_giveup_ms >= (int64_t)restart_s * 1000;
+}
+
 #endif /* VRT_RX_POLICY_H */

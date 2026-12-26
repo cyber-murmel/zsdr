@@ -52,7 +52,7 @@ module's probe (`CAM_PROBE`, 0x00910000: dry run, validation acknowledge, errors
 ## Start and the synchronizer edge
 
 A ring start finds the clean edge of the GPIO synchronizer first and may be refused (-EIO) on some boots: the radio
-thread tries again `CONFIG_APP_VRT_RX80_TRIES` times and then reports it, see `vrt status` on [Shell on the UART](shell.md) and
+thread tries again `CONFIG_APP_VRT_RX80_TRIES` times and then reports it and, `CONFIG_APP_VRT_RX80_RESTART_S` seconds later, begins another round, see `vrt status` on [Shell on the UART](shell.md) and
 `vrt_cmd_context_failed()`. Time of a start, from the request of the ring to its first node, measured on cb1 (SMP,
 24 boots, `vrt status`, and the `zsdr_diag16_api` test): the edge test takes 27 ms when the first edge it tries
 is the clean one (3 windows, 14 of the 24 boots; the library tries the one that was clean last first), 135 ms when it is <!-- term-ok -->

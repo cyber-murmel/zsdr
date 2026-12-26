@@ -108,12 +108,14 @@ struct radio_vfy {
 struct radio_start {
 	/** Starts of the ring tried since boot, those refused (the library said no before the first node), and the give-ups. */
 	uint32_t tries, refused, giveups;
+	/** Rounds of tries the radio thread began again by itself after a give-up (CONFIG_APP_VRT_RX80_RESTART_S). */
+	uint32_t restarts;
 	/** Refusals in a row for the settings now, and the most in a row since boot. */
 	uint32_t refused_run, refused_max;
 	/** The library's result of the last start (a run that went on and then ended counts too), and how long the start took. */
 	int last_ret;
 	uint32_t start_us;
-	/** Nodes came in the run now (or the last one) / the start gave up and waits for a change of the settings. */
+	/** Nodes came in the run now (or the last one) / the start gave up (it stays set until a node comes, also while another round tries). */
 	bool flowing, failed;
 	/** The rate of the last start, and whether the 4+4 bit mode ran it (what the library found: the clean edge, lsb). */
 	uint32_t rate_hz;
@@ -214,7 +216,7 @@ struct radio_fail {
 	uint64_t freq_hz;
 	int gain;
 	uint8_t epoch;
-	/** The number of give-ups since boot: another number is another failure. */
+	/** The number of give-ups since boot: another number is another failure (a repeated round of the same settings is none). */
 	uint32_t seq;
 	uint64_t index;
 };

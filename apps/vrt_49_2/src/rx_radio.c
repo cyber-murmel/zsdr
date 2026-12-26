@@ -127,6 +127,20 @@ static K_SEM_DEFINE(hold_sem, 0, 1);
 static struct radio_start st;
 /* the refusals in a row (the settings generation they were counted for), and the generation a give-up is for */
 static atomic_val_t failed_gen = -1;
+/*
+ * When and why the start gave up (the radio thread only), for the next round of tries (vrt_rx80_restart_due()), and the
+ * generation whose give-up was told: a round of the same generation that fails again is the same failure (st.giveups, the
+ * sender's seq, does not move), so the failure context is not sent as a new one every round.
+ */
+static int64_t failed_ms;
+static int failed_ret;
+static atomic_val_t announced_gen = -1;
+
+#if defined(CONFIG_APP_VRT_RX80)
+#define RX80_RESTART_S CONFIG_APP_VRT_RX80_RESTART_S
+#else
+#define RX80_RESTART_S 0
+#endif
 static struct vrt_refusals refusals = {.gen = -1};
 
 #define CELL_STRIDE 1472U
@@ -497,6 +511,7 @@ static void start_flowing(const uint8_t *node)
 
 	st.flowing = true;
 	st.failed = false;
+	announced_gen = -1;
 	vrt_refusals_flowed(&refusals);
 	st.refused_run = 0U;
 	st.wide4 = wide;
@@ -853,6 +868,7 @@ int radio_threads_start(void)
 	run_gen = 0;
 	vrt_refusals_init(&refusals);
 	failed_gen = -1;
+	announced_gen = -1;
 	{
 		k_spinlock_key_t key = k_spin_lock(&lock);
 
@@ -889,16 +905,19 @@ int radio_threads_stop(void)
  * boots (-EIO, no clean edge of the GPIO synchronizer), up to 7 starts in a row (measured on one board), and then
  * finds one: the thread tries CONFIG_APP_VRT_RX80_TRIES starts in all, CONFIG_APP_VRT_RX80_RETRY_MS apart (the
  * library's own test takes 27 ms, 135 ms with the second edge, and the check of the run 27 to 37 ms more), which is above
- * the longest run seen. Then it gives up for these settings: a
- * start that fails that often is not marginal, and trying for ever would only spin the CPU and hide the
- * failure; a change of a setting, a new subscriber or a mode switch tries again. -EINVAL and -ENOTSUP are the
- * configuration's: no second try.
+ * the longest run seen. Then it gives up for these settings and says so (the status, the failure context): a start that
+ * fails that often is not marginal, and trying for ever back to back would only spin the CPU and hide the failure. A
+ * change of a setting, a new subscriber or a mode switch tries again at once, and so does the radio thread by itself
+ * CONFIG_APP_VRT_RX80_RESTART_S seconds after the give-up (radio_run()): the next boot's clean edge may be a moment
+ * away and nobody is there to change a setting. -EINVAL and -ENOTSUP are the configuration's: no second try.
  */
 static uint32_t refused_start(const struct radio_state *state, atomic_val_t gen, int ret)
 {
 	k_spinlock_key_t key = k_spin_lock(&lock);
 	uint32_t wait = 50U;
 	bool giveup = false;
+	bool news = false;
+	uint32_t skipped = 0U;
 
 	st.refused++;
 	st.refused_run = vrt_refusals_add(&refusals, gen);
@@ -910,20 +929,29 @@ static uint32_t refused_start(const struct radio_state *state, atomic_val_t gen,
 	}
 #endif
 	if (giveup) {
+		/* a round that failed again for the settings already told is no new failure: the seq stays */
+		news = gen != announced_gen;
+		announced_gen = gen;
 		st.failed = true;
-		st.giveups++;
+		st.giveups += news ? 1U : 0U;
 		st.fail_epoch = run_epoch;
 		st.fail_gain = (int)run_gain_idx;
 		st.fail_freq = run_freq;
 		st.fail_rate = state->rate_hz;
 		failed_gen = gen;
+		failed_ms = k_uptime_get();
+		failed_ret = ret;
 		wait = 0U;
 	}
 	k_spin_unlock(&lock, key);
-	if (giveup) {
-		LOG_ERR("ring: %u S/s did not start after %u tries (%d): off until a setting, the subscriber or the mode changes",
-			state->rate_hz, st.refused_run, ret);
+	if (news) {
+		LOG_ERR("ring: %u S/s did not start after %u tries (%d): not running until a setting, the subscriber or the mode "
+			"changes, or another round after %d s",
+			state->rate_hz, st.refused_run, ret, RX80_RESTART_S);
 		rxs_kick();
+	} else if (giveup && fail_log_due(&skipped)) {
+		LOG_WRN("ring: %u S/s still does not start (%d), another round of %u tries failed; %u such rounds not logged",
+			state->rate_hz, ret, st.refused_run, skipped);
 	}
 	return wait;
 }
@@ -947,9 +975,20 @@ static void radio_run(void)
 			continue;
 		}
 		if (gen == failed_gen) {
-			/* the start gave up for these settings: nothing changes until a setting, the subscriber or the mode does */
-			(void)k_sem_take(&kick, K_MSEC(POLL_MS));
-			continue;
+			/* the start gave up for these settings: it goes on when they change, or when the next round is due */
+			if (vrt_rx80_restart_due(failed_ret, k_uptime_get() - failed_ms, RX80_RESTART_S)) {
+				k_spinlock_key_t key = k_spin_lock(&lock);
+
+				/* st.failed stays until a node comes: the failure is visible while the round runs */
+				vrt_refusals_init(&refusals);
+				st.refused_run = 0U;
+				st.restarts++;
+				k_spin_unlock(&lock, key);
+				failed_gen = -1;
+			} else {
+				(void)k_sem_take(&kick, K_MSEC(POLL_MS));
+				continue;
+			}
 		}
 		if (radio_apply(&state) != 0) {
 			/* it cannot tune: try again, ever less often, until a request changes it */
@@ -1027,8 +1066,12 @@ void radio_start_print(const struct shell *sh)
 	}
 	edge = start.md.sync_edge == ZSDR_DIAG16_SYNC_NEG ? "falling" : start.md.sync_edge == ZSDR_DIAG16_SYNC_POS ? "rising" : "none";
 	shell_print(sh, "  ring: %s, %u S/s, %s", start.wide4 ? "4+4 bit items, one byte a sample" : "8+8 bit items",
-		    start.rate_hz, start.failed ? "NOT RUNNING: the start gave up, until a setting, the subscriber or the mode changes" :
+		    start.rate_hz, start.failed ? "NOT RUNNING: the start gave up" :
 		    start.flowing ? "running" : "starting");
+	if (start.failed) {
+		shell_print(sh, "  ring: another round of tries after %u s (0: never) or when a setting, the subscriber or the mode "
+				"changes; %u rounds begun again since boot", (unsigned int)RX80_RESTART_S, start.restarts);
+	}
 	if (start.wide4 && start.md.sync_edge != 0U) {
 		shell_print(sh, "  ring 4+4: sync edge %s, lsb %u (%s; bits [%u:%u] of 10), last start %u us: windows %u "
 				"clean %u dirty %u lost %u, other edge wrong samples %u, burst error %d", edge, start.md.lsb,

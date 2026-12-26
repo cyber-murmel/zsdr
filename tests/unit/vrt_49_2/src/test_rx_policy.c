@@ -119,3 +119,20 @@ ZTEST(rx_policy, test_a_ring_skip_before_a_held_node_is_counted_once)
 	zassert_equal(vrt_cells_try(&cells, node, 64U, 192U), -EAGAIN);
 	zassert_equal(cells.gaps, 1U, "the skip is not counted again at the second offer");
 }
+
+ZTEST(rx_policy, test_restart_waits_for_its_period)
+{
+	zassert_false(vrt_rx80_restart_due(-EIO, 4999, 5U));
+	zassert_true(vrt_rx80_restart_due(-EIO, 5000, 5U));
+	zassert_true(vrt_rx80_restart_due(-EIO, 60000, 5U));
+	zassert_true(vrt_rx80_restart_due(-ETIMEDOUT, 5000, 5U));
+}
+
+ZTEST(rx_policy, test_restart_zero_and_the_configurations_refusals_never)
+{
+	zassert_false(vrt_rx80_restart_due(-EIO, INT64_MAX, 0U), "0 is today's behaviour");
+	zassert_false(vrt_rx80_restart_due(-EINVAL, 60000, 5U));
+	zassert_false(vrt_rx80_restart_due(-ENOTSUP, 60000, 5U));
+	/* a period in seconds that does not wrap in ms */
+	zassert_false(vrt_rx80_restart_due(-EIO, 5000000, 4000000U));
+}

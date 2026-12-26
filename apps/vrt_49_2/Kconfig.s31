@@ -39,13 +39,26 @@ config APP_VRT_RX80_TRIES
 	help
 	  On some boots the start finds no clean synchronizer edge (the library refuses it with -EIO) several times in
 	  a row, and then finds one. The radio thread tries again this many times in all, APP_VRT_RX80_RETRY_MS
-	  apart; then it gives up until a setting, the subscriber or the mode changes, and the status says so.
+	  apart; then it gives up and the status says so. It starts another round of tries after APP_VRT_RX80_RESTART_S seconds,
+	  or at once when a setting, the subscriber or the mode changes.
 
 config APP_VRT_RX80_RETRY_MS
 	int "Milliseconds between the starts of the 80 MS/s ring after a refusal"
 	range 0 1000
 	default 100
 	depends on APP_VRT_RX80
+
+config APP_VRT_RX80_RESTART_S
+	int "Seconds after the 80 MS/s ring gave up before it tries another round"
+	range 0 3600
+	default 5
+	depends on APP_VRT_RX80
+	help
+	  A start that gave up (APP_VRT_RX80_TRIES refusals in a row) is not final: a boot that finds no clean synchronizer
+	  edge once may find one a moment later, and nobody is there to change a setting. This many seconds after the give-up
+	  the radio thread tries another round. The failure stays in the status and in the context packet until a round
+	  succeeds, and a round that fails again is not told as a new failure. 0 never tries again before a setting, the
+	  subscriber or the mode changes. A refusal of the configuration (-EINVAL, -ENOTSUP) is never tried again.
 
 config APP_VRT_RX80_LSB_AGC
 	int "Window of the 4 bit items with the automatic gain: bits [lsb+3:lsb] of the 10"
