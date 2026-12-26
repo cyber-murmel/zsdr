@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * The decisions of the stream over the USB network that need no network stack, so the host test (tests/unit/vrt_49_2) runs
- * them: how much of the stack's transmit packets the datagrams sent through it (replies, contexts) may hold, the handover
+ * them: how much of the stack's transmit packets the datagrams sent through it (the replies) may hold, the handover
  * between the Ethernet and the USB network, and what became of a batch handed to the class's fast send.
  *
  * The NCM driver blocks its sender while the transfer in flight is not done, and a host that does not read the bulk
@@ -21,8 +21,8 @@
 
 /**
  * The stream may take one more transmit packet: `free_pkts` are free now and more than `reserve` stay free after it.
- * The stream holds at most (pool size - reserve) packets, whatever the host does. (Only the stream's own packets: the replies
- * and contexts of ncm_tx_send(); the stream's frames take the class's fast path, which holds no net_pkt.)
+ * The stream holds at most (pool size - reserve) packets, whatever the host does. (Only the replies of
+ * ncm_tx_send(); the stream's frames and contexts take the class's fast path, which holds no net_pkt.)
  */
 static inline bool vrt_ncm_budget_allows(size_t free_pkts, size_t reserve)
 {

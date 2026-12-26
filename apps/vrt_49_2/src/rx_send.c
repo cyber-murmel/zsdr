@@ -12,8 +12,9 @@
  * when the cell is free again. The stack's own traffic (ARP, ND, DHCP, ping) goes on beside it.
  *
  * Over the USB network the frames are the same, Ethernet header included, and go to the CDC-NCM class's fast send
- * (usbd_cdc_ncm_send_frames()), which copies them into its transfer: the cell is free when the call returns. Only the
- * replies and contexts go through the stack (ncm_tx.c).
+ * (usbd_cdc_ncm_send_frames()), which copies them into its transfer: the cell is free when the call returns. The
+ * contexts go the same way, so they keep their place before the data they describe; only the replies go through the stack
+ * (ncm_tx.c).
  *
  * Where the packets go is the subscriber's: its MAC, from the Ethernet header of the datagram that
  * asked, so there is nothing to resolve and a router in between is the next hop it came from.
@@ -57,7 +58,7 @@ LOG_MODULE_DECLARE(vrt, LOG_LEVEL_INF);
 #define NHDR      (CONFIG_DWMAC_NB_TX_DESCS + CONFIG_APP_VRT_BATCH + 1)
 #define HDR_SLOT  96U
 #define BATCH     CONFIG_APP_VRT_BATCH
-/* the context's datagram over the USB network goes through the network stack on this stack */
+/* over the USB network the class copies the frames and starts its transfer on this stack */
 #define SENDER_STACK (VRT_HAS_NCM ? 4096 : 3072)
 #define CTX_PERIOD_MS 1000
 

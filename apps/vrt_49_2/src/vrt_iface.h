@@ -5,9 +5,10 @@
  * network, CDC-NCM, is an Ethernet L2 interface too, and which of the two comes first depends on the init order):
  *
  * - the dwmac Ethernet device (node `eth`): replies and stream are prepared frames of its MAC (dwmac_send_frames());
- * - the USB network (node `cdc_ncm_eth0`), where the build has it: replies and stream are UDP datagrams through the
- *   stack (ncm_tx.c). Only the multiapp boards have the node and the class; the standalone image has neither, and
- *   VRT_HAS_NCM is then 0 and the NCM code is not built.
+ * - the USB network (node `cdc_ncm_eth0`), where the build has it: the replies are UDP datagrams through the
+ *   stack (ncm_tx.c), the stream is prepared frames for the class (usbd_cdc_ncm_send_frames()). Only the multiapp boards
+ *   have the node and the class; the standalone image has neither, and VRT_HAS_NCM is then 0 and the NCM code is not
+ *   built.
  */
 
 #ifndef VRT_IFACE_H
