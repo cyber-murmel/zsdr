@@ -11,7 +11,7 @@ The web build turns the ESP32-S31 CoreBoard into a network host that runs one ap
 It is the release image `multiapp-web`, the front runner of the CoreBoard. The board has an HTTP server on port 80 and runs one of two apps at a time:
 
 - `vrt_49_2`, receive only, as an extension. It gives gapless I/Q over UDP port 4992, as the standalone app does. It reaches 40 MS/s, and 80 MS/s with 4+4 bit items (`CONFIG_APP_VRT_RX80`). A loss of up to 0.5 % is accepted at both rates. Transmit needs the standalone `vrt_49_2` image, which `apps/multiapp/vrt_web.conf` leaves out.
-- `zsdr_web`, as an extension: the browser SDR of [zsdr-web](../../dev/zsdr-web.md). It does not offer 80 MS/s: in the web build 80 MS/s with 4+4 bit items is `vrt_49_2`'s alone. `/info` lists neither the rate nor the format `4+4`. The section on 80 MS/s below has the rest.
+- `zsdr_web`, as an extension: the browser SDR of [zsdr-web](../../dev/zsdr-web.md). Loss flags on up to 0.05 % of the packets are accepted, gaps are not. It does not offer 80 MS/s: in the web build 80 MS/s with 4+4 bit items is `vrt_49_2`'s alone. `/info` lists neither the rate nor the format `4+4`. The section on 80 MS/s below has the rest.
 
 The build has the USB device stack with CDC-NCM only: no CDC-ACM shell, no mass storage and no DFU class, so no `west dfu` over USB. The OTG port is the USB network (CDC-NCM), so the build has no USB stick; the page lives in the flash volume. It has no SSH, no MicroPython and no `osmosdr`. The shell is on UART0. Both CPUs run, and the network and the devices stay on CPU 0.
 

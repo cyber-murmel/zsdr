@@ -152,15 +152,20 @@ def vrt_loss_verdict(rate_sps, summary):
     return ""
 
 
-# zsdr-web at 80 MS/s: the web stream is lossless, and its delivery limit is that of the 0.5 % loss of vrt_49_2's start.
+# zsdr-web at 80 MS/s: a good web stream loses next to nothing, and its delivery limit is that of the 0.5 % loss of vrt_49_2's start.
 WEB_RX80_MIN_DELIVERY = 0.995
+# Packets with a loss flag the user accepted at every rate (2026-12-26): one hour of 20 MS/s over USB had 0.011 %.
+MAX_WEB_LOSS_FLAG_FRACTION = 0.0005
 
 
 def web_stream_verdict(rate_sps, summary, min_delivery=0.98):
-    """The empty string when the zsdr-web run lost nothing and delivered its rate, else what is wrong."""
+    """The empty string when the zsdr-web run stayed within its limits and delivered its rate, else what is wrong."""
     problems = []
-    if summary["gaps"] or summary["lossflags"]:
-        problems.append(f"{summary['gaps']} gaps and {summary['lossflags']} loss flags, limit 0")
+    if summary["gaps"]:
+        problems.append(f"{summary['gaps']} gaps, limit 0")
+    if summary["lossflags"] > MAX_WEB_LOSS_FLAG_FRACTION * summary["packets"]:
+        problems.append(f"{summary['lossflags']} loss flags in {summary['packets']} packets, "
+                        f"limit {MAX_WEB_LOSS_FLAG_FRACTION * 100:.2f} %")
     if summary["msps"] < min_delivery * rate_sps / 1e6:
         problems.append(f"delivered {summary['msps']:.3f} MS/s of {rate_sps / 1e6:.0f}")
     return "; ".join(problems)

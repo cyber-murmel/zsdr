@@ -96,7 +96,11 @@ def test_ws_probe_counts_a_byte_a_sample_at_80_mss():
 def test_web_stream_verdict_counts_flags_and_delivery():
     summary = hil.parse_probe_summary(PROBE_SUMMARY)
     assert summary["lossflags"] == 2
-    assert "2 loss flags" in hil.web_stream_verdict(20_000_000, summary)
+    assert "2 loss flags" in hil.web_stream_verdict(20_000_000, summary), "2 of 18 packets"
+    within = dict(summary, packets=20_000, lossflags=10)
+    assert hil.web_stream_verdict(20_000_000, within) == "", "0.05 % is the limit"
+    assert "11 loss flags" in hil.web_stream_verdict(20_000_000, dict(within, lossflags=11))
+    assert "1 gaps" in hil.web_stream_verdict(20_000_000, dict(within, gaps=1)), "no gap is allowed"
     clean = dict(summary, lossflags=0)
     assert hil.web_stream_verdict(20_000_000, clean) == ""
     assert "delivered" in hil.web_stream_verdict(40_000_000, clean)

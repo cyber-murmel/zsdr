@@ -317,7 +317,7 @@ def test_zsdr_web_is_starting_before_it_is_running_in_a_switch(idle_board):
 # ---- 5. The streams ----
 
 @pytest.mark.parametrize("rate_sps", [4_000_000, 10_000_000, 20_000_000])
-def test_zsdr_web_stream_is_lossless(idle_board, clients, rate_sps):
+def test_zsdr_web_stream_stays_within_its_loss_limit(idle_board, clients, rate_sps):
     assert idle_board.switch(hil.APP_WEB) is not None
     client = clients(hil.web_client_argv(HOST, rate_sps, STREAM_S))
     client.process.wait(timeout=STREAM_S + 60)
