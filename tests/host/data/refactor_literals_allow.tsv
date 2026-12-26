@@ -1084,3 +1084,6 @@ ead6d62df018	apps/multiapp	#include <zephyr/net/dhcpv4.h>	The DHCP client is sta
 ead6d62df018	apps/multiapp	"host name not set from the link address: %d"	Message of the new host name step
 ead6d62df018	apps/multiapp	#include <zephyr/net/hostname.h>	The host name is set from the Ethernet MAC
 c588f058	lib/zsdr	#include <zephyr/sys/dma_ring.h>	ZSDR_DMA_RING_NEXT takes its index step from the shared dma_ring_next() instead of a private modulo
+0a40b5d	apps/vrt_49_2	#include <zephyr/usb/class/usbd_cdc_ncm_fast.h>	The stream over the USB network takes the class's fast frame send
+0a40b5d	apps/vrt_49_2	"the stream over the USB network takes the class's fast send: CONFIG_USBD_CDC_NCM_FAST (multiapp/web.conf)"	Build assertion message of the fast send the USB stream needs
+0a40b5d	apps/vrt_49_2	"usb network stream: %u frames dropped"	Status line of the frames lost with no carrier or a host that has the data interface off

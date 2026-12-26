@@ -11,6 +11,10 @@
  * and two DMA buffers a frame, no net_pkt and no IP stack (dwmac_send_frames()); the MAC says
  * when the cell is free again. The stack's own traffic (ARP, ND, DHCP, ping) goes on beside it.
  *
+ * Over the USB network the frames are the same, Ethernet header included, and go to the CDC-NCM class's fast send
+ * (usbd_cdc_ncm_send_frames()), which copies them into its transfer: the cell is free when the call returns. Only the
+ * replies and contexts go through the stack (ncm_tx.c).
+ *
  * Where the packets go is the subscriber's: its MAC, from the Ethernet header of the datagram that
  * asked, so there is nothing to resolve and a router in between is the next hop it came from.
  */
@@ -38,6 +42,13 @@
 #include "vrt_iface.h"
 #include "vrt_pkt.h"
 
+#if VRT_HAS_NCM
+#include <zephyr/usb/class/usbd_cdc_ncm_fast.h>
+
+BUILD_ASSERT(IS_ENABLED(CONFIG_USBD_CDC_NCM_FAST),
+	     "the stream over the USB network takes the class's fast send: CONFIG_USBD_CDC_NCM_FAST (multiapp/web.conf)");
+#endif
+
 LOG_MODULE_DECLARE(vrt, LOG_LEVEL_INF);
 
 /* a slot is free once the MAC is done with its frame: no more frames wait than descriptors, and
@@ -46,8 +57,10 @@ LOG_MODULE_DECLARE(vrt, LOG_LEVEL_INF);
 #define NHDR      (CONFIG_DWMAC_NB_TX_DESCS + CONFIG_APP_VRT_BATCH + 1)
 #define HDR_SLOT  96U
 #define BATCH     CONFIG_APP_VRT_BATCH
-/* the USB network's datagrams go through the network stack on this stack */
+/* the context's datagram over the USB network goes through the network stack on this stack */
 #define SENDER_STACK (VRT_HAS_NCM ? 4096 : 3072)
+/* a context sent over the USB network passes the stack's transmit queue this long before the frames behind it go */
+#define CTX_DRAIN_MS 5U
 #define CTX_PERIOD_MS 1000
 
 /* a frame the MAC has not reaped (coalesced interrupts) holds its cell: the cells must cover it */
@@ -69,10 +82,13 @@ static atomic_t mtu_cap = ATOMIC_INIT(CONFIG_APP_VRT_MTU_CAP);
 /* The sender's. */
 static struct nf_tmpl tmpl ZSDR_DATA_F(RXMODE, tmpl, NOINIT);
 static bool active;
-/* The stream goes out over the USB network: to `ncm_peer`, as datagrams of a VRT header (ncm_hdr) and the cell. */
+/* The stream goes out over the USB network: the frames of tmpl, to the class's fast send instead of the MAC. */
 static bool out_ncm;
-static struct peer ncm_peer;
-static uint8_t ncm_hdr[VRT_DATA_HDR_BYTES] __aligned(4);
+/* the sender holds the class's tx-ready callback (usbd_cdc_ncm_fast_set()); false while another user has it (-EBUSY) */
+static bool fast_owned;
+#if VRT_HAS_NCM
+static const struct device *const ncm_dev = DEVICE_DT_GET(DT_NODELABEL(cdc_ncm_eth0));
+#endif
 static uint8_t hdr_pool[NHDR][HDR_SLOT] __aligned(64) ZSDR_DATA_F(RXMODE, hdr_pool, NOINIT);
 static unsigned int hslot;
 static bool first_frame;
@@ -142,15 +158,6 @@ bool rxs_zero_csum(void)
 
 	k_spin_unlock(&sub_lock, key);
 	return zero;
-}
-
-bool rxs_ncm(void)
-{
-	k_spinlock_key_t key = k_spin_lock(&sub_lock);
-	const bool ncm = sub_on && vrt_xport_of(sub.ifidx) == VRT_XPORT_NCM;
-
-	k_spin_unlock(&sub_lock, key);
-	return ncm;
 }
 
 bool rxs_v6(void)
@@ -390,16 +397,20 @@ static void sub_rebuild(void)
 	}
 	npend = 0;
 	out_ncm = enabled && vrt_xport_of(peer.ifidx) == VRT_XPORT_NCM;
-	if (out_ncm) {
-		ncm_peer = peer;
-		LOG_INF("stream to %s port %u over the USB network, packets of %u bytes", peer.v6 ? "IPv6" : "IPv4",
-			peer.port, (unsigned int)vrt_payload_bytes(rxs_mtu(), peer.v6));
-	} else if (enabled) {
-		nf_tmpl_init(&tmpl, peer.v6, peer.mac, net_if_get_link_addr(iface)->addr, peer.local,
+	if (enabled) {
+		/* the frames' source is the link they go out on: the MAC's address, or the USB interface's own */
+		struct net_if *link = out_ncm ? vrt_ncm_iface() : iface;
+
+		nf_tmpl_init(&tmpl, peer.v6, peer.mac, net_if_get_link_addr(link)->addr, peer.local,
 			     peer.addr, CONFIG_APP_VRT_PORT, peer.port);
 		tmpl.zero_csum = peer.nocsum;
-		LOG_INF("stream to %s port %u, packets of %u bytes", peer.v6 ? "IPv6" : "IPv4", peer.port,
-			(unsigned int)vrt_payload_bytes(rxs_mtu(), peer.v6));
+		if (out_ncm) {
+			LOG_INF("stream to %s port %u over the USB network, packets of %u bytes", peer.v6 ? "IPv6" : "IPv4",
+				peer.port, (unsigned int)vrt_payload_bytes(rxs_mtu(), peer.v6));
+		} else {
+			LOG_INF("stream to %s port %u, packets of %u bytes", peer.v6 ? "IPv6" : "IPv4", peer.port,
+				(unsigned int)vrt_payload_bytes(rxs_mtu(), peer.v6));
+		}
 	}
 }
 
@@ -506,6 +517,10 @@ static bool send_context(const struct vrt_cell_meta *meta)
 		/* not sent: it stays due */
 		return false;
 	}
+	if (out_ncm) {
+		/* the context took the stack's queue, the frames behind it do not: they go after it has passed (ncm_tx_drain()) */
+		(void)ncm_tx_drain(CTX_DRAIN_MS);
+	}
 	ctx_count++;
 	stats.context++;
 	ctx_rate = meta->rate;
@@ -566,66 +581,57 @@ static ZSDR_CODE(PACED_CHUNK, flush_oversized) void flush_oversized(void)
 }
 
 /*
- * The USB network: the datagram of cell `rd` (VRT header, then the samples and the trailer) goes to the stack as two
- * pieces, which it copies into its packet (once; the NCM driver copies that into the transfer), so the cell is free when
- * the call returns. A datagram the stack refuses is lost like one the network drops: the clock and the packet count
- * have moved on, the host sees the gap.
+ * The batch in pending[] to the MAC: how many it took (the rest waits for a descriptor), counted in mac_inflight before the call
+ * (a completion can run before it returns).
  */
-static void send_cell_ncm(const struct vrt_cell_meta *meta)
+static ALWAYS_INLINE unsigned int submit_dwmac(void)
 {
-	uint8_t *body = vrt_cell_ptr(&cells, rd);
-	const size_t bytes = meta->bytes;
-	uint64_t unused_sum;
-	size_t unused_len;
-	const bool clip = cell_scan(meta, body, bytes, false, &unused_sum, &unused_len);
-	struct net_iovec pieces[2] = {{.iov_base = ncm_hdr, .iov_len = VRT_DATA_HDR_BYTES},
-				      {.iov_base = body, .iov_len = bytes + VRT_TRAILER_BYTES}};
+	atomic_add(&mac_inflight, (atomic_val_t)npend);
+	const unsigned int count = (unsigned int)dwmac_send_frames(eth_dev, pending, npend);
 
-	cell_vrt(meta, body, bytes, clip, ncm_hdr);
-	if (ncm_tx_send(&ncm_peer, pieces, ARRAY_SIZE(pieces)) == 0) {
-		stats.packets++;
-		stats.send_n++;
-		stats.bytes += VRT_DATA_HDR_BYTES + bytes + VRT_TRAILER_BYTES;
-	} else {
-		stats.errors++;
+	if (count < npend) {
+		atomic_sub(&mac_inflight, (atomic_val_t)(npend - count));
 	}
-	vrt_cells_done(&cells, rd);
-	rd++;
+	return count;
 }
 
-/* The cells that are ready go out over the USB network, at most one batch before the loop looks at the subscriber again. */
-static void send_data_ncm(void)
+#if VRT_HAS_NCM
+/*
+ * The batch in pending[] to the USB network's class, which copies the frames before it returns: those taken and those dropped
+ * (no carrier, the host has the data interface off: vrt_ncm_settle()) are done, their cells are the consumer's again, in order,
+ * and none of them is in the MAC. Returns how many it took; the dropped are counted in stats.ncm_dropped.
+ */
+static ALWAYS_INLINE unsigned int submit_ncm(void)
 {
-	unsigned int count = 0U;
+	struct usbd_cdc_ncm_frame copy[BATCH];
+	int result = -ENETDOWN;
 
-	while (count < BATCH && vrt_cells_avail(&cells, rd) != 0U) {
-		const struct vrt_cell_meta *meta = vrt_cell_meta(&cells, rd);
+	if (ncm_tx_up()) {
+		for (unsigned int k = 0; k < npend; k++) {
+			copy[k] = (struct usbd_cdc_ncm_frame){.b1 = pending[k].b1, .l1 = pending[k].l1, .b2 = pending[k].b2,
+							       .l2 = pending[k].l2};
+		}
+		result = usbd_cdc_ncm_send_frames(ncm_dev, copy, npend);
+	}
 
-		if (context_due(meta) && !send_context(meta)) {
-			break;
-		}
-		if (meta->bytes > vrt_payload_bytes(rxs_mtu(), ncm_peer.v6)) {
-			flush_oversized();
-			break;
-		}
-		if (!submit_enter()) {
-			/* the check of an 80 MS/s run holds group 1 (rxs_hold()): the cells wait */
-			break;
-		}
-		send_cell_ncm(meta);
-		submit_leave();
-		count++;
+	const struct vrt_ncm_fate fate = vrt_ncm_settle(result, npend);
+	const unsigned int done = fate.taken + fate.dropped;
+
+	if (done != 0U) {
+		vrt_cells_done(&cells, (uint32_t)(uintptr_t)pending[done - 1U].arg);
+		atomic_sub(&inflight, (atomic_val_t)done);
+		/* the frames are not the MAC's: the memmove below drops them from pending[] like the ones it took */
 	}
-	if (count == BATCH) {
-		/* more may be ready: the semaphore is only given by new cells */
-		k_sem_give(&work);
-	}
+	stats.ncm_dropped += fate.dropped;
+	return done;
 }
+#endif
 
-static ZSDR_CODE(PACED_CHUNK, send_data) void send_data(void)
+/* Build the frames of the cells that are ready and hand them to the link: `ncm` is a constant of the two callers, so that each
+ * path has only its own link's calls in it (the Ethernet's is as it was without the USB network). */
+static ALWAYS_INLINE void send_data_on(const bool ncm)
 {
 	unsigned int count;
-
 	uint32_t start_cycles = k_cycle_get_32(), end_cycles;
 
 	while (npend < BATCH && vrt_cells_avail(&cells, rd) != 0U) {
@@ -656,12 +662,11 @@ static ZSDR_CODE(PACED_CHUNK, send_data) void send_data(void)
 		/* the check of an 80 MS/s run (rxs_hold()) has the memory the MAC reads: the frames are built, they go after it */
 		return;
 	}
-	/* counted before the MAC has them: a completion can run before dwmac_send_frames() returns */
-	atomic_add(&mac_inflight, (atomic_val_t)npend);
-	count = (unsigned int)dwmac_send_frames(eth_dev, pending, npend);
-	if (count < npend) {
-		atomic_sub(&mac_inflight, (atomic_val_t)(npend - count));
-	}
+#if VRT_HAS_NCM
+	count = ncm ? submit_ncm() : submit_dwmac();
+#else
+	count = submit_dwmac();
+#endif
 	submit_leave();
 	stats.send_cycles += k_cycle_get_32() - end_cycles;
 	if (count != 0U && !first_frame) {
@@ -671,7 +676,7 @@ static ZSDR_CODE(PACED_CHUNK, send_data) void send_data(void)
 	stats.send_n += count;
 	stats.packets += count;
 	if (count < npend) {
-		/* no descriptor: the frames wait here, the loop looks at the subscriber and the
+		/* no descriptor (or no room in the NTB): the frames wait here, the loop looks at the subscriber and the
 		 * context before it tries again, a completion wakes it
 		 */
 		memmove(pending, pending + count, (npend - count) * sizeof(pending[0]));
@@ -682,6 +687,56 @@ static ZSDR_CODE(PACED_CHUNK, send_data) void send_data(void)
 	}
 }
 
+static ZSDR_CODE(PACED_CHUNK, send_data) void send_data(void)
+{
+	send_data_on(false);
+}
+
+#if VRT_HAS_NCM
+static ZSDR_CODE(PACED_CHUNK, send_data_ncm) void send_data_ncm(void)
+{
+	send_data_on(true);
+}
+
+/* The class has room again (an IN transfer is done, or the bus resumed): the USB device thread, short. */
+static void ncm_ready(const struct device *dev, void *user)
+{
+	ARG_UNUSED(dev);
+	ARG_UNUSED(user);
+	if (atomic_get(&waiting) != 0) {
+		k_sem_give(&work);
+	}
+}
+
+/* The class's tx-ready callback is the sender's while the receive mode runs; another owner (zsdr_web) leaves it -EBUSY, tried again. */
+static void ncm_fast_take(void)
+{
+	if (!fast_owned && device_is_ready(ncm_dev)) {
+		fast_owned = usbd_cdc_ncm_fast_set(ncm_dev, NULL, ncm_ready, NULL) == 0;
+	}
+}
+
+static void ncm_fast_give(void)
+{
+	if (fast_owned) {
+		(void)usbd_cdc_ncm_fast_set(ncm_dev, NULL, NULL, NULL);
+		fast_owned = false;
+	}
+}
+#else
+static void send_data_ncm(void)
+{
+}
+
+static void ncm_fast_take(void)
+{
+}
+
+static void ncm_fast_give(void)
+{
+}
+#endif
+
 static void sender(void *p1, void *p2, void *p3)
 {
 	uint32_t gen_seen = UINT32_MAX;
@@ -690,8 +745,10 @@ static void sender(void *p1, void *p2, void *p3)
 	ARG_UNUSED(p2);
 	ARG_UNUSED(p3);
 	vrt_sum_pie_start();
+	ncm_fast_take();
 	for (;;) {
 		if (atomic_get(&vrt_rx_quit) != 0) {
+			ncm_fast_give();
 			/* the mode ends: what the MAC holds is sent (each completion frees a cell), what is built is dropped */
 			for (unsigned int k = 0; k < npend; k++) {
 				atomic_dec(&inflight);
@@ -707,7 +764,7 @@ static void sender(void *p1, void *p2, void *p3)
 			}
 			return;
 		}
-		bool poll = npend != 0U || vrt_ncm_waits_for_mac(out_ncm, flush_pending);
+		bool poll = vrt_sender_polls(npend, out_ncm, flush_pending, VRT_HAS_NCM && !fast_owned);
 
 		atomic_set(&waiting, poll);
 		if (k_sem_take(&work, poll ? K_MSEC(1) : K_MSEC(100)) != 0 &&
@@ -729,6 +786,7 @@ static void sender(void *p1, void *p2, void *p3)
 		}
 		if (out_ncm) {
 			/* frames of the old (Ethernet) stream are still in the MAC: see vrt_ncm_may_send() */
+			ncm_fast_take();
 			if (vrt_ncm_may_send(out_ncm, flush_pending)) {
 				send_data_ncm();
 			}
@@ -758,6 +816,7 @@ int rxs_threads_start(void)
 	npend = 0;
 	hslot = 0;
 	first_frame = false;
+	fast_owned = false;
 	atomic_set(&inflight, 0);
 	atomic_set(&mac_inflight, 0);
 	atomic_set(&waiting, 0);
@@ -817,4 +876,5 @@ void rxs_print(const struct shell *sh)
 		    (unsigned long long)stats.bytes, stats.context, stats.desc_waits, stats.errors,
 		    dwmac_tx_underflows(eth_dev) - stats.underflow_base, stats.build_n, stats.build_cycles,
 		    stats.send_n, stats.send_cycles);
+	shell_print(sh, "usb network stream: %u frames dropped", stats.ncm_dropped);
 }

@@ -236,6 +236,8 @@ struct rx_stats {
 	uint32_t underflow_base;
 	/** cycles, summed since the last status: building frames, handing them to the MAC */
 	uint32_t build_cycles, build_n, send_cycles, send_n;
+	/** frames built for the USB network and lost: no carrier, or the host has the data interface off; since boot */
+	uint32_t ncm_dropped;
 	/** frames the sender passed through the PIE kernel (sum, over-range flag or both; CONFIG_APP_VRT_SUM_PIE), since boot */
 	uint32_t pie_frames;
 };
@@ -257,16 +259,13 @@ void rxs_get_stats(struct rx_stats *out);
 void rxs_set_mtu(unsigned int mtu);
 unsigned int rxs_mtu(void);
 bool rxs_v6(void);
-/** The subscriber's stream goes out over the USB network (datagrams through the stack), not as frames of the dwmac MAC. */
-bool rxs_ncm(void);
 bool rxs_zero_csum(void);
 /**
- * The cells (CPU 0's copy) sum the payload for the IPv6 UDP checksum: not with zero checksum, not when PIE does it, not for
- * the USB network (the stack makes its own checksum).
+ * The cells (CPU 0's copy) sum the payload for the IPv6 UDP checksum: not with zero checksum, not when PIE does it.
  */
 static inline bool rx_cells_sum_wanted(void)
 {
-	return rxs_v6() && !rxs_zero_csum() && !vrt_sum_pie_ok() && !rxs_ncm();
+	return rxs_v6() && !rxs_zero_csum() && !vrt_sum_pie_ok();
 }
 /** The payload size packets get (for the subscriber). */
 uint32_t rxs_payload_bytes(void);

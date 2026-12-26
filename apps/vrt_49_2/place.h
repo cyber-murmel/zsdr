@@ -23,6 +23,7 @@
 #define ZSDR_PIN_CODE_data_done ZSDR_FLASH
 #define ZSDR_PIN_CODE_build_frame ZSDR_FLASH
 #define ZSDR_PIN_CODE_send_data ZSDR_FLASH
+#define ZSDR_PIN_CODE_send_data_ncm ZSDR_FLASH
 #define ZSDR_PIN_CODE_vrt_sum_pie ZSDR_FLASH
 #define ZSDR_PIN_CODE_vrt_sum_pie_enable ZSDR_FLASH
 #define ZSDR_PIN_CODE_vrt_sum_pie_bytes ZSDR_FLASH

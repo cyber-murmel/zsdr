@@ -43,8 +43,19 @@ static struct net_context *contexts[CTX_COUNT];
 /* written by the sender thread and the control thread */
 static struct {
 	atomic_t sent, down, errors, last_errno, shed, open_errno;
+	/* datagrams handed to the stack, and ones the stack is through with (the driver took them, or they were dropped) */
+	atomic_t queued, completed;
 } stats;
 static int64_t reopen_after;
+
+/* the transmit thread is through with a datagram of ours: the driver has copied it into its transfer, or it was dropped */
+static void sent_cb(struct net_context *context, int status, void *user_data)
+{
+	ARG_UNUSED(context);
+	ARG_UNUSED(status);
+	ARG_UNUSED(user_data);
+	atomic_inc(&stats.completed);
+}
 /* set while one thread reopens the missing contexts (ncm_tx_send()) */
 static atomic_t reopening;
 
@@ -122,6 +133,8 @@ int ncm_tx_open(void)
 	atomic_set(&stats.errors, 0);
 	atomic_set(&stats.last_errno, 0);
 	atomic_set(&stats.shed, 0);
+	atomic_set(&stats.queued, 0);
+	atomic_set(&stats.completed, 0);
 	reopen_after = 0;
 	return open_missing();
 }
@@ -233,14 +246,30 @@ int ncm_tx_send(const struct peer *dest, struct net_iovec *iov, size_t count)
 	}
 	message.msg_namelen = destination(dest, &address);
 	source_hint(dest, &message);
-	ret = net_context_sendmsg(ctx, &message, 0, NULL, K_NO_WAIT, NULL);
+	/* counted before the call: the transmit thread may be through with the datagram before it returns */
+	atomic_inc(&stats.queued);
+	ret = net_context_sendmsg(ctx, &message, 0, sent_cb, K_NO_WAIT, NULL);
 	if (ret < 0) {
+		atomic_inc(&stats.completed);
 		atomic_inc(&stats.errors);
 		atomic_set(&stats.last_errno, -ret);
 		return ret;
 	}
 	atomic_inc(&stats.sent);
 	return 0;
+}
+
+bool ncm_tx_drain(unsigned int timeout_ms)
+{
+	const int64_t end = k_uptime_get() + timeout_ms;
+
+	while (atomic_get(&stats.completed) - atomic_get(&stats.queued) < 0) {
+		if (k_uptime_get() >= end) {
+			return false;
+		}
+		k_usleep(100);
+	}
+	return true;
 }
 
 void ncm_tx_print(const struct shell *sh)
