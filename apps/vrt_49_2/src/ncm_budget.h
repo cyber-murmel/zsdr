@@ -32,22 +32,35 @@ static inline bool vrt_ncm_budget_allows(size_t free_pkts, size_t reserve)
 /*
  * The handover from Ethernet to the USB network: frames of the old stream are still in the MAC (flush_pending, set by
  * the subscription, ends when the last completes). Their completions set cells.released to old values, so the USB path
- * sends nothing until they are all in: it would raise released past cells the MAC still reads, and the late
- * completions would then lower it again.
+ * sends nothing until the MAC has none (mac_frames): it would raise released past cells the MAC still reads, and the late
+ * completions would then lower it again. Only the MAC's frames wait for it: frames built for the USB network and held back
+ * in pending[] (a flush by an MTU change with a batch not taken) are the USB path's own, and only its send drains them.
  *
  * The way back needs no wait: the class copies a frame before the send returns and the sender released its cell then
  * (vrt_ncm_settle()), so the USB network holds no cell when a subscription moves to the Ethernet; the frames built and not
  * taken are dropped by the subscription. The Ethernet path is therefore never held back (out_ncm false).
  */
-static inline bool vrt_ncm_may_send(bool out_ncm, bool flush_pending)
+enum vrt_ncm_action {
+	VRT_NCM_WAIT, /* the old stream is in the MAC: nothing goes, the sender polls */
+	VRT_NCM_SEND, /* build frames and hand them to the class (a batch without a carrier is dropped there) */
+	VRT_NCM_DROP, /* no carrier and nothing built: the ready cells are lost, so that the ring does not fill up */
+};
+
+static inline enum vrt_ncm_action vrt_ncm_round(bool flush_pending, bool mac_frames, unsigned int npend, bool link_up)
 {
-	return !(out_ncm && flush_pending);
+	if (flush_pending && mac_frames) {
+		return VRT_NCM_WAIT;
+	}
+	if (!link_up && npend == 0U) {
+		return VRT_NCM_DROP;
+	}
+	return VRT_NCM_SEND;
 }
 
 /* The sender polls every millisecond for that completion; flush_pending alone is set in every round without a subscriber. */
-static inline bool vrt_ncm_waits_for_mac(bool out_ncm, bool flush_pending)
+static inline bool vrt_ncm_waits_for_mac(bool out_ncm, bool flush_pending, bool mac_frames)
 {
-	return out_ncm && flush_pending;
+	return out_ncm && flush_pending && mac_frames;
 }
 
 /*
@@ -56,9 +69,9 @@ static inline bool vrt_ncm_waits_for_mac(bool out_ncm, bool flush_pending)
  * for the MAC, and a stream over the USB network whose class has another owner of its hooks (fast_missing: -EBUSY) has no
  * tx-ready callback to wait for.
  */
-static inline bool vrt_sender_polls(unsigned int npend, bool out_ncm, bool flush_pending, bool fast_missing)
+static inline bool vrt_sender_polls(unsigned int npend, bool out_ncm, bool flush_pending, bool mac_frames, bool fast_missing)
 {
-	return npend != 0U || vrt_ncm_waits_for_mac(out_ncm, flush_pending) || (out_ncm && fast_missing);
+	return npend != 0U || vrt_ncm_waits_for_mac(out_ncm, flush_pending, mac_frames) || (out_ncm && fast_missing);
 }
 
 /* What became of a batch handed to usbd_cdc_ncm_send_frames(): `taken` are in a transfer, `dropped` are lost. */

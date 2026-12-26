@@ -59,8 +59,6 @@ LOG_MODULE_DECLARE(vrt, LOG_LEVEL_INF);
 #define BATCH     CONFIG_APP_VRT_BATCH
 /* the context's datagram over the USB network goes through the network stack on this stack */
 #define SENDER_STACK (VRT_HAS_NCM ? 4096 : 3072)
-/* a context sent over the USB network passes the stack's transmit queue this long before the frames behind it go */
-#define CTX_DRAIN_MS 5U
 #define CTX_PERIOD_MS 1000
 
 /* a frame the MAC has not reaped (coalesced interrupts) holds its cell: the cells must cover it */
@@ -86,6 +84,8 @@ static bool active;
 static bool out_ncm;
 /* the sender holds the class's tx-ready callback (usbd_cdc_ncm_fast_set()); false while another user has it (-EBUSY) */
 static bool fast_owned;
+/* a send over the USB network failed for good (no carrier, the host has the data interface off): until the next probe, see ncm_drop_ready() */
+static bool ncm_link_lost;
 #if VRT_HAS_NCM
 static const struct device *const ncm_dev = DEVICE_DT_GET(DT_NODELABEL(cdc_ncm_eth0));
 #endif
@@ -491,6 +491,52 @@ static ZSDR_CODE(PACED_CHUNK, build_frame) void build_frame(struct dwmac_tx_fram
 	atomic_inc(&inflight);
 }
 
+#if VRT_HAS_NCM
+/*
+ * A context over the USB network as a frame of the class's fast send, like the data frames: sent from the sender thread, it is in
+ * the NTB before the frames behind it, in the order of the Ethernet. (Through the stack it would wait in the transmit queue
+ * while the frames overtook it, and nothing tells reliably when the queue is through with it: the stack frees a packet without
+ * its send callback on a neighbour timeout or a full queue.) The class copies it: the buffers are on the stack.
+ * 0; -EAGAIN when no NTB has room (it stays due); -ENETDOWN without a carrier, -EACCES when the host has the data interface off.
+ */
+static int send_ctl_fast(const struct peer *destination, const void *payload, size_t len)
+{
+	uint8_t header[HDR_SLOT] __aligned(4);
+	uint8_t body[sizeof(((struct ctl_slot *)0)->body)] __aligned(4);
+	struct nf_tmpl template;
+	struct usbd_cdc_ncm_frame frame;
+	int result;
+
+	if (len > sizeof(body)) {
+		return -EMSGSIZE;
+	}
+	if (!ncm_tx_up()) {
+		ncm_link_lost = true;
+		return -ENETDOWN;
+	}
+	nf_tmpl_init(&template, destination->v6, destination->mac, net_if_get_link_addr(vrt_ncm_iface())->addr, destination->local,
+		     destination->addr, CONFIG_APP_VRT_PORT, destination->port);
+	memcpy(header, template.b, template.len);
+	memcpy(body, payload, len);
+	nf_seal(&template, header, 0, body, len);
+	frame = (struct usbd_cdc_ncm_frame){.b1 = header, .l1 = template.len, .b2 = body, .l2 = (uint16_t)len};
+	result = usbd_cdc_ncm_send_frames(ncm_dev, &frame, 1U);
+	ncm_link_lost = result < 0;
+	return result < 0 ? result : result == 1 ? 0 : -EAGAIN;
+}
+#endif
+
+/* The sender's own contexts: over the USB network through the class (see send_ctl_fast()), else as rxs_send_ctl(). */
+static int send_ctl_in_order(const struct peer *destination, const void *payload, size_t len)
+{
+#if VRT_HAS_NCM
+	if (vrt_xport_of(destination->ifidx) == VRT_XPORT_NCM) {
+		return send_ctl_fast(destination, payload, len);
+	}
+#endif
+	return rxs_send_ctl(destination, payload, len);
+}
+
 /* A context is due before this cell: after a subscription, for every new run (also when nothing
  * differs from the last), when the settings differ, once a second.
  */
@@ -513,13 +559,9 @@ static bool send_context(const struct vrt_cell_meta *meta)
 	vrt_clock_seek(&clock, meta->rate != 0U ? meta->rate : 1U, meta->index);
 	words = rx_ctl_build_context(buf, ARRAY_SIZE(buf), meta->rate, meta->freq_hz, meta->gain, meta->epoch, clock.sec,
 				  vrt_clock_ps(&clock), changed, ctx_count);
-	if (words < 0 || !rxs_peer(&peer) || rxs_send_ctl(&peer, buf, (size_t)words * 4U) != 0) {
+	if (words < 0 || !rxs_peer(&peer) || send_ctl_in_order(&peer, buf, (size_t)words * 4U) != 0) {
 		/* not sent: it stays due */
 		return false;
-	}
-	if (out_ncm) {
-		/* the context took the stack's queue, the frames behind it do not: they go after it has passed (ncm_tx_drain()) */
-		(void)ncm_tx_drain(CTX_DRAIN_MS);
 	}
 	ctx_count++;
 	stats.context++;
@@ -559,7 +601,7 @@ static void send_failed_context(void)
 	vrt_clock_seek(&clock, failure.rate_hz != 0U ? failure.rate_hz : 1U, failure.index);
 	words = rx_ctl_build_context_failed(buf, ARRAY_SIZE(buf), failure.rate_hz, failure.freq_hz, failure.gain, failure.epoch, clock.sec,
 					    vrt_clock_ps(&clock), fresh, ctx_count);
-	if (words < 0 || !rxs_peer(&peer) || rxs_send_ctl(&peer, buf, (size_t)words * 4U) != 0) {
+	if (words < 0 || !rxs_peer(&peer) || send_ctl_in_order(&peer, buf, (size_t)words * 4U) != 0) {
 		/* not sent: it stays due */
 		return;
 	}
@@ -615,6 +657,8 @@ static ALWAYS_INLINE unsigned int submit_ncm(void)
 	}
 
 	const struct vrt_ncm_fate fate = vrt_ncm_settle(result, npend);
+
+	ncm_link_lost = result < 0;
 	const unsigned int done = fate.taken + fate.dropped;
 
 	if (done != 0U) {
@@ -624,6 +668,27 @@ static ALWAYS_INLINE unsigned int submit_ncm(void)
 	}
 	stats.ncm_dropped += fate.dropped;
 	return done;
+}
+#endif
+
+#if VRT_HAS_NCM
+/*
+ * No carrier, or the host has the data interface off, and nothing is waiting in pending[]: the cells that are ready are lost, as
+ * the frames of submit_ncm() are (counted, the host sees the gap), so that the ring does not fill up behind a context that cannot
+ * go, and a host that comes back gets fresh samples after a new context.
+ */
+static void ncm_drop_ready(void)
+{
+	const uint32_t ready = (uint32_t)atomic_get(&cells.ready);
+
+	if (ready == rd) {
+		return;
+	}
+	vrt_cells_done(&cells, ready - 1U);
+	stats.ncm_dropped += ready - rd;
+	rd = ready;
+	clk_valid = false;
+	ctx_due = true;
 }
 #endif
 
@@ -703,9 +768,8 @@ static void ncm_ready(const struct device *dev, void *user)
 {
 	ARG_UNUSED(dev);
 	ARG_UNUSED(user);
-	if (atomic_get(&waiting) != 0) {
-		k_sem_give(&work);
-	}
+	/* always: `waiting` is 0 from a wakeup to the top of the loop, and a callback there would be lost (the semaphore is binary) */
+	k_sem_give(&work);
 }
 
 /* The class's tx-ready callback is the sender's while the receive mode runs; another owner (zsdr_web) leaves it -EBUSY, tried again. */
@@ -725,6 +789,10 @@ static void ncm_fast_give(void)
 }
 #else
 static void send_data_ncm(void)
+{
+}
+
+static void ncm_drop_ready(void)
 {
 }
 
@@ -764,7 +832,7 @@ static void sender(void *p1, void *p2, void *p3)
 			}
 			return;
 		}
-		bool poll = vrt_sender_polls(npend, out_ncm, flush_pending, VRT_HAS_NCM && !fast_owned);
+		bool poll = vrt_sender_polls(npend, out_ncm, flush_pending, atomic_get(&mac_inflight) != 0, VRT_HAS_NCM && !fast_owned);
 
 		atomic_set(&waiting, poll);
 		if (k_sem_take(&work, poll ? K_MSEC(1) : K_MSEC(100)) != 0 &&
@@ -785,10 +853,20 @@ static void sender(void *p1, void *p2, void *p3)
 			continue;
 		}
 		if (out_ncm) {
-			/* frames of the old (Ethernet) stream are still in the MAC: see vrt_ncm_may_send() */
 			ncm_fast_take();
-			if (vrt_ncm_may_send(out_ncm, flush_pending)) {
+			/* frames of the old (Ethernet) stream may still be in the MAC: see vrt_ncm_round() */
+			switch (vrt_ncm_round(flush_pending, atomic_get(&mac_inflight) != 0, npend,
+						ncm_tx_up() && !ncm_link_lost)) {
+			case VRT_NCM_SEND:
 				send_data_ncm();
+				break;
+			case VRT_NCM_DROP:
+				ncm_drop_ready();
+				/* the next round probes again, with a context */
+				ncm_link_lost = false;
+				break;
+			default:
+				break;
 			}
 		} else {
 			send_data();
@@ -817,6 +895,7 @@ int rxs_threads_start(void)
 	hslot = 0;
 	first_frame = false;
 	fast_owned = false;
+	ncm_link_lost = false;
 	atomic_set(&inflight, 0);
 	atomic_set(&mac_inflight, 0);
 	atomic_set(&waiting, 0);

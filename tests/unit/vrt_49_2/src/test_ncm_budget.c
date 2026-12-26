@@ -41,22 +41,6 @@ ZTEST(ncm_budget, test_a_stuck_host_holds_the_pool_minus_the_reserve)
 	zassert_equal(free_pkts, VRT_NCM_TX_RESERVE);
 }
 
-/* Ethernet frames of the old stream complete after a USB client took the stream over */
-ZTEST(ncm_budget, test_the_handover_sends_nothing_until_the_mac_is_empty)
-{
-	zassert_false(vrt_ncm_may_send(true, true));
-	zassert_true(vrt_ncm_may_send(true, false));
-	zassert_true(vrt_ncm_may_send(false, true));
-	zassert_true(vrt_ncm_may_send(false, false));
-}
-
-ZTEST(ncm_budget, test_only_the_handover_polls_for_the_mac)
-{
-	zassert_true(vrt_ncm_waits_for_mac(true, true));
-	zassert_false(vrt_ncm_waits_for_mac(true, false));
-	zassert_false(vrt_ncm_waits_for_mac(false, true));
-}
-
 /* why: a late completion of the old stream lowers released, which the producer's room check cannot take */
 ZTEST(ncm_budget, test_a_late_completion_lowers_released)
 {
@@ -67,22 +51,62 @@ ZTEST(ncm_budget, test_a_late_completion_lowers_released)
 	zassert_equal((uint32_t)atomic_get(&cells.released), 8U);
 }
 
+/* Ethernet frames of the old stream complete after a USB client took the stream over */
+ZTEST(ncm_budget, test_takeover_waits_for_the_frames_in_the_mac)
+{
+	/* the subscription dropped what was built (npend 0): only the MAC's frames are left */
+	zassert_equal(vrt_ncm_round(true, true, 0U, true), VRT_NCM_WAIT);
+	zassert_equal(vrt_ncm_round(true, false, 0U, true), VRT_NCM_SEND);
+	zassert_true(vrt_ncm_waits_for_mac(true, true, true));
+	zassert_false(vrt_ncm_waits_for_mac(true, true, false));
+	zassert_false(vrt_ncm_waits_for_mac(false, true, true));
+}
+
+/* a flush (MTU change) with frames of the USB path pending: the MAC has none, so the send must run and drain or drop them;
+ * held back, flush_pending would never end (inflight counts pending[]) and the stream would stall for good */
+ZTEST(ncm_budget, test_a_flush_with_frames_pending_still_sends)
+{
+	zassert_equal(vrt_ncm_round(true, false, 5U, true), VRT_NCM_SEND);
+	zassert_equal(vrt_ncm_round(true, false, 5U, false), VRT_NCM_SEND);
+}
+
+/* a batch the class did not take whole: the rest waits, and the next round sends it */
+ZTEST(ncm_budget, test_a_partial_take_is_sent_again)
+{
+	const struct vrt_ncm_fate fate = vrt_ncm_settle(3, 8U);
+	const unsigned int npend = 8U - fate.taken;
+
+	zassert_equal(npend, 5U);
+	zassert_equal(vrt_ncm_round(false, false, npend, true), VRT_NCM_SEND);
+	zassert_true(vrt_sender_polls(npend, true, false, false, false));
+}
+
+/* no carrier: the batch built is dropped by the send, then the ready cells are, so a context that cannot go does not fill the ring */
+ZTEST(ncm_budget, test_no_carrier_drops_instead_of_waiting_for_the_context)
+{
+	zassert_equal(vrt_ncm_round(false, false, 4U, false), VRT_NCM_SEND);
+	zassert_equal(vrt_ncm_round(false, false, 0U, false), VRT_NCM_DROP);
+	zassert_equal(vrt_ncm_round(false, false, 0U, true), VRT_NCM_SEND);
+	/* the old stream first: its completions set released */
+	zassert_equal(vrt_ncm_round(true, true, 0U, false), VRT_NCM_WAIT);
+}
+
 /* the way back, USB network to Ethernet: nothing of the old stream is in the MAC, so the Ethernet path is never held */
 ZTEST(ncm_budget, test_the_way_back_to_ethernet_is_never_held)
 {
-	zassert_true(vrt_ncm_may_send(false, true));
-	zassert_false(vrt_ncm_waits_for_mac(false, true));
-	zassert_false(vrt_sender_polls(0U, false, true, true));
+	zassert_false(vrt_ncm_waits_for_mac(false, true, false));
+	zassert_false(vrt_sender_polls(0U, false, true, false, true));
 }
 
 /* the sender wakes every millisecond for frames waiting for room, the handover, and a class without its callback */
 ZTEST(ncm_budget, test_the_sender_polls_while_it_cannot_be_woken)
 {
-	zassert_false(vrt_sender_polls(0U, false, false, false));
-	zassert_true(vrt_sender_polls(3U, false, false, false));
-	zassert_true(vrt_sender_polls(0U, true, true, false));
-	zassert_true(vrt_sender_polls(0U, true, false, true));
-	zassert_false(vrt_sender_polls(0U, true, false, false));
+	zassert_false(vrt_sender_polls(0U, false, false, false, false));
+	zassert_true(vrt_sender_polls(3U, false, false, false, false));
+	zassert_true(vrt_sender_polls(0U, true, true, true, false));
+	zassert_false(vrt_sender_polls(0U, true, true, false, false));
+	zassert_true(vrt_sender_polls(0U, true, false, false, true));
+	zassert_false(vrt_sender_polls(0U, true, false, false, false));
 }
 
 ZTEST(ncm_budget, test_frames_all_taken_are_done)
