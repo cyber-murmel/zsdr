@@ -335,6 +335,17 @@ config MULTIAPP_WEB
 	  The build web.conf makes (sysbuild: SB_CONFIG_MULTIAPP_WEB): the OTG port is a USB device with
 	  CDC-NCM only (no stick, no drive, no shell), the shell is on UART0, and no osmosdr, MicroPython or SSH.
 
+config MULTIAPP_FLASH_PIECE_BYTES
+	int "Longest single flash read in the web build (bytes)"
+	depends on MULTIAPP_WEB
+	default 256
+	range 64 16384
+	help
+	  A flash read stops both CPUs and the cache for its whole length. A longer read is cut into pieces of
+	  this size (src/flash_pieces.c), so that a receive stream runs on between them. Measured with vrt_49_2
+	  at 40 MS/s over Ethernet while the 7 MB page file loads (samples lost; time to load it without a
+	  stream): uncut 3.0 %, 4.9 s; 1024 and 512 bytes 0.09 %, 4.6 and 4.8 s; 256 bytes 0.016 %, 5.1 s.
+
 config MULTIAPP_WWW_DIST
 	string "Web page for the FAT volume: path of web/zsdr-qt/dist"
 	help

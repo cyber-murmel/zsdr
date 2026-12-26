@@ -862,6 +862,13 @@ if(CONFIG_MULTIAPP_WIFI)
   endif()
 endif()
 
+# Flash reads in pieces, so that a stream runs on while the page is read. flashguard.c below wraps the same call, for the
+# builds with MicroPython, which the web build is not.
+if(CONFIG_MULTIAPP_WEB)
+  target_sources(app PRIVATE src/flash_pieces.c)
+  zephyr_link_libraries(-Wl,--wrap=esp_flash_read)
+endif()
+
 # MicroPython: the port, its C modules and frozen Python as an app.
 if(CONFIG_MULTIAPP_MICROPYTHON)
   if(CONFIG_SOC_SERIES_ESP32S31)
