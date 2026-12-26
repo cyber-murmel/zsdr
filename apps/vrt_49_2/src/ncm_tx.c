@@ -55,7 +55,8 @@ union address {
 
 int ncm_tx_share_port(struct net_context *ctx)
 {
-	bool enable = true;
+	/* an int as for setsockopt(): the stack refuses a bool of one byte with -EINVAL */
+	int enable = 1;
 
 	return net_context_set_option(ctx, NET_OPT_REUSEPORT, &enable, sizeof(enable));
 }
