@@ -345,7 +345,16 @@ config MULTIAPP_FLASH_PIECE_BYTES
 	  A flash read stops both CPUs and the cache for its whole length. A longer read is cut into pieces of
 	  this size (src/flash_pieces.c), so that a receive stream runs on between them. Measured with vrt_49_2
 	  at 40 MS/s over Ethernet while the 7 MB page file loads (samples lost; time to load it without a
-	  stream): uncut 3.0 %, 4.9 s; 1024 and 512 bytes 0.09 %, 4.6 and 4.8 s; 256 bytes 0.016 %, 5.1 s.
+	  stream), with a gap of 10 us: uncut 2.9 %, 4.8 s; 512 bytes 0.01 %, 5.2 s; 256 bytes none, 5.7 s.
+
+config MULTIAPP_FLASH_PIECE_GAP_US
+	int "Time between two pieces of a flash read (us)"
+	depends on MULTIAPP_WEB
+	default 10
+	range 1 200
+	help
+	  The other CPU takes the interrupts that waited in this time. Without it the next piece parks that CPU
+	  again first, and a 40 MS/s stream cannot start while the page loads. 5, 10 and 20 us measured the same.
 
 config MULTIAPP_WWW_DIST
 	string "Web page for the FAT volume: path of web/zsdr-qt/dist"
