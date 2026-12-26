@@ -449,6 +449,24 @@ uint64_t zsdr_diag16_produced(void);
  */
 bool zsdr_diag16_node_valid(uint64_t index);
 
+/** @return Nodes the ring holds. A sink that is slower than the DMA by more than NODES - 1 nodes is skipped ahead. */
+unsigned int zsdr_diag16_ring_nodes(void);
+
+/**
+ * @brief How far the DMA is ahead of the node a sink got at @p index, in whole nodes (1: it is the newest).
+ *
+ * By the interrupt's count, which can be a node or two behind the DMA. The ring skips a sink ahead, and
+ * zsdr_diag16_node_valid() turns false, when this reaches zsdr_diag16_ring_nodes() - 1: a sink that holds a node
+ * back for anything must leave a margin for the count's lag and for the copy it does after the wait.
+ *
+ * @param index The index the sink got.
+ * @return The lag, at most zsdr_diag16_ring_nodes().
+ */
+unsigned int zsdr_diag16_node_lag(uint64_t index);
+
+/** @return true when zsdr_diag16_stop() was called for the run in progress: a sink that waits ends its wait. */
+bool zsdr_diag16_stopping(void);
+
 /** Nodes in a slab: the unit zsdr_diag16_slab_detach() hands over. */
 #ifdef CONFIG_ZSDR_DIAG16_SLAB_NODES
 #define ZSDR_DIAG16_SLAB_NODES CONFIG_ZSDR_DIAG16_SLAB_NODES

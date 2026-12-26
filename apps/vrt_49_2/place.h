@@ -29,7 +29,7 @@
 #define ZSDR_PIN_CODE_vrt_sum_pie_bytes ZSDR_FLASH
 #if !defined(CONFIG_APP_VRT_RX_IRAM)
 /* the consumer's copy of a node into the cells: 1 KB of group 0 otherwise */
-#define ZSDR_PIN_CODE_vrt_cells_push ZSDR_FLASH
+#define ZSDR_PIN_CODE_vrt_cells_put ZSDR_FLASH
 #define ZSDR_PIN_CODE_copy_sum ZSDR_FLASH
 #endif
 

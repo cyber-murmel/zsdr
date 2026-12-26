@@ -1,0 +1,55 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * Decisions of the receive mode that are plain arithmetic, so the host test (tests/unit/vrt_49_2) runs them:
+ * whether a node that finds the cells full waits for the sender or is dropped.
+ */
+
+#ifndef VRT_RX_POLICY_H
+#define VRT_RX_POLICY_H
+
+#include <errno.h>
+#include <stdbool.h>
+#include <stdint.h>
+
+/*
+ * Nodes kept clear below the point where the ring skips (lag NODES - 1, zsdr_diag16.c): the interrupt's count of finished
+ * nodes can be a node or two behind the DMA (SWAP_MARGIN there, 4, has the same reason), and the node is copied and
+ * asked after (zsdr_diag16_node_valid()) once the wait is over, so that the last node waited for must still be readable
+ * then. At 80 MS/s a node takes half the time (25 us), so 4 nodes are 100 us for the wake-up and the copy.
+ */
+#define VRT_HOLD_MARGIN_NODES 4U
+
+enum vrt_hold {
+	/** The cells have room: copy the node. */
+	VRT_HOLD_PUSH,
+	/** No room, and the ring can wait for the sender: sleep until a cell is released. */
+	VRT_HOLD_WAIT,
+	/** No room and no time: drop the node (a gap), as before. */
+	VRT_HOLD_DROP,
+};
+
+/**
+ * What to do with a node that is `lag` nodes behind the DMA (zsdr_diag16_node_lag()) in a ring of `ring_nodes`: the ring
+ * skips at lag ring_nodes - 1, and a wait is allowed only while `margin` more nodes would still leave the node readable.
+ */
+static inline enum vrt_hold vrt_hold_decide(bool room, unsigned int lag, unsigned int ring_nodes, unsigned int margin)
+{
+	if (room) {
+		return VRT_HOLD_PUSH;
+	}
+	return ring_nodes > margin + 1U && lag < ring_nodes - 1U - margin ? VRT_HOLD_WAIT : VRT_HOLD_DROP;
+}
+
+/**
+ * The longest sleep of a wait that vrt_hold_decide() allowed (microseconds): the time the DMA needs to bring the node to the
+ * margin, `node_us` a node. Nothing wakes the sleep after that, so a release that was missed costs no more than this.
+ */
+static inline uint32_t vrt_hold_sleep_us(unsigned int lag, unsigned int ring_nodes, unsigned int margin, uint32_t node_us)
+{
+	const unsigned int left = ring_nodes > margin + 1U + lag ? ring_nodes - 1U - margin - lag : 0U;
+
+	return left * node_us;
+}
+
+#endif /* VRT_RX_POLICY_H */

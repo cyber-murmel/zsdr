@@ -370,6 +370,7 @@ int rxs_hold(bool enabled)
 static ZSDR_CODE(PACED_CHUNK, data_done) void data_done(void *arg)
 {
 	vrt_cells_done(&cells, (uint32_t)(uintptr_t)arg);
+	radio_cells_freed();
 	atomic_dec(&mac_inflight);
 	atomic_dec(&inflight);
 	if (atomic_get(&waiting) != 0) {
@@ -420,6 +421,7 @@ static void flush_check(void)
 	if (flush_pending && atomic_get(&inflight) == 0) {
 		if ((int32_t)(flush_to - (uint32_t)atomic_get(&cells.released)) > 0) {
 			atomic_set(&cells.released, (atomic_val_t)flush_to);
+			radio_cells_freed();
 		}
 		flush_pending = false;
 	}
@@ -664,6 +666,7 @@ static ALWAYS_INLINE unsigned int submit_ncm(void)
 
 	if (done != 0U) {
 		vrt_cells_done(&cells, (uint32_t)(uintptr_t)pending[done - 1U].arg);
+		radio_cells_freed();
 		atomic_sub(&inflight, (atomic_val_t)done);
 		/* the frames are not the MAC's: the memmove below drops them from pending[] like the ones it took */
 	}
@@ -686,6 +689,7 @@ static void ncm_drop_ready(void)
 		return;
 	}
 	vrt_cells_done(&cells, ready - 1U);
+	radio_cells_freed();
 	stats.ncm_dropped += ready - rd;
 	rd = ready;
 	clk_valid = false;

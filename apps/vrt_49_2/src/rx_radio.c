@@ -24,6 +24,7 @@
 #include <zsdr/zsdr_rx.h>
 
 #include "mode.h"
+#include "rx_policy.h"
 #include "sum_pie.h"
 #include "vrt_app.h"
 #include "vrt_pkt.h"
@@ -112,6 +113,11 @@ static atomic_t sub_epoch;
 static atomic_val_t last_run_epoch = -1;
 static uint32_t nodes, ring_skips;
 struct radio_prof prof;
+/* microseconds a node of the run lasts, for the longest sleep of a node that waits for cells (hold_for_cells()) */
+static uint32_t run_node_us;
+/* 1 while the sink sleeps for released cells: whoever releases them gives the semaphore (radio_cells_freed()) */
+atomic_t radio_hold_waiting;
+static K_SEM_DEFINE(hold_sem, 0, 1);
 
 /*
  * What the ring's starts did (radio_start_get()): written by the radio thread, read by the shell, under the lock. A start
@@ -506,6 +512,67 @@ static void start_flowing(const uint8_t *node)
 	}
 }
 
+void radio_hold_wake(void)
+{
+	k_sem_give(&hold_sem);
+}
+
+/* The sink must not wait on: the run is over or about to be (a stop, other settings, the mode ends). */
+static bool hold_must_end(void)
+{
+	return atomic_get(&want_gen) != run_gen || atomic_get(&vrt_rx_quit) != 0 || zsdr_diag16_stopping();
+}
+
+/*
+ * The cells have no room for the node (vrt_cells_try() said so), but the ring still holds it: a flash read that stops both
+ * CPUs fills the ring while the sender is not served, and the backlog then comes in one burst, far faster than the link
+ * takes it. Waiting for released cells keeps the data the ring has room for, and only the lag in the ring decides how
+ * long (vrt_hold_decide()): the node goes when it comes to the margin before the ring skips ahead.
+ *
+ * The sleep is the sender's to end (radio_cells_freed(), when it frees a cell) or the time the ring has left. The flag is
+ * set before the room is looked at again, and a release sets cells.released before it looks at the flag, so one of the two
+ * sees the other: a wake-up cannot be lost, and the bound is there for a thread that gets no cell at all. The radio thread
+ * (priority 0) sleeps and does not spin: the sender (1) could not run to free cells otherwise on one CPU.
+ *
+ * @return what vrt_cells_push() returns once the wait is over: 0, or -ENOSPC with the node dropped and counted as before
+ *         (-ECANCELED, nothing counted, when the run ends).
+ */
+static int hold_for_cells(const uint8_t *data, uint64_t ring_index, uint64_t sample_index)
+{
+	const unsigned int ring = zsdr_diag16_ring_nodes();
+	unsigned int lag = zsdr_diag16_node_lag(ring_index);
+	bool waited = false;
+	int ret = -EAGAIN;
+
+	while (vrt_hold_decide(false, lag, ring, VRT_HOLD_MARGIN_NODES) == VRT_HOLD_WAIT) {
+		if (hold_must_end()) {
+			atomic_set(&radio_hold_waiting, 0);
+			return -ECANCELED;
+		}
+		if (!waited) {
+			waited = true;
+			prof.hold_nodes++;
+			/* the worst lag a node had to wait at: what the cells could not take, by how far the ring was behind */
+		}
+		prof.hold_lag_max = MAX(prof.hold_lag_max, lag);
+		atomic_set(&radio_hold_waiting, 1);
+		ret = vrt_cells_try(&cells, data, ZSDR_DIAG16_PAYLOAD, sample_index);
+		if (ret != -EAGAIN) {
+			break;
+		}
+		(void)k_sem_take(&hold_sem, K_USEC(vrt_hold_sleep_us(lag, ring, VRT_HOLD_MARGIN_NODES, run_node_us)));
+		lag = zsdr_diag16_node_lag(ring_index);
+	}
+	atomic_set(&radio_hold_waiting, 0);
+	if (ret == -EAGAIN) {
+		/* out of time (or never any): dropped and counted by the cells, as without the wait */
+		prof.hold_lag_max = MAX(prof.hold_lag_max, lag);
+		prof.hold_dropped += waited ? 1U : 0U;
+		ret = vrt_cells_push(&cells, data, ZSDR_DIAG16_PAYLOAD, sample_index);
+	}
+	return ret;
+}
+
 static void ring_sink(void *user, uint8_t *node, uint64_t index)
 {
 	ARG_UNUSED(user);
@@ -542,8 +609,12 @@ static void ring_sink(void *user, uint8_t *node, uint64_t index)
 
 	nodes++;
 	/* index counts bytes, two to a sample (one at 80 MS/s); the time axis is the sample index */
-	if (vrt_cells_push(&cells, node + ZSDR_DIAG16_HOLE, ZSDR_DIAG16_PAYLOAD,
-			   index_base + (index >> run_shift)) != 0) {
+	int pushed = vrt_cells_try(&cells, node + ZSDR_DIAG16_HOLE, ZSDR_DIAG16_PAYLOAD, index_base + (index >> run_shift));
+
+	if (pushed == -EAGAIN) {
+		pushed = hold_for_cells(node + ZSDR_DIAG16_HOLE, index, index_base + (index >> run_shift));
+	}
+	if (pushed != 0) {
 		return;
 	}
 	/* copy first, ask after: a consumer held off long enough has copied what the DMA wrote */
@@ -672,6 +743,8 @@ static void run_note_settings(const struct radio_state *state, bool wide)
 		run_freq = state->freq_hz;
 	}
 	index_base = boot_index(state->rate_hz);
+	/* a node holds ZSDR_DIAG16_PAYLOAD bytes, one sample a byte at 80 MS/s and two otherwise */
+	run_node_us = (uint32_t)(((uint64_t)(ZSDR_DIAG16_PAYLOAD >> run_shift) * USEC_PER_SEC) / state->rate_hz);
 	run_first = true;
 }
 

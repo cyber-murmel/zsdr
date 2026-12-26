@@ -247,6 +247,24 @@ bool zsdr_diag16_node_valid(uint64_t index)
 	return zsdr_diag16_produced() - index < (NODES - 1U) * ZSDR_DIAG16_PAYLOAD;
 }
 
+unsigned int zsdr_diag16_ring_nodes(void)
+{
+	return NODES;
+}
+
+unsigned int zsdr_diag16_node_lag(uint64_t index)
+{
+	uint64_t produced_bytes = zsdr_diag16_produced();
+
+	/* in whole nodes, as ring_serve() counts the skip: a node at NODES - 1 is the oldest the DMA is about to overwrite */
+	return produced_bytes > index ? (unsigned int)MIN((produced_bytes - index) / ZSDR_DIAG16_PAYLOAD, NODES) : 0U;
+}
+
+bool zsdr_diag16_stopping(void)
+{
+	return atomic_get(&st.stop) != 0;
+}
+
 unsigned int zsdr_diag16_node_nr(uint64_t index)
 {
 	return (unsigned int)((st.first / ZSDR_DIAG16_PAYLOAD + index / ZSDR_DIAG16_PAYLOAD) %
