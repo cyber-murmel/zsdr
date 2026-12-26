@@ -209,6 +209,8 @@ static void replan(void)
 	atomic_inc(&want_gen);
 	atomic_inc(&change_count);
 	zsdr_diag16_stop();
+	/* a node that waits for cells looks at want_gen again (hold_must_end()) */
+	k_sem_give(&hold_sem);
 	k_sem_give(&kick);
 }
 
@@ -556,8 +558,12 @@ static int hold_for_cells(const uint8_t *data, uint64_t ring_index, uint64_t sam
 {
 	const unsigned int ring = zsdr_diag16_ring_nodes();
 	unsigned int lag = zsdr_diag16_node_lag(ring_index);
+	const uint32_t tick_us = MAX(USEC_PER_SEC / CONFIG_SYS_CLOCK_TICKS_PER_SEC, 1U);
 	bool waited = false;
 	int ret = -EAGAIN;
+
+	/* a node that is not pushed kicks nobody, and the sender may sleep on ready cells after a context it could not send */
+	rxs_kick();
 
 	while (vrt_hold_decide(false, lag, ring, VRT_HOLD_MARGIN_NODES) == VRT_HOLD_WAIT) {
 		if (hold_must_end()) {
@@ -575,7 +581,7 @@ static int hold_for_cells(const uint8_t *data, uint64_t ring_index, uint64_t sam
 		if (ret != -EAGAIN) {
 			break;
 		}
-		(void)k_sem_take(&hold_sem, K_USEC(vrt_hold_sleep_us(lag, ring, VRT_HOLD_MARGIN_NODES, run_node_us)));
+		(void)k_sem_take(&hold_sem, K_TICKS(vrt_hold_sleep_ticks(lag, ring, VRT_HOLD_MARGIN_NODES, run_node_us, tick_us)));
 		lag = zsdr_diag16_node_lag(ring_index);
 	}
 	atomic_set(&radio_hold_waiting, 0);
@@ -893,6 +899,7 @@ int radio_threads_start(void)
 /* The thread ends once the ring has stopped (vrt_rx_quit is set, the radio is off): 0, or -EBUSY. */
 int radio_threads_stop(void)
 {
+	k_sem_give(&hold_sem);
 	k_sem_give(&kick);
 	return k_thread_join(&radio_thread, K_SECONDS(3)) == 0 ? 0 : -EBUSY;
 }

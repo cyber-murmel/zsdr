@@ -81,19 +81,19 @@ struct vrt_ncm_fate {
 };
 
 /*
- * `result` is what the class returned for `n` frames (or -ENETDOWN when the sender did not call it: no carrier). Frames taken
+ * `result` is what the class returned for `count` frames (or -ENETDOWN when the sender did not call it: no carrier). Frames taken
  * are copied, their cells free. A negative result (-EACCES: the host has the data interface off; -EMSGSIZE; no carrier) drops
  * the whole batch, so that a host that comes back gets fresh samples and not a stale batch; the host sees the gap. Fewer taken
  * than offered (no room: 0, or the NTB filled up) keeps the rest for the next round.
  */
-static inline struct vrt_ncm_fate vrt_ncm_settle(int result, unsigned int n)
+static inline struct vrt_ncm_fate vrt_ncm_settle(int result, unsigned int count)
 {
 	struct vrt_ncm_fate fate = {0U, 0U};
 
 	if (result < 0) {
-		fate.dropped = n;
+		fate.dropped = count;
 	} else {
-		fate.taken = (unsigned int)result < n ? (unsigned int)result : n;
+		fate.taken = (unsigned int)result < count ? (unsigned int)result : count;
 	}
 	return fate;
 }

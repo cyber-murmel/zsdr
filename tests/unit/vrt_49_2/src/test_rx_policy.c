@@ -48,14 +48,16 @@ ZTEST(rx_policy, test_a_huge_lag_does_not_wrap)
 
 ZTEST(rx_policy, test_sleep_is_the_time_to_the_margin)
 {
-	/* 51 us a node (40 MS/s, 8+8 bit): lag 1 has 10 nodes to go, the last lag that waits has one */
-	zassert_equal(vrt_hold_sleep_us(1U, RING, MARGIN, 51U), 10U * 51U);
-	zassert_equal(vrt_hold_sleep_us(RING - 2U - MARGIN, RING, MARGIN, 51U), 51U);
-	/* where the decision is to drop there is nothing to sleep */
-	zassert_equal(vrt_hold_sleep_us(RING - 1U - MARGIN, RING, MARGIN, 51U), 0U);
-	zassert_equal(vrt_hold_sleep_us(RING, RING, MARGIN, 51U), 0U);
-	/* 80 MS/s: half the time a node */
-	zassert_equal(vrt_hold_sleep_us(1U, RING, MARGIN, 25U), 250U);
+	/* 51 us a node (40 MS/s, 8+8 bit) and ticks of 100 us: lag 1 has 510 us to go, less the tick the kernel adds */
+	zassert_equal(vrt_hold_sleep_ticks(1U, RING, MARGIN, 51U, 100U), 4U);
+	/* less than two ticks to go: the least sleep, which with the kernel's tick stays inside the margin */
+	zassert_equal(vrt_hold_sleep_ticks(RING - 2U - MARGIN, RING, MARGIN, 51U, 100U), 1U);
+	zassert_true(2U * 100U <= MARGIN * 51U);
+	/* never 0, which would spin, not even where the decision is to drop */
+	zassert_equal(vrt_hold_sleep_ticks(RING - 1U - MARGIN, RING, MARGIN, 51U, 100U), 1U);
+	zassert_equal(vrt_hold_sleep_ticks(RING, RING, MARGIN, 51U, 100U), 1U);
+	/* a slow rate: 3190 us a node */
+	zassert_equal(vrt_hold_sleep_ticks(1U, RING, MARGIN, 3190U, 100U), 318U);
 }
 
 /* The cells: a node that finds them full is offered again, not dropped, until the caller says drop. */

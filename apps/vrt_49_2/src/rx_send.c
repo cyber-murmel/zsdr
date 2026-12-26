@@ -623,6 +623,8 @@ static ZSDR_CODE(PACED_CHUNK, flush_oversized) void flush_oversized(void)
 	flush_pending = true;
 	clk_valid = false;
 	stats.errors++;
+	/* the next round releases them (flush_check()): with every cell full no push would wake the sender for it */
+	k_sem_give(&work);
 }
 
 /*
@@ -754,6 +756,10 @@ static ALWAYS_INLINE void send_data_on(const bool ncm)
 		stats.desc_waits++;
 	} else {
 		npend = 0;
+		if (vrt_cells_avail(&cells, rd) != 0U) {
+			/* the link took all and more is ready: with the cells full no push comes to wake the sender for the rest */
+			k_sem_give(&work);
+		}
 	}
 }
 

@@ -16,7 +16,7 @@
  * Nodes kept clear below the point where the ring skips (lag NODES - 1, zsdr_diag16.c): the interrupt's count of finished
  * nodes can be a node or two behind the DMA (SWAP_MARGIN there, 4, has the same reason), and the node is copied and
  * asked after (zsdr_diag16_node_valid()) once the wait is over, so that the last node waited for must still be readable
- * then. At 80 MS/s a node takes half the time (25 us), so 4 nodes are 100 us for the wake-up and the copy.
+ * then. A node takes 51 us at 40 and at 80 MS/s, so 4 nodes are 200 us for the wake-up and the copy.
  */
 #define VRT_HOLD_MARGIN_NODES 4U
 
@@ -42,14 +42,17 @@ static inline enum vrt_hold vrt_hold_decide(bool room, unsigned int lag, unsigne
 }
 
 /**
- * The longest sleep of a wait that vrt_hold_decide() allowed (microseconds): the time the DMA needs to bring the node to the
- * margin, `node_us` a node. Nothing wakes the sleep after that, so a release that was missed costs no more than this.
+ * The longest sleep of a wait that vrt_hold_decide() allowed (ticks of `tick_us`): the time the DMA needs to bring the node to
+ * the margin, `node_us` a node. The kernel adds up to a tick to a sleep, which comes off here, so that the sleep does not use
+ * up the margin; one tick is the least, or the wait would spin.
  */
-static inline uint32_t vrt_hold_sleep_us(unsigned int lag, unsigned int ring_nodes, unsigned int margin, uint32_t node_us)
+static inline uint32_t vrt_hold_sleep_ticks(unsigned int lag, unsigned int ring_nodes, unsigned int margin, uint32_t node_us,
+					    uint32_t tick_us)
 {
 	const unsigned int left = ring_nodes > margin + 1U + lag ? ring_nodes - 1U - margin - lag : 0U;
+	const uint32_t ticks = left * node_us / tick_us;
 
-	return left * node_us;
+	return ticks > 2U ? ticks - 1U : 1U;
 }
 
 /**
