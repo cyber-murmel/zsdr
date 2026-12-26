@@ -212,10 +212,12 @@ class Board:
 
     def download(self, path, limit_s, stop=None):
         """(status, body) of a GET with a limit of limit_s seconds for the whole body; status 0 on an error or when
-        the threading.Event `stop` is set."""
+        the threading.Event `stop` is set. Asks for gzip, as a browser does: the flash volume holds the page gzip-only,
+        and the server answers 404 to a client that does not accept it."""
         deadline = time.monotonic() + limit_s
+        req = urllib.request.Request(f"http://{self.host}{path}", headers={"Accept-Encoding": "gzip"})
         try:
-            with urllib.request.urlopen(f"http://{self.host}{path}", timeout=10.0) as reply:
+            with urllib.request.urlopen(req, timeout=10.0) as reply:
                 body = bytearray()
                 while time.monotonic() < deadline and not (stop is not None and stop.is_set()):
                     chunk = reply.read(65536)
