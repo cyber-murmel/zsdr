@@ -122,7 +122,7 @@ config APP_VRT_CLIP_STRIDE
 config APP_VRT_RX_IRAM
 	bool "The receive hot path (the cells' copy) in IRAM, not flash"
 	help
-	  vrt_cells_put() and its copy loop are 1 KB of group 0, which the transmit layout has none to spare for:
+	  vrt_cells_push() and its copy loop are 1 KB of group 0, which the transmit layout has none to spare for:
 	  they run from the flash cache with this off (the default), measured clean at 40 MS/s.
 
 config APP_VRT_SENDER_CPU

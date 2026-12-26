@@ -104,24 +104,10 @@ void vrt_cells_start(struct vrt_cells *cells, uint32_t plan, uint32_t rate, uint
  * Copy `len` bytes (a multiple of 4) of samples whose first sample has this index (the samples after the first are
  * one index each: two bytes, or one at 80 MS/s).
  *
- * @param keep When the sender is too far behind: false drops the node (a gap), true leaves everything as it was.
- * @return 0, -ENOSPC when the sender is too far behind and keep is false: the bytes are dropped, the half filled
- *         cell goes and the next packet carries the loss; -EAGAIN when it is too far behind and keep is true: nothing
- *         is dropped or counted, the same node may be offered again (a skip of the ring before it is handled once).
+ * @return 0, -ENOSPC when the sender is too far behind: the bytes are dropped, the half filled
+ *         cell goes and the next packet carries the loss.
  */
-int vrt_cells_put(struct vrt_cells *cells, const uint8_t *data, size_t len, uint64_t index, bool keep);
-
-/** vrt_cells_put() that drops what does not fit. */
-static inline int vrt_cells_push(struct vrt_cells *cells, const uint8_t *data, size_t len, uint64_t index)
-{
-	return vrt_cells_put(cells, data, len, index, false);
-}
-
-/** vrt_cells_put() that keeps what does not fit for the caller to offer again: -EAGAIN. */
-static inline int vrt_cells_try(struct vrt_cells *cells, const uint8_t *data, size_t len, uint64_t index)
-{
-	return vrt_cells_put(cells, data, len, index, true);
-}
+int vrt_cells_push(struct vrt_cells *cells, const uint8_t *data, size_t len, uint64_t index);
 
 /** The nodes pushed since the last commit are good: let the sender have the cells they finished. */
 void vrt_cells_commit(struct vrt_cells *cells);

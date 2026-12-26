@@ -7,7 +7,7 @@
 # The transmit carrier record (tx_tune.c) against a fake radio.
 # The transport a datagram's interface selects (vrt_xport.h), and the interface in a subscriber's identity.
 # The transmit packets the USB network stream leaves to the other senders (ncm_budget.h).
-# The receive mode's decisions (rx_policy.h) and what the cells do for a wait (vrt_cells.c).
+# When a start of 80 MS/s that gave up is tried again (rx_policy.h).
 
 cmake_minimum_required(VERSION 3.20.0)
 
@@ -23,7 +23,6 @@ target_sources(app PRIVATE
   src/test_xport.c
   src/test_ncm_budget.c
   src/test_rx_policy.c
-  ${APP}/vrt_cells.c
   ${APP}/vrt_mode.c
   ${APP}/vrt_disp.c
   ${APP}/vrt_cmd.c

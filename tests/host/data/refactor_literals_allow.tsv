@@ -1087,9 +1087,7 @@ c588f058	lib/zsdr	#include <zephyr/sys/dma_ring.h>	ZSDR_DMA_RING_NEXT takes its 
 0a40b5d	apps/vrt_49_2	#include <zephyr/usb/class/usbd_cdc_ncm_fast.h>	The stream over the USB network takes the class's fast frame send
 0a40b5d	apps/vrt_49_2	"the stream over the USB network takes the class's fast send: CONFIG_USBD_CDC_NCM_FAST (multiapp/web.conf)"	Build assertion message of the fast send the USB stream needs
 0a40b5d	apps/vrt_49_2	"usb network stream: %u frames dropped"	Status line of the frames lost with no carrier or a host that has the data interface off
-0a40b5d4	apps/vrt_49_2	"  cells full since the last status: %u nodes waited for the sender (%u of them dropped after all), worst "	New line of vrt status: the cells' hold (rx_policy.h); no existing text is changed
-0a40b5d4	apps/vrt_49_2	"ring lag then %u of %u nodes"	The rest of the same new status line
-0a40b5d4	apps/vrt_49_2	#include "rx_policy.h"	The decisions of the cells' hold and of the 80 MS/s restart, in a header the host test runs
+0a40b5d4	apps/vrt_49_2	#include "rx_policy.h"	The decision of the 80 MS/s restart, in a header the host test runs
 0a40b5d4	apps/vrt_49_2	"NOT RUNNING: the start gave up, until a setting, the subscriber or the mode changes"	The 80 MS/s restart: the give-up is no longer final (CONFIG_APP_VRT_RX80_RESTART_S)
 0a40b5d4	apps/vrt_49_2	"ring: %u S/s did not start after %u tries (%d): off until a setting, the subscriber or the mode changes"	The 80 MS/s restart: the give-up is no longer final (CONFIG_APP_VRT_RX80_RESTART_S)
 0a40b5d4	apps/vrt_49_2	"  ring: another round of tries after %u s (0: never) or when a setting, the subscriber or the mode "	The 80 MS/s restart: the give-up is no longer final (CONFIG_APP_VRT_RX80_RESTART_S)

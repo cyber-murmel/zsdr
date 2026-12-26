@@ -108,8 +108,8 @@ static void gap(struct vrt_cells *cells)
 	cells->gaps++;
 }
 
-ZSDR_CODE(PACED_SAMPLE, vrt_cells_put) __attribute__((optimize("O3")))
-int vrt_cells_put(struct vrt_cells *cells, const uint8_t *data, size_t len, uint64_t index, bool keep)
+ZSDR_CODE(PACED_SAMPLE, vrt_cells_push) __attribute__((optimize("O3")))
+int vrt_cells_push(struct vrt_cells *cells, const uint8_t *data, size_t len, uint64_t index)
 {
 	uint32_t need;
 	size_t pos = 0;
@@ -119,23 +119,15 @@ int vrt_cells_put(struct vrt_cells *cells, const uint8_t *data, size_t len, uint
 		gap(cells);
 		count_lost(cells, index - cells->next_index);
 	}
+	cells->next_index = index + (len >> cells->shift);
+	cells->have_next = true;
 	need = (uint32_t)((cells->off + len + cells->pl - 1U) / cells->pl);
 	if (cells->wr + need - (uint32_t)atomic_get(&cells->released) > cells->ncells) {
-		if (keep) {
-			/* nothing is counted or thrown away: the node is offered again, which must not read as a skip */
-			cells->next_index = index;
-			cells->have_next = true;
-			return -EAGAIN;
-		}
-		cells->next_index = index + (len >> cells->shift);
-		cells->have_next = true;
 		gap(cells);
 		count_lost(cells, len >> cells->shift);
 		cells->dropped_nodes++;
 		return -ENOSPC;
 	}
-	cells->next_index = index + (len >> cells->shift);
-	cells->have_next = true;
 	while (pos < len) {
 		uint32_t room = cells->pl - cells->off;
 		size_t chunk = len - pos < room ? len - pos : room;

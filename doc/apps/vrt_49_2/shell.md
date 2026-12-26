@@ -11,8 +11,6 @@ inspect the receive path or to diagnose an 80 MS/s start. The window policy behi
 ## Status and modes
 
 - `vrt status`: the mode, the subscriber, the stream's counters, the control path's, and the ring's starts.
-  - A line on the cells since the last status: the nodes that found the cells full and waited for the sender, how many of
-    them were dropped after all, and the worst lag of the ring at which one waited, in nodes of the ring.
   - The items: 8+8 bit, or at 80 MS/s 4+4 bit with the GPIO synchronizer's edge the start found clean and the window of <!-- term-ok -->
     4 of the 10 bits (`lsb`, which stays out of the VITA 49.2 fields).
   - The starts tried, refused and given up since boot, and the refusals in a row.

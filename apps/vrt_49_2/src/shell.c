@@ -103,9 +103,6 @@ static int cmd_status(const struct shell *sh, size_t argc, char **argv)
 				"submit %u a frame; frames through PIE %u (self-check %s)", profile.node_n ? profile.node_total / profile.node_n : 0U,
 			    profile.node_max, profile.node_n, stats.build_n ? stats.build_cycles / stats.build_n : 0U,
 			    stats.send_n ? stats.send_cycles / stats.send_n : 0U, stats.pie_frames, vrt_sum_pie_state_name());
-		shell_print(sh, "  cells full since the last status: %u nodes waited for the sender (%u of them dropped after all), worst "
-				"ring lag then %u of %u nodes", profile.hold_nodes, profile.hold_dropped, profile.hold_lag_max,
-			    zsdr_diag16_ring_nodes());
 		shell_print(sh, "  last tune error %d, last ring error %d; VITA commands: %u, %u bad, %u errors, %u refused "
 				"(not a subscriber's), %u settings not executed (not in the receive mode), %u state answers "
 				"(%u beyond the budget), %u dry runs answered (%u beyond theirs)", tx_errors, rx_errors, command_stats.commands, command_stats.bad, command_stats.errors,

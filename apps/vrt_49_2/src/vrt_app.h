@@ -186,8 +186,6 @@ uint32_t radio_nodes(void);
 /** Cycles the sink spends a node (copy, checksum, checks), since the last call. */
 struct radio_prof {
 	uint32_t node_total, node_n, node_max;
-	/** Nodes that found the cells full and waited for the sender, how many of them were dropped after all, and the worst lag (nodes) of the ring then. */
-	uint32_t hold_nodes, hold_dropped, hold_lag_max;
 };
 void radio_prof_take(struct radio_prof *profile);
 /** The last error of the tuning and of the ring (0: none). */
@@ -226,17 +224,6 @@ bool radio_failed(struct radio_fail *failure);
 void radio_start_print(const struct shell *sh);
 
 extern struct vrt_cells cells;
-
-/** A node waits in the ring's sink for released cells (rx_radio.c), 1 while it does. */
-extern atomic_t radio_hold_waiting;
-void radio_hold_wake(void);
-/** Whoever has advanced cells.released calls this after it: a node that waits for cells wakes, and nothing happens if none does. */
-static ALWAYS_INLINE void radio_cells_freed(void)
-{
-	if (atomic_get(&radio_hold_waiting) != 0) {
-		radio_hold_wake();
-	}
-}
 
 /* rx_send.c: the sender, the receive mode's MAC path */
 struct rx_stats {
