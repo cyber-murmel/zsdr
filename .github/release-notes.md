@@ -57,10 +57,11 @@ The CoreBoard's web build is now a network card on USB, so a browser can open it
 - The board's high speed OTG port (the USB-A socket J4) is a USB network (CDC-NCM) next to the Ethernet port. Both work at
   the same time, without a router. The cable must not carry 5 V: see
   [direct link](https://zsdr.computer-in.love/dev/direct-link.html) before you connect it.
-- `zsdr-web` receives 20 MS/s over USB with 8 bit I and Q. In four runs of one minute it lost 0.025 % or less. For 40 MS/s use
-  the Ethernet port.
+- `zsdr-web` receives 20 MS/s over USB with 8 bit I and Q. In a run of one hour 0.011 % of the packets reported lost samples. For
+  40 MS/s use the Ethernet port (0.007 % in 30 minutes).
 - The page of `zsdr-web` is part of the image. The web build needs no USB stick any more and does not read one.
-- `vrt_49_2` in the web build also serves clients over the USB network. This is not tested on a board yet.
+- `vrt_49_2` in the web build also serves clients over the USB network, up to about 5 MS/s. Use the Ethernet port for higher
+  rates.
 
 Fixes:
 
@@ -69,6 +70,15 @@ Fixes:
   another app before this one update.
 - A board that is still looking for a DHCP server asks at its shortest interval again after its link goes down and
   up. Before, it could wait up to 64 s when the first request after the new link was lost.
+- Only for users of v0.5.0-rc1: `vrt_49_2` in its web build for the CoreBoard sent no stream, on Ethernet neither. It
+  streams again. The flash layout is the one of v0.5.0-rc1.
+
+Known limits of the CoreBoard's web build:
+
+- `vrt_49_2` loses samples while a browser loads the page from the board: 0.3 to 3 % at 40 MS/s during the load. Load the
+  page before you start a stream.
+- `vrt_49_2` at 80 MS/s does not always start at once. On one board about one start in five logged an error. Most of these
+  streamed after a retry; if no samples arrive, start the stream again.
 
 ## Renamed and removed images in this release
 
