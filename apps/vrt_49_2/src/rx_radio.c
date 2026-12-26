@@ -136,6 +136,13 @@ static atomic_val_t announced_gen = -1;
 #else
 #define RX80_RESTART_S 0
 #endif
+
+/* Whether the radio thread tries again by itself after a give-up with this result, however long it takes. */
+static bool restart_comes(int ret)
+{
+	return vrt_rx80_restart_due(ret, INT64_MAX, RX80_RESTART_S);
+}
+
 static struct vrt_refusals refusals = {.gen = -1};
 
 #define CELL_STRIDE 1472U
@@ -590,20 +597,24 @@ static void radio_entry(void *p1, void *p2, void *p3)
 
 /* A line of the log a failed start used to write at every try, at most one in this many ms (the rest are counted in st). */
 #define FAIL_LOG_MS 10000
-static int64_t fail_log_ms;
-static uint32_t fail_log_skipped;
+struct fail_log {
+	int64_t last_ms;
+	uint32_t skipped;
+};
+/* One each: the last try of a round asks for both lines, and with a shared time the first would always silence the other. */
+static struct fail_log refusal_log, round_log;
 
-static bool fail_log_due(uint32_t *skipped)
+static bool fail_log_due(struct fail_log *log, uint32_t *skipped)
 {
 	int64_t now = k_uptime_get();
 
-	if (fail_log_ms != 0 && now - fail_log_ms < FAIL_LOG_MS) {
-		fail_log_skipped++;
+	if (log->last_ms != 0 && now - log->last_ms < FAIL_LOG_MS) {
+		log->skipped++;
 		return false;
 	}
-	fail_log_ms = now;
-	*skipped = fail_log_skipped;
-	fail_log_skipped = 0U;
+	log->last_ms = now;
+	*skipped = log->skipped;
+	log->skipped = 0U;
 	return true;
 }
 
@@ -666,7 +677,7 @@ static void run_log_outcome(uint32_t rate_hz, const struct zsdr_diag16_cfg *cfg,
 		/* the line of the check's own says what it found (rx_verify.c); this one says what is done about it */
 		LOG_WRN("ring: %u S/s start %u refused: the live ring is not the engine's; the %s edge is tried first", rate_hz,
 			st.tries, wrong_edge == ZSDR_DIAG16_SYNC_POS ? "falling" : "rising");
-	} else if (fail_log_due(&skipped)) {
+	} else if (fail_log_due(&refusal_log, &skipped)) {
 		/* a refused start is tried again: its lines are not repeated at every try (the counts are in the status) */
 		LOG_ERR("ring: %u S/s refused (%d), windows %u clean %u dirty %u lost %u, %u more refusals not logged",
 			rate_hz, ret, stats->mode.windows, stats->mode.windows_ok, stats->mode.windows_dirty,
@@ -874,10 +885,11 @@ static uint32_t refused_start(const struct radio_state *state, atomic_val_t gen,
 	k_spin_unlock(&lock, key);
 	if (news) {
 		LOG_ERR("ring: %u S/s did not start after %u tries (%d): not running until a setting, the subscriber or the mode "
-			"changes, or another round after %d s",
-			state->rate_hz, st.refused_run, ret, RX80_RESTART_S);
+			"changes%s",
+			state->rate_hz, st.refused_run, ret,
+			restart_comes(ret) ? ", or another round after " STRINGIFY(RX80_RESTART_S) " s" : "");
 		rxs_kick();
-	} else if (giveup && fail_log_due(&skipped)) {
+	} else if (giveup && fail_log_due(&round_log, &skipped)) {
 		LOG_WRN("ring: %u S/s still does not start (%d), another round of %u tries failed; %u such rounds not logged",
 			state->rate_hz, ret, st.refused_run, skipped);
 	}
@@ -997,8 +1009,9 @@ void radio_start_print(const struct shell *sh)
 		    start.rate_hz, start.failed ? "NOT RUNNING: the start gave up" :
 		    start.flowing ? "running" : "starting");
 	if (start.failed) {
-		shell_print(sh, "  ring: another round of tries after %u s (0: never) or when a setting, the subscriber or the mode "
-				"changes; %u rounds begun again since boot", (unsigned int)RX80_RESTART_S, start.restarts);
+		shell_print(sh, "  ring: another round of tries %swhen a setting, the subscriber or the mode changes; "
+				"%u rounds begun again since boot",
+			    restart_comes(start.last_ret) ? "after " STRINGIFY(RX80_RESTART_S) " s or " : "", start.restarts);
 	}
 	if (start.wide4 && start.md.sync_edge != 0U) {
 		shell_print(sh, "  ring 4+4: sync edge %s, lsb %u (%s; bits [%u:%u] of 10), last start %u us: windows %u "

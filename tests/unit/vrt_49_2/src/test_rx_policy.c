@@ -22,7 +22,7 @@ ZTEST(rx_policy, test_restart_waits_for_its_period)
 
 ZTEST(rx_policy, test_restart_zero_and_the_configurations_refusals_never)
 {
-	zassert_false(vrt_rx80_restart_due(-EIO, INT64_MAX, 0U), "0 is today's behaviour");
+	zassert_false(vrt_rx80_restart_due(-EIO, INT64_MAX, 0U), "0 turns the restart off");
 	zassert_false(vrt_rx80_restart_due(-EINVAL, 60000, 5U));
 	zassert_false(vrt_rx80_restart_due(-ENOTSUP, 60000, 5U));
 	/* a period in seconds that does not wrap in ms */

@@ -4,6 +4,8 @@
  * Long flash reads in pieces. The flash driver stops both CPUs and the cache for the whole length of one read (the HAL cuts
  * only at 16 KB), and a receive stream has to bridge that from its capture ring. Between two pieces the interrupts that
  * waited run, and so do the threads above the reader. A wrap (CMakeLists.txt) of the HAL call the flash driver makes.
+ *
+ * A read that fails can leave its first pieces in the buffer (the HAL alone refuses a bad range before it writes any).
  */
 
 #include <zephyr/sys/util.h>

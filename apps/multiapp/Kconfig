@@ -331,6 +331,7 @@ config LLEXT_EXPORT_SYMBOL_GROUP_MULTIAPP
 config MULTIAPP_WEB
 	bool "The web build: HTTP server, USB network only, no stick"
 	depends on SOC_SERIES_ESP32S31
+	depends on !MULTIAPP_MICROPYTHON
 	help
 	  The build web.conf makes (sysbuild: SB_CONFIG_MULTIAPP_WEB): the OTG port is a USB device with
 	  CDC-NCM only (no stick, no drive, no shell), the shell is on UART0, and no osmosdr, MicroPython or SSH.

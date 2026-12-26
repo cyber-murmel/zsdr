@@ -221,7 +221,7 @@ class vrt_source(gr.sync_block):
                 self.failed_epoch = p["epoch"]
                 self.failed_runs += 1
                 print(f"vrt_source: WARNING: the board says that its run of epoch {p['epoch']} (rate {p.get('sample_rate', 0):g} S/s) "
-                      "does not start: its context has the Valid Data indicator enabled and clear, no data follows; set other settings",
+                      "does not start: its context has the Valid Data indicator enabled and clear, no data follows; the board tries again by itself, other settings do so at once",
                       file=sys.stderr)
             return
         if p["type"] == 4:
