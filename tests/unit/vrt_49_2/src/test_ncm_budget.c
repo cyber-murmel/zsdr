@@ -66,3 +66,88 @@ ZTEST(ncm_budget, test_a_late_completion_lowers_released)
 	vrt_cells_done(&cells, 7U);
 	zassert_equal((uint32_t)atomic_get(&cells.released), 8U);
 }
+
+/* the way back, USB network to Ethernet: nothing of the old stream is in the MAC, so the Ethernet path is never held */
+ZTEST(ncm_budget, test_the_way_back_to_ethernet_is_never_held)
+{
+	zassert_true(vrt_ncm_may_send(false, true));
+	zassert_false(vrt_ncm_waits_for_mac(false, true));
+	zassert_false(vrt_sender_polls(0U, false, true, true));
+}
+
+/* the sender wakes every millisecond for frames waiting for room, the handover, and a class without its callback */
+ZTEST(ncm_budget, test_the_sender_polls_while_it_cannot_be_woken)
+{
+	zassert_false(vrt_sender_polls(0U, false, false, false));
+	zassert_true(vrt_sender_polls(3U, false, false, false));
+	zassert_true(vrt_sender_polls(0U, true, true, false));
+	zassert_true(vrt_sender_polls(0U, true, false, true));
+	zassert_false(vrt_sender_polls(0U, true, false, false));
+}
+
+ZTEST(ncm_budget, test_frames_all_taken_are_done)
+{
+	const struct vrt_ncm_fate fate = vrt_ncm_settle(8, 8U);
+
+	zassert_equal(fate.taken, 8U);
+	zassert_equal(fate.dropped, 0U);
+}
+
+/* the NTB filled up: the rest stays in pending[] for the next round */
+ZTEST(ncm_budget, test_frames_not_taken_stay)
+{
+	struct vrt_ncm_fate fate = vrt_ncm_settle(3, 8U);
+
+	zassert_equal(fate.taken, 3U);
+	zassert_equal(fate.dropped, 0U);
+	fate = vrt_ncm_settle(0, 8U);
+	zassert_equal(fate.taken, 0U);
+	zassert_equal(fate.dropped, 0U);
+}
+
+/* no more is taken than was offered, whatever the class says */
+ZTEST(ncm_budget, test_taken_is_at_most_offered)
+{
+	zassert_equal(vrt_ncm_settle(9, 8U).taken, 8U);
+}
+
+/* the host has the data interface off, no carrier, a frame too big: the whole batch is lost, none is kept */
+ZTEST(ncm_budget, test_a_failed_send_drops_the_batch)
+{
+	const int errors[] = {-EACCES, -ENETDOWN, -EMSGSIZE};
+
+	for (size_t k = 0; k < ARRAY_SIZE(errors); k++) {
+		const struct vrt_ncm_fate fate = vrt_ncm_settle(errors[k], 8U);
+
+		zassert_equal(fate.taken, 0U);
+		zassert_equal(fate.dropped, 8U);
+	}
+}
+
+/* a host that is away for a while and comes back: every batch built while it was away is dropped, so the next one is fresh */
+ZTEST(ncm_budget, test_a_host_that_comes_back_gets_fresh_batches)
+{
+	unsigned int dropped = 0U;
+	unsigned int taken = 0U;
+
+	for (unsigned int round = 0U; round < 10U; round++) {
+		const int result = round < 6U ? -EACCES : 8;
+		const struct vrt_ncm_fate fate = vrt_ncm_settle(result, 8U);
+
+		dropped += fate.dropped;
+		taken += fate.taken;
+	}
+	zassert_equal(dropped, 6U * 8U);
+	zassert_equal(taken, 4U * 8U);
+}
+
+/* cells taken or dropped go back in order: the last of them frees all before it (released counts, vrt_cells_done()) */
+ZTEST(ncm_budget, test_the_last_consumed_cell_frees_the_batch)
+{
+	struct vrt_cells cells = {0};
+	const struct vrt_ncm_fate fate = vrt_ncm_settle(5, 8U);
+	const uint32_t first = 40U;
+
+	vrt_cells_done(&cells, first + fate.taken + fate.dropped - 1U);
+	zassert_equal((uint32_t)atomic_get(&cells.released), first + 5U);
+}
