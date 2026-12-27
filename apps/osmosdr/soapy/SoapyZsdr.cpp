@@ -35,7 +35,13 @@
 #include <fcntl.h>
 #include <netdb.h>
 #include <poll.h>
+#ifdef __linux__
 #include <sys/prctl.h>
+#endif
+#ifdef __APPLE__
+#include <IOKit/serial/ioss.h>
+#include <sys/ioctl.h>
+#endif
 #include <sys/socket.h>
 #include <sched.h>
 #include <sys/uio.h>
@@ -224,10 +230,17 @@ public:
 	}
 
 private:
-	/* About 1 s at 250 kS/s: more only adds latency when the reader lags. */
+	/* About 1 s at 250 kS/s: more only adds latency when the reader lags.
+	 * On macOS the kernel UDP buffer caps at 8 MiB (kern.ipc.maxsockbuf), so the
+	 * userspace ring must absorb more: raise MIN_CAPACITY and BACKLOG_S there. */
+#ifdef __APPLE__
+	static constexpr size_t MIN_CAPACITY = 1u << 20; /* items: 1M = 2 MiB at 2 B/item */
+	static constexpr double BACKLOG_S = 0.5;
+#else
 	static constexpr size_t MIN_CAPACITY = 1u << 18; /* items */
 	/* At high speed a burst of a reader's lag is the same time, not the same items. */
 	static constexpr double BACKLOG_S = 0.1;
+#endif
 	size_t capacity_ = MIN_CAPACITY;
 	std::mutex m_;
 	std::condition_variable cv_;
@@ -401,13 +414,20 @@ static speed_t baudSpeed(unsigned long baud)
 	switch (baud) {
 	case 115200: return B115200;
 	case 230400: return B230400;
+#ifdef __linux__
 	case 460800: return B460800;
 	case 921600: return B921600;
 	case 1000000: return B1000000;
 	case 1500000: return B1500000;
 	case 2000000: return B2000000;
 	case 3000000: return B3000000;
-	default: throw std::runtime_error("zsdr: baud " + std::to_string(baud) + " not supported");
+#endif
+	default:
+#ifdef __APPLE__
+		/* macOS termios only goes to B230400; higher rates are set via IOSSIOSPEED ioctl. */
+		if (baud > 230400) return B230400;
+#endif
+		throw std::runtime_error("zsdr: baud " + std::to_string(baud) + " not supported");
 	}
 }
 
@@ -431,6 +451,16 @@ public:
 			cfsetspeed(&a, baudSpeed(baud));
 		}
 		tcsetattr(fd_, TCSANOW, &a);
+#ifdef __APPLE__
+		if (baud > 230400) {
+			/* macOS: set arbitrary baud rates via ioctl after tcsetattr. */
+			speed_t sp = (speed_t)baud;
+			if (ioctl(fd_, IOSSIOSPEED, &sp) != 0) {
+				SoapySDR_logf(SOAPY_SDR_WARNING, "zsdr: IOSSIOSPEED %lu failed: %s", baud,
+					      strerror(errno));
+			}
+		}
+#endif
 		tcflush(fd_, TCIOFLUSH);
 		/*
 		 * A previous host may have stopped inside a transmit frame: zeros
@@ -1855,7 +1885,9 @@ private:
 	void sendLoop()
 	{
 		/* a wake from clock_nanosleep may be up to the timer slack (50 us by default) late: the packets are paced to 10s of us */
+#ifdef __linux__
 		(void)prctl(PR_SET_TIMERSLACK, 1UL, 0UL, 0UL, 0UL);
+#endif
 		if (cfg_.rt) {
 			/* as vrt_tx --rt: SCHED_FIFO 20 for the sender (needs the privilege; else plain scheduling) */
 			sched_param sp{};
@@ -1979,9 +2011,18 @@ private:
 	{
 		if (w - spinNs > nowNs() + 5000) {
 			int64_t t = w - spinNs;
+#ifdef __APPLE__
+			/* macOS: TIMER_ABSTIME is not exposed; sleep the relative diff instead. */
+			int64_t diff = t - nowNs();
+			if (diff > 0) {
+				timespec ts{(time_t)(diff / 1000000000LL), (long)(diff % 1000000000LL)};
+				nanosleep(&ts, nullptr);
+			}
+#else
 			timespec ts{(time_t)(t / 1000000000LL), (long)(t % 1000000000LL)};
 
 			clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, nullptr);
+#endif
 		}
 		while (spinNs > 0 && nowNs() < w && !quit_) {
 			/* spin the last stretch */
@@ -1992,11 +2033,14 @@ private:
 	uint32_t sendBatch(uint32_t n, uint32_t len)
 	{
 		iovec iov[MAX_BATCH];
-		mmsghdr mm[MAX_BATCH];
 		uint32_t done = 0;
 
 		for (uint32_t k = 0; k < n; k++) {
 			iov[k] = {&pkts_[(size_t)k * PKT_MAX], len};
+		}
+#ifdef __linux__
+		mmsghdr mm[MAX_BATCH];
+		for (uint32_t k = 0; k < n; k++) {
 			std::memset(&mm[k], 0, sizeof(mm[k]));
 			mm[k].msg_hdr.msg_name = &data_;
 			mm[k].msg_hdr.msg_namelen = dataLen_;
@@ -2024,6 +2068,38 @@ private:
 			}
 			done += (uint32_t)r;
 		}
+#else
+		/* macOS: no sendmmsg/mmsghdr; loop over sendmsg. */
+		msghdr mm[MAX_BATCH];
+		for (uint32_t k = 0; k < n; k++) {
+			std::memset(&mm[k], 0, sizeof(mm[k]));
+			mm[k].msg_name = &data_;
+			mm[k].msg_namelen = dataLen_;
+			mm[k].msg_iov = &iov[k];
+			mm[k].msg_iovlen = 1;
+		}
+		while (done < n && !quit_) {
+			ssize_t s = sendmsg(fd_, &mm[done], 0);
+
+			if (s < 0) {
+				if (errno == EINTR) {
+					continue;
+				}
+				if (errno == EAGAIN || errno == ENOBUFS) {
+					timespec ts{0, 20000};
+
+					nanosleep(&ts, nullptr);
+					continue;
+				}
+				if (sendErr_++ == 0) {
+					SoapySDR_logf(SOAPY_SDR_WARNING, "zsdr: tx: cannot send data to %s: %s",
+						      label_.c_str(), strerror(errno));
+				}
+				break;
+			}
+			done++;
+		}
+#endif
 		return done;
 	}
 
@@ -2684,17 +2760,23 @@ private:
 		for (int mb = 256; mb >= 1; mb /= 2) {
 			int sz = mb << 20;
 
+#ifdef __linux__
 			if (setsockopt(fd_, SOL_SOCKET, SO_RCVBUFFORCE, &sz, sizeof(sz)) == 0 ||
 			    setsockopt(fd_, SOL_SOCKET, SO_RCVBUF, &sz, sizeof(sz)) == 0) {
+#else
+			if (setsockopt(fd_, SOL_SOCKET, SO_RCVBUF, &sz, sizeof(sz)) == 0) {
+#endif
 				break;
 			}
 		}
 		socklen_t ol = sizeof(rcvbuf_);
 
 		getsockopt(fd_, SOL_SOCKET, SO_RCVBUF, &rcvbuf_, &ol);
+#ifdef __linux__
 		int one = 1;
 
 		setsockopt(fd_, SOL_SOCKET, SO_RXQ_OVFL, &one, sizeof(one));
+#endif
 		timeval tv{0, 100000};
 
 		setsockopt(fd_, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
@@ -4014,10 +4096,19 @@ private:
 	void rxLoop()
 	{
 		constexpr int BATCH = 64;
+#ifdef __APPLE__
+		constexpr size_t PKT = 8192; /* accept larger UDP datagrams without MSG_TRUNC */
+#else
 		constexpr size_t PKT = 2048;
+#endif
 		std::vector<uint8_t> bufs((size_t)BATCH * PKT);
 		std::vector<std::array<char, 64>> ctrl(BATCH);
+#ifdef __linux__
 		mmsghdr m[BATCH];
+#else
+		msghdr m[BATCH];
+		size_t lens[BATCH];
+#endif
 		iovec iov[BATCH];
 		auto lastRenew = Clock::now();
 
@@ -4026,6 +4117,8 @@ private:
 			iov[k].iov_len = PKT;
 		}
 		while (!stop_) {
+			int n = 0;
+#ifdef __linux__
 			for (int k = 0; k < BATCH; k++) {
 				std::memset(&m[k].msg_hdr, 0, sizeof(m[k].msg_hdr));
 				m[k].msg_hdr.msg_iov = &iov[k];
@@ -4033,22 +4126,49 @@ private:
 				m[k].msg_hdr.msg_control = ctrl[k].data();
 				m[k].msg_hdr.msg_controllen = ctrl[k].size();
 			}
-			int n = recvmmsg(fd_, m, BATCH, MSG_WAITFORONE, nullptr);
+			n = recvmmsg(fd_, m, BATCH, MSG_WAITFORONE, nullptr);
+#else
+			/* macOS: no recvmmsg/mmsghdr. First recvmsg blocks (SO_RCVTIMEO),
+			 * then drain with MSG_DONTWAIT up to BATCH. */
+			for (int k = 0; k < BATCH; k++) {
+				std::memset(&m[k], 0, sizeof(m[k]));
+				m[k].msg_iov = &iov[k];
+				m[k].msg_iovlen = 1;
+				m[k].msg_control = ctrl[k].data();
+				m[k].msg_controllen = ctrl[k].size();
+			}
+			for (int k = 0; k < BATCH; k++) {
+				ssize_t r = recvmsg(fd_, &m[k], k == 0 ? 0 : MSG_DONTWAIT);
+				if (r < 0) {
+					if (errno == EINTR) { k--; continue; }
+					if (k == 0 && errno != EAGAIN && errno != EWOULDBLOCK &&
+					    errno != ECONNREFUSED) {
+						std::this_thread::sleep_for(std::chrono::milliseconds(10));
+					}
+					break;
+				}
+				lens[k] = (size_t)r;
+				n++;
+			}
+#endif
 			auto now = Clock::now();
 
 			rxNow_ = nowNs();
 
 			if (n < 0) {
 				n = 0;
+#ifdef __linux__
 				if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR &&
 				    errno != ECONNREFUSED) {
 					std::this_thread::sleep_for(std::chrono::milliseconds(10));
 				}
+#endif
 			}
 			{
 				std::lock_guard<std::mutex> g(rxm_);
 
 				for (int k = 0; k < n; k++) {
+#ifdef __linux__
 					for (cmsghdr *c = CMSG_FIRSTHDR(&m[k].msg_hdr); c != nullptr;
 					     c = CMSG_NXTHDR(&m[k].msg_hdr, c)) {
 						if (c->cmsg_level == SOL_SOCKET && c->cmsg_type == SO_RXQ_OVFL) {
@@ -4065,6 +4185,13 @@ private:
 						continue;
 					}
 					handle(&bufs[(size_t)k * PKT], m[k].msg_len);
+#else
+					if ((m[k].msg_flags & MSG_TRUNC) != 0) {
+						bad_++;
+						continue;
+					}
+					handle(&bufs[(size_t)k * PKT], lens[k]);
+#endif
 				}
 				if (n > 0) {
 					/* A batch is what came together: no sample waits for a block to fill. */
