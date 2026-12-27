@@ -681,9 +681,10 @@ static void run_log_outcome(uint32_t rate_hz, const struct zsdr_diag16_cfg *cfg,
 			st.tries, wrong_edge == ZSDR_DIAG16_SYNC_POS ? "falling" : "rising");
 	} else if (fail_log_due(&refusal_log, run_gen, &skipped)) {
 		/* a refused start is tried again: its lines are not repeated at every try (the counts are in the status) */
-		LOG_ERR("ring: %u S/s refused (%d), windows %u clean %u dirty %u lost %u, %u more refusals not logged",
+		LOG_ERR("ring: %u S/s refused (%d), windows %u clean %u dirty %u lost %u, %u more refusals not logged, "
+			"phases %u",
 			rate_hz, ret, stats->mode.windows, stats->mode.windows_ok, stats->mode.windows_dirty,
-			stats->mode.windows_lost, skipped);
+			stats->mode.windows_lost, skipped, stats->mode.phases);
 	}
 }
 
@@ -845,7 +846,7 @@ int radio_threads_stop(void)
  * 8+8 bit rates keep their old behaviour, every 50 ms for ever. At 80 MS/s the library's edge test fails on about 6 of 90
  * boots (-EIO, no clean edge of the GPIO synchronizer), up to 7 starts in a row (measured on one board), and then
  * finds one: the thread tries CONFIG_APP_VRT_RX80_TRIES starts in all, CONFIG_APP_VRT_RX80_RETRY_MS apart (the
- * library's own test takes 27 ms, 135 ms with the second edge, and the check of the run 27 to 37 ms more), which is above
+ * library's own test takes 85 to 190 ms measured, at most 40 windows of about 60 ms, 2.4 s, when none is clean, and the check of the run 27 to 37 ms more), which is above
  * the longest run seen. Then it gives up for these settings and says so (the status, the failure context): a start that
  * fails that often is not marginal, and trying for ever back to back would only spin the CPU and hide the failure. A
  * change of a setting, a new subscriber or a mode switch tries again at once, and so does the radio thread by itself
@@ -1020,13 +1021,15 @@ void radio_start_print(const struct shell *sh)
 	}
 	if (start.wide4 && start.md.sync_edge != 0U) {
 		shell_print(sh, "  ring 4+4: sync edge %s, lsb %u (%s; bits [%u:%u] of 10), last start %u us: windows %u "
-				"clean %u dirty %u lost %u, other edge wrong samples %u, burst error %d", edge, start.md.lsb,
+				"clean %u dirty %u lost %u, other edge wrong samples %u, burst error %d, phases %u", edge, start.md.lsb,
 			    lsb_src_name(start.lsb_src), start.md.lsb + 3U, start.md.lsb, start.start_us, start.md.windows,
-			    start.md.windows_ok, start.md.windows_dirty, start.md.windows_lost, start.md.other_bad, start.md.burst_err);
+			    start.md.windows_ok, start.md.windows_dirty, start.md.windows_lost, start.md.other_bad, start.md.burst_err,
+			    start.md.phases);
 	} else if (start.wide4) {
 		shell_print(sh, "  ring 4+4: no clean sync edge in the last start (%u us): windows %u clean %u dirty %u lost %u, "
-				"wrong samples of the other edge %u, burst error %d", start.start_us, start.md.windows, start.md.windows_ok,
-			    start.md.windows_dirty, start.md.windows_lost, start.md.other_bad, start.md.burst_err);
+				"wrong samples of the other edge %u, burst error %d, phases %u", start.start_us, start.md.windows,
+			    start.md.windows_ok, start.md.windows_dirty, start.md.windows_lost, start.md.other_bad,
+			    start.md.burst_err, start.md.phases);
 	}
 	if (start.wide4) {
 		const struct radio_vfy *verify = &start.vfy;

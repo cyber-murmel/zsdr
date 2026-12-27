@@ -32,11 +32,13 @@
  * 80 MB/s. The synchronizer has two clock edges, and after each boot one of them is clean and the
  * other is not: a start tries both with a burst of the dump engine, and keeps the clean one (the
  * pads' drive strength stays at 0: stronger lines couple into the receiver). Every start tests
- * again, the edge that was clean last first (3 windows, 27 ms from the call to the first node on the CoreBoard, when it
- * still is; 135 ms with the other edge), also after a
+ * again, both edges, the one that was clean last first (a window takes about 10 ms, a dirty or lost one about 60 ms; 4 to
+ * 16 windows, 85 to 190 ms measured on the CoreBoard; at most 40 windows in all phases, about 2.4 s, and then -EIO;
+ * zsdr_diag16_stop() ends the search between two windows), also after a
  * transmit run in the half duplex layout (tried with the transmit chain off only: with it on, the PLL and the LO
- * may move, untested). On some boots neither edge is clean for a while: the start then fails with -EIO, and
- * may be tried again. There is no phase search and no DC servo in this mode.
+ * may move, untested). The start keeps PARLIO's clock running through its windows and the run, and where no edge is
+ * clean (about 1 boot in 25 the clock comes up in a phase in which both are grossly wrong) it draws another phase of
+ * the clock, up to 8 (mode.phases). Where none is clean the start fails with -EIO, and may be tried again. The sampling phase search and the DC servo of the other modes are not run.
  * zsdr_diag16_ring_burst() checks a run's bytes against the engine while it goes.
  */
 
@@ -123,8 +125,9 @@ struct zsdr_diag16_cfg {
 	/**
 	 * A test hook (wide4): 0, find the synchronizer's clean edge as always. ZSDR_DIAG16_SYNC_NEG or _POS: use
 	 * that edge, without the windows, to see what a wrong one does to a run (the start's own check of the run
-	 * refuses it with -EIO where there is a capture bank; the run goes on where there is none). The edge is not
-	 * remembered for the next start. Anything else, or without wide4, is -EINVAL.
+	 * refuses it with -EIO where there is a capture bank; the run goes on where there is none). A forced edge has
+	 * no trials, so it draws the phase of PARLIO's clock at random, and in some boots (about 1 in 25) the phase
+	 * is one in which both edges are bad. The edge is not remembered for the next start. Anything else, or without wide4, is -EINVAL.
 	 */
 	uint8_t force_edge;
 	/**
@@ -146,7 +149,7 @@ struct zsdr_diag16_cfg {
 	 * burst) and with false after it, from the thread that called zsdr_diag16_run(). Where the capture bank is
 	 * lent out as a heap (ZSDR_S31_BURST_KEEP) the engine owns its whole group for the burst, and what a DMA
 	 * reads in it meanwhile (a frame's header) is garbage: the hook is to stop and drain those, as the verify's
-	 * hold (zsdr_diag16_ring_verify()). A non-zero return from on true makes that burst fail (a lost window).
+	 * hold (zsdr_diag16_ring_verify()). A non-zero return from on true makes that burst fail (a lost window; the level's burst, with lsb auto, fails the start with that error).
 	 */
 	int (*hold)(bool engage, void *user);
 	void *hold_user;
@@ -161,14 +164,20 @@ struct zsdr_diag16_mode {
 	uint8_t lsb;
 	/** ZSDR_DIAG16_SYNC_NEG or _POS, the clean edge; 0 in 8+8. */
 	uint8_t sync_edge;
-	/** Bursts the start took (both edges), and the clean ones of the chosen edge. */
+	/** Bursts the start took (both edges, and the chosen edge's extra last ones), and the clean ones of the chosen edge. */
 	uint8_t windows, windows_ok;
 	/**
-	 * Bursts with a wrong sample (the edge is taken with at most one), and bursts whose reference
+	 * Bursts with a wrong sample (the edge is taken with at most one, and the one with fewer of them), and bursts whose reference
 	 * was not found in the stream or that failed: those of the chosen edge, or, when no edge was
 	 * clean and the start is refused (-EIO), of both (see edge_dirty, edge_lost for each).
 	 */
 	uint8_t windows_dirty, windows_lost;
+	/**
+	 * Phases of PARLIO's clock the edge search tried: 1 normally; more where the first was a bad one (both edges
+	 * grossly wrong), at most 8. 0 when the start had no search (a forced edge, or it failed in the level).
+	 * windows counts the windows of all phases; the clean, dirty and lost counts and edge_* are those of the last.
+	 */
+	uint8_t phases;
 	/**
 	 * Each edge the start tried ([ZSDR_DIAG16_SYNC_NEG - 1] and [ZSDR_DIAG16_SYNC_POS - 1]):
 	 * wrong samples in all its windows, windows with a wrong sample, windows without the reference.
@@ -215,7 +224,7 @@ struct zsdr_diag16_mode {
 	uint8_t verify_skipped;
 	/** Tries of that check that compared (it stops at the first that matches, and goes on to 3 when they do not). */
 	uint8_t verify_tried;
-	/** Wrong samples the bursts of the last edge refused showed, 0 if none was (edge_bad has each). */
+	/** Wrong samples of the other edge's bursts (the one not chosen, or the one tried second when none was), 0 if none (edge_bad has each). */
 	uint32_t other_bad;
 	/**
 	 * zsdr_diag16_ring_burst() of this run: bursts taken, and bursts whose ownership of the engine's
@@ -290,7 +299,7 @@ struct zsdr_diag16_stats {
  *         getting it (with cfg.wide4 also: a burst of the start's check of the run did not come), -EOVERFLOW
  *         when the interrupt could not keep up (stats->overrun), -EIO for no clean sampling phase and
  *         cfg.phase_required, or with cfg.wide4 for no clean synchronizer edge (stats->mode.burst_err
- *         has what a failed burst said; one that fails the level look after the edge gives its error), or for
+ *         has what a failed burst said; the level's burst, which runs first with lsb auto, gives its own error at once, with no window), or for
  *         a run whose bytes the start's check found not to be the engine's (stats->mode.verify_bad; where there is
  *         a capture bank; the check compares up to 3 times, fewer when the timing spoilt tries:
  *         stats->mode.verify_skipped): a refused start reports no mode and no edge in its stats, and a caller may
@@ -428,8 +437,13 @@ int zsdr_diag16_ring_verify(void *scratch, size_t size, int (*hold)(bool engage,
  *
  * A start remembers the edge that was clean (and passed its check); an application that has found the edge wrong by a
  * check of its own (zsdr_diag16_ring_verify() on a start that the library could not check) says the other one here
- * before it starts again, so that the windows try that edge first, as they would after the refusal of a check of the
- * library's own. Anything but ZSDR_DIAG16_SYNC_NEG or _POS is ignored. cfg.force_edge does not change it.
+ * before it starts again, as the library does after the refusal of a check of its own. The next search insists on
+ * that edge once: it gives it its windows until it qualifies (3 clean windows and fewer than 2 with a wrong sample;
+ * the search ends then), or has none left, whatever the other edge shows, and only then takes the other one. The
+ * start after that compares both edges again, the edge it took first. The request is used up by the next start that
+ * has windows, also if it fails; a start that is stopped during its search (zsdr_diag16_stop()) and a start with
+ * cfg.force_edge do not use it up. Anything but ZSDR_DIAG16_SYNC_NEG
+ * or _POS is ignored.
  */
 void zsdr_diag16_edge_first(unsigned int edge);
 

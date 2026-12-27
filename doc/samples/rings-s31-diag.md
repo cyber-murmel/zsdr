@@ -46,11 +46,12 @@ The pads are GPIO 20 to 25, 36 to 40, 42 to 44, 47 and 48. Upstream's GPIO 33 an
 
 `cfg.wide4` streams one byte a sample at 80 MB/s: I[lsb+3:lsb] in the high nibble and Q[lsb+3:lsb] in the low one. PARLIO's 16 data lines at 40 MHz take each bit twice, through two stages of the GPIO input synchronizer, so memory holds the stream in time order. The pads' drive stays at 0, because stronger lines couple into the receiver.
 
-- The synchronizer has two clock edges, and after each boot exactly one of them is clean.
-- A start tries them with dump engine snapshots. 3 clean intervals make an edge, and 2 with a wrong sample unmake it.
-- No clean edge fails the start with `-EIO`, and a caller tries again. The wrong edge shows 900 to 1200 wrong samples of 2048 in each interval it matches in at all.
+- The synchronizer has two clock edges, and after each boot one of them is clean at a low lsb, and the other can be marginal at the run's own lsb.
+- A start tries them with dump engine snapshots. 3 clean intervals make an edge, and 2 with a wrong sample, or one with 64 or more, unmake it.
+- PARLIO's clock runs from the first interval to the end of the run. About 1 boot in 25 its divider comes up in a phase where both edges are grossly wrong. The start then moves the divider to another phase, 8 at most (`stats.mode.phases`).
+- No clean edge fails the start with `-EIO`, and a caller tries again. A marginal edge shows 1 to 17 wrong samples of 2048, a plainly wrong one 900 to 1200 in each interval it matches in at all.
 - The start then checks the run once against a snapshot, before the consumer sees a byte (`stats.mode.verified`). The half duplex layout has no group for it, so `verified` is false there.
-- There is no phase search and no DC servo in this mode (`dc_correct` is `-EINVAL`).
+- There is no sampling phase search of the narrow modes and no DC servo in this mode (`dc_correct` is `-EINVAL`).
 - A real transmit run with the chain on was not tried, so what the chain does to the edge is not measured.
 
 `zsdr_diag16_ring_burst()` takes a snapshot beside the running ring. It takes group 1 from every other user for about 15 us.

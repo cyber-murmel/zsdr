@@ -18,6 +18,7 @@ Each table lists the main ztest suites of one area and what they check. The dire
 |---|---|
 | `iq_pack` | the `vrt_49_2` S3 app's I/Q packing |
 | `vrt_49_2_s3` | the `vrt_49_2` S3 build (`src/s3/`): the replies and zsdr calls for command packets of the receive and transmit stream, the ignored input, and the receive stream's context and data packets, against golden bytes (`golden.h`) |
+| `zsdr_diag16_edge` | the choice of the GPIO synchronizer edge at the start of the 80 MS/s mode (`lib/zsdr/src/zsdr_diag16_edge.h`): the order of the trials, the early ends, the winner and the extra trials for its last clean one, against a scripted fake of the trials |
 | `diag_dsp` | the diagnostic-bus ring's box16 and CIC decimator, bit-exact against naive references |
 | `dsp` | the shared signal processing helpers: the windows, sinc, the Kaiser window's I0 and beta of `zdsp/design.h` and the FFT against a direct DFT and whole-cycle tones of `zsdr_dsp.h` | <!-- term-ok -->
 | `zdsp_design` | the filter design of `lib/dsp/design` (`zdsp/design.h`): every window, sinc, Kaiser and tap builder against the outputs the callers' own code gave before it moved there (CRC-32 and first and last value, floats as bit patterns), `zdsp_rs_taps_init`, and that the module reproduces the fixed 802.15.4 receive taps | <!-- term-ok -->

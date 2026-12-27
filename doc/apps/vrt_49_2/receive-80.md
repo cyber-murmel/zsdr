@@ -51,21 +51,36 @@ module's probe (`CAM_PROBE`, 0x00910000: dry run, validation acknowledge, errors
 
 ## Start and the synchronizer edge
 
+The trials run at the lsb of the run, so a marginal edge shows itself: on 22 boots of one board the edge that was
+not clean had 1 to 17 wrong samples of 2048 in 1 to 8 of 8 trials at lsb 5 (mostly one line of pad set B), and looked
+clean at lsb 2. Both edges are tested in turn, the one that was chosen last first, 8 trials each at the most. The search ends early
+when one edge has 3 clean trials and none with a wrong sample and the other has one, or when both have 2 trials with a wrong sample (or one with 64 or more: marginal edges had 1 to 17 of 2048, a bad phase of the clock hundreds).
+Of the edges with 3 clean and fewer than 2 trials with a wrong sample the one with fewer of them is taken, then with fewer wrong samples, then the one tried first. After a refusal by the check of the run the library itself names the other edge, as `zsdr_diag16_edge_first()` does for an app with a check of its own: the next search gives that edge its trials until it has 3 clean ones and fewer than 2 with a wrong sample, and takes it then, whatever the other shows. The old search took the worse edge in 12 of 52 starts (3 of 13 boots with a real reset).
+
+PARLIO's clock runs from the first trial to the end of the run, and the run's own start leaves its divider alone (it does reset the module): restarted for every
+trial, its divider came up in one of two phases against the pad clock each time, and in about 1 boot in 25 one of them is
+bad (both edges grossly wrong), which made the edge, and the check of the run, a matter of chance. When no edge is clean
+and an edge had a wrong sample, the start draws another phase (the divider one 160 MHz cycle late), starts the trials
+of both edges anew, and tries again, 8 phases at most; `vrt status` shows them as `phases`. Trials that only lose their
+bursts draw no other phase, nor does a phase in which an edge counted at any point and lost it to a later trial. A bad phase costs 2 trials or a few more. On CB2 all 280 starts of 70 boots streamed at the first try, the 6 on a bad phase after one shift (230 to 620 ms); see
+[the cause](../../dev/s31-rx80.md).
+
 A ring start finds the clean edge of the GPIO synchronizer first and may be refused (-EIO) on some boots: the radio
 thread tries again `CONFIG_APP_VRT_RX80_TRIES` times and then reports it and, `CONFIG_APP_VRT_RX80_RESTART_S` seconds later, begins another round, see `vrt status` on [Shell on the UART](shell.md) and
 `vrt_cmd_context_failed()`. Time of a start, from the request of the ring to its first node, measured on cb1 (SMP,
-24 boots, `vrt status`, and the `zsdr_diag16_api` test): the edge test takes 27 ms when the first edge it tries
-is the clean one (3 windows, 14 of the 24 boots; the library tries the one that was clean last first), 135 ms when it is <!-- term-ok -->
-the other (5 windows, 9 boots: a boot has no edge to remember), once 686 ms (7 windows); the check of the run against the engine <!-- term-ok -->
-adds 27 to 37 ms with the AGC. So the first node comes some 55 to 65 ms after the request, 160 to 170 ms with the second
-edge; a restart that keeps the edge (a setting changed) 54 to 100 ms.
+24 boots, `vrt status`, and the `zsdr_diag16_api` test, with the old search that took the first edge with 3 clean trials): 27 ms when the first edge it tried
+was the clean one, 135 ms when it was the other; the check of the run against the engine <!-- term-ok -->
+adds 27 to 37 ms with the AGC. The search now tests both edges at the run's lsb. A clean trial takes about 10 ms and one with a wrong sample about 60 ms (it is compared at every offset); 4 to 5 trials took 85 to 135 ms, and
+16 clean ones about 160 ms, 17 trials 190 ms: measured 85 to 190 ms. A trial that does not find the burst costs about as much as a dirty one and ends nothing early, but the search takes 40 trials at the most (all phases), so a start where none is clean fails after about 2.4 s at the most (60 ms each; computed, not measured). `zsdr_diag16_stop()` ends it between two trials.
+So the first node comes some 110 to 230 ms after the request, measured. Every start tests both edges, a restart that keeps the edge (a setting changed) as well: 85 to 190 ms, plus the 27 to 37 ms check.
+Nothing waits for the start with a timeout shorter than that: the radio thread runs it, and the library's check has its own 1.11 s.
 
 zsdr-web has the same mode behind `CONFIG_ZSDR_WEB_RX80`, off by default and off in the web build of apps/multiapp, because its browser stream delivered only 9 to 14 MS/s at 80 MS/s: there 80 MS/s is vrt_49_2's alone (`apps/zsdr-web/src/verify.c` is its own small equivalent of `rx_verify.c`, with `ZSDR_WEB_RX80_*` options of the same defaults, and the sender's `ring_hold()` in place of `rxs_hold()`); see [zsdr-web](../../dev/zsdr-web.md).
 
 ## Check of every run
 
 Every 80 MS/s run is checked against the engine before a sample goes to the host (`CONFIG_APP_VRT_RX80_VERIFY`, on in
-this image). The library's start takes the synchronizer edge by its windows, and where there is a bank checks the <!-- term-ok -->
+this image). The library's start takes the synchronizer edge by its windows (see above), and where there is a bank checks the <!-- term-ok -->
 run itself once more; this layout has no bank, so the app does it: the radio thread's first node asks the thread
 `vrt_vfy` (`rx_verify.c`: stack and 36 KB of scratch in PSRAM, CPU 0), which calls `zsdr_diag16_ring_verify()`: a
 snapshot of the dump engine beside the ring, taken with the MAC held still (`rxs_hold()`: the engine owns TCM group 1 for

@@ -1112,3 +1112,13 @@ b04fddb1	apps/zsdr-web	""	The 80 MS/s restart: the give-up is no longer final (C
 164626ec	lib/zsdr	"diag16: no clean synchronizer edge (%d)"	The same start error is logged once for the refusals in a row, not at every start
 164626ec	lib/zsdr	"diag16: no clean synchronizer edge or level (%d), logged once until a start finds both"	The same start error is logged once for the refusals in a row, not at every start
 164626ec	lib/zsdr	"diag16: again no clean synchronizer edge or level (%d)"	The same start error is logged once for the refusals in a row, not at every start
+05939ea9	lib/zsdr	#include "zsdr_diag16_edge.h"	The choice of the synchronizer edge is in a private header of its own (zsdr_diag16_edge.h)
+05939ea9	lib/zsdr	#include <stdbool.h>	zsdr_diag16_edge.h: bool of its pure functions; a system header, no behaviour
+05939ea9	lib/zsdr	#include <stdint.h>	zsdr_diag16_edge.h: the counters; a system header, no behaviour
+05939ea9	apps/vrt_49_2	"clean %u dirty %u lost %u, other edge wrong samples %u, burst error %d"	vrt status line: the phases of the edge search appended
+05939ea9	apps/vrt_49_2	"clean %u dirty %u lost %u, other edge wrong samples %u, burst error %d, phases %u"	vrt status line: the phases of the edge search appended
+05939ea9	apps/vrt_49_2	"ring: %u S/s refused (%d), windows %u clean %u dirty %u lost %u, %u more refusals not logged"	log line of a refusal: the phases appended (split across two literals)
+05939ea9	apps/vrt_49_2	"ring: %u S/s refused (%d), windows %u clean %u dirty %u lost %u, %u more refusals not logged, "	log line of a refusal: the phases appended (split across two literals)
+05939ea9	apps/vrt_49_2	"phases %u"	log line of a refusal: the phases appended (second literal)
+05939ea9	apps/vrt_49_2	"wrong samples of the other edge %u, burst error %d"	vrt status line: the phases of the edge search appended
+05939ea9	apps/vrt_49_2	"wrong samples of the other edge %u, burst error %d, phases %u"	vrt status line: the phases of the edge search appended

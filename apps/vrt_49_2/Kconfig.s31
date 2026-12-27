@@ -27,8 +27,8 @@ config APP_VRT_RX80
 	  ten bits), sent as VITA 49.2 4 bit items (payload format word 0xa00000c3, item sizes 3/3), and answers a
 	  host's dry run for it (a probe for 80e6 with that format, from any host). Every other rate keeps 8+8 bit
 	  items. The data rate is that of 40 MS/s at 8+8: the ring, the cells and the packets rate are the same.
-	  Every start of the ring at 80 MS/s first looks for the clean edge of the GPIO synchronizer (27 ms, 135 ms when the
-	  first edge tried is the other one), checks the run against the engine (APP_VRT_RX80_VERIFY, 27 to 37 ms more), and after
+	  Every start of the ring at 80 MS/s first looks for the clean edge of the GPIO synchronizer (both edges at the run's lsb: 85 to 190 ms measured, at most 40 trials of
+	  about 60 ms when each is dirty or lost, 2.4 s, then the start fails, and up to 8 phases of PARLIO's clock when no edge is clean), checks the run against the engine (APP_VRT_RX80_VERIFY, 27 to 37 ms more), and after
 	  a refusal tries again, see APP_VRT_RX80_TRIES; see the README for the measurements.
 
 config APP_VRT_RX80_TRIES

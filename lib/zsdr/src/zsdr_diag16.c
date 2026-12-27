@@ -48,6 +48,7 @@
 #include <zsdr/util/check.h>
 #include <zsdr/util/lock.h>
 
+#include "zsdr_diag16_edge.h"
 #include "zsdr_dma_desc.h"
 #include "zsdr_priv.h"
 
@@ -495,8 +496,10 @@ static inline uint8_t *node_at(uint64_t byte)
 }
 
 /*
- * Restarting the divider lands on the same phase nearly every time. A period of the divider plus
- * one comes 6.25 ns late, half a bus period: an odd number of them moves to the other phase.
+ * A period of the divider plus one comes 6.25 ns late, half a bus period: an odd number of them moves to the
+ * other phase. In the narrow modes (the sampling phase search, measured there) a restart of the divider lands
+ * on the same phase nearly every time; in the wide4 mode a restart draws one of two phases (see above), and an
+ * even number of slips lands on the same one.
  */
 static void parlio_clock_slip(unsigned int div)
 {
@@ -705,7 +708,10 @@ static void pad_prepare(uint32_t pad)
  * at 40 MHz, B on its data lines 0 to 7 (the first byte of a word in memory), A on 8 to 15: the
  * stream in time order. The synchronizer's clock is PLL_F80M. After each boot one of its edges is
  * clean and the other is not (spike/rx80 on the s31-rx80 branch: 17 boots, 944 starts of 944), so a
- * start looks for it (w4_find()).
+ * start looks for it (w4_find()). That holds for one phase of PARLIO's clock (160 MHz over 4) against the pad
+ * clock, and the phase is drawn when the divider starts: about 1 boot in 25 it comes up in the one where both
+ * edges are grossly wrong. So the start keeps the divider running from its first window to the run's end, and
+ * draws another phase when no edge is clean (w4.clock_held, w4_search_phase()).
  */
 #define W4_DIV         4U /* 160 MHz over 4: PARLIO's 40 MHz, two bus samples a word */
 #define W4_NODE        4080U
@@ -722,11 +728,7 @@ BUILD_ASSERT(CONFIG_ZSDR_S31_BURST_KEEP == 0 ||
 #define W4_PROBE       128U
 #define W4_FOUND_PCT   20U
 #define W4_MIN_TOGGLES 64U
-#define W4_WINDOWS     8U /* tests of one edge at the most */
-#define W4_CLEAN       3U /* clean tests that make an edge */
-#define W4_DIRTY       2U /* tests with a wrong sample that make an edge unclean */
 #define W4_SETTLE_US   2000U
-#define W4_LSB_TEST    2U /* the bits all toggle on the ADC's noise alone */
 #define W4_WAIT_US     500U
 #define W4_PRE_US      1000U
 /* The check of the run itself (w4_verify()): samples of the burst, nodes of the stream looked in at most, tries. */
@@ -775,8 +777,17 @@ static struct {
 	uint8_t sync[ZSDR_DIAG16_PINS][2];
 	uint32_t iomux;
 	bool routed;
+	/*
+	 * PARLIO's RX clock was started by the first window of a search and has not been stopped since: it keeps
+	 * running through the windows and into the run (w4_clock_release(), at the end of the run). A restart of its
+	 * divider comes up in one of two phases against the pad clock, and about 1 boot in 25 one of them is bad:
+	 * a clock restarted for every window gives an edge by chance.
+	 */
+	bool clock_held;
 	/* The edge that was clean last, tried first. */
 	uint8_t last_edge;
+	/* zsdr_diag16_edge_first() was called: the next search takes last_edge if it qualifies at all. */
+	uint8_t insist;
 	/* The error of the last edge search, if it failed: the log has it. */
 	int logged_err;
 	struct zsdr_diag16_mode mode;
@@ -926,18 +937,35 @@ static int ring_init(void)
 	return 0;
 }
 
+/*
+ * The unit and its registers; the clock only if it is not running already. The wide4 start keeps the clock
+ * running from its first window to the run's end (w4.clock_held): then the RX clock, its source and its divider
+ * are left alone, so that the phase of the divider against the pad clock stays what it was. The module reset is
+ * done all the same: without it about 0.8 % of the windows (8 of about 1000) had the right data up to some sample
+ * and unrelated data from there on, with it none in 240 so far. The mechanism is not proven: probably the received
+ * length carries over, an early EOF closes a DMA node short (the status register's bit count always read 0).
+ */
 static void parlio_start(unsigned int div, bool falling)
 {
 	parl_io_dev_t *dev = &PARL_IO;
 	hal_utils_clk_div_t clock_div_cfg = {.integer = div};
+#if defined(CONFIG_ZSDR_DIAG16_WIDE4)
+	const bool held = w4.clock_held && div == W4_DIV;
+#else
+	const bool held = false;
+#endif
 
 	PERIPH_RCC_ATOMIC() {
-		parlio_ll_enable_bus_clock(0, true);
-		parlio_ll_reset_register(0);
-		parlio_ll_rx_reset_clock(dev);
-		parlio_ll_rx_enable_clock(dev, false);
-		parlio_ll_rx_set_clock_source(dev, PARLIO_CLK_SRC_PLL_F160M);
-		parlio_ll_rx_set_clock_div(dev, &clock_div_cfg);
+		if (held) {
+			parlio_ll_reset_register(0);
+		} else {
+			parlio_ll_enable_bus_clock(0, true);
+			parlio_ll_reset_register(0);
+			parlio_ll_rx_reset_clock(dev);
+			parlio_ll_rx_enable_clock(dev, false);
+			parlio_ll_rx_set_clock_source(dev, PARLIO_CLK_SRC_PLL_F160M);
+			parlio_ll_rx_set_clock_div(dev, &clock_div_cfg);
+		}
 	}
 	parlio_ll_rx_reset_fifo(dev);
 	parlio_ll_rx_start(dev, false);
@@ -995,7 +1023,7 @@ static void dma_stop(void)
 #if defined(CONFIG_ZSDR_DIAG16_WIDE4)
 /*
  * The start-up test of the synchronizer's clock edge. A window: the pads as the run will have them
- * (the window at W4_LSB_TEST, where all 8 bits toggle on the ADC's noise), PARLIO and the DMA into a
+ * (the window of the run, at the test's gain: all 8 bits toggle on the ADC's noise), PARLIO and the DMA into a
  * chain of W4_NODES nodes that ends on a 16 byte descriptor of its own (so nothing already written is
  * overwritten), and a burst of the dump engine, the other path from the same modem word with no pads
  * and no PARLIO. The burst starts the stream (w4_go()) right before its trigger, with interrupts off
@@ -1141,14 +1169,16 @@ static int w4_hold(bool engage)
 	return w4_hold_fn != NULL ? w4_hold_fn(engage, w4_hold_user) : 0;
 }
 
-static int w4_window_run(const int8_t *pins, unsigned int edge, bool falling, struct w4_win *window);
+static int w4_window_run(const int8_t *pins, unsigned int lsb, unsigned int edge, bool falling,
+			 struct w4_win *window);
 
 /*
  * One test of an edge. 0, or a burst's error (the window says nothing then): a hold that fails is one. It
- * leaves the pads, the synchronizers and the clocks routed (w4_find() releases them, unless it keeps them
- * for the run).
+ * leaves the pads, the synchronizers and the clocks routed (the search releases the pads, unless it keeps them
+ * for the run; the RX clock is released in run_dump()).
  */
-static int w4_window(const int8_t *pins, unsigned int edge, bool falling, struct w4_win *window)
+static int w4_window(const int8_t *pins, unsigned int lsb, unsigned int edge, bool falling,
+		     struct w4_win *window)
 {
 	int ret = w4_hold(true);
 
@@ -1156,12 +1186,13 @@ static int w4_window(const int8_t *pins, unsigned int edge, bool falling, struct
 		*window = (struct w4_win){0};
 		return ret;
 	}
-	ret = w4_window_run(pins, edge, falling, window);
+	ret = w4_window_run(pins, lsb, edge, falling, window);
 	(void)w4_hold(false);
 	return ret;
 }
 
-static int w4_window_run(const int8_t *pins, unsigned int edge, bool falling, struct w4_win *window)
+static int w4_window_run(const int8_t *pins, unsigned int lsb, unsigned int edge, bool falling,
+			 struct w4_win *window)
 {
 	uint8_t *mem = w4_memory();
 	uint8_t *ref = mem + W4_NODES * W4_NODE;
@@ -1178,13 +1209,14 @@ static int w4_window_run(const int8_t *pins, unsigned int edge, bool falling, st
 	}
 	barrier_dmem_fence_full();
 	zsdr_s31_diag_start();
-	w4_pads_route(pins, W4_LSB_TEST, edge);
+	w4_pads_route(pins, lsb, edge);
 	parlio_start(W4_DIV, falling);
 	dma_start(false);
 	parlio_ll_rx_start(&PARL_IO, true);
 	PERIPH_RCC_ATOMIC() {
 		parlio_ll_rx_enable_clock(&PARL_IO, true);
 	}
+	w4.clock_held = true;
 	/* The pads and the synchronizers have been running a while when the stream starts. */
 	k_busy_wait(W4_PRE_US);
 	w4_started = 0U;
@@ -1202,11 +1234,9 @@ static int w4_window_run(const int8_t *pins, unsigned int edge, bool falling, st
 			ret = -ETIMEDOUT;
 		}
 	}
+	/* The unit stops, the clock does not (w4.clock_held). */
 	parlio_ll_rx_start_soft_recv(&PARL_IO, false);
 	parlio_ll_rx_start(&PARL_IO, false);
-	PERIPH_RCC_ATOMIC() {
-		parlio_ll_rx_enable_clock(&PARL_IO, false);
-	}
 	dma_stop();
 	zsdr_s31_diag_stop();
 	if (ret != 0) {
@@ -1215,8 +1245,7 @@ static int w4_window_run(const int8_t *pins, unsigned int edge, bool falling, st
 	for (size_t k = 0; k < W4_REF; k++) {
 		uint32_t word = words[k];
 
-		ref[k] = (uint8_t)(((((word >> (10U + W4_LSB_TEST)) & 15U) << 4) |
-				    ((word >> W4_LSB_TEST) & 15U)));
+		ref[k] = (uint8_t)(((((word >> (10U + lsb)) & 15U) << 4) | ((word >> lsb) & 15U)));
 	}
 	w4_compare(mem, W4_NODES * W4_NODE, ref, W4_REF, window);
 	return 0;
@@ -1257,21 +1286,26 @@ static int w4_level(unsigned int *lsb)
 	return 0;
 }
 
-/* The ADC's noise alone at this gain toggles all 8 bits of a window at W4_LSB_TEST. */
+/* The test gains: at the lsb the run will have, the ADC's noise alone toggles all 8 bits (the high ones follow the sign). */
 static const uint8_t w4_gains[] = {71U, 54U, 36U};
 
 /* What the windows of one edge showed, summed. */
 struct w4_edge_totals {
-	unsigned int ok, dirty, lost;
-	uint32_t bad, at_min, at_max;
+	struct w4_edge_tally n;
+	uint32_t at_min, at_max;
 	int32_t start_x10us;
 };
+
+static void w4_totals_init(struct w4_edge_totals *totals)
+{
+	*totals = (struct w4_edge_totals){.at_min = UINT32_MAX, .start_x10us = INT32_MIN};
+}
 
 static void w4_totals_add(struct w4_edge_totals *totals, const struct w4_win *window)
 {
 	totals->start_x10us = MAX(totals->start_x10us, window->start_x10us);
 	if (!window->located) {
-		totals->lost++;
+		totals->n.lost++;
 		return;
 	}
 	totals->at_min = MIN(totals->at_min, window->at);
@@ -1280,61 +1314,141 @@ static void w4_totals_add(struct w4_edge_totals *totals, const struct w4_win *wi
 		return;
 	}
 	if (window->bad == 0U) {
-		totals->ok++;
+		totals->n.clean++;
 		return;
 	}
-	totals->dirty++;
-	totals->bad += window->bad;
+	w4_edge_add_dirty(&totals->n, window->bad);
 }
 
-/* Windows of one edge until it is clean or unclean; the gain steps down while no bit toggles. */
-static void w4_edge_test(const int8_t *pins, unsigned int edge, bool falling,
-			 struct zsdr_diag16_mode *mode, unsigned int *gain_index,
-			 struct w4_edge_totals *totals)
+/*
+ * One window of an edge, into its totals; the gain steps down while no bit toggles. true: the window was clean
+ * and its pads stay routed as it left them. Otherwise the pads are released.
+ */
+static bool w4_edge_window(const int8_t *pins, unsigned int lsb, unsigned int edge, bool falling,
+			   struct zsdr_diag16_mode *mode, unsigned int *gain_index,
+			   struct w4_edge_totals *totals)
 {
-	for (unsigned int attempt = 0;
-	     attempt < W4_WINDOWS && totals->ok < W4_CLEAN && totals->dirty < W4_DIRTY; attempt++) {
-		struct w4_win window;
-		int window_ret = w4_window(pins, edge, falling, &window);
+	struct w4_win window;
+	int window_ret = w4_window(pins, lsb, edge, falling, &window);
+	bool clean;
 
-		mode->windows = (uint8_t)MIN(mode->windows + 1U, UINT8_MAX);
-		if (window_ret != 0) {
-			mode->burst_err = mode->burst_err != 0 ? mode->burst_err : (int16_t)window_ret;
-			totals->lost++;
-			pads_release(pins);
-			continue;
-		}
-		w4_totals_add(totals, &window);
-		if (totals->ok != W4_CLEAN || totals->dirty >= W4_DIRTY) {
-			pads_release(pins);
-		}
-		if (window.located && !window.power && *gain_index + 1U < ARRAY_SIZE(w4_gains)) {
-			zsdr_s31_gain(w4_gains[++*gain_index]);
-			k_busy_wait(W4_SETTLE_US);
-		}
+	totals->n.taken++;
+	mode->windows = (uint8_t)MIN(mode->windows + 1U, UINT8_MAX);
+	if (window_ret != 0) {
+		mode->burst_err = mode->burst_err != 0 ? mode->burst_err : (int16_t)window_ret;
+		totals->n.lost++;
+		pads_release(pins);
+		return false;
+	}
+	w4_totals_add(totals, &window);
+	clean = window.located && window.power && window.bad == 0U;
+	if (!clean) {
+		pads_release(pins);
+	}
+	if (window.located && !window.power && *gain_index + 1U < ARRAY_SIZE(w4_gains)) {
+		zsdr_s31_gain(w4_gains[++*gain_index]);
+		k_busy_wait(W4_SETTLE_US);
+	}
+	return clean;
+}
+
+/* The windows of both edges ([0] the preferred one), alternating, until the decision (zsdr_diag16_edge.h) is made. */
+struct w4_search {
+	const int8_t *pins;
+	unsigned int lsb, gain_index, order[2];
+	bool falling;
+	struct zsdr_diag16_mode *mode;
+	struct w4_edge_totals totals[2];
+};
+
+static bool w4_search_window(void *ctx, int index)
+{
+	struct w4_search *search = ctx;
+
+	return w4_edge_window(search->pins, search->lsb, search->order[index], search->falling,
+			      search->mode, &search->gain_index, &search->totals[index]);
+}
+
+static void w4_search_release(void *ctx)
+{
+	pads_release(((struct w4_search *)ctx)->pins);
+}
+
+/*
+ * Another phase of PARLIO's clock against the pad clock: the divider one 160 MHz cycle late (parlio_clock_slip()
+ * moves it by half a cycle of the 80 MHz pad clock, the other phase). An even number of slips lands on the same
+ * phase, which the windows after it show, and the search slips again. Both edges' totals start anew (the tallies
+ * of the other phase say nothing about this one). Without a running clock (no window ran) there is nothing to slip.
+ */
+static void w4_search_phase(void *ctx)
+{
+	struct w4_search *search = ctx;
+
+	if (w4.clock_held) {
+		parlio_clock_slip(W4_DIV);
+	}
+	for (unsigned int i = 0; i < 2U; i++) {
+		w4_totals_init(&search->totals[i]);
 	}
 }
 
-/* Put an edge's totals into the mode; a clean edge is the run's. */
+/* zsdr_diag16_stop() ends the search between two windows. */
+static bool w4_search_stopped(void *ctx)
+{
+	ARG_UNUSED(ctx);
+	return atomic_get(&st.stop) != 0;
+}
+
+static const struct w4_edge_ops w4_search_ops = {.window = w4_search_window,
+						 .release = w4_search_release,
+						 .phase = w4_search_phase,
+						 .stopped = w4_search_stopped};
+
+/*
+ * The RX clock off, at the end of a run or of a start that failed after the search (see w4.clock_held;
+ * receiver_stop() stops it too, at the end of the ring's run).
+ */
+static void w4_clock_release(void)
+{
+	if (!w4.clock_held) {
+		return;
+	}
+	PERIPH_RCC_ATOMIC() {
+		parlio_ll_rx_enable_clock(&PARL_IO, false);
+	}
+	w4.clock_held = false;
+}
+
+/* The next search insists on this edge (zsdr_diag16_edge_first(), and the library's own refusal by the check). */
+static void w4_insist_on(unsigned int edge)
+{
+	w4.last_edge = (uint8_t)edge;
+	w4.insist = 1U;
+}
+
+/* Put an edge's totals into the mode. */
 static void w4_edge_record(struct zsdr_diag16_mode *mode, unsigned int edge,
 			   const struct w4_edge_totals *totals)
 {
-	mode->edge_bad[edge - 1U] = totals->bad;
-	mode->edge_dirty[edge - 1U] = (uint8_t)MIN(totals->dirty, UINT8_MAX);
-	mode->edge_lost[edge - 1U] = (uint8_t)MIN(totals->lost, UINT8_MAX);
-	if (totals->ok != W4_CLEAN || totals->dirty >= W4_DIRTY) {
-		LOG_DBG("diag16: sync edge %u: %u clean, %u unclean, %u wrong samples", edge,
-			totals->ok, totals->dirty, totals->bad);
-		mode->other_bad = totals->bad;
-		return;
-	}
+	mode->edge_bad[edge - 1U] = totals->n.bad;
+	mode->edge_dirty[edge - 1U] = totals->n.dirty;
+	mode->edge_lost[edge - 1U] = totals->n.lost;
+	LOG_DBG("diag16: sync edge %u: %u clean, %u unclean, %u wrong samples", edge,
+		totals->n.clean, totals->n.dirty, totals->n.bad);
+}
+
+/* The chosen edge is the run's: its windows' totals, and the other's wrong samples. */
+static void w4_edge_choose(struct zsdr_diag16_mode *mode, unsigned int edge,
+			   const struct w4_edge_totals *totals, const struct w4_edge_totals *other)
+{
 	mode->sync_edge = (uint8_t)edge;
-	mode->windows_ok = (uint8_t)totals->ok;
-	mode->windows_dirty = (uint8_t)totals->dirty;
-	mode->windows_lost = (uint8_t)MIN(totals->lost, UINT8_MAX);
+	mode->windows_ok = totals->n.clean;
+	mode->windows_dirty = totals->n.dirty;
+	mode->windows_lost = totals->n.lost;
 	mode->ref_at_min = (uint16_t)MIN(totals->at_min, UINT16_MAX);
 	mode->ref_at_max = (uint16_t)MIN(totals->at_max, UINT16_MAX);
 	mode->start_x10us_max = (int16_t)CLAMP(totals->start_x10us, INT16_MIN, INT16_MAX);
+	mode->other_bad = other->n.bad;
 }
 
 /* The run's window: the given one, or the level's with the margin above it. */
@@ -1345,6 +1459,14 @@ static int w4_lsb_select(const int8_t *pins, int lsb, unsigned int margin,
 	int ret;
 
 	mode->lsb_auto = lsb == ZSDR_DIAG16_LSB_AUTO;
+	if (mode->lsb_auto) {
+		/*
+		 * The level's burst comes right after zsdr_s31_rx_on(); the settle the old order had (the gain restored
+		 * after the windows) lets the receive path come up first. The receive state is as it was then: rx on,
+		 * the run's gain, no pads, no PARLIO clock yet.
+		 */
+		k_busy_wait(W4_SETTLE_US);
+	}
 	ret = mode->lsb_auto ? w4_level(&level) : 0;
 	if (mode->lsb_auto && ret == 0) {
 		/* margin: windows above the level's choice, where the signal is bursty and the burst a moment's */
@@ -1360,17 +1482,39 @@ static int w4_lsb_select(const int8_t *pins, int lsb, unsigned int margin,
 }
 
 /*
- * The clean edge, the one tried last first: windows (at most W4_WINDOWS) until W4_CLEAN of them have
- * the reference found with every bit right and every bit toggling, or W4_DIRTY of them a wrong sample
- * (that edge is not it). A window that found nothing or that a burst failed in says nothing; a gain
- * without toggling bits gives way to a lower one. No edge that way fails the start with -EIO, whatever
- * the windows' bursts said (the first burst error is in mode->burst_err; mode->edge_* and the windows' totals
- * tell what each edge showed). The edge the next start tries first is remembered by the start (wide4_check_start()), once
- * the level and the check of the run went through.
+ * The clean edge. The run's window comes first (w4_lsb_select(), at the run's gain), and the windows use it,
+ * for the pads and the reference: at the lsb of the run an edge that is marginal shows itself (at lsb 2 it
+ * looked clean; in 22 boots one edge was clean at lsb 5 and the other had 1 to 17 wrong samples of 2048 in 1 to 8
+ * of 8 windows, mostly on one line, a rare flip of a high bit in the stream).
  *
- * Each window releases the pads, the synchronizers and the clocks as its test is over, but the one that
- * makes the edge: the run is that window's configuration, not another go at enabling the clock and
- * the stages (w4_pads_route() finds them routed). The edge is a property of that setting.
+ * Both edges are tested, in turn, the one tried last first, at most W4_WINDOWS windows each, until the decision
+ * is plain (one edge has W4_CLEAN clean windows and none with a wrong sample, the other has one) or both are
+ * settled (unclean: W4_DIRTY windows with a wrong sample, one with W4_GROSS or more, or W4_WINDOWS windows taken). A clean window takes about
+ * 10 ms and one with a wrong sample or a lost one about 60 ms: 4 to 5 windows took 85 to 135 ms, 16 clean ones about
+ * 160 ms, 17 windows 190 ms. All phases together take at most W4_WINDOWS_MAX windows (about 2.4 s when all are
+ * dirty or lost; then -EIO), and zsdr_diag16_stop() ends the search between two windows (-ECANCELED, which
+ * run_dump() makes the 0 of a run that was stopped before its ring served a node). zsdr_diag16_edge_first() makes the next search insist (w4.insist, used up here, a forced start leaves
+ * it): its edge alone gets windows until it qualifies, whatever the other shows. A window that found nothing or that a burst failed in says
+ * nothing; a gain without toggling bits gives way to a lower one, for the windows of both edges after it. Of the
+ * edges with W4_CLEAN clean windows and fewer than W4_DIRTY unclean ones, the one with fewer unclean windows is
+ * taken, then with fewer wrong samples, then the one tried first. No edge that way fails the start with -EIO,
+ * whatever the windows' bursts said (the first burst error is in mode->burst_err; mode->edge_* and the windows'
+ * totals tell what each edge showed). The edge the next start tries first is remembered by the start
+ * (wide4_check_start()), once the level and the check of the run went through. The decision is in
+ * zsdr_diag16_edge.h.
+ *
+ * Both edges are tested on one phase of PARLIO's clock. No edge clean and an edge with a wrong sample: another
+ * phase (w4_search_phase()), both edges' totals new, at most W4_PHASES in all (mode->phases); a phase that only
+ * lost its windows draws none, nor does one in which an edge qualified and lost it to its extra windows (-EIO). mode->windows counts the windows of all phases, the totals and edge_* those of the
+ * last (the deciding) one. The edge is a property of the phase, so it is the run's only if the clock keeps that phase.
+ *
+ * Each window releases the pads and the synchronizers when the next begins, or when it is not clean. The clock does
+ * not stop with it: it was started by the first window and runs on, through the windows and into the run, until the
+ * run's end or a failed start (w4_clock_release(), in run_dump()). The run is the configuration of the chosen
+ * edge's last window, not another go at enabling the IO MUX clock and the stages (w4_pads_route() finds them
+ * routed): if the last window was the other edge's, or was not clean, one more window of the chosen edge is taken
+ * (at most W4_WINDOWS of them, counted in the edge's totals; the choice is made again after each). The edge is a
+ * property of that setting and phase.
  *
  * margin (cfg.lsb_margin): windows above the one the level chose, with lsb auto, up to ZSDR_DIAG16_LSB_MAX.
  *
@@ -1380,43 +1524,61 @@ static int w4_lsb_select(const int8_t *pins, int lsb, unsigned int margin,
 static int w4_find(const int8_t *pins, bool falling, int lsb, unsigned int margin,
 		   struct zsdr_diag16_mode *mode, unsigned int force)
 {
-	unsigned int order[2];
+	struct w4_search search = {.pins = pins, .falling = falling, .mode = mode};
 	int saved_gain = zsdr_s31_gain_get();
-	unsigned int gain_index = 0U;
+	const bool insist = w4.insist != 0U && force == 0U;
+	unsigned int phases;
+	int winner;
+	int ret;
 
-	order[0] = w4.last_edge == ZSDR_DIAG16_SYNC_POS ? ZSDR_DIAG16_SYNC_POS
-							   : ZSDR_DIAG16_SYNC_NEG;
-	order[1] = order[0] == ZSDR_DIAG16_SYNC_POS ? ZSDR_DIAG16_SYNC_NEG
-						       : ZSDR_DIAG16_SYNC_POS;
+	search.order[0] = w4.last_edge == ZSDR_DIAG16_SYNC_POS ? ZSDR_DIAG16_SYNC_POS
+							      : ZSDR_DIAG16_SYNC_NEG;
+	search.order[1] = search.order[0] == ZSDR_DIAG16_SYNC_POS ? ZSDR_DIAG16_SYNC_NEG
+								 : ZSDR_DIAG16_SYNC_POS;
 	*mode = (struct zsdr_diag16_mode){0};
 	if (force != 0U) {
 		mode->sync_edge = (uint8_t)force;
-	} else {
-		zsdr_s31_gain(w4_gains[gain_index]);
-		k_busy_wait(W4_SETTLE_US);
+		return w4_lsb_select(pins, lsb, margin, mode);
 	}
-	for (unsigned int edge_index = 0; edge_index < 2U && mode->sync_edge == 0U; edge_index++) {
-		struct w4_edge_totals totals = {.at_min = UINT32_MAX, .start_x10us = INT32_MIN};
-
-		w4_edge_test(pins, order[edge_index], falling, mode, &gain_index, &totals);
-		w4_edge_record(mode, order[edge_index], &totals);
+	/* The level is the run's gain's: the run's window first, then the test's gain. */
+	ret = w4_lsb_select(pins, lsb, margin, mode);
+	if (ret != 0) {
+		return ret;
 	}
-	/* The level is the run's gain's. */
-	if (force == 0U) {
-		zsdr_s31_gain(saved_gain);
-		k_busy_wait(W4_SETTLE_US);
+	/* The request is used up by a start that has windows, not by one that failed in the level. */
+	w4.insist = 0U;
+	search.lsb = mode->lsb;
+	for (unsigned int i = 0; i < 2U; i++) {
+		w4_totals_init(&search.totals[i]);
 	}
-	if (mode->sync_edge == 0U) {
+	zsdr_s31_gain(w4_gains[search.gain_index]);
+	k_busy_wait(W4_SETTLE_US);
+	winner = w4_edge_search(&search.totals[0].n, &search.totals[1].n, insist, &w4_search_ops, &search,
+				&phases);
+	mode->phases = (uint8_t)phases;
+	zsdr_s31_gain(saved_gain);
+	k_busy_wait(W4_SETTLE_US);
+	for (unsigned int i = 0; i < 2U; i++) {
+		w4_edge_record(mode, search.order[i], &search.totals[i]);
+	}
+	if (winner == W4_EDGE_STOPPED) {
+		/* A search that was stopped did not use up the request for its edge. */
+		w4.insist = insist ? 1U : w4.insist;
+		return -ECANCELED;
+	}
+	if (winner < 0) {
 		mode->windows_dirty = (uint8_t)MIN(mode->edge_dirty[0] + mode->edge_dirty[1], UINT8_MAX);
 		mode->windows_lost = (uint8_t)MIN(mode->edge_lost[0] + mode->edge_lost[1], UINT8_MAX);
+		mode->other_bad = search.totals[1].n.bad;
 		return -EIO;
 	}
-	return w4_lsb_select(pins, lsb, margin, mode);
+	w4_edge_choose(mode, search.order[winner], &search.totals[winner], &search.totals[1 - winner]);
+	return 0;
 }
 
 /*
  * The run itself against a burst of the engine, once, before the consumer sees a byte: a start that took an
- * edge by its windows (at the test's window and gain, in a setting of its own) is not by that a run whose
+ * edge by its windows (at the test's gain, in a setting of its own) is not by that a run whose
  * bytes are the engine's (a boot had 402 of 768 samples wrong after 3 clean windows). The ring runs; a burst
  * is taken, the stream around it copied from the ring's nodes into a window beyond the burst's words (the ring is
  * idle for the consumer, the window is nobody's), and the burst searched for in it, bit for bit, as a window does. Not
@@ -1663,6 +1825,12 @@ static void wide4_mode_reset(void)
 	w4.mode = (struct zsdr_diag16_mode){0};
 }
 
+/* The end of a run: the RX clock the start kept running goes off (w4_clock_release()). */
+static void wide4_clock_release(void)
+{
+	w4_clock_release();
+}
+
 /* A caller that starts again and again gets one line for the same error in a row: each start returns it anyway. */
 static void wide4_log_find_error(int ret)
 {
@@ -1674,7 +1842,11 @@ static void wide4_log_find_error(int ret)
 	LOG_ERR("diag16: no clean synchronizer edge or level (%d), logged once until a start finds both", ret);
 }
 
-/* Which edge: tests of their own, before the ring's start, which they leave as they found it. */
+/*
+ * Which edge: tests of their own, before the ring's start. They leave the pads released and PARLIO's RX clock
+ * running (run_dump() releases it). -ECANCELED: the
+ * search ended on zsdr_diag16_stop(); that is no error (nothing is logged) and the run is over (run_dump()).
+ */
 static int wide4_find_edge(struct diag16_run *run)
 {
 	const struct zsdr_diag16_cfg *cfg = run->cfg;
@@ -1694,7 +1866,9 @@ static int wide4_find_edge(struct diag16_run *run)
 	w4_hold_fn = NULL;
 	w4_hold_user = NULL;
 	if (ret != 0) {
-		wide4_log_find_error(ret);
+		if (ret != -ECANCELED) {
+			wide4_log_find_error(ret);
+		}
 		return ret;
 	}
 	w4.logged_err = 0;
@@ -1730,6 +1904,11 @@ static int wide4_check_start(struct diag16_run *run)
 	}
 	ret = w4_verify(mode);
 	if (ret != 0) {
+		/* The check refused the run (not a timeout or a burst error): the next search insists on the other edge. */
+		if (ret == -EIO && run->cfg->force_edge == 0U) {
+			w4_insist_on(mode->sync_edge == ZSDR_DIAG16_SYNC_POS ? ZSDR_DIAG16_SYNC_NEG
+									      : ZSDR_DIAG16_SYNC_POS);
+		}
 		/* A refused start has no edge, whatever its windows found. */
 		mode->sync_edge = 0U;
 		return ret;
@@ -1760,6 +1939,10 @@ static int wide4_divider(const struct zsdr_diag16_cfg *cfg, unsigned int *div)
 }
 
 static void wide4_mode_reset(void)
+{
+}
+
+static void wide4_clock_release(void)
 {
 }
 
@@ -2083,8 +2266,12 @@ static int run_dump(struct diag16_run *run)
 		zsdr_s31_diag_start();
 		run_route_pads(run);
 		ret = run_ring(run);
+	} else if (ret == -ECANCELED) {
+		/* A stop during the search: the run ends as one that was stopped before its ring served a node. */
+		ret = 0;
 	}
 	pads_release(run->pins);
+	wide4_clock_release();
 	zsdr_s31_diag_stop();
 	zsdr_s31_rx_on();
 	return ret;
@@ -2377,7 +2564,7 @@ void zsdr_diag16_edge_first(unsigned int edge)
 {
 #if defined(CONFIG_ZSDR_DIAG16_WIDE4)
 	if (edge == ZSDR_DIAG16_SYNC_NEG || edge == ZSDR_DIAG16_SYNC_POS) {
-		w4.last_edge = (uint8_t)edge;
+		w4_insist_on(edge);
 	}
 #else
 	ARG_UNUSED(edge);

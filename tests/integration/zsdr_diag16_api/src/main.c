@@ -484,12 +484,12 @@ static void w4_log_start(const char *what, int ret, const struct zsdr_diag16_sta
 	w4_starts++;
 	TC_PRINT("80 MS/s %s (%d) at %lld ms, die %d.%d C%s: edge %u windows %u ok %u dirty %u lost %u, edge 1: %u wrong %u dirty "
 		 "%u lost, edge 2: %u wrong %u dirty %u lost, burst err %d, verified %d, verify_bad %u, ring bursts %u late %u "
-		 "own %u us, verify skipped %u, first node %u us after the call\n",
+		 "own %u us, verify skipped %u, first node %u us after the call, phases %u\n",
 		 what, ret, k_uptime_get(), tret == 0 ? dc / 10 : 0, tret == 0 ? abs(dc) % 10 : 0,
 		 tret == 0 ? "" : " (not read)", m->sync_edge, m->windows, m->windows_ok, m->windows_dirty,
 		 m->windows_lost, m->edge_bad[0], m->edge_dirty[0], m->edge_lost[0], m->edge_bad[1],
 		 m->edge_dirty[1], m->edge_lost[1], m->burst_err, m->verified, m->verify_bad, m->bursts,
-		 m->bursts_late, m->burst_own_us_max, m->verify_skipped, wc.first_us);
+		 m->bursts_late, m->burst_own_us_max, m->verify_skipped, wc.first_us, m->phases);
 }
 
 static int w4_run_cfg(const struct zsdr_diag16_cfg *cfg, struct zsdr_diag16_stats *s)
@@ -521,6 +521,12 @@ static int w4_run(uint32_t seconds, int lsb, struct zsdr_diag16_stats *s)
 	};
 
 	return w4_run_cfg(&cfg, s);
+}
+
+/* PARLIO's RX clock: the wide4 start keeps it on from its first window to the run's end, and then it is off. */
+static void parlio_clock_off(const char *what)
+{
+	zassert_equal(HP_SYS_CLKRST.parlio_rx_ctrl0.reg_parlio_rx_clk_en, 0U, "PARLIO's RX clock is still on %s", what);
 }
 
 static void w4_check_run(const struct zsdr_diag16_stats *s, int ret, uint32_t seconds)
@@ -557,6 +563,9 @@ static void w4_check_run(const struct zsdr_diag16_stats *s, int ret, uint32_t se
 	zassert_true(s->bytes + W4_RATE >= want, "80 MS/s: only %llu bytes", s->bytes);
 	zassert_true(abs(s->ppm_x100) < 10000, "80 MS/s: %d ppm/100 against the timer", s->ppm_x100);
 	zassert_true(wc.nodes > want / ZSDR_DIAG16_PAYLOAD / 2U, "80 MS/s: %u nodes", wc.nodes);
+	/* The interrupt adds the length each node got: a node the DMA closed short (an early EOF) makes it fall off. */
+	zassert_equal(s->bytes % ZSDR_DIAG16_PAYLOAD, 0U, "80 MS/s: %llu bytes, not whole nodes", s->bytes);
+	parlio_clock_off("after the run");
 }
 
 ZTEST(zsdr_diag16_api, test_80_msps_wide4)
@@ -593,11 +602,13 @@ ZTEST(zsdr_diag16_api, test_80_msps_wide4)
 	}
 }
 
-/* A set window, and every start: the same edge each time, no gap, the window as asked. */
+/*
+ * A set window, and every start: no gap, the window as asked. The edge may differ between starts (the lsb steps
+ * from 2 to 6, both edges may be clean, and either may win at a barely marginal phase): w4_check_run() compares the
+ * run with the engine's burst, which is the check.
+ */
 ZTEST(zsdr_diag16_api, test_80_msps_every_start)
 {
-	uint8_t edge = 0U;
-
 	zassert_ok(zsdr_rx_set_gain(QUIET_GAIN));
 	for (unsigned int k = 0; k < 6U; k++) {
 		struct zsdr_diag16_stats s = {0};
@@ -609,10 +620,6 @@ ZTEST(zsdr_diag16_api, test_80_msps_every_start)
 		w4_check_run(&s, ret, 1U);
 		zassert_equal(s.mode.lsb, lsb, "start %u: lsb %u asked %d", k, s.mode.lsb, lsb);
 		zassert_false(s.mode.lsb_auto);
-		if (k == 0U) {
-			edge = s.mode.sync_edge;
-		}
-		zassert_equal(s.mode.sync_edge, edge, "start %u: the clean edge changed", k);
 	}
 }
 
@@ -775,7 +782,6 @@ static void busy_fn(void *a, void *b, void *c)
 ZTEST(zsdr_diag16_api, test_80_msps_with_the_other_core_busy)
 {
 	struct zsdr_diag16_stats s = {0};
-	uint8_t edge = 0U;
 
 	zassert_ok(zsdr_rx_set_gain(QUIET_GAIN));
 	aux_start(aux_stack, K_KERNEL_STACK_SIZEOF(aux_stack), busy_fn, K_PRIO_PREEMPT(10), 1);
@@ -788,10 +794,6 @@ ZTEST(zsdr_diag16_api, test_80_msps_with_the_other_core_busy)
 			 s.mode.windows, s.mode.windows_ok, s.mode.windows_dirty, s.mode.windows_lost,
 			 s.mode.other_bad, s.mode.ref_at_min, s.mode.ref_at_max, s.mode.start_x10us_max);
 		w4_check_run(&s, ret, 1U);
-		if (k == 0U) {
-			edge = s.mode.sync_edge;
-		}
-		zassert_equal(s.mode.sync_edge, edge, "start %u: the clean edge changed", k);
 	}
 	bursts_beside_the_ring();
 	aux_end();
@@ -811,8 +813,8 @@ void zsdr_s31_dac_stop(void);
 /*
  * Receive, transmit, receive: the transmit run is the half duplex image's with the chain off (so no RF): both
  * groups zeroed, the DAC reader playing group 2 for 30 ms, then the ring again. Every start tests the edge
- * again, the one that was clean last first: the edge must be the same after the transmit run (the library
- * does not keep it: a start always tests, and finds the last edge in 3 windows when it is still the clean one).
+ * again, both edges, the one that was clean last first, and keeps nothing: after the transmit run either edge may
+ * win, and every run must still equal the engine's burst (w4_check_run()).
  * With the chain on the PLL and the LO may move, which this cannot show.
  */
 ZTEST(zsdr_diag16_api, test_80_msps_edge_across_a_transmit_run)
@@ -820,11 +822,9 @@ ZTEST(zsdr_diag16_api, test_80_msps_edge_across_a_transmit_run)
 	const uintptr_t g1 = (uintptr_t)__zsdr_hdx_start;
 	const uintptr_t g2_end = (uintptr_t)__zsdr_ring_start + CONFIG_ZSDR_DIAG16_RING_KB * 1024U;
 	struct zsdr_diag16_stats s = {0};
-	uint8_t edge;
 
 	zassert_ok(zsdr_rx_set_gain(QUIET_GAIN));
 	zassert_ok(w4_run(1U, ZSDR_DIAG16_LSB_AUTO, &s));
-	edge = s.mode.sync_edge;
 	for (unsigned int k = 0; k < 6U; k++) {
 		uint32_t t0;
 
@@ -833,11 +833,10 @@ ZTEST(zsdr_diag16_api, test_80_msps_edge_across_a_transmit_run)
 		k_msleep(30);
 		zsdr_s31_dac_stop();
 		zassert_ok(w4_run(1U, ZSDR_DIAG16_LSB_AUTO, &s), "receive %u after a transmit run", k);
-		TC_PRINT("80 MS/s after transmit %u: edge %u (was %u) windows %u ok %u dirty %u lost %u other_bad %u\n",
-			 k, s.mode.sync_edge, edge, s.mode.windows, s.mode.windows_ok, s.mode.windows_dirty,
+		TC_PRINT("80 MS/s after transmit %u: edge %u windows %u ok %u dirty %u lost %u other_bad %u\n",
+			 k, s.mode.sync_edge, s.mode.windows, s.mode.windows_ok, s.mode.windows_dirty,
 			 s.mode.windows_lost, s.mode.other_bad);
 		w4_check_run(&s, 0, 1U);
-		zassert_equal(s.mode.sync_edge, edge, "transmit run %u: the clean edge changed", k);
 	}
 }
 #endif
@@ -1061,7 +1060,7 @@ static bool wrong_edge_refused(int ret, const struct zsdr_diag16_stats *s)
  * receiver's noise alone (the receiver on, the transmitter not). The clean edge forced: a run as any, checked
  * against a burst of the engine, and equal to the engine in the live burst too. The other one:
  * - where there is a capture bank the start's check finds it out (wrong_edge_refused()), and the start after it
- *   is as the one before (the edge found first is the clean one, in its first 3 windows);
+ *   is as the one before (the clean edge is found: windows of both edges, the clean one first);
  * - half duplex has no check at the start: the run goes, and the burst beside the ring (what that mode has) shows
  *   how wrong it is: the numbers are printed, 3 runs of each edge.
  */
@@ -1111,12 +1110,15 @@ ZTEST(zsdr_diag16_api, test_80_msps_forced_edge)
 				 "match\n", wrong, k, s.mode.verify_bad, W4_NREF);
 		}
 	}
-	/* Nothing of the forced starts is left: the clean edge is the first the next start tries, and takes 3 windows. */
+	/* Nothing of the forced starts is left (they ask for no edge): the next start tests both edges: 4 windows at the least
+	 * (preferred clean, the other gross, clean, clean), 16 and 8 more at the most, 40 in all phases. No edge is asserted: either may win. */
 	retried = w4_retried;
 	zassert_ok(w4_run(1U, ZSDR_DIAG16_LSB_MIN, &s));
-	zassert_equal(s.mode.sync_edge, right);
 	if (w4_retried == retried) {
-		zassert_equal(s.mode.windows, 3U, "the edge found first was not tried first (%u windows)", s.mode.windows);
+		zassert_true(s.mode.phases >= 1U && s.mode.phases <= 8U, "%u phases", s.mode.phases);
+		zassert_true(s.mode.windows >= 4U && s.mode.windows <= 40U, "%u windows",
+			     s.mode.windows);
+		zassert_true(s.mode.windows_ok >= 3U, "%u clean windows", s.mode.windows_ok);
 	}
 	check_rate(20000000U);
 }
@@ -1163,6 +1165,7 @@ ZTEST(zsdr_diag16_api, test_80_msps_refused_start)
 	zassert_equal(s.mode.windows_lost, s.mode.edge_lost[0] + s.mode.edge_lost[1]);
 	zassert_equal(s.mode.burst_err, 0, "the bursts did not fail: %d", s.mode.burst_err);
 	pads_snap_same(def_pins, &was, "after the refused start");
+	parlio_clock_off("after the refused start");
 	check_rate(20000000U);
 	zassert_ok(w4_run(1U, ZSDR_DIAG16_LSB_MIN, &s));
 	w4_check_run(&s, 0, 1U);
@@ -1379,6 +1382,40 @@ ZTEST(zsdr_diag16_api, test_ring_verify)
 }
 #endif
 
+static void w4_stopper_fn(struct k_timer *t)
+{
+	ARG_UNUSED(t);
+	zsdr_diag16_stop();
+}
+static K_TIMER_DEFINE(w4_stopper, w4_stopper_fn, NULL);
+
+/*
+ * A stop during the edge search (it takes 85 to 190 ms; the stop comes after 40): the run returns 0 as one that was
+ * stopped before its ring served a node, the sink saw no node, PARLIO's clock is off, and the next start works.
+ */
+ZTEST(zsdr_diag16_api, test_80_msps_stop_during_the_search)
+{
+	struct zsdr_diag16_stats s = {0};
+	struct pads_snap was;
+	int64_t t0;
+	int ret;
+
+	zassert_ok(zsdr_rx_set_gain(QUIET_GAIN));
+	pads_snap_take(def_pins, &was);
+	t0 = k_uptime_get();
+	k_timer_start(&w4_stopper, K_MSEC(40), K_NO_WAIT);
+	ret = w4_run(W4_SECONDS, ZSDR_DIAG16_LSB_AUTO, &s);
+	TC_PRINT("80 MS/s stopped in its search: %d after %lld ms, %u windows, %u nodes\n", ret, k_uptime_get() - t0,
+		 s.mode.windows, wc.nodes);
+	zassert_equal(ret, 0, "a stop during the search is no error (%d)", ret);
+	zassert_equal(wc.nodes, 0U, "a node was delivered after the stop in the search");
+	zassert_false(zsdr_diag16_active());
+	pads_snap_same(def_pins, &was, "after the start stopped in its search");
+	parlio_clock_off("after the start stopped in its search");
+	zassert_ok(w4_run(1U, ZSDR_DIAG16_LSB_AUTO, &s));
+	w4_check_run(&s, 0, 1U);
+}
+
 /*
  * The retries of the whole suite (w4_run_cfg()): a board with no clean edge for a while fails here, not at one
  * of its tests; the numbers are printed either way.
@@ -1392,8 +1429,10 @@ ZTEST(zsdr_diag16_api, test_zy_start_summary)
 }
 
 /*
- * A burst that fails (the host lent the capture bank out: zsdr_bank2_reserve(), for the boot) is no window:
- * every one is lost, the start is refused with the first error in burst_err. Last, for the reservation stays.
+ * A burst that fails (the host lent the capture bank out: zsdr_bank2_reserve(), for the boot): with lsb auto the level's
+ * burst, which runs first, fails the start with its own error and no window is taken. With a fixed lsb every window is
+ * lost, 8 of each edge, the start is refused with -EIO and the first error in burst_err (zsdr_diag16_run() is called
+ * here, not w4_run_cfg(), which would try an -EIO again). Last, for the reservation stays.
  */
 ZTEST(zsdr_diag16_api, test_zz_start_refused_when_the_bursts_fail)
 {
@@ -1414,18 +1453,30 @@ ZTEST(zsdr_diag16_api, test_zz_start_refused_when_the_bursts_fail)
 	zsdr_bank2_reserve();
 	memset(&wc, 0, sizeof(wc));
 	ret = zsdr_diag16_run(&cfg, &s);
+	w4_log_start("start with the level's burst failing", ret, &s);
+	zassert_equal(ret, -EBUSY, "the level's burst error");
+	zassert_equal(s.mode.burst_err, -EBUSY);
+	zassert_equal(s.mode.windows, 0U, "no window before the level");
+	zassert_equal(s.mode.sync_edge, 0U);
+	pads_snap_same(def_pins, &was, "after the start with the level's burst failing");
+	cfg.lsb = ZSDR_DIAG16_LSB_MIN;
+	memset(&s, 0, sizeof(s));
+	memset(&wc, 0, sizeof(wc));
+	ret = zsdr_diag16_run(&cfg, &s);
 	w4_log_start("start with the bursts failing", ret, &s);
 	zassert_equal(ret, -EIO);
 	zassert_equal(s.mode.burst_err, -EBUSY);
 	zassert_false(zsdr_diag16_mode_get(&m));
 	zassert_equal(s.mode.windows, 16U, "8 windows of each edge");
 	zassert_equal(s.mode.windows_lost, 16U);
+	zassert_equal(s.mode.phases, 1U, "windows that only lose their bursts draw no other phase");
 	zassert_equal(s.mode.edge_lost[0], 8U);
 	zassert_equal(s.mode.edge_lost[1], 8U);
 	zassert_equal(s.mode.windows_dirty, s.mode.edge_dirty[0] + s.mode.edge_dirty[1]);
 	zassert_equal(s.mode.sync_edge, 0U);
-	/* the windows released the pads, the synchronizers and the clock */
+	/* the start released the pads, the synchronizers and the clocks */
 	pads_snap_same(def_pins, &was, "after the start with the bursts failing");
+	parlio_clock_off("after the start with the bursts failing");
 	/* 8+8 takes no burst */
 	check_rate(20000000U);
 }
