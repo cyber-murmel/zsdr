@@ -393,9 +393,14 @@ uint32_t zsdr_dump_arm(uint32_t usage)
 	uint32_t saved = DUMP_USAGE_READ();
 
 	REG_WRITE(DUMP_CTRL_REG, 0);
-#if defined(CONFIG_SOC_SERIES_ESP32S3) || defined(CONFIG_SOC_SERIES_ESP32)
+#if defined(CONFIG_SOC_SERIES_ESP32S3) || defined(CONFIG_SOC_SERIES_ESP32) || defined(CONFIG_SOC_SERIES_ESP32C3)
 	REG_WRITE(DUMP_CONFIG_REG, DUMP_CONFIG_IQ);
 	DUMP_USAGE_WRITE((saved & ~DUMP_USAGE_M) | usage);
+#if defined(CONFIG_SOC_SERIES_ESP32C3)
+	/* As upstream: the bank switch must land before the engine starts writing. */
+	__asm__ volatile("fence rw, rw" ::: "memory");
+	(void)REG_READ(DUMP_USAGE_REG);
+#endif
 #else
 #if defined(CONFIG_SOC_SERIES_ESP32C5)
 	REG_WRITE(DUMP_CLK_FORCE_REG, UINT32_MAX);
@@ -487,6 +492,8 @@ static int capture_locked(enum zsdr_rate rate, size_t count, volatile uint32_t *
 
 #if defined(CONFIG_SOC_SERIES_ESP32S3) || defined(CONFIG_SOC_SERIES_ESP32)
 	ctrl = DUMP_CTRL_RUN | rate_bits(rate) | FIELD_PREP(DUMP_CTRL_COUNT, count);
+#elif defined(CONFIG_SOC_SERIES_ESP32C3)
+	ctrl = DUMP_CTRL_RUN | FIELD_PREP(DUMP_CTRL_COUNT, count);
 #else
 #if defined(CONFIG_SOC_SERIES_ESP32C5)
 	/* The enum values are the engine's rate indices. */

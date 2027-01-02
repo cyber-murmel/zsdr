@@ -14,8 +14,8 @@ Previous: `osmosdr internals <../../../doc/apps/osmosdr/internals.md>`__ · Up: 
 
 App type: radio interface (see `Operating modes <../../../doc/samples/modes.md>`__ and the `glossary <../../../doc/glossary.md>`__).
 
-The osmosdr protocol over a serial link, for the ESP32-C6 and the ESP32-C5, whose only USB port
-is USB-Serial-JTAG, and for the MCH2022 badge's ESP32.
+The osmosdr protocol over a serial link, for the ESP32-C6, ESP32-C5 and ESP32-C3, whose only USB
+port is USB-Serial-JTAG, and for the MCH2022 badge's ESP32.
 
 Overview
 ********
@@ -24,12 +24,13 @@ The app speaks the `osmosdr <../README.rst>`__ protocol
 (``include/zsdr/zsdr_proto.h``) as frames on a byte stream, one direction at a time, as on
 the S3. `Host transports <../../../doc/samples/transports.md>`__ describes the serial transport.
 
-The byte stream is USB-Serial-JTAG on the XIAO C6 and the C5, SDIO or UART on the WHY2025
-badge's C6, and UART0 through the RP2040 on the MCH2022 badge.
+The byte stream is USB-Serial-JTAG on the XIAO C6, the C5 and the C3 SuperMini, SDIO or UART on
+the WHY2025 badge's C6, and UART0 through the RP2040 on the MCH2022 badge.
 
-Receive comes from the modem's IQ estimator sums, and transmit goes through the TX DC value
-register. `Paced streams <../../../doc/samples/paced.md>`__ has the DAC rate, the tuning range
-and the power steps of each chip.
+On the C6 and C5, receive comes from the modem's IQ estimator sums, and transmit goes through the
+TX DC value register. The C3 and classic ESP32 use the dump engine's decimated snapshots instead.
+`Paced streams <../../../doc/samples/paced.md>`__ has the DAC rate, the tuning range and the power
+steps of each chip.
 
 .. list-table::
    :header-rows: 1
@@ -56,6 +57,9 @@ and the power steps of each chip.
    * - Decimated snapshots
      - the MCH2022 badge's ESP32
      - 16 MS/s snapshots decimated to 2 MS/s down to 125 kS/s (`MCH2022 badge`_)
+   * - Decimated snapshots
+     - the ESP32-C3 SuperMini
+     - 80 MS/s snapshots decimated to 2, 1 or 0.5 MS/s (`ESP32-C3 SuperMini`_)
 
 Hardware
 ********
@@ -83,8 +87,12 @@ Hardware
      - ESP32
      - UART0 through the badge's RP2040
      - none
+   * - ``esp32c3_supermini/esp32c3``
+     - ESP32-C3
+     - USB-Serial-JTAG
+     - UART0 (GPIO21 TX, GPIO20 RX)
 
-- The board configs select the U.FL connector.
+- Where a board has one, the board configs select the U.FL connector.
 - Opening the port does not reset the board as long as the host leaves DTR and RTS alone.
 - The host tool and the SoapySDR module open it raw.
 - Tools that toggle DTR and RTS, such as esptool and terminal programs, reset the board.
@@ -97,6 +105,7 @@ Build and flash
    west build -b xiao_esp32c6/esp32c6/hpcore zsdr/apps/osmosdr
    west build -b waveshare_esp32c5_zero/esp32c5/hpcore zsdr/apps/osmosdr
    west build -b why2025_badge/esp32c6/hpcore zsdr/apps/osmosdr
+   west build -b esp32c3_supermini/esp32c3 zsdr/apps/osmosdr
    west flash --esp-device /dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_<mac>-if00
 
 The WHY2025 badge's C6 reaches its USB port only while the P4 hands it over: ``west dfu --c6``
@@ -190,6 +199,18 @@ Receive modes
 =============
 
 This section is on the page `Receive modes <../../../doc/apps/osmosdr/serial/receive-modes.md>`__.
+
+ESP32-C3 SuperMini
+==================
+
+The SuperMini uses a PHY-only image in SRAM block 0 and reserves block 1 for the capture engine.
+It receives 80 MS/s snapshots decimated to 2, 1 or 0.5 MS/s, with gaps between bursts; this is not
+a continuous 2 MS/s stream, and SoapySDR fills the gaps on its continuous sample clock. It does not
+transmit. The protocol uses native USB-Serial-JTAG, so a ``baud=`` device argument has no effect.
+The console is UART0 at 115200 baud, GPIO21 TX and GPIO20 RX.
+
+The software frequency limits are 100 to 6000 MHz, but the C3's tuning range and spectrum placement
+have not been measured against a known transmitter yet; treat tuning as experimental.
 
 MCH2022 badge
 =============

@@ -343,6 +343,11 @@ void zsdr_tune(void)
 	if (!channel) {
 		set_rf_freq_offset(0, plan.mhz, plan.offset_khz);
 	}
+#elif defined(CONFIG_SOC_SERIES_ESP32C3)
+	set_chanfreq(channel ? zsdr_freq_mhz : CAL_CHANNEL_MHZ, sdr_cbw);
+	if (!channel) {
+		phy_set_freq(plan.mhz, plan.offset_khz);
+	}
 #elif defined(CONFIG_SOC_SERIES_ESP32)
 	set_chanfreq(channel ? zsdr_freq_mhz : CAL_CHANNEL_MHZ, sdr_cbw);
 	if (!channel) {
@@ -421,6 +426,9 @@ int zsdr_bank_usage(uint32_t *usage)
 	}
 #if defined(CONFIG_SOC_SERIES_ESP32)
 	*usage = FIELD_PREP(DUMP_USAGE_M, DUMP_USAGE_MODE);
+#elif defined(CONFIG_SOC_SERIES_ESP32C3)
+	/* C3 SRAM owner: fixed block+half selector, not computed from bank index. */
+	*usage = DUMP_USAGE_ALLOC;
 #else
 	*usage = (BIT(bank) << DUMP_USAGE_S) | DUMP_USAGE_ALLOC;
 #endif

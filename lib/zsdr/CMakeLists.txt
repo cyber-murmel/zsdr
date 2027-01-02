@@ -20,6 +20,8 @@ endif()
 # captures into either; on the C6 two blocks for the gapless ring.
 if(CONFIG_SOC_SERIES_ESP32C6)
   zephyr_linker_sources(SECTIONS zsdr_bank_c6.ld)
+elseif(CONFIG_SOC_SERIES_ESP32C3)
+  zephyr_linker_sources(SECTIONS zsdr_bank_c3.ld)
 elseif(CONFIG_SOC_SERIES_ESP32C5)
   # Among the RAM sections, so that .noinit and .bss follow the bank.
   zephyr_linker_sources(RAM_SECTIONS zsdr_bank_c5.ld)
@@ -42,7 +44,7 @@ if(CONFIG_ZSDR_PHY_ONLY)
   zephyr_library_compile_definitions(${ZSDR_PHY_DEFINES})
   esp_blobs_link(phy)
   zephyr_link_libraries(gcc)
-  if(NOT CONFIG_SOC_SERIES_ESP32S3)
+  if(NOT CONFIG_SOC_SERIES_ESP32S3 AND NOT CONFIG_SOC_SERIES_ESP32C3)
     zephyr_link_libraries(
       -T${ZEPHYR_HAL_ESPRESSIF_MODULE_DIR}/components/esp_rom/${CONFIG_SOC_SERIES}/ld/${CONFIG_SOC_SERIES}.rom.phy.ld
     )

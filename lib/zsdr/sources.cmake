@@ -154,7 +154,7 @@ if(CONFIG_SOC_SERIES_ESP32S3)
   # The USB controller runs from the PLL the PHY calibrates.
   list(APPEND ZSDR_PHY_DEFINES CONFIG_ESP_PHY_ENABLE_USB)
 endif()
-if(CONFIG_SOC_SERIES_ESP32S31)
-  # No PHY task may touch the radio behind a burst: as upstream's firmware.
+if(CONFIG_SOC_SERIES_ESP32S31 OR CONFIG_SOC_SERIES_ESP32C3)
+  # No PHY timer may access the owned capture block behind a burst.
   list(APPEND ZSDR_PHY_DEFINES CONFIG_ESP_PHY_DISABLE_PLL_TRACK=1)
 endif()

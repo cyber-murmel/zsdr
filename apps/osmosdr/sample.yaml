@@ -67,9 +67,11 @@ tests:
       - esp32p4_function_ev_board/esp32c6/hpcore
       - waveshare_esp32c5_zero/esp32c5/hpcore
       - mch2022/esp32/procpu
+      - esp32c3_supermini/esp32c3
     integration_platforms:
       - xiao_esp32c6/esp32c6/hpcore
       - waveshare_esp32c5_zero/esp32c5/hpcore
+      - esp32c3_supermini/esp32c3
   # The WHY2025 badge's fallback link (uart.conf): UART0 to the P4 at 5 Mbaud instead of SDIO,
   # the image as before the gapless receiver, which needs SDIO.
   sample.zsdr.osmosdr.serial.uart_link:

@@ -41,6 +41,7 @@ CAL_ADD, CAL_SET, CAL_CLEAR, CAL_LOAD = 0, 1, 2, 3
 TEMP_UNKNOWN = -32768
 MODE_OFF, MODE_RX, MODE_TX = 0, 1, 2
 INFO = struct.Struct("<IHH32sQQIHHHHHH")
+STATE_RATE = struct.Struct("<6H2QI")
 STATS = struct.Struct("<QQQQQQIIIIIIIIIIQQIIII")
 STATS_NAMES = ("rx_samples rx_overflow_samples rx_ring_lost_pairs rx_restart_samples usb_in_bytes "
                "usb_out_bytes rx_blocks rx_overflows ring_runs ring_errors ring_late_max "
@@ -118,6 +119,9 @@ class Zsdr:
         f = INFO.unpack(self.request("GET_INFO", in_len=INFO.size)[:INFO.size])
         return dict(zip("magic proto size firmware fmin fmax rate_max rate_count rx_gain_max "
                         "tx_gain_max block_bytes full_scale16 reserved".split(), f))
+
+    def sample_rate(self):
+        return STATE_RATE.unpack(self.request("GET_STATE", in_len=STATE_RATE.size))[-1]
 
     def stats(self):
         p = self.request("GET_STATS", in_len=STATS.size)
@@ -405,10 +409,11 @@ def peaks(x, fs, k=5):
 
 def capture(d, rate, seconds, bits=8, freq=2437000000, gain=None):
     """Receive for @p seconds. Returns the complex samples (all blocks, index gaps not filled),
-    the OR of the block flags, the index jumps as (block, expected, got, flags) and the
-    elapsed time."""
+    the OR of the block flags, the index jumps as (block, expected, got, flags), the
+    elapsed time and the negotiated sample rate."""
     d.set_freq(freq)
     d.set_u32("SET_SAMPLE_RATE", rate)
+    rate = d.sample_rate()
     d.request("SET_FORMAT", value=bits)
     if gain is not None:
         d.request("SET_RX_GAIN", value=gain)
@@ -429,7 +434,7 @@ def capture(d, rate, seconds, bits=8, freq=2437000000, gain=None):
         last = index + n
     elapsed = time.time() - t0
     d.request("SET_MODE", value=MODE_OFF)
-    return np.concatenate(items), flags, jumps, elapsed
+    return np.concatenate(items), flags, jumps, elapsed, rate
 
 
 def transmit(d, rate, seconds, tone=50000, bits=8, freq=2437000000, gain=8):
@@ -456,11 +461,13 @@ def transmit(d, rate, seconds, tone=50000, bits=8, freq=2437000000, gain=8):
 
 
 def cmd_rx(d, a):
-    x, flags, jumps, dt = capture(d, a.rate, a.seconds, a.bits, a.freq, a.gain)
+    x, flags, jumps, dt, rate = capture(d, a.rate, a.seconds, a.bits, a.freq, a.gain)
+    if rate != a.rate:
+        print(f"rate: {a.rate} requested, {rate} used")
     for block, last, index, fl in jumps:
         print(f"index jump at block {block}: {last} -> {index}, flags {fl:#x}")
     print(f"{len(x)} samples in {dt:.2f} s = {len(x) / dt / 1e3:.1f} kS/s, flags seen {flags:#x}")
-    print("spectrum:", peaks(x[-(1 << 16):], a.rate))
+    print("spectrum:", peaks(x[-(1 << 16):], rate))
     print("stats:", {k: v for k, v in d.stats().items() if v})
     if a.out:
         np.save(a.out, x)

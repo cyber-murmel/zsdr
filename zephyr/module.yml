@@ -46,3 +46,11 @@ blobs:
     url: https://github.com/espressif/esp-phy-lib/raw/e37ecdc9c1e93fefda5b1a99f09bd979046d0720/esp32c5/librftest.a
     description: "Espressif RF test library: manual RX gain (same esp-phy-lib commit as the hal libphy)"
     doc-url: https://github.com/espressif/esp-phy-lib
+  - path: lib/esp32c3/librftest.a
+    sha256: 2502788b25b8e52d71fdb52ebad4f73ae91a2af949d7444d92010c07ca0dd6b0
+    type: lib
+    version: '1.0'
+    license-path: zephyr/blobs/license.txt
+    url: https://github.com/espressif/esp-phy-lib/raw/e37ecdc9c1e93fefda5b1a99f09bd979046d0720/esp32c3/librftest.a
+    description: "Espressif RF test library: manual RX gain (same esp-phy-lib commit as the hal libphy)"
+    doc-url: https://github.com/espressif/esp-phy-lib

@@ -71,6 +71,50 @@
 /* Larger maxima on the S3 point at uncalibrated table slots. */
 #define AGC_GAIN_MAX_VALID 82U
 
+#elif defined(CONFIG_SOC_SERIES_ESP32C3)
+
+/*
+ * C3 dump engine (upstream targets/esp32c3/receiver.c): same control and
+ * config registers as the S3, raw I/Q on lanes 0..3, 80 MS/s.
+ */
+#define DUMP_CTRL_REG     0x60033d5cU
+#define DUMP_CTRL_RUN     BIT(31)
+#define DUMP_CTRL_TRIGGER BIT(19)
+#define DUMP_CTRL_DONE    BIT(18)
+#define DUMP_CTRL_COUNT   GENMASK(13, 0)
+#define DUMP_CONFIG_REG   0x60033d90U
+/* Four 6-bit lane selectors on sources 0..3: receive I/Q (same as S3). */
+#define DUMP_CONFIG_IQ    0x000c2040U
+#define DUMP_TIMEOUT_US   20000U
+
+/*
+ * C3 SRAM owner register: bits 0-2 each give one 128 KiB block to the engine
+ * (bit 0: 0x3fc80000, bit 1: 0x3fca0000, bit 2: 0x3fcc0000), bit 3 makes it
+ * write the upper 64 KiB half. The capture buffer at 0x3fcb0000 is block 1
+ * (bit 1) upper half (bit 3): 2 | 8. The CPU loses the WHOLE 128 KiB block
+ * while the engine owns it, so the full block is reserved (zsdr_bank_c3.ld).
+ */
+#define DUMP_BANK0_ADDR  0x3fcb0000U
+#define DUMP_BANK_SIZE   0x10000U
+#define DUMP_BANKS       1U
+#define DUMP_USAGE_REG   0x600c1020U
+#define DUMP_USAGE_M     GENMASK(3, 0)
+#define DUMP_USAGE_S     0U
+#define DUMP_USAGE_ALLOC (BIT(1) | BIT(3))  /* block 1, upper half */
+
+/* BBTOP analog baseband: I/Q low-pass capacitor codes in registers 4 and 5 (same as S3). */
+#define BBTOP_BLOCK    0x67U
+#define BBTOP_HOST     1U
+#define BBTOP_LPF_REG  4U
+#define BBTOP_LPF_DCAP GENMASK(5, 0)
+
+/* Wi-Fi AGC: same register layout as S3. */
+#define AGC_FORCE_REG      0x6001c02cU
+#define AGC_FORCE_INDEX    GENMASK(31, 24)
+#define AGC_FORCE_EN       BIT(23)
+#define AGC_GAIN_MAX       GENMASK(14, 8)
+#define AGC_GAIN_MAX_VALID 79U
+
 #elif defined(CONFIG_SOC_SERIES_ESP32C6)
 
 /*
@@ -450,6 +494,27 @@ extern void set_chanfreq(unsigned int mhz, unsigned int bw);
 /* xtal selects the crystal divisor: 1 = 26 MHz, 2 = 32 MHz, other = 40 MHz (0 on the XIAO). */
 extern void set_rf_freq_offset(unsigned int xtal, unsigned int mhz, int khz);
 extern void stop_tx_tone(unsigned int en);
+#define phy_pbus_workmode   rom_pbus_workmode
+#define phy_pbus_xpd_rx_on  rom_pbus_xpd_rx_on
+#define phy_pbus_xpd_tx_off rom_pbus_xpd_tx_off
+#define phy_set_rxclk_en    rom_set_rxclk_en
+#define phy_stop_tx_tone    stop_tx_tone
+#elif defined(CONFIG_SOC_SERIES_ESP32C3)
+/* C3 ROM entry points (upstream targets/esp32c3/receiver.c). */
+extern void rom_pbus_workmode(void);
+extern void rom_pbus_xpd_rx_on(unsigned int en);
+extern void rom_pbus_xpd_tx_off(void);
+extern void rom_set_rxclk_en(unsigned int en);
+extern void stop_tx_tone(unsigned int en);
+extern void set_chanfreq(unsigned int mhz, unsigned int bw);
+/* libphy: direct PLL programming with kHz offset (upstream's phy_set_freq). */
+extern void phy_set_freq(unsigned int mhz, int khz);
+/* C3 ROM uses the rom1_ prefix for the analog I2C accessors. */
+extern unsigned int rom1_chip_i2c_readReg(unsigned int block, unsigned int host, unsigned int reg);
+extern void rom1_chip_i2c_writeReg(unsigned int block, unsigned int host, unsigned int reg,
+				   unsigned int val);
+#define rom_chip_i2c_readReg  rom1_chip_i2c_readReg
+#define rom_chip_i2c_writeReg rom1_chip_i2c_writeReg
 #define phy_pbus_workmode   rom_pbus_workmode
 #define phy_pbus_xpd_rx_on  rom_pbus_xpd_rx_on
 #define phy_pbus_xpd_tx_off rom_pbus_xpd_tx_off

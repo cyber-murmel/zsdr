@@ -7,8 +7,8 @@
  * FIFOs. One thread: idle, it answers request frames; streaming, it runs the
  * CPU-paced receiver or transmitter (zsdr_paced.h) with interrupts locked
  * and moves the bytes between samples. A chip without the paced receiver (the
- * classic ESP32) streams decimated bursts instead, with gaps, and does not
- * transmit.
+ * classic ESP32 or ESP32-C3) streams decimated bursts instead, with gaps, and
+ * does not transmit.
  */
 
 #include <errno.h>
@@ -99,12 +99,19 @@
 #define OUT_BLOCKS 8U
 #elif !defined(CONFIG_ZSDR_PACED)
 /*
- * Without the paced receiver: 16 MS/s bursts decimated by 8 to 128 (zsdr_rx.h), each about
- * 1 ms contiguous, as many as the link carries; the gaps between them move the block index.
+ * Without the paced receiver: native bursts decimated to the host rate, as many as the
+ * link carries; the gaps between them move the block index. The C3 captures at 80 MS/s.
  */
+#if defined(CONFIG_SOC_SERIES_ESP32C3)
+#define BURST_IN_HZ 80000000U
+#define BURST_RATE ZSDR_RATE_80MSPS
+#define LINK_RATE_COUNT 3U
+#else
 #define BURST_IN_HZ 16000000U
-#define LINK_RATE_MAX_HZ 2000000U
+#define BURST_RATE ZSDR_RATE_16MSPS
 #define LINK_RATE_COUNT 5U
+#endif
+#define LINK_RATE_MAX_HZ 2000000U
 #else
 #define LINK_RATE_MAX_HZ RATE_MAX_HZ
 #define LINK_RATE_COUNT RATE_COUNT
@@ -151,12 +158,18 @@ struct settings {
 	struct zsdr_proto_gapless_cfg gapless;
 };
 
+#if defined(CONFIG_SOC_SERIES_ESP32C3) && !defined(CONFIG_ZSDR_PACED)
+#define START_RATE_HZ 500000U
+#else
+#define START_RATE_HZ RATE_MAX_HZ
+#endif
+
 /* As the device starts, and again after ZSDR_REQ_RESET. */
 #define SETTINGS_START                                                                             \
 	{                                                                                          \
 		.mode = ZSDR_MODE_OFF, .bits = 8, .rx_gain = ZSDR_GAIN_AUTO, .tx_gain = 8,         \
 		.dgain = ZSDR_DGAIN_DEFAULT, .freq_hz = (uint64_t)CONFIG_APP_FREQ_MHZ * 1000000U,  \
-		.rate_hz = RATE_MAX_HZ, .trig_ratio = 128, .trig_post = ZSDR_TRIG_SAMPLES / 2U,     \
+		.rate_hz = START_RATE_HZ, .trig_ratio = 128, .trig_post = ZSDR_TRIG_SAMPLES / 2U,     \
 		.gapless = {.ratio_x16 = 64, .pre = 1, .post = 1},                                 \
 	}
 
@@ -1975,7 +1988,7 @@ static void run_rx(void)
 		uint64_t first_ns;
 		size_t count_pairs;
 
-		if (zsdr_rx_capture_decimated(ZSDR_RATE_16MSPS, count, decim, iq, ARRAY_SIZE(iq), &count_pairs,
+		if (zsdr_rx_capture_decimated(BURST_RATE, count, decim, iq, ARRAY_SIZE(iq), &count_pairs,
 						 &first_ns) != 0) {
 			want.mode = ZSDR_MODE_OFF;
 			break;
